@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import type { CatalogProposalEnvelopeV1 } from "@topomare/contracts";
+import { canonicalJson, type CatalogProposalEnvelopeV1 } from "@topomare/contracts";
 import type { DatabasePool } from "./database.js";
-import { canonicalJson } from "./canonical-json.js";
 
 export interface StoredProposal {
   id: string;
@@ -99,4 +98,3 @@ export class CatalogProposalService {
     }
   }
 }
-

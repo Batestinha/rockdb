@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { DatabasePool } from "./database.js";
+import type { WebAuthService, WebSessionPrincipal } from "./web-auth-service.js";
 
 export interface VerifiedOidcIdentity {
   issuer: string;
@@ -16,6 +17,7 @@ export interface TopomarePrincipal {
   displayName: string;
   oidcIssuer: string;
   oidcSubject: string;
+  authenticationMethod: "BEARER" | "SESSION";
 }
 
 declare module "fastify" {
@@ -59,9 +61,24 @@ function bearerToken(request: FastifyRequest): string | undefined {
   return token.length > 0 ? token : undefined;
 }
 
-export function createRequirePrincipal(pool: DatabasePool, verifier: IdentityVerifier) {
+export function createRequirePrincipal(
+  pool: DatabasePool,
+  verifier: IdentityVerifier,
+  webAuth?: WebAuthService,
+) {
   return async function requirePrincipal(request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const token = bearerToken(request);
+    if (!token && webAuth) {
+      const application = webAuth.applicationForHost(request.headers.host);
+      if (application) {
+        const cookieName = webAuth.cookieNames(application).session;
+        const session = await webAuth.resolveSession(request.headers.host, request.cookies[cookieName]);
+        if (session) {
+          request.topomarePrincipal = session;
+          return;
+        }
+      }
+    }
     if (!token) {
       await reply.code(401).send({ error: "authentication_required" });
       return;
@@ -106,8 +123,13 @@ export function createRequirePrincipal(pool: DatabasePool, verifier: IdentityVer
       displayName: user.display_name,
       oidcIssuer: identity.issuer,
       oidcSubject: identity.subject,
+      authenticationMethod: "BEARER",
     };
   };
+}
+
+export function isWebSessionPrincipal(principal: TopomarePrincipal): principal is WebSessionPrincipal {
+  return principal.authenticationMethod === "SESSION";
 }
 
 export function requireResolvedPrincipal(request: FastifyRequest): TopomarePrincipal {
@@ -116,4 +138,3 @@ export function requireResolvedPrincipal(request: FastifyRequest): TopomarePrinc
   }
   return request.topomarePrincipal;
 }
-

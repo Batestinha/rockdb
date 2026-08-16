@@ -1,12 +1,74 @@
 import { z } from "zod";
+import { readFile } from "node:fs/promises";
+
+function isLoopbackDevelopmentUrl(url: URL): boolean {
+  const hostname = url.hostname.toLowerCase();
+  return (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]"
+  );
+}
+
+const HttpOriginSchema = z.string().url().superRefine((value, context) => {
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "origin must use HTTP or HTTPS" });
+  }
+  if (url.protocol === "http:" && !isLoopbackDevelopmentUrl(url)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "origin must use HTTPS except on loopback development hosts",
+    });
+  }
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "origin must not contain credentials, a path, query, or fragment",
+    });
+  }
+});
+
+const OidcIssuerSchema = z.string().url().superRefine((value, context) => {
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "issuer must use HTTP or HTTPS" });
+  }
+  if (url.protocol === "http:" && !isLoopbackDevelopmentUrl(url)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "issuer must use HTTPS except on loopback development hosts",
+    });
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "issuer must not contain credentials, a query, or a fragment",
+    });
+  }
+});
 
 const ConfigSchema = z
   .object({
     TOPOMARE_DATABASE_URL: z.string().url(),
     TOPOMARE_HTTP_HOST: z.string().min(1).default("127.0.0.1"),
     TOPOMARE_HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3200),
-    TOPOMARE_OIDC_ISSUER: z.string().url(),
+    TOPOMARE_OIDC_ISSUER: OidcIssuerSchema,
     TOPOMARE_OIDC_AUDIENCE: z.string().min(1),
+    TOPOMARE_HUB_ORIGIN: HttpOriginSchema,
+    TOPOMARE_HUB_OIDC_CLIENT_ID: z.string().min(1),
+    TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    TOPOMARE_CATALOG_ORIGIN: HttpOriginSchema,
+    TOPOMARE_CATALOG_OIDC_CLIENT_ID: z.string().min(1),
+    TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    TOPOMARE_SESSION_IDLE_SECONDS: z.coerce.number().int().min(60).max(86_400).default(1_800),
+    TOPOMARE_SESSION_ABSOLUTE_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(300)
+      .max(604_800)
+      .default(43_200),
   })
   .strict();
 
@@ -16,23 +78,76 @@ export interface ApiConfig {
   httpPort: number;
   oidcIssuer: string;
   oidcAudience: string;
+  webApplications: WebApplicationConfig[];
+  sessionIdleSeconds: number;
+  sessionAbsoluteSeconds: number;
 }
 
-export function loadConfig(environment: NodeJS.ProcessEnv = process.env): ApiConfig {
+export interface WebApplicationConfig {
+  applicationKey: "hub" | "catalog";
+  origin: string;
+  oidcClientId: string;
+  oidcClientSecret: string;
+}
+
+async function readSecret(path: string): Promise<string> {
+  const value = (await readFile(path, "utf8")).trim();
+  if (!value) {
+    throw new Error(`secret file is empty: ${path}`);
+  }
+  return value;
+}
+
+export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): Promise<ApiConfig> {
   const parsed = ConfigSchema.parse({
     TOPOMARE_DATABASE_URL: environment.TOPOMARE_DATABASE_URL,
     TOPOMARE_HTTP_HOST: environment.TOPOMARE_HTTP_HOST,
     TOPOMARE_HTTP_PORT: environment.TOPOMARE_HTTP_PORT,
     TOPOMARE_OIDC_ISSUER: environment.TOPOMARE_OIDC_ISSUER,
     TOPOMARE_OIDC_AUDIENCE: environment.TOPOMARE_OIDC_AUDIENCE,
+    TOPOMARE_HUB_ORIGIN: environment.TOPOMARE_HUB_ORIGIN,
+    TOPOMARE_HUB_OIDC_CLIENT_ID: environment.TOPOMARE_HUB_OIDC_CLIENT_ID,
+    TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE,
+    TOPOMARE_CATALOG_ORIGIN: environment.TOPOMARE_CATALOG_ORIGIN,
+    TOPOMARE_CATALOG_OIDC_CLIENT_ID: environment.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
+    TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE,
+    TOPOMARE_SESSION_IDLE_SECONDS: environment.TOPOMARE_SESSION_IDLE_SECONDS,
+    TOPOMARE_SESSION_ABSOLUTE_SECONDS: environment.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   });
+
+  if (parsed.TOPOMARE_SESSION_IDLE_SECONDS > parsed.TOPOMARE_SESSION_ABSOLUTE_SECONDS) {
+    throw new Error("TOPOMARE_SESSION_IDLE_SECONDS cannot exceed the absolute session lifetime");
+  }
+  const hubOrigin = new URL(parsed.TOPOMARE_HUB_ORIGIN).origin;
+  const catalogOrigin = new URL(parsed.TOPOMARE_CATALOG_ORIGIN).origin;
+  if (new URL(hubOrigin).hostname === new URL(catalogOrigin).hostname) {
+    throw new Error("Topomare web applications must use distinct cookie hostnames");
+  }
+  if (parsed.TOPOMARE_HUB_OIDC_CLIENT_ID === parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID) {
+    throw new Error("Topomare web applications must use distinct OIDC client IDs");
+  }
 
   return {
     databaseUrl: parsed.TOPOMARE_DATABASE_URL,
     httpHost: parsed.TOPOMARE_HTTP_HOST,
     httpPort: parsed.TOPOMARE_HTTP_PORT,
-    oidcIssuer: parsed.TOPOMARE_OIDC_ISSUER,
+    oidcIssuer: parsed.TOPOMARE_OIDC_ISSUER.replace(/\/$/u, ""),
     oidcAudience: parsed.TOPOMARE_OIDC_AUDIENCE,
+    webApplications: [
+      {
+        applicationKey: "hub",
+        origin: hubOrigin,
+        oidcClientId: parsed.TOPOMARE_HUB_OIDC_CLIENT_ID,
+        oidcClientSecret: await readSecret(parsed.TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE),
+      },
+      {
+        applicationKey: "catalog",
+        origin: catalogOrigin,
+        oidcClientId: parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
+        oidcClientSecret: await readSecret(parsed.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE),
+      },
+    ],
+    sessionIdleSeconds: parsed.TOPOMARE_SESSION_IDLE_SECONDS,
+    sessionAbsoluteSeconds: parsed.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   };
 }
-

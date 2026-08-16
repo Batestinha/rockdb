@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalJson } from "../src/canonical-json.js";
+import { canonicalJson } from "@topomare/contracts";
 
 describe("canonicalJson", () => {
   it("sorts object keys recursively without reordering arrays", () => {
@@ -8,4 +8,3 @@ describe("canonicalJson", () => {
     );
   });
 });
-

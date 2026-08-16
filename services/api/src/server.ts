@@ -1,21 +1,196 @@
-import { CatalogProposalEnvelopeV1Schema } from "@topomare/contracts";
+import { CatalogProposalEnvelopeV1Schema, UuidSchema } from "@topomare/contracts";
+import cookie from "@fastify/cookie";
 import Fastify from "fastify";
+import { z } from "zod";
 import type { IdentityVerifier } from "./auth.js";
-import { createRequirePrincipal, requireResolvedPrincipal } from "./auth.js";
+import {
+  createRequirePrincipal,
+  isWebSessionPrincipal,
+  requireResolvedPrincipal,
+} from "./auth.js";
 import { AccessService } from "./access-service.js";
 import {
   CatalogProposalService,
   ProposalConflictError,
 } from "./catalog-proposal-service.js";
+import { CatalogReadService } from "./catalog-read-service.js";
 import type { DatabasePool } from "./database.js";
+import type { WebApplicationConfig } from "./config.js";
+import { WebAuthService } from "./web-auth-service.js";
 
-export function createServer(input: { pool: DatabasePool; identityVerifier: IdentityVerifier }) {
+const CatalogSearchQuerySchema = z
+  .object({
+    q: z.string().max(240).default(""),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+
+const CatalogTreeQuerySchema = z
+  .object({
+    parentId: UuidSchema.optional(),
+  })
+  .strict();
+
+export function createServer(input: {
+  pool: DatabasePool;
+  identityVerifier: IdentityVerifier;
+  oidcIssuer?: string;
+  webApplications?: WebApplicationConfig[];
+  sessionIdleSeconds?: number;
+  sessionAbsoluteSeconds?: number;
+}) {
   const server = Fastify({ logger: true, trustProxy: false });
-  const requirePrincipal = createRequirePrincipal(input.pool, input.identityVerifier);
+  void server.register(cookie);
+  const webAuth =
+    input.oidcIssuer && input.webApplications
+      ? new WebAuthService(
+          input.pool,
+          input.oidcIssuer,
+          input.webApplications,
+          input.sessionIdleSeconds ?? 1_800,
+          input.sessionAbsoluteSeconds ?? 43_200,
+        )
+      : undefined;
+  const requirePrincipal = createRequirePrincipal(input.pool, input.identityVerifier, webAuth);
   const access = new AccessService(input.pool);
   const proposals = new CatalogProposalService(input.pool);
+  const catalogRead = new CatalogReadService(input.pool);
+
+  const requireCsrf = async (request: Parameters<typeof requirePrincipal>[0], reply: Parameters<typeof requirePrincipal>[1]) => {
+    const principal = requireResolvedPrincipal(request);
+    if (!isWebSessionPrincipal(principal)) {
+      return;
+    }
+    if (!webAuth) {
+      throw new Error("session principal resolved without web authentication service");
+    }
+    const application = webAuth.applicationForHost(request.headers.host);
+    if (!application) {
+      return reply.code(403).send({ error: "untrusted_host" });
+    }
+    const names = webAuth.cookieNames(application);
+    const csrfHeader = request.headers["x-topomare-csrf"];
+    if (
+      typeof csrfHeader !== "string" ||
+      !webAuth.csrfMatches(principal, request.cookies[names.csrf], csrfHeader)
+    ) {
+      return reply.code(403).send({ error: "csrf_validation_failed" });
+    }
+  };
 
   server.get("/health", async () => ({ status: "ok" }));
+
+  server.get("/v1/auth/login", async (request, reply) => {
+    if (!webAuth) {
+      return reply.code(503).send({ error: "browser_auth_not_configured" });
+    }
+    const application = webAuth.applicationForHost(request.headers.host);
+    if (!application) {
+      return reply.code(400).send({ error: "untrusted_host" });
+    }
+    const query = request.query as { returnTo?: unknown };
+    if (query.returnTo !== undefined && typeof query.returnTo !== "string") {
+      return reply.code(400).send({ error: "invalid_return_to" });
+    }
+    try {
+      const begun = await webAuth.beginLogin(application, query.returnTo);
+      const names = webAuth.cookieNames(application);
+      reply.setCookie(names.login, begun.browserNonce, {
+        path: "/",
+        secure: names.secure,
+        sameSite: "lax",
+        httpOnly: true,
+        maxAge: 600,
+      });
+      return reply.redirect(begun.authorizationUrl.href);
+    } catch {
+      return reply.code(400).send({ error: "login_start_failed" });
+    }
+  });
+
+  server.get("/v1/auth/callback", async (request, reply) => {
+    if (!webAuth) {
+      return reply.code(503).send({ error: "browser_auth_not_configured" });
+    }
+    const application = webAuth.applicationForHost(request.headers.host);
+    if (!application) {
+      return reply.code(400).send({ error: "untrusted_host" });
+    }
+    const query = request.query as { state?: unknown };
+    if (typeof query.state !== "string" || query.state.length === 0) {
+      return reply.code(400).send({ error: "invalid_callback" });
+    }
+
+    const names = webAuth.cookieNames(application);
+    const browserNonce = request.cookies[names.login];
+    if (!browserNonce) {
+      return reply.code(401).send({ error: "login_callback_failed" });
+    }
+    reply.clearCookie(names.login, {
+      path: "/",
+      secure: names.secure,
+      sameSite: "lax",
+      httpOnly: true,
+    });
+
+    try {
+      const externalUrl = new URL(`/api${request.url}`, application.origin);
+      const completed = await webAuth.completeLogin(
+        application,
+        externalUrl,
+        query.state,
+        browserNonce,
+      );
+      const cookieOptions = {
+        path: "/",
+        secure: names.secure,
+        sameSite: "lax" as const,
+        maxAge: input.sessionAbsoluteSeconds ?? 43_200,
+      };
+      reply.setCookie(names.session, completed.sessionToken, {
+        ...cookieOptions,
+        httpOnly: true,
+      });
+      reply.setCookie(names.csrf, completed.csrfToken, {
+        ...cookieOptions,
+        httpOnly: false,
+      });
+      return reply.redirect(completed.returnTo);
+    } catch {
+      return reply.code(401).send({ error: "login_callback_failed" });
+    }
+  });
+
+  server.get("/v1/auth/session", { preHandler: requirePrincipal }, async (request) => {
+    const principal = requireResolvedPrincipal(request);
+    return {
+      authenticated: true,
+      user: { id: principal.userId, displayName: principal.displayName },
+    };
+  });
+
+  server.post(
+    "/v1/auth/logout",
+    { preHandler: [requirePrincipal, requireCsrf] },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      if (isWebSessionPrincipal(principal) && webAuth) {
+        await webAuth.revokeSession(principal, "user_logout");
+        const application = webAuth.applicationForHost(request.headers.host);
+        if (application) {
+          const names = webAuth.cookieNames(application);
+          const clearOptions = {
+            path: "/",
+            secure: names.secure,
+            sameSite: "lax" as const,
+          };
+          reply.clearCookie(names.session, { ...clearOptions, httpOnly: true });
+          reply.clearCookie(names.csrf, { ...clearOptions, httpOnly: false });
+        }
+      }
+      return reply.code(204).send();
+    },
+  );
 
   server.get("/v1/me", { preHandler: requirePrincipal }, async (request) => {
     const principal = requireResolvedPrincipal(request);
@@ -27,7 +202,41 @@ export function createServer(input: { pool: DatabasePool; identityVerifier: Iden
     return { applications: await access.launchableApplications(principal.userId) };
   });
 
-  server.post("/v1/catalog/proposals", { preHandler: requirePrincipal }, async (request, reply) => {
+  server.get("/v1/catalog/search", { preHandler: requirePrincipal }, async (request, reply) => {
+    const principal = requireResolvedPrincipal(request);
+    const decision = await access.check({
+      userId: principal.userId,
+      applicationKey: "catalog",
+      permissionKey: "catalog.view",
+    });
+    if (!decision.allowed) {
+      return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
+    }
+    const parsed = CatalogSearchQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_query", issues: parsed.error.issues });
+    }
+    return { results: await catalogRead.search({ query: parsed.data.q, limit: parsed.data.limit }) };
+  });
+
+  server.get("/v1/catalog/tree", { preHandler: requirePrincipal }, async (request, reply) => {
+    const principal = requireResolvedPrincipal(request);
+    const decision = await access.check({
+      userId: principal.userId,
+      applicationKey: "catalog",
+      permissionKey: "catalog.view",
+    });
+    if (!decision.allowed) {
+      return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
+    }
+    const parsed = CatalogTreeQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_parent_id", issues: parsed.error.issues });
+    }
+    return { nodes: await catalogRead.tree(parsed.data.parentId) };
+  });
+
+  server.post("/v1/catalog/proposals", { preHandler: [requirePrincipal, requireCsrf] }, async (request, reply) => {
     const principal = requireResolvedPrincipal(request);
     const parsed = CatalogProposalEnvelopeV1Schema.safeParse(request.body);
     if (!parsed.success) {
@@ -62,4 +271,3 @@ export function createServer(input: { pool: DatabasePool; identityVerifier: Iden
 
   return server;
 }
-

@@ -118,3 +118,30 @@ export const CatalogProposalEnvelopeV1Schema = z
   })
   .strict();
 export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1Schema>;
+
+export const CatalogSearchResultSchema = z
+  .object({
+    id: UuidSchema,
+    entityKind: z.enum(["PLACE", "PROBLEM"]),
+    placeKind: CatalogPlaceKindSchema.optional(),
+    name: z.string().min(1),
+    parentId: UuidSchema.optional(),
+    visibility: CatalogVisibilitySchema,
+    version: z.number().int().positive(),
+    rank: z.number(),
+  })
+  .strict();
+export type CatalogSearchResult = z.infer<typeof CatalogSearchResultSchema>;
+
+export const CatalogTreeNodeSchema = z
+  .object({
+    id: UuidSchema,
+    placeKind: CatalogPlaceKindSchema,
+    name: z.string().min(1),
+    parentId: UuidSchema.optional(),
+    visibility: CatalogVisibilitySchema,
+    version: z.number().int().positive(),
+    hasChildren: z.boolean(),
+  })
+  .strict();
+export type CatalogTreeNode = z.infer<typeof CatalogTreeNodeSchema>;

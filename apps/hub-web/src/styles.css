@@ -1,0 +1,5 @@
+html, body, #root { margin: 0; min-height: 100%; }
+body { background: #f5f5f0; }
+.app-card { position: relative; border: 1px solid #d9e2dc; overflow: hidden; }
+.app-card-icon { color: #20624b; }
+.app-card-arrow { position: absolute; right: 22px; top: 22px; color: #668078; }
