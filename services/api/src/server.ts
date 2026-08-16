@@ -22,6 +22,10 @@ import { CatalogReadService } from "./catalog-read-service.js";
 import type { DatabasePool } from "./database.js";
 import type { WebApplicationConfig } from "./config.js";
 import {
+  DrawpileExternalAuthError,
+  type DrawpileExternalAuthService,
+} from "./drawpile-auth-service.js";
+import {
   RockdevPhotoPolicyError,
   RockdevPhotoService,
 } from "./rockdev/photo-service.js";
@@ -53,6 +57,7 @@ export function createServer(input: {
   webApplications?: WebApplicationConfig[];
   sessionIdleSeconds?: number;
   sessionAbsoluteSeconds?: number;
+  drawpileExternalAuth?: DrawpileExternalAuthService;
 }) {
   const server = Fastify({ logger: true, trustProxy: false });
   void server.register(cookie);
@@ -95,6 +100,15 @@ export function createServer(input: {
       !webAuth.csrfMatches(principal, request.cookies[names.csrf], csrfHeader)
     ) {
       return reply.code(403).send({ error: "csrf_validation_failed" });
+    }
+  };
+
+  const requireWebSession = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    if (!isWebSessionPrincipal(requireResolvedPrincipal(request))) {
+      return reply.code(403).send({ error: "browser_session_required" });
     }
   };
 
@@ -326,6 +340,29 @@ export function createServer(input: {
       }
     },
   );
+
+  if (input.drawpileExternalAuth) {
+    server.get("/v1/drawpile/auth/contract", async (_request, reply) => {
+      reply.header("cache-control", "no-store");
+      return input.drawpileExternalAuth!.publicContract();
+    });
+    server.post(
+      "/v1/drawpile/auth",
+      { preHandler: [requirePrincipal, requireWebSession, requireCsrf] },
+      async (request, reply) => {
+        const principal = requireResolvedPrincipal(request);
+        try {
+          return await input.drawpileExternalAuth!.authenticate(principal.userId, request.body);
+        } catch (error) {
+          if (error instanceof DrawpileExternalAuthError) {
+            const statusCode = error.code === "invalid_request" ? 400 : 503;
+            return reply.code(statusCode).send({ error: error.code });
+          }
+          throw error;
+        }
+      },
+    );
+  }
 
   server.delete(
     "/v1/rockdev/photos/:photoId",

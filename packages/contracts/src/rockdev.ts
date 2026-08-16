@@ -257,7 +257,7 @@ export const DrawpileProvisioningContractV1Schema = z
         writePolicy: z.literal("OPERATOR_ONLY"),
       })
       .strict(),
-    routeLayerPolicy: z.literal("TRUSTED_ROUTE_BRUSH_ONLY"),
+    routeLayerPolicy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
     annotationPolicy: z.literal("REJECT_AT_EXPORT"),
     putImagePolicy: z.literal("OPERATOR_ONLY"),
   })

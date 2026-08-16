@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
+import { DrawpileGroupSchema, DrawpileKeyIdSchema } from "@topomare/contracts";
 
 function isLoopbackDevelopmentUrl(url: URL): boolean {
   const hostname = url.hostname.toLowerCase();
@@ -62,6 +63,12 @@ const ConfigSchema = z
     TOPOMARE_CATALOG_ORIGIN: HttpOriginSchema,
     TOPOMARE_CATALOG_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    TOPOMARE_ROCKDEV_ORIGIN: HttpOriginSchema,
+    TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: z.string().min(1),
+    TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    TOPOMARE_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
+    TOPOMARE_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
+    TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: z.string().min(1).optional(),
     TOPOMARE_SESSION_IDLE_SECONDS: z.coerce.number().int().min(60).max(86_400).default(1_800),
     TOPOMARE_SESSION_ABSOLUTE_SECONDS: z.coerce
       .number()
@@ -79,12 +86,17 @@ export interface ApiConfig {
   oidcIssuer: string;
   oidcAudience: string;
   webApplications: WebApplicationConfig[];
+  drawpileExternalAuth?: {
+    group: string;
+    keyId: string;
+    privateKey: string;
+  };
   sessionIdleSeconds: number;
   sessionAbsoluteSeconds: number;
 }
 
 export interface WebApplicationConfig {
-  applicationKey: "hub" | "catalog";
+  applicationKey: "hub" | "catalog" | "rockdev";
   origin: string;
   oidcClientId: string;
   oidcClientSecret: string;
@@ -111,6 +123,13 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     TOPOMARE_CATALOG_ORIGIN: environment.TOPOMARE_CATALOG_ORIGIN,
     TOPOMARE_CATALOG_OIDC_CLIENT_ID: environment.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
     TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE,
+    TOPOMARE_ROCKDEV_ORIGIN: environment.TOPOMARE_ROCKDEV_ORIGIN,
+    TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: environment.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
+    TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE,
+    TOPOMARE_DRAWPILE_EXTAUTH_GROUP: environment.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
+    TOPOMARE_DRAWPILE_SIGNING_KEY_ID: environment.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
+    TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE:
+      environment.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
     TOPOMARE_SESSION_IDLE_SECONDS: environment.TOPOMARE_SESSION_IDLE_SECONDS,
     TOPOMARE_SESSION_ABSOLUTE_SECONDS: environment.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   });
@@ -120,11 +139,33 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   }
   const hubOrigin = new URL(parsed.TOPOMARE_HUB_ORIGIN).origin;
   const catalogOrigin = new URL(parsed.TOPOMARE_CATALOG_ORIGIN).origin;
-  if (new URL(hubOrigin).hostname === new URL(catalogOrigin).hostname) {
+  const rockdevOrigin = new URL(parsed.TOPOMARE_ROCKDEV_ORIGIN).origin;
+  const applicationOrigins = [hubOrigin, catalogOrigin, rockdevOrigin];
+  if (
+    new Set(applicationOrigins.map((origin) => new URL(origin).hostname)).size !==
+    applicationOrigins.length
+  ) {
     throw new Error("Topomare web applications must use distinct cookie hostnames");
   }
-  if (parsed.TOPOMARE_HUB_OIDC_CLIENT_ID === parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID) {
+  const applicationClientIds = [
+    parsed.TOPOMARE_HUB_OIDC_CLIENT_ID,
+    parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
+    parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
+  ];
+  if (new Set(applicationClientIds).size !== applicationClientIds.length) {
     throw new Error("Topomare web applications must use distinct OIDC client IDs");
+  }
+  const drawpileConfiguration = [
+    parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
+    parsed.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
+    parsed.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
+  ];
+  const configuredDrawpileValues = drawpileConfiguration.filter((value) => value !== undefined);
+  if (
+    configuredDrawpileValues.length !== 0 &&
+    configuredDrawpileValues.length !== drawpileConfiguration.length
+  ) {
+    throw new Error("Drawpile external authentication configuration must be provided as a complete set");
   }
 
   return {
@@ -146,7 +187,24 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         oidcClientId: parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
         oidcClientSecret: await readSecret(parsed.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE),
       },
+      {
+        applicationKey: "rockdev",
+        origin: rockdevOrigin,
+        oidcClientId: parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
+        oidcClientSecret: await readSecret(parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE),
+      },
     ],
+    ...(parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP &&
+    parsed.TOPOMARE_DRAWPILE_SIGNING_KEY_ID &&
+    parsed.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE
+      ? {
+          drawpileExternalAuth: {
+            group: parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
+            keyId: parsed.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
+            privateKey: await readSecret(parsed.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE),
+          },
+        }
+      : {}),
     sessionIdleSeconds: parsed.TOPOMARE_SESSION_IDLE_SECONDS,
     sessionAbsoluteSeconds: parsed.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   };

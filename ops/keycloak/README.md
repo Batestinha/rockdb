@@ -1,7 +1,7 @@
 # Keycloak development realm
 
 This directory provides a disposable Keycloak 26.7 development realm for the
-Topomare hub and catalog. It consumes the same OIDC origins, client IDs,
+Topomare hub, catalog, and Rockdev. It consumes the same OIDC origins, client IDs,
 audience, secret-file paths, image reference, and bootstrap-admin variables as
 the repository environment contract.
 
@@ -32,7 +32,7 @@ paths are present in the realm template.
 
 ## Local use
 
-Create the two client-secret files referenced by `.env`, with distinct random
+Create the three client-secret files referenced by `.env`, with distinct random
 values of at least 32 characters. Keep them under the ignored `tmp/` directory
 for local development. Then run from the repository root:
 
@@ -40,8 +40,8 @@ for local development. Then run from the repository root:
 node --env-file=.env ops/keycloak/run-local.mjs up --detach
 ```
 
-Use distinct hostnames such as `hub.localhost` and `catalog.localhost` in the
-two local origins. Different ports on one hostname are rejected because
+Use distinct hostnames such as `hub.localhost`, `catalog.localhost`, and
+`rockdev.localhost` in the three local origins. Different ports on one hostname are rejected because
 host-only session cookies do not isolate by port.
 
 The launcher renders a mode-`0600` import at
@@ -51,6 +51,7 @@ callbacks:
 
 - `${TOPOMARE_HUB_ORIGIN}/api/v1/auth/callback`
 - `${TOPOMARE_CATALOG_ORIGIN}/api/v1/auth/callback`
+- `${TOPOMARE_ROCKDEV_ORIGIN}/api/v1/auth/callback`
 
 There are no wildcard callbacks, implicit grants, password/direct grants, or
 service accounts. Both authorization-code clients require S256 PKCE and emit

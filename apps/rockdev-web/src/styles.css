@@ -1,0 +1,20 @@
+:root {
+  color: #17382d;
+  background: #f5f5f0;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+.mergin-card {
+  max-width: 620px;
+}
+
+.handoff-page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 28px;
+  background: #f5f5f0;
+}

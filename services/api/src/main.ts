@@ -1,11 +1,32 @@
 import { OidcIdentityVerifier } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { createDatabasePool } from "./database.js";
+import {
+  DrawpileExternalAuthService,
+  DrawpileTokenSigner,
+} from "./drawpile-auth-service.js";
 import { createServer } from "./server.js";
 
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
 const identityVerifier = new OidcIdentityVerifier(config.oidcIssuer, config.oidcAudience);
+const rockdevApplication = config.webApplications.find(
+  (application) => application.applicationKey === "rockdev",
+);
+if (!rockdevApplication) throw new Error("Rockdev web application configuration is missing");
+const drawpileExternalAuth = config.drawpileExternalAuth
+  ? new DrawpileExternalAuthService(
+      pool,
+      new DrawpileTokenSigner(
+        config.drawpileExternalAuth.privateKey,
+        config.drawpileExternalAuth.keyId,
+      ),
+      {
+        group: config.drawpileExternalAuth.group,
+        origin: rockdevApplication.origin,
+      },
+    )
+  : undefined;
 const server = createServer({
   pool,
   identityVerifier,
@@ -13,6 +34,7 @@ const server = createServer({
   webApplications: config.webApplications,
   sessionIdleSeconds: config.sessionIdleSeconds,
   sessionAbsoluteSeconds: config.sessionAbsoluteSeconds,
+  ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
 });
 
 const shutdown = async (): Promise<void> => {

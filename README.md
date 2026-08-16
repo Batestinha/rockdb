@@ -31,3 +31,8 @@ Foundation implementation is in progress. Nothing in this repository is a
 production deployment until the migration, restore, and release gates in the
 architecture document are complete.
 
+The repository currently contains the identity and permission ledger,
+authenticated hub/catalog foundations, canonical catalog publication,
+Rockdev intake/drawing ledgers, and pre-production Mergin and Drawpile
+boundaries. Live Mergin polling, the reviewed Drawpile browser/agent build, and
+the coordinated Piwigo/WABP cutover remain release gates.

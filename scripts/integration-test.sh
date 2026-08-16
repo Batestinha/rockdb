@@ -37,4 +37,7 @@ docker compose --project-name "$project_name" -f compose.test.yaml exec -T datab
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/008_catalog_publication_invariants.sql
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username topomare_test --dbname topomare_test --no-psqlrc \
+  < db/tests/009_drawpile_authenticated_layer_policy.sql
 TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration

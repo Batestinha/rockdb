@@ -20,8 +20,10 @@ async function fixtureEnvironment() {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "topomare-keycloak-test-"));
   const hubSecretFile = path.join(temporary, "hub-secret");
   const catalogSecretFile = path.join(temporary, "catalog-secret");
+  const rockdevSecretFile = path.join(temporary, "rockdev-secret");
   await writeFile(hubSecretFile, `${"h".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(catalogSecretFile, `${"c".repeat(48)}\n`, { mode: 0o600 });
+  await writeFile(rockdevSecretFile, `${"r".repeat(48)}\n`, { mode: 0o600 });
   return {
     temporary,
     environment: {
@@ -29,10 +31,13 @@ async function fixtureEnvironment() {
       TOPOMARE_OIDC_AUDIENCE: "topomare-api",
       TOPOMARE_HUB_ORIGIN: "http://hub.localhost:5173",
       TOPOMARE_CATALOG_ORIGIN: "http://catalog.localhost:5174",
+      TOPOMARE_ROCKDEV_ORIGIN: "http://rockdev.localhost:5175",
       TOPOMARE_HUB_OIDC_CLIENT_ID: "topomare-hub",
       TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: hubSecretFile,
       TOPOMARE_CATALOG_OIDC_CLIENT_ID: "topomare-catalog",
-      TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile
+      TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile,
+      TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: "topomare-rockdev",
+      TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile
     }
   };
 }
@@ -47,6 +52,7 @@ test("tracked realm template is strict, secret-free, and IAM-authoritative", asy
   assert.equal(realm.clients.some((client) => client.authorizationServicesEnabled === true), false);
   assert.equal(source.includes(templateTokens.hubClientSecret), true);
   assert.equal(source.includes(templateTokens.catalogClientSecret), true);
+  assert.equal(source.includes(templateTokens.rockdevClientSecret), true);
   assert.equal(source.includes("local-development-only"), false);
 });
 
@@ -69,13 +75,17 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   const { realm } = await renderRealmConfiguration({ environment, templatePath });
   const hub = realm.clients.find((client) => client.clientId === "topomare-hub");
   const catalog = realm.clients.find((client) => client.clientId === "topomare-catalog");
+  const rockdev = realm.clients.find((client) => client.clientId === "topomare-rockdev");
 
   assert.deepEqual(hub.redirectUris, ["http://hub.localhost:5173/api/v1/auth/callback"]);
   assert.deepEqual(hub.webOrigins, ["http://hub.localhost:5173"]);
   assert.deepEqual(catalog.redirectUris, ["http://catalog.localhost:5174/api/v1/auth/callback"]);
   assert.deepEqual(catalog.webOrigins, ["http://catalog.localhost:5174"]);
+  assert.deepEqual(rockdev.redirectUris, ["http://rockdev.localhost:5175/api/v1/auth/callback"]);
+  assert.deepEqual(rockdev.webOrigins, ["http://rockdev.localhost:5175"]);
   assert.equal(hub.secret, "h".repeat(48));
   assert.equal(catalog.secret, "c".repeat(48));
+  assert.equal(rockdev.secret, "r".repeat(48));
 
   const output = path.join(temporary, "generated", "realm.json");
   await writeRealmConfiguration(output, realm);

@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   CatalogProposalEnvelopeV1Schema,
+  DrawpileAuthenticateMessageSchema,
+  DrawpileExternalAuthContractSchema,
+  DrawpileExternalAuthRequestSchema,
   DrawpileHistoryIndexSchema,
+  DrawpileProvisioningContractV1Schema,
   IdentityMigrationLedgerV1Schema,
   MerginChangesetEnvelopeV1Schema,
   RockdevLineCreateRequestSchema,
   RockdevDrawingExportRequestSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
+  topomareDrawpileUsername,
 } from "../src/index.js";
 
 const userId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
@@ -224,6 +229,97 @@ describe("Rockdev mutation contracts", () => {
         historyPosition: 0,
       }),
     ).toMatchObject({ resetStartId: 100, historyPosition: 0 });
+  });
+
+  it("uses revocable authenticated route layers instead of sticky TRUSTED grants", () => {
+    const contract = {
+      schemaVersion: 1,
+      drawingDocumentId: userId,
+      photoId: siteId,
+      backgroundBlobId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
+      backgroundBlobSha256: "a".repeat(64),
+      backgroundPixelSha256: "b".repeat(64),
+      sessionAlias: `photo-${siteId}`,
+      adminDescription: "topomare-topo-v1",
+      adminDescriptionSha256: "c".repeat(64),
+      resetThreshold: 0,
+      photoLayer: { role: "PHOTO", position: "BOTTOM", writePolicy: "OPERATOR_ONLY" },
+      routeLayerPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
+      annotationPolicy: "REJECT_AT_EXPORT",
+      putImagePolicy: "OPERATOR_ONLY",
+    };
+    expect(DrawpileProvisioningContractV1Schema.safeParse(contract).success).toBe(true);
+    expect(
+      DrawpileProvisioningContractV1Schema.safeParse({
+        ...contract,
+        routeLayerPolicy: "TRUSTED_ROUTE_BRUSH_ONLY",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("Drawpile browser handoff contract", () => {
+  it("keeps the Drawpile session ID client-side and rejects password/avatar fields", () => {
+    expect(
+      DrawpileAuthenticateMessageSchema.parse({
+        type: "auth-authenticate",
+        args: { nonce: "123456789abcdef", s: "42", group: "topomare-rockdev" },
+      }).args.s,
+    ).toBe("42");
+    expect(
+      DrawpileExternalAuthRequestSchema.safeParse({
+        username: topomareDrawpileUsername(userId),
+        nonce: "123456789abcdef",
+        group: "topomare-rockdev",
+        s: "42",
+      }).success,
+    ).toBe(false);
+    expect(
+      DrawpileExternalAuthRequestSchema.safeParse({
+        username: topomareDrawpileUsername(userId),
+        password: "must-not-cross-this-boundary",
+        nonce: "123456789abcdef",
+        group: "topomare-rockdev",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("derives a stable non-credential username from the opaque Topomare ID", () => {
+    expect(topomareDrawpileUsername(userId)).toBe("AY_T3X9VfDOyx2bG9_FNKg");
+    expect(topomareDrawpileUsername(userId)).toHaveLength(22);
+    expect(
+      DrawpileExternalAuthRequestSchema.safeParse({
+        username: topomareDrawpileUsername(userId),
+        nonce: "f",
+        group: "topomare-rockdev",
+      }).success,
+    ).toBe(true);
+    expect(
+      DrawpileExternalAuthRequestSchema.safeParse({
+        username: topomareDrawpileUsername(userId),
+        nonce: "0000000000000000",
+        group: "topomare-rockdev",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("pins the public signer contract without exposing signing material", () => {
+    expect(
+      DrawpileExternalAuthContractSchema.parse({
+        schemaVersion: 1,
+        service: "topomare-drawpile-extauth",
+        route: "/v1/drawpile/auth",
+        origin: "https://rockdev.topomare.de",
+        group: "topomare-rockdev",
+        keyId: "drawpile-2026-01",
+        publicKeySha256: "a".repeat(64),
+        credentialMode: "same-origin-session",
+        csrfProtected: true,
+        tokenVersion: 1,
+        tokenFlags: ["WEB"],
+        requestFields: ["username", "nonce", "group"],
+      }),
+    ).not.toHaveProperty("privateKey");
   });
 });
 

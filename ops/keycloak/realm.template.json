@@ -268,6 +268,44 @@
         "topomare-api-audience"
       ],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "__TOPOMARE_ROCKDEV_CLIENT_ID__",
+      "name": "Topomare Rockdev",
+      "description": "Confidential authorization-code client for the Rockdev BFF and Drawpile browser handoff.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__TOPOMARE_ROCKDEV_CLIENT_SECRET__",
+      "bearerOnly": false,
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "authorizationServicesEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "rootUrl": "__TOPOMARE_ROCKDEV_ORIGIN__",
+      "baseUrl": "__TOPOMARE_ROCKDEV_BASE_URL__",
+      "redirectUris": [
+        "__TOPOMARE_ROCKDEV_REDIRECT_URI__"
+      ],
+      "webOrigins": [
+        "__TOPOMARE_ROCKDEV_ORIGIN__"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "web-origins",
+        "topomare-api-audience"
+      ],
+      "optionalClientScopes": []
     }
   ],
   "users": []

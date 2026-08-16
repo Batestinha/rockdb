@@ -44,9 +44,11 @@ hierarchy expansion.
 Mergin attachments are submissions. Accepted originals are copied to protected,
 content-addressed Rockdev storage. Starting a topo freezes uploader deletion,
 creates one Drawpile drawing document, and installs a locked derivative
-background. Only validated immutable exports are proposed for catalog
-publication. Workspace deletion never silently removes a published catalog
-asset; legal/privacy purge is a separate audited operation.
+background. Each line has its own stable semantic layer. Drawpile locks are not
+the trust boundary: only signed exports produced from an ACL-filtered replay,
+with the protected background's canonical pixel hash verified, are proposed for
+catalog publication. Workspace deletion never silently removes a published
+catalog asset; legal/privacy purge is a separate audited operation.
 
 ## Migration and rollback
 
@@ -58,4 +60,3 @@ writes resume.
 
 Rollback restores all databases, images, environment manifests, and gateway
 routing from the same epoch. Old code is never run against new schemas.
-
