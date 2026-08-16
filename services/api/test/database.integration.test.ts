@@ -247,29 +247,110 @@ describe("catalog publication", () => {
 });
 
 describe("catalog hierarchy and search", () => {
-  it("returns the same published place through tree and fuzzy search", async () => {
-    const entityId = randomUUID();
-    await pool.query(
-      `
-        WITH inserted_entity AS (
-          INSERT INTO catalog.entities (id, kind, visibility, current_version)
-          VALUES ($1, 'PLACE', 'MEMBERS', 1)
-          RETURNING id
+  it("returns complete hierarchy contents and filtered fuzzy search pages", async () => {
+    const areaId = randomUUID();
+    const boulderId = randomUUID();
+    const problemId = randomUUID();
+    const catalogSetup = await pool.connect();
+    try {
+      await catalogSetup.query("BEGIN");
+      await catalogSetup.query(
+        `
+        INSERT INTO catalog.entities (id, kind, visibility, current_version) VALUES
+          ($1, 'PLACE', 'MEMBERS', 1),
+          ($2, 'PLACE', 'MEMBERS', 1),
+          ($3, 'PROBLEM', 'MEMBERS', 1)
+        `,
+        [areaId, boulderId, problemId],
+      );
+      await catalogSetup.query(
+        `
+        INSERT INTO catalog.places (
+          entity_id, place_kind, parent_entity_id, canonical_name, aliases
+        ) VALUES
+          ($1, 'AREA', NULL, 'Integration Graníte', ARRAY['Test Granite']),
+          ($2, 'BOULDER', $1, 'North Test Block', ARRAY[]::text[])
+        `,
+        [areaId, boulderId],
+      );
+      await catalogSetup.query(
+        `
+        INSERT INTO catalog.problems (
+          entity_id, boulder_entity_id, canonical_name,
+          grade_system, grade_value, description
+        ) VALUES (
+          $1, $2, 'Integration Ridge', 'Font', '6A',
+          'A technical reviewed ridge problem.'
         )
-        INSERT INTO catalog.places (entity_id, place_kind, canonical_name, aliases)
-        SELECT id, 'AREA', 'Integration Granite', ARRAY['Test Granite']
-        FROM inserted_entity
-      `,
-      [entityId],
-    );
+        `,
+        [problemId, boulderId],
+      );
+      await catalogSetup.query("COMMIT");
+    } catch (error) {
+      await catalogSetup.query("ROLLBACK");
+      throw error;
+    } finally {
+      catalogSetup.release();
+    }
 
     const catalog = new CatalogReadService(pool);
-    expect(await catalog.tree()).toContainEqual(
-      expect.objectContaining({ id: entityId, name: "Integration Granite", placeKind: "AREA" }),
+    expect(await catalog.tree({ sort: "NAME", direction: "ASC" })).toContainEqual(
+      expect.objectContaining({
+        id: areaId,
+        name: "Integration Graníte",
+        entityKind: "PLACE",
+        placeKind: "AREA",
+        childCount: 1,
+      }),
     );
-    expect(await catalog.search({ query: "Integraton Granit", limit: 10 })).toContainEqual(
-      expect.objectContaining({ id: entityId, name: "Integration Granite", entityKind: "PLACE" }),
+    expect(
+      await catalog.tree({ parentId: areaId, sort: "KIND", direction: "ASC" }),
+    ).toContainEqual(expect.objectContaining({ id: boulderId, childCount: 1 }));
+    expect(
+      await catalog.tree({ parentId: boulderId, sort: "NAME", direction: "ASC" }),
+    ).toContainEqual(expect.objectContaining({
+      id: problemId,
+      entityKind: "PROBLEM",
+      gradeSystem: "Font",
+      gradeValue: "6A",
+      childCount: 0,
+    }));
+
+    const fuzzy = await catalog.search({
+      query: "Integraton Granite",
+      sort: "RELEVANCE",
+      direction: "DESC",
+      limit: 10,
+      offset: 0,
+    });
+    expect(fuzzy.results).toContainEqual(
+      expect.objectContaining({ id: areaId, name: "Integration Graníte", entityKind: "PLACE" }),
     );
+    expect(fuzzy.total).toBeGreaterThanOrEqual(1);
+
+    const scopedProblems = await catalog.search({
+      query: "ridge",
+      entityKind: "PROBLEM",
+      gradeSystem: "Font",
+      ancestorId: areaId,
+      sort: "GRADE",
+      direction: "ASC",
+      limit: 10,
+      offset: 0,
+    });
+    expect(scopedProblems.results).toEqual([
+      expect.objectContaining({
+        id: problemId,
+        ancestors: [
+          expect.objectContaining({ id: areaId, name: "Integration Graníte" }),
+          expect.objectContaining({ id: boulderId, name: "North Test Block" }),
+        ],
+        summary: "A technical reviewed ridge problem.",
+      }),
+    ]);
+    expect(scopedProblems.total).toBe(1);
+    expect(scopedProblems.limit).toBe(10);
+    expect(scopedProblems.offset).toBe(0);
   });
 });
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   CatalogProposalEnvelopeV1Schema,
+  CatalogSearchPageSchema,
+  CatalogTreeNodeSchema,
   DrawpileAuthenticateMessageSchema,
   DrawpileExternalAuthContractSchema,
   DrawpileExternalAuthRequestSchema,
@@ -72,6 +74,51 @@ describe("catalog proposal contract", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("catalog read contract", () => {
+  it("models paged search ancestry and problem grades", () => {
+    const parsed = CatalogSearchPageSchema.parse({
+      results: [{
+        id: siteId,
+        entityKind: "PROBLEM",
+        name: "North Ridge",
+        parentId: userId,
+        ancestors: [{ id: userId, placeKind: "BOULDER", name: "North Block" }],
+        gradeSystem: "Font",
+        gradeValue: "6A",
+        summary: "A technical ridge.",
+        visibility: "MEMBERS",
+        version: 2,
+        updatedAt: "2026-08-16T10:00:00.000Z",
+        rank: 0.91,
+      }],
+      total: 1,
+      limit: 25,
+      offset: 0,
+    });
+
+    expect(parsed.results[0]).toMatchObject({
+      entityKind: "PROBLEM",
+      ancestors: [{ placeKind: "BOULDER" }],
+      gradeValue: "6A",
+    });
+  });
+
+  it("requires explicit entity type and child counts in hierarchy nodes", () => {
+    expect(
+      CatalogTreeNodeSchema.parse({
+        id: siteId,
+        entityKind: "PLACE",
+        placeKind: "AREA",
+        name: "Test Area",
+        visibility: "PUBLIC",
+        version: 1,
+        updatedAt: "2026-08-16T10:00:00.000Z",
+        childCount: 3,
+      }),
+    ).toMatchObject({ entityKind: "PLACE", placeKind: "AREA", childCount: 3 });
   });
 });
 

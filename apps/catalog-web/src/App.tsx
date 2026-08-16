@@ -1,40 +1,118 @@
-import type { CatalogSearchResult, CatalogTreeNode } from "@topomare/contracts";
+import type {
+  CatalogReadEntityKind,
+  CatalogSearchPage,
+  CatalogSearchResult,
+  CatalogSearchSort,
+  CatalogSortDirection,
+  CatalogTreeNode,
+} from "@topomare/contracts";
 import { apiRequest, AppShell, AuthGate } from "@topomare/web-ui";
-import { Alert, Empty, Input, List, Segmented, Skeleton, Tag, Tree, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Empty,
+  Input,
+  List,
+  Pagination,
+  Segmented,
+  Select,
+  Skeleton,
+  Space,
+  Tag,
+  Tree,
+  Typography,
+} from "antd";
 import type { TreeDataNode } from "antd";
-import { ListTree, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  ArrowDownAZ,
+  ArrowUpAZ,
+  CircleDot,
+  ListTree,
+  MapPin,
+  Mountain,
+  Search,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 
 type View = "Browse" | "Search";
+type TreeSort = "NAME" | "KIND" | "UPDATED";
 
-async function fetchTree(parentId?: string): Promise<CatalogTreeNode[]> {
-  const params = parentId ? `?parentId=${encodeURIComponent(parentId)}` : "";
-  const response = await apiRequest(`/v1/catalog/tree${params}`);
+interface SearchScope {
+  id: string;
+  name: string;
+}
+
+interface CatalogTreeDataNode extends TreeDataNode {
+  catalogNode: CatalogTreeNode;
+  children?: CatalogTreeDataNode[];
+}
+
+const placeLabels: Record<NonNullable<CatalogTreeNode["placeKind"]>, string> = {
+  REGION: "Region",
+  AREA: "Area",
+  CRAG: "Crag",
+  SECTOR: "Sector",
+  BOULDER: "Boulder",
+};
+
+function entityLabel(entity: Pick<CatalogTreeNode, "entityKind" | "placeKind">): string {
+  return entity.entityKind === "PROBLEM" ? "Problem" : placeLabels[entity.placeKind ?? "AREA"];
+}
+
+async function fetchTree(input: {
+  parentId?: string;
+  sort: TreeSort;
+  direction: CatalogSortDirection;
+}): Promise<CatalogTreeNode[]> {
+  const params = new URLSearchParams({ sort: input.sort, direction: input.direction });
+  if (input.parentId) params.set("parentId", input.parentId);
+  const response = await apiRequest(`/v1/catalog/tree?${params.toString()}`);
   if (!response.ok) throw new Error(`catalog tree failed (${response.status})`);
   return ((await response.json()) as { nodes: CatalogTreeNode[] }).nodes;
 }
 
-function toTreeNode(node: CatalogTreeNode): TreeDataNode {
+function toTreeNode(node: CatalogTreeNode): CatalogTreeDataNode {
+  const grade = node.gradeSystem && node.gradeValue
+    ? `${node.gradeSystem} ${node.gradeValue}`
+    : node.gradeValue;
   return {
     key: node.id,
-    title: `${node.name} · ${node.placeKind.toLowerCase()}`,
-    isLeaf: !node.hasChildren,
+    catalogNode: node,
+    title: (
+      <span className="catalog-tree-title">
+        {node.entityKind === "PROBLEM" ? <CircleDot size={15} /> : <MapPin size={15} />}
+        <span>{node.name}</span>
+        <Tag bordered={false}>{entityLabel(node)}</Tag>
+        {grade ? <Tag color="blue">{grade}</Tag> : null}
+      </span>
+    ),
+    isLeaf: node.childCount === 0,
   };
 }
 
-function BrowseView() {
-  const [nodes, setNodes] = useState<TreeDataNode[]>();
+function BrowseView({ onSearchWithin }: { onSearchWithin: (scope: SearchScope) => void }) {
+  const [nodes, setNodes] = useState<CatalogTreeDataNode[]>();
+  const [selected, setSelected] = useState<CatalogTreeNode>();
+  const [sort, setSort] = useState<TreeSort>("NAME");
+  const [direction, setDirection] = useState<CatalogSortDirection>("ASC");
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    void fetchTree().then((result) => setNodes(result.map(toTreeNode))).catch((caught) => {
-      setError(caught instanceof Error ? caught.message : "Tree failed");
-    });
-  }, []);
+    setNodes(undefined);
+    setSelected(undefined);
+    setError(undefined);
+    void fetchTree({ sort, direction })
+      .then((result) => setNodes(result.map(toTreeNode)))
+      .catch((caught) => setError(caught instanceof Error ? caught.message : "Tree failed"));
+  }, [direction, sort]);
 
-  const loadData = async (treeNode: TreeDataNode) => {
-    const children = (await fetchTree(String(treeNode.key))).map(toTreeNode);
-    const addChildren = (items: TreeDataNode[]): TreeDataNode[] =>
+  const loadData = async (treeNode: CatalogTreeDataNode) => {
+    const children = (await fetchTree({
+      parentId: treeNode.catalogNode.id,
+      sort,
+      direction,
+    })).map(toTreeNode);
+    const addChildren = (items: CatalogTreeDataNode[]): CatalogTreeDataNode[] =>
       items.map((item) =>
         item.key === treeNode.key
           ? { ...item, children }
@@ -43,85 +121,288 @@ function BrowseView() {
     setNodes((current) => addChildren(current ?? []));
   };
 
-  if (error) return <Alert type="error" showIcon message="Could not load the catalog" description={error} />;
+  if (error) {
+    return <Alert type="error" showIcon message="Could not load the catalog" description={error} />;
+  }
   if (!nodes) return <Skeleton active />;
   if (nodes.length === 0) return <Empty description="No climbing areas have been published yet." />;
-  return <Tree showLine loadData={loadData} treeData={nodes} />;
+  return (
+    <>
+      <div className="catalog-toolbar">
+        <Space wrap>
+          <Typography.Text type="secondary">Sort hierarchy</Typography.Text>
+          <Select<TreeSort>
+            aria-label="Sort hierarchy"
+            value={sort}
+            onChange={setSort}
+            options={[
+              { value: "NAME", label: "Name" },
+              { value: "KIND", label: "Content type" },
+              { value: "UPDATED", label: "Recently updated" },
+            ]}
+          />
+          <Button
+            aria-label={direction === "ASC" ? "Sort descending" : "Sort ascending"}
+            icon={direction === "ASC" ? <ArrowDownAZ size={17} /> : <ArrowUpAZ size={17} />}
+            onClick={() => setDirection((current) => current === "ASC" ? "DESC" : "ASC")}
+          >
+            {direction === "ASC" ? "Ascending" : "Descending"}
+          </Button>
+        </Space>
+        {selected?.entityKind === "PLACE" ? (
+          <Button type="primary" ghost onClick={() => onSearchWithin(selected)}>
+            Search within {selected.name}
+          </Button>
+        ) : null}
+      </div>
+      <Tree<CatalogTreeDataNode>
+        showLine
+        blockNode
+        loadData={loadData}
+        treeData={nodes}
+        onSelect={(_keys, info) => setSelected(info.node.catalogNode)}
+      />
+    </>
+  );
 }
 
-function SearchView() {
+function resultPath(result: CatalogSearchResult): string {
+  return result.ancestors.map((ancestor) => ancestor.name).join(" / ");
+}
+
+function SearchView({ scope, onClearScope }: {
+  scope?: SearchScope;
+  onClearScope: () => void;
+}) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<CatalogSearchResult[]>([]);
+  const [entityKind, setEntityKind] = useState<CatalogReadEntityKind>();
+  const [placeKind, setPlaceKind] = useState<CatalogSearchResult["placeKind"]>();
+  const [gradeSystem, setGradeSystem] = useState("");
+  const [sort, setSort] = useState<CatalogSearchSort>("NAME");
+  const [direction, setDirection] = useState<CatalogSortDirection>("ASC");
+  const [limit, setLimit] = useState(25);
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<CatalogSearchPage>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
 
-  const search = async (value: string) => {
-    setQuery(value);
-    setLoading(true);
-    setError(undefined);
-    try {
-      const response = await apiRequest(`/v1/catalog/search?q=${encodeURIComponent(value)}`);
-      if (!response.ok) throw new Error(`catalog search failed (${response.status})`);
-      setResults(((await response.json()) as { results: CatalogSearchResult[] }).results);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Search failed");
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({
+        q: query,
+        sort,
+        direction,
+        limit: String(limit),
+        offset: String(offset),
+      });
+      if (entityKind) params.set("entityKind", entityKind);
+      if (placeKind && entityKind !== "PROBLEM") params.set("placeKind", placeKind);
+      if (gradeSystem.trim()) params.set("gradeSystem", gradeSystem.trim());
+      if (scope) params.set("ancestorId", scope.id);
+      setLoading(true);
+      setError(undefined);
+      void apiRequest(`/v1/catalog/search?${params.toString()}`, { signal: controller.signal })
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`catalog search failed (${response.status})`);
+          setPage((await response.json()) as CatalogSearchPage);
+        })
+        .catch((caught) => {
+          if (!controller.signal.aborted) {
+            setError(caught instanceof Error ? caught.message : "Search failed");
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [direction, entityKind, gradeSystem, limit, offset, placeKind, query, scope, sort]);
+
+  const updateEntityKind = (value: CatalogReadEntityKind | undefined) => {
+    setEntityKind(value);
+    if (value === "PROBLEM") setPlaceKind(undefined);
+    setOffset(0);
   };
 
   return (
     <>
-      <Input.Search
+      <Input
         size="large"
         allowClear
+        prefix={<Search size={18} />}
         value={query}
-        placeholder="Search areas, boulders and problems"
-        enterButton="Search"
-        onChange={(event) => setQuery(event.target.value)}
-        onSearch={(value) => void search(value)}
+        placeholder="Search names, aliases, descriptions and grades"
+        onChange={(event) => {
+          const nextQuery = event.target.value;
+          if (query.trim() === "" && nextQuery.trim() !== "" && sort === "NAME") {
+            setSort("RELEVANCE");
+            setDirection("DESC");
+          } else if (nextQuery.trim() === "" && sort === "RELEVANCE") {
+            setSort("NAME");
+            setDirection("ASC");
+          }
+          setQuery(nextQuery);
+          setOffset(0);
+        }}
       />
-      {error ? <Alert style={{ marginTop: 20 }} type="error" showIcon message="Search failed" description={error} /> : null}
+      <div className="catalog-filter-grid">
+        <Select<CatalogReadEntityKind>
+          allowClear
+          aria-label="Content type"
+          placeholder="All content"
+          value={entityKind ?? null}
+          onChange={updateEntityKind}
+          options={[
+            { value: "PLACE", label: "Places" },
+            { value: "PROBLEM", label: "Problems" },
+          ]}
+        />
+        <Select
+          allowClear
+          disabled={entityKind === "PROBLEM"}
+          aria-label="Place type"
+          placeholder="All place types"
+          value={placeKind}
+          onChange={(value) => {
+            setPlaceKind(value);
+            setOffset(0);
+          }}
+          options={Object.entries(placeLabels).map(([value, label]) => ({ value, label }))}
+        />
+        <Input
+          allowClear
+          aria-label="Grade system"
+          placeholder="Grade system"
+          value={gradeSystem}
+          onChange={(event) => {
+            setGradeSystem(event.target.value);
+            setOffset(0);
+          }}
+        />
+        <Select<CatalogSearchSort>
+          aria-label="Sort results"
+          value={sort}
+          onChange={(value) => {
+            setSort(value);
+            setOffset(0);
+          }}
+          options={[
+            { value: "RELEVANCE", label: "Relevance" },
+            { value: "NAME", label: "Name" },
+            { value: "KIND", label: "Content type" },
+            { value: "GRADE", label: "Grade" },
+            { value: "UPDATED", label: "Last updated" },
+          ]}
+        />
+        <Select<CatalogSortDirection>
+          aria-label="Sort direction"
+          value={direction}
+          onChange={(value) => {
+            setDirection(value);
+            setOffset(0);
+          }}
+          options={[
+            { value: "DESC", label: "Descending" },
+            { value: "ASC", label: "Ascending" },
+          ]}
+        />
+      </div>
+      <div className="catalog-result-summary">
+        <Typography.Text type="secondary">
+          {page ? `${page.total.toLocaleString()} matching records` : "Searching…"}
+        </Typography.Text>
+        {scope ? (
+          <Tag closable onClose={onClearScope} color="geekblue">
+            Within {scope.name}
+          </Tag>
+        ) : null}
+      </div>
+      {error ? <Alert type="error" showIcon message="Search failed" description={error} /> : null}
       <List
-        style={{ marginTop: 20 }}
         loading={loading}
-        dataSource={results}
-        locale={{ emptyText: query ? "No matching climbing records." : "Enter a search term." }}
-        renderItem={(result) => (
-          <List.Item>
-            <List.Item.Meta
-              title={result.name}
-              description={result.placeKind?.toLowerCase() ?? "problem"}
-            />
-            <Tag>{result.visibility.toLowerCase()}</Tag>
-          </List.Item>
-        )}
+        dataSource={page?.results ?? []}
+        locale={{ emptyText: loading ? "Searching…" : "No matching climbing records." }}
+        renderItem={(result) => {
+          const path = resultPath(result);
+          const grade = result.gradeSystem && result.gradeValue
+            ? `${result.gradeSystem} ${result.gradeValue}`
+            : result.gradeValue;
+          return (
+            <List.Item className="catalog-result">
+              <List.Item.Meta
+                avatar={result.entityKind === "PROBLEM"
+                  ? <CircleDot className="catalog-result-icon" size={22} />
+                  : <MapPin className="catalog-result-icon" size={22} />}
+                title={<Typography.Text strong>{result.name}</Typography.Text>}
+                description={(
+                  <Space direction="vertical" size={2}>
+                    {path ? <Typography.Text type="secondary">{path}</Typography.Text> : null}
+                    {result.summary ? <Typography.Text>{result.summary}</Typography.Text> : null}
+                  </Space>
+                )}
+              />
+              <Space wrap>
+                <Tag>{entityLabel(result)}</Tag>
+                {grade ? <Tag color="blue">{grade}</Tag> : null}
+              </Space>
+            </List.Item>
+          );
+        }}
       />
+      {page && page.total > 0 ? (
+        <Pagination
+          className="catalog-pagination"
+          current={Math.floor(offset / limit) + 1}
+          pageSize={limit}
+          total={page.total}
+          showSizeChanger
+          pageSizeOptions={[10, 25, 50, 100]}
+          showTotal={(total, range) => `${range[0]}–${range[1]} of ${total}`}
+          onChange={(nextPage, nextLimit) => {
+            setLimit(nextLimit);
+            setOffset((nextPage - 1) * nextLimit);
+          }}
+        />
+      ) : null}
     </>
   );
 }
 
 function Catalog({ userName }: { userName: string }) {
   const [view, setView] = useState<View>("Browse");
+  const [scope, setScope] = useState<SearchScope>();
+  const viewOptions = useMemo(() => [
+    { value: "Browse" as const, label: "Browse", icon: <ListTree size={16} /> },
+    { value: "Search" as const, label: "Search", icon: <Search size={16} /> },
+  ], []);
   return (
     <AppShell title="Climbing Catalog" subtitle="Canonical Topo Maré climbing information" userName={userName}>
       <div className="catalog-heading">
         <div>
-          <Typography.Title level={2}>Explore</Typography.Title>
+          <Typography.Title level={2}><Mountain size={24} /> Explore</Typography.Title>
           <Typography.Paragraph type="secondary">
-            Published areas, boulders, problems and topos.
+            Browse the hierarchy or search published areas, boulders, problems and topos.
           </Typography.Paragraph>
         </div>
-        <Segmented<View>
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "Browse", label: "Browse", icon: <ListTree size={16} /> },
-            { value: "Search", label: "Search", icon: <Search size={16} /> },
-          ]}
-        />
+        <Segmented<View> value={view} onChange={setView} options={viewOptions} />
       </div>
-      <section className="catalog-panel">{view === "Browse" ? <BrowseView /> : <SearchView />}</section>
+      <section className="catalog-panel">
+        {view === "Browse" ? (
+          <BrowseView onSearchWithin={(nextScope) => {
+            setScope(nextScope);
+            setView("Search");
+          }} />
+        ) : (
+          <SearchView
+            {...(scope ? { scope } : {})}
+            onClearScope={() => setScope(undefined)}
+          />
+        )}
+      </section>
     </AppShell>
   );
 }

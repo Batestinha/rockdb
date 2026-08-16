@@ -130,29 +130,64 @@ export const CatalogProposalEnvelopeV1Schema = z
   .strict();
 export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1Schema>;
 
-export const CatalogSearchResultSchema = z
-  .object({
-    id: UuidSchema,
-    entityKind: z.enum(["PLACE", "PROBLEM"]),
-    placeKind: CatalogPlaceKindSchema.optional(),
-    name: z.string().min(1),
-    parentId: UuidSchema.optional(),
-    visibility: CatalogVisibilitySchema,
-    version: z.number().int().positive(),
-    rank: z.number(),
-  })
-  .strict();
-export type CatalogSearchResult = z.infer<typeof CatalogSearchResultSchema>;
+export const CatalogReadEntityKindSchema = z.enum(["PLACE", "PROBLEM"]);
+export const CatalogSearchSortSchema = z.enum(["RELEVANCE", "NAME", "KIND", "GRADE", "UPDATED"]);
+export const CatalogSortDirectionSchema = z.enum(["ASC", "DESC"]);
+export type CatalogReadEntityKind = z.infer<typeof CatalogReadEntityKindSchema>;
+export type CatalogSearchSort = z.infer<typeof CatalogSearchSortSchema>;
+export type CatalogSortDirection = z.infer<typeof CatalogSortDirectionSchema>;
 
-export const CatalogTreeNodeSchema = z
+export const CatalogBreadcrumbSchema = z
   .object({
     id: UuidSchema,
     placeKind: CatalogPlaceKindSchema,
     name: z.string().min(1),
+  })
+  .strict();
+export type CatalogBreadcrumb = z.infer<typeof CatalogBreadcrumbSchema>;
+
+export const CatalogSearchResultSchema = z
+  .object({
+    id: UuidSchema,
+    entityKind: CatalogReadEntityKindSchema,
+    placeKind: CatalogPlaceKindSchema.optional(),
+    name: z.string().min(1),
     parentId: UuidSchema.optional(),
+    ancestors: z.array(CatalogBreadcrumbSchema),
+    gradeSystem: z.string().min(1).optional(),
+    gradeValue: z.string().min(1).optional(),
+    summary: z.string().min(1).optional(),
     visibility: CatalogVisibilitySchema,
     version: z.number().int().positive(),
-    hasChildren: z.boolean(),
+    updatedAt: IsoDateTimeSchema,
+    rank: z.number().nonnegative(),
+  })
+  .strict();
+export type CatalogSearchResult = z.infer<typeof CatalogSearchResultSchema>;
+
+export const CatalogSearchPageSchema = z
+  .object({
+    results: z.array(CatalogSearchResultSchema),
+    total: z.number().int().nonnegative(),
+    limit: z.number().int().positive(),
+    offset: z.number().int().nonnegative(),
+  })
+  .strict();
+export type CatalogSearchPage = z.infer<typeof CatalogSearchPageSchema>;
+
+export const CatalogTreeNodeSchema = z
+  .object({
+    id: UuidSchema,
+    entityKind: CatalogReadEntityKindSchema,
+    placeKind: CatalogPlaceKindSchema.optional(),
+    name: z.string().min(1),
+    parentId: UuidSchema.optional(),
+    gradeSystem: z.string().min(1).optional(),
+    gradeValue: z.string().min(1).optional(),
+    visibility: CatalogVisibilitySchema,
+    version: z.number().int().positive(),
+    updatedAt: IsoDateTimeSchema,
+    childCount: z.number().int().nonnegative(),
   })
   .strict();
 export type CatalogTreeNode = z.infer<typeof CatalogTreeNodeSchema>;

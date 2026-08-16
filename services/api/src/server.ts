@@ -1,4 +1,11 @@
-import { CatalogProposalEnvelopeV1Schema, UuidSchema } from "@topomare/contracts";
+import {
+  CatalogPlaceKindSchema,
+  CatalogProposalEnvelopeV1Schema,
+  CatalogReadEntityKindSchema,
+  CatalogSearchSortSchema,
+  CatalogSortDirectionSchema,
+  UuidSchema,
+} from "@topomare/contracts";
 import cookie from "@fastify/cookie";
 import Fastify from "fastify";
 import { z } from "zod";
@@ -33,14 +40,23 @@ import { WebAuthService } from "./web-auth-service.js";
 
 const CatalogSearchQuerySchema = z
   .object({
-    q: z.string().max(240).default(""),
+    q: z.string().trim().max(240).default(""),
+    entityKind: CatalogReadEntityKindSchema.optional(),
+    placeKind: CatalogPlaceKindSchema.optional(),
+    gradeSystem: z.string().trim().min(1).max(50).optional(),
+    ancestorId: UuidSchema.optional(),
+    sort: CatalogSearchSortSchema.default("RELEVANCE"),
+    direction: CatalogSortDirectionSchema.default("DESC"),
     limit: z.coerce.number().int().min(1).max(100).default(50),
+    offset: z.coerce.number().int().min(0).max(100_000).default(0),
   })
   .strict();
 
 const CatalogTreeQuerySchema = z
   .object({
     parentId: UuidSchema.optional(),
+    sort: z.enum(["NAME", "KIND", "UPDATED"]).default("NAME"),
+    direction: CatalogSortDirectionSchema.default("ASC"),
   })
   .strict();
 
@@ -326,7 +342,17 @@ export function createServer(input: {
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_query", issues: parsed.error.issues });
     }
-    return { results: await catalogRead.search({ query: parsed.data.q, limit: parsed.data.limit }) };
+    return catalogRead.search({
+      query: parsed.data.q,
+      ...(parsed.data.entityKind ? { entityKind: parsed.data.entityKind } : {}),
+      ...(parsed.data.placeKind ? { placeKind: parsed.data.placeKind } : {}),
+      ...(parsed.data.gradeSystem ? { gradeSystem: parsed.data.gradeSystem } : {}),
+      ...(parsed.data.ancestorId ? { ancestorId: parsed.data.ancestorId } : {}),
+      sort: parsed.data.sort,
+      direction: parsed.data.direction,
+      limit: parsed.data.limit,
+      offset: parsed.data.offset,
+    });
   });
 
   server.get("/v1/catalog/tree", { preHandler: requirePrincipal }, async (request, reply) => {
@@ -343,7 +369,13 @@ export function createServer(input: {
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_parent_id", issues: parsed.error.issues });
     }
-    return { nodes: await catalogRead.tree(parsed.data.parentId) };
+    return {
+      nodes: await catalogRead.tree({
+        ...(parsed.data.parentId ? { parentId: parsed.data.parentId } : {}),
+        sort: parsed.data.sort,
+        direction: parsed.data.direction,
+      }),
+    };
   });
 
   server.post("/v1/catalog/proposals", { preHandler: [requirePrincipal, requireCsrf] }, async (request, reply) => {
