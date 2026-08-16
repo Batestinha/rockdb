@@ -72,10 +72,13 @@ const TopoChangeSchema = z
   .object({
     entityKind: z.literal("TOPO"),
     localRef: NonEmptyIdentifierSchema,
-    photoSha256: Sha256Schema,
-    exportSha256: Sha256Schema,
-    backgroundSha256: Sha256Schema,
+    targetCatalogEntityId: UuidSchema.optional(),
+    baseCatalogVersion: z.number().int().positive().optional(),
+    photoBlobSha256: Sha256Schema,
+    backgroundPixelSha256: Sha256Schema,
+    exportBundleSha256: Sha256Schema,
     drawingDocumentId: UuidSchema,
+    drawingExportBundleId: UuidSchema,
     lines: z
       .array(
         z
@@ -88,7 +91,15 @@ const TopoChangeSchema = z
       )
       .min(1),
   })
-  .strict();
+  .strict()
+  .superRefine((change, context) => {
+    if ((change.targetCatalogEntityId === undefined) !== (change.baseCatalogVersion === undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "targetCatalogEntityId and baseCatalogVersion must be supplied together",
+      });
+    }
+  });
 
 export const CatalogProposalChangeSchema = z.union([
   PlaceChangeSchema,

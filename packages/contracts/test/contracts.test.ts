@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   CatalogProposalEnvelopeV1Schema,
+  DrawpileHistoryIndexSchema,
   IdentityMigrationLedgerV1Schema,
   MerginChangesetEnvelopeV1Schema,
+  RockdevLineCreateRequestSchema,
+  RockdevDrawingExportRequestSchema,
+  RockdevPhotoDeleteRequestSchema,
+  RockdevPhotoUploadIntentRequestSchema,
 } from "../src/index.js";
 
 const userId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
@@ -66,30 +71,159 @@ describe("catalog proposal contract", () => {
 });
 
 describe("Mergin intake contract", () => {
-  it("requires potential for a scouted observation", () => {
-    const result = MerginChangesetEnvelopeV1Schema.safeParse({
-      schemaVersion: 1,
-      projectId: "rockdev-field",
-      projectVersion: 1,
-      changesetSha256: "a".repeat(64),
-      merginAuthor: "scout-one",
-      topomareUserId: userId,
+  const siteChange = {
+    operation: "UPSERT" as const,
+    entityKind: "SITE" as const,
+    featureId: siteId,
+    payload: {
+      name: "Scouted site",
+      location: { type: "Point" as const, coordinates: [-9.14, 38.72] as [number, number] },
+      state: "SCOUTED" as const,
+      potential: 2,
+      observedAt: "2026-08-16T10:00:00+00:00",
+    },
+  };
+  const envelope = {
+    schemaVersion: 1 as const,
+    projectId: "rockdev-field",
+    projectVersion: 1,
+    fieldSchemaVersion: "rockdev-qgis-v1",
+    changesetSha256: "a".repeat(64),
+    merginAuthor: "scout-one",
+    changes: [siteChange],
+  };
+
+  it("accepts an empty sequential project version", () => {
+    expect(MerginChangesetEnvelopeV1Schema.parse({ ...envelope, changes: [] }).changes).toEqual([]);
+  });
+
+  it("rejects an asserted Topomare actor", () => {
+    expect(
+      MerginChangesetEnvelopeV1Schema.safeParse({ ...envelope, topomareUserId: userId }).success,
+    ).toBe(false);
+  });
+
+  it("requires potential for a scouted observation and rejects it for every other state", () => {
+    expect(
+      MerginChangesetEnvelopeV1Schema.safeParse({
+        ...envelope,
+        changes: [{ ...siteChange, payload: { ...siteChange.payload, potential: undefined } }],
+      }).success,
+    ).toBe(false);
+
+    for (const state of [
+      "POTENTIAL_UNVISITED",
+      "BUSTED",
+      "DEVELOPMENT_STARTED",
+      "DEVELOPMENT_ADVANCED",
+    ] as const) {
+      expect(
+        MerginChangesetEnvelopeV1Schema.safeParse({
+          ...envelope,
+          changes: [{ ...siteChange, payload: { ...siteChange.payload, state } }],
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects duplicate operations for one project-scoped feature", () => {
+    expect(
+      MerginChangesetEnvelopeV1Schema.safeParse({
+        ...envelope,
+        changes: [
+          siteChange,
+          { operation: "DELETE", entityKind: "SITE", featureId: siteId },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts a reference-only DELETE and rejects a fabricated payload", () => {
+    const deletion = { operation: "DELETE", entityKind: "SITE", featureId: siteId };
+    expect(MerginChangesetEnvelopeV1Schema.safeParse({ ...envelope, changes: [deletion] }).success).toBe(
+      true,
+    );
+    expect(
+      MerginChangesetEnvelopeV1Schema.safeParse({
+        ...envelope,
+        changes: [{ ...deletion, payload: siteChange.payload }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts AREA hierarchy input and rejects caller-minted internal IDs", () => {
+    const areaFeatureId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d";
+    const areaEnvelope = {
+      ...envelope,
       changes: [
         {
-          operation: "UPSERT",
-          entityKind: "SITE",
+          operation: "UPSERT" as const,
+          entityKind: "AREA" as const,
+          featureId: areaFeatureId,
           payload: {
-            id: siteId,
-            name: "Scouted site",
-            location: { type: "Point", coordinates: [-9.14, 38.72] },
-            state: "SCOUTED",
+            name: "Sintra",
             observedAt: "2026-08-16T10:00:00+00:00",
           },
         },
       ],
-    });
+    };
 
-    expect(result.success).toBe(false);
+    expect(MerginChangesetEnvelopeV1Schema.safeParse(areaEnvelope).success).toBe(true);
+    expect(
+      MerginChangesetEnvelopeV1Schema.safeParse({
+        ...areaEnvelope,
+        changes: [
+          {
+            ...areaEnvelope.changes[0],
+            payload: { ...areaEnvelope.changes[0]?.payload, id: areaFeatureId },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("Rockdev mutation contracts", () => {
+  it("never accepts an actor or an admin assertion from request JSON", () => {
+    expect(
+      RockdevPhotoDeleteRequestSchema.safeParse({
+        reason: "duplicate photo",
+        actorIsAdmin: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      RockdevPhotoUploadIntentRequestSchema.safeParse({
+        fileName: "boulder.jpg",
+        byteSize: 100,
+        mimeType: "image/jpeg",
+        sha256: "f".repeat(64),
+        width: 10,
+        height: 10,
+        capturedAt: "2026-08-16T10:00:00+00:00",
+        uploaderUserId: userId,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("requires catalog target and observed base version as a pair for a line", () => {
+    expect(
+      RockdevLineCreateRequestSchema.safeParse({
+        label: "1",
+        problemName: "Slab",
+        targetCatalogEntityId: siteId,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("does not let a user choose a Drawpile export cutoff", () => {
+    expect(RockdevDrawingExportRequestSchema.safeParse({ cutIndex: 42 }).success).toBe(false);
+    expect(
+      DrawpileHistoryIndexSchema.parse({
+        sessionUlid: "01J5A7B8C9D0E1F2G3H4JKMNPQ",
+        resetStartId: 100,
+        historyPosition: 0,
+      }),
+    ).toMatchObject({ resetStartId: 100, historyPosition: 0 });
   });
 });
 

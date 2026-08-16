@@ -31,4 +31,7 @@ TOPOMARE_POSTGRES_IMAGE="$postgres_image" \
 
 TOPOMARE_DATABASE_URL="$database_url" npm run db:migrate
 TOPOMARE_DATABASE_URL="$database_url" npm run db:verify
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username topomare_test --dbname topomare_test --no-psqlrc \
+  < db/tests/007_rockdev_workflow.sql
 TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration
