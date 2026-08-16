@@ -4,6 +4,7 @@ import {
   DrawpileAuthenticateMessageSchema,
   DrawpileExternalAuthContractSchema,
   DrawpileExternalAuthRequestSchema,
+  DrawpileIdentityResponseSchema,
   DrawpileHistoryIndexSchema,
   DrawpileProvisioningContractV1Schema,
   IdentityMigrationLedgerV1Schema,
@@ -12,7 +13,6 @@ import {
   RockdevDrawingExportRequestSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
-  topomareDrawpileUsername,
 } from "../src/index.js";
 
 const userId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
@@ -224,7 +224,7 @@ describe("Rockdev mutation contracts", () => {
     expect(RockdevDrawingExportRequestSchema.safeParse({ cutIndex: 42 }).success).toBe(false);
     expect(
       DrawpileHistoryIndexSchema.parse({
-        sessionUlid: "01J5A7B8C9D0E1F2G3H4JKMNPQ",
+        sessionUlid: "01j5a7b8c9d0e1f2g3h4jkmnpq",
         resetStartId: 100,
         historyPosition: 0,
       }),
@@ -239,7 +239,7 @@ describe("Rockdev mutation contracts", () => {
       backgroundBlobId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
       backgroundBlobSha256: "a".repeat(64),
       backgroundPixelSha256: "b".repeat(64),
-      sessionAlias: `photo-${siteId}`,
+      sessionAlias: "topo-0000000000000000001",
       adminDescription: "topomare-topo-v1",
       adminDescriptionSha256: "c".repeat(64),
       resetThreshold: 0,
@@ -259,6 +259,8 @@ describe("Rockdev mutation contracts", () => {
 });
 
 describe("Drawpile browser handoff contract", () => {
+  const drawpileAlias = "tm_alias_test_00000001";
+
   it("keeps the Drawpile session ID client-side and rejects password/avatar fields", () => {
     expect(
       DrawpileAuthenticateMessageSchema.parse({
@@ -268,7 +270,7 @@ describe("Drawpile browser handoff contract", () => {
     ).toBe("42");
     expect(
       DrawpileExternalAuthRequestSchema.safeParse({
-        username: topomareDrawpileUsername(userId),
+        username: drawpileAlias,
         nonce: "123456789abcdef",
         group: "topomare-rockdev",
         s: "42",
@@ -276,7 +278,7 @@ describe("Drawpile browser handoff contract", () => {
     ).toBe(false);
     expect(
       DrawpileExternalAuthRequestSchema.safeParse({
-        username: topomareDrawpileUsername(userId),
+        username: drawpileAlias,
         password: "must-not-cross-this-boundary",
         nonce: "123456789abcdef",
         group: "topomare-rockdev",
@@ -284,19 +286,23 @@ describe("Drawpile browser handoff contract", () => {
     ).toBe(false);
   });
 
-  it("derives a stable non-credential username from the opaque Topomare ID", () => {
-    expect(topomareDrawpileUsername(userId)).toBe("AY_T3X9VfDOyx2bG9_FNKg");
-    expect(topomareDrawpileUsername(userId)).toHaveLength(22);
+  it("accepts only a stored lower-case, case-fold-unique provider alias", () => {
+    expect(DrawpileIdentityResponseSchema.parse({ username: drawpileAlias })).toEqual({
+      username: drawpileAlias,
+    });
+    expect(
+      DrawpileIdentityResponseSchema.safeParse({ username: drawpileAlias.toUpperCase() }).success,
+    ).toBe(false);
     expect(
       DrawpileExternalAuthRequestSchema.safeParse({
-        username: topomareDrawpileUsername(userId),
+        username: drawpileAlias,
         nonce: "f",
         group: "topomare-rockdev",
       }).success,
     ).toBe(true);
     expect(
       DrawpileExternalAuthRequestSchema.safeParse({
-        username: topomareDrawpileUsername(userId),
+        username: drawpileAlias,
         nonce: "0000000000000000",
         group: "topomare-rockdev",
       }).success,

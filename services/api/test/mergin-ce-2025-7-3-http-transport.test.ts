@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
+  compareMerginManifestPaths,
   MerginCe2025_7_3HttpTransport,
   MerginCeHttpTransportError,
   ROCKDEV_VERSION_COMPANION_PATH,
@@ -14,7 +15,17 @@ import {
  * - server/mergin/sync/public_api.yaml and schemas.py (project/version/raw)
  */
 const fixtureDirectory = new URL("./fixtures/mergin-ce-2025-7-3/", import.meta.url);
-const [configFixture, loginFixture, currentProjectFixture, projectV4Fixture, versionV4Fixture, companionV4Fixture] =
+const [
+  configFixture,
+  loginFixture,
+  currentProjectFixture,
+  projectV4Fixture,
+  versionV4Fixture,
+  companionV4Fixture,
+  currentProjectV0Fixture,
+  projectV0Fixture,
+  versionV0Fixture,
+] =
   await Promise.all(
     [
       "config.json",
@@ -23,12 +34,16 @@ const [configFixture, loginFixture, currentProjectFixture, projectV4Fixture, ver
       "project-v4.json",
       "version-v4.json",
       "companion-v4.json",
+      "project-current-v0.json",
+      "project-v0.json",
+      "version-v0.json",
     ].map((name) => readFile(new URL(name, fixtureDirectory), "utf8")),
   );
 
 const FIXED_NOW = Date.parse("2026-08-16T12:00:00Z");
 const PROVIDER_NAMESPACE = "topomare-ce";
 const PROJECT_PATH = "field/rockdev";
+const PROJECT_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d20";
 
 interface CapturedRequest {
   url: URL;
@@ -107,6 +122,7 @@ function transport(fetch: MerginCeFetch, input?: {
 async function readV4(instance: MerginCe2025_7_3HttpTransport): Promise<unknown | null> {
   return instance.readFinalProjectVersion({
     providerNamespace: PROVIDER_NAMESPACE,
+    expectedProjectId: PROJECT_ID,
     projectPath: PROJECT_PATH,
     expectedVersion: 4,
   });
@@ -125,7 +141,9 @@ describe("Mergin CE 2025.7.3 HTTP transport", () => {
     await expect(readV4(instance)).resolves.toEqual({
       schemaVersion: 1,
       finalized: true,
+      provenanceKind: "ROCKDEV_VERSION_COMPANION_V1",
       providerNamespace: PROVIDER_NAMESPACE,
+      upstreamProjectId: PROJECT_ID,
       projectPath: PROJECT_PATH,
       projectVersion: 4,
       versionManifestSha256: "d9f5c517abe3e2a6e26eeecbcb98c63705e264c6a54930d7a6b3e6328a4210dd",
@@ -162,6 +180,149 @@ describe("Mergin CE 2025.7.3 HTTP transport", () => {
       ROCKDEV_VERSION_COMPANION_PATH,
     );
     expect(fixture.requests[5]?.url.searchParams.get("version")).toBe("v4");
+  });
+
+  it("verifies and emits native empty Mergin v0 without a fictional companion", async () => {
+    const fixture = fixtureFetch((request) => {
+      if (request.url.pathname === "/v1/project/field/rockdev") {
+        return request.url.searchParams.get("version") === "v0"
+          ? jsonResponse(projectV0Fixture)
+          : jsonResponse(currentProjectV0Fixture);
+      }
+      if (request.url.pathname === `/v1/project/version/${PROJECT_ID}/v0`) {
+        return jsonResponse(versionV0Fixture);
+      }
+      return undefined;
+    });
+
+    await expect(
+      transport(fixture.fetch).readFinalProjectVersion({
+        providerNamespace: PROVIDER_NAMESPACE,
+        expectedProjectId: PROJECT_ID,
+        projectPath: PROJECT_PATH,
+        expectedVersion: 0,
+      }),
+    ).resolves.toEqual({
+      schemaVersion: 1,
+      finalized: true,
+      provenanceKind: "MERGIN_NATIVE_EMPTY_V0",
+      providerNamespace: PROVIDER_NAMESPACE,
+      upstreamProjectId: PROJECT_ID,
+      projectPath: PROJECT_PATH,
+      projectVersion: 0,
+      versionManifestSha256: "a4224498b380b6a2f916f6e3361d9e64ce12e1797080913ad92340e4a15ae716",
+      merginAuthor: "project-creator",
+      changes: [],
+    });
+    expect(fixture.requests.map((request) => request.url.pathname)).toEqual([
+      "/config",
+      "/v1/auth/login",
+      "/v1/project/field/rockdev",
+      "/v1/project/field/rockdev",
+      `/v1/project/version/${PROJECT_ID}/v0`,
+    ]);
+    expect(
+      fixture.requests.some((request) => request.url.pathname.includes("/raw/")),
+    ).toBe(false);
+  });
+
+  it("rejects a non-empty v0 instead of treating it as a trusted baseline", async () => {
+    const nonEmptyV0 = JSON.stringify({
+      ...(JSON.parse(projectV0Fixture) as Record<string, unknown>),
+      files: [
+        {
+          path: "unexpected.gpkg",
+          size: 1,
+          checksum: "1".repeat(40),
+        },
+      ],
+    });
+    const fixture = fixtureFetch((request) => {
+      if (request.url.pathname === "/v1/project/field/rockdev") {
+        return request.url.searchParams.get("version") === "v0"
+          ? jsonResponse(nonEmptyV0)
+          : jsonResponse(currentProjectV0Fixture);
+      }
+      if (request.url.pathname === `/v1/project/version/${PROJECT_ID}/v0`) {
+        return jsonResponse(versionV0Fixture);
+      }
+      return undefined;
+    });
+
+    await expect(
+      transport(fixture.fetch).readFinalProjectVersion({
+        providerNamespace: PROVIDER_NAMESPACE,
+        expectedProjectId: PROJECT_ID,
+        projectPath: PROJECT_PATH,
+        expectedVersion: 0,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_native_v0_baseline" });
+  });
+
+  it("compares the immutable upstream UUID before deciding the cursor is current", async () => {
+    const replacementId = "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20";
+    const fixture = fixtureFetch((request) => {
+      if (request.url.pathname === "/v1/project/field/rockdev" && !request.url.search) {
+        return jsonResponse(
+          currentProjectFixture
+            .replace(PROJECT_ID, replacementId)
+            .replace('"version": "v5"', '"version": "v3"'),
+        );
+      }
+      return undefined;
+    });
+
+    await expect(readV4(transport(fixture.fetch))).rejects.toMatchObject({
+      code: "upstream_project_identity_mismatch",
+    });
+    expect(fixture.requests).toHaveLength(3);
+  });
+
+  it("orders Unicode manifest paths by code point independently of locale data", () => {
+    const paths = ["中.gpkg", "é.gpkg", "z.gpkg", "😀.gpkg", "e\u0301.gpkg", "Ω.gpkg"];
+    expect(paths.sort(compareMerginManifestPaths)).toEqual([
+      "e\u0301.gpkg",
+      "z.gpkg",
+      "é.gpkg",
+      "Ω.gpkg",
+      "中.gpkg",
+      "😀.gpkg",
+    ]);
+  });
+
+  it("derives one Unicode manifest digest regardless of upstream file order", async () => {
+    const project = JSON.parse(projectV4Fixture) as {
+      files: Array<{ path: string; size: number; checksum: string }>;
+    };
+    const unicodeFiles = [
+      { path: "中.gpkg", size: 10, checksum: "2".repeat(40) },
+      { path: "é.gpkg", size: 11, checksum: "3".repeat(40) },
+      { path: "e\u0301.gpkg", size: 12, checksum: "4".repeat(40) },
+      { path: "😀.gpkg", size: 13, checksum: "5".repeat(40) },
+    ];
+    const digestFor = async (
+      files: Array<{ path: string; size: number; checksum: string }>,
+    ): Promise<string> => {
+      const fixture = fixtureFetch((request) => {
+        if (
+          request.url.pathname === "/v1/project/field/rockdev" &&
+          request.url.searchParams.get("version") === "v4"
+        ) {
+          return jsonResponse(JSON.stringify({ ...project, files }));
+        }
+        return undefined;
+      });
+      const result = (await readV4(transport(fixture.fetch))) as {
+        versionManifestSha256: string;
+      };
+      return result.versionManifestSha256;
+    };
+    const inventory = [...project.files, ...unicodeFiles];
+
+    const forward = await digestFor(inventory);
+    const reverse = await digestFor([...inventory].reverse());
+    expect(forward).toMatch(/^[a-f0-9]{64}$/u);
+    expect(reverse).toBe(forward);
   });
 
   it("returns null only when the registered sequential version has not been created yet", async () => {

@@ -59,6 +59,19 @@ export function createServer(input: {
   sessionAbsoluteSeconds?: number;
   drawpileExternalAuth?: DrawpileExternalAuthService;
 }) {
+  if (input.drawpileExternalAuth && input.webApplications) {
+    const rockdevApplication = input.webApplications.find(
+      (application) => application.applicationKey === "rockdev",
+    );
+    if (
+      !rockdevApplication ||
+      rockdevApplication.origin !== input.drawpileExternalAuth.publicContract().origin
+    ) {
+      throw new Error(
+        "Drawpile external authentication must use the exact Rockdev application origin",
+      );
+    }
+  }
   const server = Fastify({ logger: true, trustProxy: false });
   void server.register(cookie);
   const webAuth =
@@ -109,6 +122,65 @@ export function createServer(input: {
   ) => {
     if (!isWebSessionPrincipal(requireResolvedPrincipal(request))) {
       return reply.code(403).send({ error: "browser_session_required" });
+    }
+  };
+
+  const requireRockdevWebSession = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    const principal = requireResolvedPrincipal(request);
+    if (!isWebSessionPrincipal(principal)) {
+      return reply.code(403).send({ error: "browser_session_required" });
+    }
+    const application = webAuth?.applicationForHost(request.headers.host);
+    if (
+      principal.applicationKey !== "rockdev" ||
+      application?.applicationKey !== "rockdev" ||
+      application.origin !== input.drawpileExternalAuth?.publicContract().origin
+    ) {
+      return reply.code(403).send({ error: "rockdev_session_required" });
+    }
+  };
+
+  const setNoStore = async (
+    _request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    reply.header("cache-control", "no-store");
+  };
+
+  const requireApplicationLaunch = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    const principal = requireResolvedPrincipal(request);
+    if (!isWebSessionPrincipal(principal) || !webAuth) return;
+    const application = webAuth.applicationForHost(request.headers.host);
+    if (!application) {
+      return reply.code(403).send({ error: "untrusted_host" });
+    }
+    if (application.applicationKey === "hub") return;
+    const decision = await access.check({
+      userId: principal.userId,
+      applicationKey: application.applicationKey,
+      permissionKey: "app.launch",
+    });
+    if (!decision.allowed) {
+      await input.pool.query(
+        `
+          INSERT INTO audit.events (
+            actor_user_id, action, target_type, target_id, detail
+          ) VALUES (
+            $1, 'iam.application.entry_denied', 'iam.application', $2, $3::jsonb
+          )
+        `,
+        [principal.userId, application.applicationKey, JSON.stringify({ reason: decision.reason })],
+      );
+      return reply.code(403).send({
+        error: "application_access_denied",
+        reason: decision.reason,
+      });
     }
   };
 
@@ -195,13 +267,17 @@ export function createServer(input: {
     }
   });
 
-  server.get("/v1/auth/session", { preHandler: requirePrincipal }, async (request) => {
+  server.get(
+    "/v1/auth/session",
+    { preHandler: [requirePrincipal, requireWebSession, requireApplicationLaunch] },
+    async (request) => {
     const principal = requireResolvedPrincipal(request);
     return {
       authenticated: true,
       user: { id: principal.userId, displayName: principal.displayName },
     };
-  });
+    },
+  );
 
   server.post(
     "/v1/auth/logout",
@@ -346,16 +422,37 @@ export function createServer(input: {
       reply.header("cache-control", "no-store");
       return input.drawpileExternalAuth!.publicContract();
     });
+    server.get(
+      "/v1/drawpile/identity",
+      { preHandler: [setNoStore, requirePrincipal, requireRockdevWebSession] },
+      async (request, reply) => {
+        const principal = requireResolvedPrincipal(request);
+        try {
+          return await input.drawpileExternalAuth!.identity(principal.userId);
+        } catch (error) {
+          if (error instanceof DrawpileExternalAuthError) {
+            const statusCode = error.code === "access_denied" ? 403 : 503;
+            return reply.code(statusCode).send({ error: error.code });
+          }
+          throw error;
+        }
+      },
+    );
     server.post(
       "/v1/drawpile/auth",
-      { preHandler: [requirePrincipal, requireWebSession, requireCsrf] },
+      { preHandler: [setNoStore, requirePrincipal, requireRockdevWebSession, requireCsrf] },
       async (request, reply) => {
         const principal = requireResolvedPrincipal(request);
         try {
           return await input.drawpileExternalAuth!.authenticate(principal.userId, request.body);
         } catch (error) {
           if (error instanceof DrawpileExternalAuthError) {
-            const statusCode = error.code === "invalid_request" ? 400 : 503;
+            const statusCode =
+              error.code === "invalid_request"
+                ? 400
+                : error.code === "access_denied"
+                  ? 403
+                  : 503;
             return reply.code(statusCode).send({ error: error.code });
           }
           throw error;

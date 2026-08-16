@@ -9,6 +9,7 @@ import {
   MerginReconciliationError,
   MerginReconciliationService,
 } from "../src/rockdev/mergin-reconciliation-service.js";
+import { MerginProjectRegistrationService } from "../src/rockdev/mergin-project-registration-service.js";
 
 const { Pool } = pg;
 const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
@@ -42,6 +43,7 @@ interface TestProject {
   userId: string;
   username: string;
   providerNamespace: string;
+  upstreamProjectId: string;
   projectPath: string;
   fieldSchemaVersion: string;
   transport: FakeMerginTransport;
@@ -53,6 +55,7 @@ async function createTestProject(): Promise<TestProject> {
   const userId = randomUUID();
   const username = `scout-${randomUUID()}`;
   const providerNamespace = `ce-${randomUUID()}`;
+  const upstreamProjectId = randomUUID();
   const projectPath = `field/${randomUUID()}`;
   const fieldSchemaVersion = "rockdev-qgis-v1";
   const transport = new FakeMerginTransport();
@@ -63,6 +66,50 @@ async function createTestProject(): Promise<TestProject> {
     [userId, "Mergin reconciliation integration scout"],
   );
   await pool.query("UPDATE iam.applications SET enabled = true WHERE key = 'rockdev'");
+  await pool.query(
+    `
+      INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+      SELECT $1, role_row.id, 'mergin-registration-integration', $1
+      FROM iam.roles AS role_row
+      WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin'
+    `,
+    [userId],
+  );
+  await new MerginProjectRegistrationService(pool).register({
+    projectId,
+    providerNamespace,
+    upstreamProjectId,
+    projectPath,
+    fieldSchemaVersion,
+    registrarUserId: userId,
+    enabled: true,
+  });
+  await pool.query(
+    `
+      DELETE FROM iam.role_grants
+      WHERE principal_id = $1 AND source = 'mergin-registration-integration'
+    `,
+    [userId],
+  );
+  const service = new MerginReconciliationService(
+    pool,
+    new MerginCe2025_7_3Adapter(transport),
+  );
+  transport.finalVersion = {
+    schemaVersion: 1,
+    finalized: true,
+    provenanceKind: "MERGIN_NATIVE_EMPTY_V0",
+    providerNamespace,
+    upstreamProjectId,
+    projectPath,
+    projectVersion: 0,
+    versionManifestSha256: "0".repeat(64),
+    merginAuthor: "unlinked-upstream-project-creator",
+    changes: [],
+  };
+  await service.reconcileNext(projectId);
+  transport.finalVersion = null;
+
   await pool.query(
     `
       INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
@@ -82,14 +129,6 @@ async function createTestProject(): Promise<TestProject> {
   );
   await pool.query(
     `
-      INSERT INTO rockdev.mergin_projects (
-        id, provider_namespace, project_path, field_schema_version, enabled
-      ) VALUES ($1, $2, $3, $4, true)
-    `,
-    [projectId, providerNamespace, projectPath, fieldSchemaVersion],
-  );
-  await pool.query(
-    `
       INSERT INTO rockdev.mergin_project_memberships (
         project_id, mergin_username, user_id
       ) VALUES ($1, $2, $3)
@@ -102,13 +141,11 @@ async function createTestProject(): Promise<TestProject> {
     userId,
     username,
     providerNamespace,
+    upstreamProjectId,
     projectPath,
     fieldSchemaVersion,
     transport,
-    service: new MerginReconciliationService(
-      pool,
-      new MerginCe2025_7_3Adapter(transport),
-    ),
+    service,
   };
 }
 
@@ -125,7 +162,9 @@ function version(
   return {
     schemaVersion: 1,
     finalized: true,
+    provenanceKind: "ROCKDEV_VERSION_COMPANION_V1",
     providerNamespace: project.providerNamespace,
+    upstreamProjectId: project.upstreamProjectId,
     projectPath: project.projectPath,
     projectVersion: input.projectVersion,
     versionManifestSha256: input.manifest ?? "a".repeat(64),
@@ -140,6 +179,172 @@ afterAll(async () => {
 });
 
 describe("Mergin reconciliation", () => {
+  it("serializes concurrent project registration and preserves one upstream identity", async () => {
+    const registrarUserId = randomUUID();
+    const providerNamespace = `ce-${randomUUID()}`;
+    const projectId = `mergin-registration-${randomUUID()}`;
+    const upstreamProjectId = randomUUID();
+    const registration = new MerginProjectRegistrationService(pool);
+
+    await pool.query("INSERT INTO iam.principals (id, kind) VALUES ($1, 'USER')", [
+      registrarUserId,
+    ]);
+    await pool.query(
+      "INSERT INTO iam.users (id, status, display_name) VALUES ($1, 'ACTIVE', $2)",
+      [registrarUserId, "Concurrent Mergin project registrar"],
+    );
+    await pool.query("UPDATE iam.applications SET enabled = true WHERE key = 'rockdev'");
+    await pool.query(
+      `
+        INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+        SELECT $1, role_row.id, 'concurrent-mergin-registration', $1
+        FROM iam.roles AS role_row
+        WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin'
+      `,
+      [registrarUserId],
+    );
+
+    const exactRequest = {
+      projectId,
+      providerNamespace,
+      upstreamProjectId,
+      projectPath: `field/${randomUUID()}`,
+      fieldSchemaVersion: "rockdev-qgis-v1",
+      registrarUserId,
+      enabled: false,
+    };
+    await expect(
+      Promise.all([registration.register(exactRequest), registration.register(exactRequest)]),
+    ).resolves.toEqual([{ projectId }, { projectId }]);
+
+    const exactAudit = await pool.query<{ count: string }>(
+      `
+        SELECT count(*)::text AS count
+        FROM audit.events
+        WHERE action = 'rockdev.mergin.project.registered' AND target_id = $1
+      `,
+      [projectId],
+    );
+    expect(exactAudit.rows[0]?.count).toBe("1");
+
+    const conflictingUpstreamId = randomUUID();
+    const conflictingRegistrations = await Promise.allSettled([
+      registration.register({
+        ...exactRequest,
+        projectId: `mergin-registration-a-${randomUUID()}`,
+        upstreamProjectId: conflictingUpstreamId,
+        projectPath: `field/${randomUUID()}`,
+      }),
+      registration.register({
+        ...exactRequest,
+        projectId: `mergin-registration-b-${randomUUID()}`,
+        upstreamProjectId: conflictingUpstreamId,
+        projectPath: `field/${randomUUID()}`,
+      }),
+    ]);
+    expect(conflictingRegistrations.map((result) => result.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    const rejected = conflictingRegistrations.find((result) => result.status === "rejected");
+    expect(rejected).toMatchObject({
+      reason: expect.objectContaining({
+        message: expect.stringContaining("conflicts with immutable project identity"),
+      }),
+    });
+    const upstreamRows = await pool.query<{ project_count: string; audit_count: string }>(
+      `
+        SELECT
+          (SELECT count(*)::text FROM rockdev.mergin_projects
+           WHERE provider_namespace = $1 AND upstream_project_id = $2) AS project_count,
+          (SELECT count(*)::text FROM audit.events
+           WHERE action = 'rockdev.mergin.project.registered'
+             AND detail ->> 'providerNamespace' = $1
+             AND detail ->> 'upstreamProjectId' = $2::text) AS audit_count
+      `,
+      [providerNamespace, conflictingUpstreamId],
+    );
+    expect(upstreamRows.rows[0]).toEqual({ project_count: "1", audit_count: "1" });
+
+    const conflictingLocalProjectId = `mergin-registration-local-${randomUUID()}`;
+    const conflictingLocalRegistrations = await Promise.allSettled([
+      registration.register({
+        ...exactRequest,
+        projectId: conflictingLocalProjectId,
+        providerNamespace: `ce-local-a-${randomUUID()}`,
+        upstreamProjectId: randomUUID(),
+        projectPath: `field/${randomUUID()}`,
+      }),
+      registration.register({
+        ...exactRequest,
+        projectId: conflictingLocalProjectId,
+        providerNamespace: `ce-local-b-${randomUUID()}`,
+        upstreamProjectId: randomUUID(),
+        projectPath: `field/${randomUUID()}`,
+      }),
+    ]);
+    expect(conflictingLocalRegistrations.map((result) => result.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    const rejectedLocalRegistration = conflictingLocalRegistrations.find(
+      (result) => result.status === "rejected",
+    );
+    expect(rejectedLocalRegistration).toMatchObject({
+      reason: expect.objectContaining({
+        message: expect.stringContaining("conflicts with immutable project identity"),
+      }),
+    });
+    const localRows = await pool.query<{ project_count: string; audit_count: string }>(
+      `
+        SELECT
+          (SELECT count(*)::text FROM rockdev.mergin_projects
+           WHERE id = $1) AS project_count,
+          (SELECT count(*)::text FROM audit.events
+           WHERE action = 'rockdev.mergin.project.registered'
+             AND target_id = $1) AS audit_count
+      `,
+      [conflictingLocalProjectId],
+    );
+    expect(localRows.rows[0]).toEqual({ project_count: "1", audit_count: "1" });
+  });
+
+  it("records the native empty v0 baseline against its registrar without an author link", async () => {
+    const project = await createTestProject();
+    const result = await pool.query<{
+      project_version: string;
+      provenance_kind: string;
+      mergin_author: string;
+      actor_user_id: string;
+      change_count: number;
+      audit_count: string;
+    }>(
+      `
+        SELECT batch.project_version::text,
+               batch.provenance_kind,
+               batch.mergin_author,
+               batch.actor_user_id::text,
+               batch.change_count,
+               (SELECT count(*)::text
+                FROM audit.events AS event
+                WHERE event.action = 'rockdev.mergin.native_v0_baseline.reconciled'
+                  AND event.target_id = concat(batch.project_id, ':0')) AS audit_count
+        FROM rockdev.intake_batches AS batch
+        WHERE batch.project_id = $1 AND batch.project_version = 0
+      `,
+      [project.projectId],
+    );
+
+    expect(result.rows[0]).toEqual({
+      project_version: "0",
+      provenance_kind: "MERGIN_NATIVE_EMPTY_V0",
+      mergin_author: "unlinked-upstream-project-creator",
+      actor_user_id: project.userId,
+      change_count: 0,
+      audit_count: "1",
+    });
+  });
+
   it("applies a final version once, resolves its actor, and quarantines untrusted changes", async () => {
     const project = await createTestProject();
     const areaFeatureId = randomUUID();
@@ -153,7 +358,7 @@ describe("Mergin reconciliation", () => {
     const observedAt = "2026-08-16T12:00:00+00:00";
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 0,
+      projectVersion: 1,
       changes: [
         {
           operation: "UPSERT",
@@ -260,9 +465,9 @@ describe("Mergin reconciliation", () => {
       [project.projectId],
     );
     expect(batch.rows[0]).toMatchObject({
-      count: "1",
+      count: "2",
       actor_user_id: project.userId,
-      last_reconciled_version: "0",
+      last_reconciled_version: "1",
     });
 
     const applied = await pool.query<{ accepted: string; protected: string }>(
@@ -293,7 +498,7 @@ describe("Mergin reconciliation", () => {
     );
     expect(photo.rows[0]).toMatchObject({
       uploader_user_id: project.userId,
-      source_version: "0",
+      source_version: "1",
       relative_path: "photos/first-boulder.jpg",
     });
 
@@ -337,7 +542,7 @@ describe("Mergin reconciliation", () => {
       },
     ];
     project.transport.finalVersion = version(project, {
-      projectVersion: 0,
+      projectVersion: 1,
       changes: initialChanges,
     });
     await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
@@ -345,7 +550,7 @@ describe("Mergin reconciliation", () => {
     });
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 0,
+      projectVersion: 1,
       changes: [
         {
           ...initialChanges[0],
@@ -360,13 +565,13 @@ describe("Mergin reconciliation", () => {
       MerginReconciliationError
     >({ code: "project_version_replay_conflict" });
 
-    project.transport.finalVersion = version(project, { projectVersion: 2, changes: [] });
+    project.transport.finalVersion = version(project, { projectVersion: 3, changes: [] });
     await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
       MerginReconciliationError
     >({ code: "project_version_gap" });
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 1,
+      projectVersion: 2,
       changes: [],
       fieldSchemaVersion: "future-rockdev-qgis-v2",
     });
@@ -382,7 +587,7 @@ describe("Mergin reconciliation", () => {
       `,
       [project.userId],
     );
-    project.transport.finalVersion = version(project, { projectVersion: 1, changes: [] });
+    project.transport.finalVersion = version(project, { projectVersion: 2, changes: [] });
     await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
       MerginReconciliationError
     >({ code: "mergin_author_not_linked" });
@@ -396,7 +601,7 @@ describe("Mergin reconciliation", () => {
     );
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 1,
+      projectVersion: 2,
       changes: [],
       author: "not-linked-to-this-project",
     });
@@ -420,14 +625,14 @@ describe("Mergin reconciliation", () => {
       `,
       [project.projectId, areaFeatureId],
     );
-    expect(unchanged.rows[0]).toEqual({ cursor: "0", batches: "1", name: "Stable area" });
+    expect(unchanged.rows[0]).toEqual({ cursor: "1", batches: "2", name: "Stable area" });
   });
 
   it("uses deny-wins global and project permissions for source mutations", async () => {
     const project = await createTestProject();
     const siteFeatureId = randomUUID();
     project.transport.finalVersion = version(project, {
-      projectVersion: 0,
+      projectVersion: 1,
       changes: [
         {
           operation: "UPSERT",
@@ -460,7 +665,7 @@ describe("Mergin reconciliation", () => {
       [project.userId, project.projectId],
     );
     project.transport.finalVersion = version(project, {
-      projectVersion: 1,
+      projectVersion: 2,
       manifest: "b".repeat(64),
       changes: [
         {
@@ -502,7 +707,7 @@ describe("Mergin reconciliation", () => {
         FROM rockdev.development_sites AS site
         JOIN rockdev.mergin_projects AS project ON project.id = site.source_project_id
         JOIN rockdev.intake_batches AS batch
-          ON batch.project_id = project.id AND batch.project_version = 1
+          ON batch.project_id = project.id AND batch.project_version = 2
         JOIN rockdev.quarantined_changes AS quarantine
           ON quarantine.intake_batch_id = batch.id
         WHERE project.id = $1 AND site.source_feature_id = $2
@@ -511,8 +716,8 @@ describe("Mergin reconciliation", () => {
     );
     expect(result.rows[0]).toEqual({
       current_state: "POTENTIAL_UNVISITED",
-      current_source_version: "0",
-      cursor: "1",
+      current_source_version: "1",
+      cursor: "2",
       accepted_count: "1",
       reason_code: "permission_denied",
     });
@@ -522,7 +727,7 @@ describe("Mergin reconciliation", () => {
     const project = await createTestProject();
     const areaFeatureId = randomUUID();
     project.transport.finalVersion = version(project, {
-      projectVersion: 0,
+      projectVersion: 1,
       changes: [
         {
           operation: "UPSERT",
@@ -547,13 +752,13 @@ describe("Mergin reconciliation", () => {
                '{"interleaved":true}'::jsonb, repeat('d', 64), $2, clock_timestamp()
         FROM rockdev.intake_batches AS batch
         JOIN rockdev.areas AS area ON area.source_project_id = batch.project_id
-        WHERE batch.project_id = $1 AND batch.project_version = 0
+        WHERE batch.project_id = $1 AND batch.project_version = 1
       `,
       [project.projectId, project.userId],
     );
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 1,
+      projectVersion: 2,
       manifest: "e".repeat(64),
       changes: [
         {
@@ -588,7 +793,7 @@ describe("Mergin reconciliation", () => {
     );
     expect(interleaved.rows[0]).toEqual({
       event_version: "3",
-      source_project_version: "1",
+      source_project_version: "2",
     });
 
     await pool.query(`
@@ -611,7 +816,7 @@ describe("Mergin reconciliation", () => {
     `);
     try {
       project.transport.finalVersion = version(project, {
-        projectVersion: 2,
+        projectVersion: 3,
         manifest: "f".repeat(64),
         changes: [
           {
@@ -656,8 +861,8 @@ describe("Mergin reconciliation", () => {
       [project.projectId, areaFeatureId],
     );
     expect(rolledBack.rows[0]).toEqual({
-      cursor: "1",
-      batches: "2",
+      cursor: "2",
+      batches: "3",
       name: "Interleaved update",
       accepted_count: "3",
     });
@@ -668,7 +873,7 @@ describe("Mergin reconciliation", () => {
     const siteFeatureId = randomUUID();
     const observedAt = "2026-08-16T12:00:00+00:00";
     project.transport.finalVersion = version(project, {
-      projectVersion: 0,
+      projectVersion: 1,
       changes: [
         {
           operation: "UPSERT",
@@ -686,7 +891,7 @@ describe("Mergin reconciliation", () => {
     await project.service.reconcileNext(project.projectId);
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 1,
+      projectVersion: 2,
       manifest: "b".repeat(64),
       changes: [
         {
@@ -710,7 +915,7 @@ describe("Mergin reconciliation", () => {
     });
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 2,
+      projectVersion: 3,
       manifest: "c".repeat(64),
       changes: [
         {
@@ -733,7 +938,7 @@ describe("Mergin reconciliation", () => {
     });
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 3,
+      projectVersion: 4,
       manifest: "d".repeat(64),
       changes: [
         {
@@ -786,12 +991,12 @@ describe("Mergin reconciliation", () => {
       current_state: "SCOUTED",
       current_state_version: "2",
       current_potential: 2,
-      current_source_version: "2",
+      current_source_version: "3",
       state_events: "3",
       state_event_versions: "1,2,3",
       observation_events: "1",
       visits: "2",
-      cursor: "3",
+      cursor: "4",
     });
   });
 });

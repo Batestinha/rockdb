@@ -11,6 +11,14 @@ VALUES
   ('10000000-0000-4000-8000-000000000001', 'ACTIVE', 'Rockdev migration scout'),
   ('10000000-0000-4000-8000-000000000002', 'ACTIVE', 'Rockdev migration uploader');
 
+UPDATE iam.applications SET enabled = true WHERE key = 'rockdev';
+INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+SELECT
+  '10000000-0000-4000-8000-000000000001', role_row.id,
+  'rockdev-migration-test', '10000000-0000-4000-8000-000000000001'
+FROM iam.roles AS role_row
+WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin';
+
 INSERT INTO rockdev.mergin_account_projections (
   user_id, mergin_username, credential_secret_ref
 ) VALUES (
@@ -18,11 +26,16 @@ INSERT INTO rockdev.mergin_account_projections (
   'migration-scout',
   'secret://test-only/mergin/migration-scout'
 );
-INSERT INTO rockdev.mergin_projects (
-  id, provider_namespace, project_path, field_schema_version, enabled
-) VALUES
-  ('migration-project-one', 'test-ce', 'test/project-one', 'rockdev-qgis-v1', true),
-  ('migration-project-two', 'test-ce', 'test/project-two', 'rockdev-qgis-v1', true);
+SELECT rockdev.register_mergin_project(
+  'migration-project-one', 'test-ce',
+  '11000000-0000-4000-8000-000000000001', 'test/project-one',
+  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001', true
+);
+SELECT rockdev.register_mergin_project(
+  'migration-project-two', 'test-ce',
+  '11000000-0000-4000-8000-000000000002', 'test/project-two',
+  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001', true
+);
 INSERT INTO rockdev.mergin_project_memberships (project_id, mergin_username, user_id)
 VALUES
   ('migration-project-one', 'migration-scout', '10000000-0000-4000-8000-000000000001'),
@@ -30,21 +43,30 @@ VALUES
 
 INSERT INTO rockdev.intake_batches (
   id, project_id, project_version, field_schema_version, changeset_sha256,
-  mergin_author, actor_user_id, payload, outcome,
-  change_count, applied_count, quarantined_count
+  mergin_author, actor_user_id, payload, outcome, provenance_kind,
+  change_count, applied_count, quarantined_count, finalized_at
 ) VALUES (
   '20000000-0000-4000-8000-000000000001',
   'migration-project-one',
   0,
   'rockdev-qgis-v1',
   repeat('a', 64),
-  'migration-scout',
+  'unlinked-upstream-project-creator',
   '10000000-0000-4000-8000-000000000001',
-  '{"changes":[]}'::jsonb,
+  jsonb_build_object(
+    'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_EMPTY_V0',
+    'providerNamespace', 'test-ce',
+    'upstreamProjectId', '11000000-0000-4000-8000-000000000001',
+    'projectPath', 'test/project-one', 'projectVersion', 0,
+    'versionManifestSha256', repeat('a', 64),
+    'merginAuthor', 'unlinked-upstream-project-creator', 'changes', '[]'::jsonb
+  ),
   'APPLIED',
+  'MERGIN_NATIVE_EMPTY_V0',
   0,
   0,
-  0
+  0,
+  clock_timestamp()
 );
 
 DO $test$
@@ -56,13 +78,22 @@ BEGIN
   BEGIN
     INSERT INTO rockdev.intake_batches (
       id, project_id, project_version, field_schema_version, changeset_sha256,
-      mergin_author, actor_user_id, payload, outcome,
-      change_count, applied_count, quarantined_count
+      mergin_author, actor_user_id, payload, outcome, provenance_kind,
+      change_count, applied_count, quarantined_count, finalized_at
     ) VALUES (
       '20000000-0000-4000-8000-000000000002',
       'migration-project-one', 2, 'rockdev-qgis-v1', repeat('b', 64),
-      'migration-scout', '10000000-0000-4000-8000-000000000001', '{}',
-      'APPLIED', 0, 0, 0
+      'migration-scout', '10000000-0000-4000-8000-000000000001',
+      jsonb_build_object(
+        'schemaVersion', 1, 'provenanceKind', 'ROCKDEV_VERSION_COMPANION_V1',
+        'providerNamespace', 'test-ce',
+        'upstreamProjectId', '11000000-0000-4000-8000-000000000001',
+        'projectPath', 'test/project-one', 'projectVersion', 2,
+        'versionManifestSha256', repeat('b', 64),
+        'fieldSchemaVersion', 'rockdev-qgis-v1',
+        'merginAuthor', 'migration-scout', 'changes', '[]'::jsonb
+      ),
+      'APPLIED', 'ROCKDEV_VERSION_COMPANION_V1', 0, 0, 0, clock_timestamp()
     );
     RAISE EXCEPTION 'expected a project version gap';
   EXCEPTION WHEN OTHERS THEN
@@ -269,7 +300,7 @@ INSERT INTO rockdev.topo_lines (
 UPDATE rockdev.drawing_documents
 SET state = 'ACTIVE',
     provisioned_at = clock_timestamp(),
-    drawpile_session_ulid = '01J5A7B8C9D0E1F2G3H4JKMNPQ',
+    drawpile_session_ulid = '01j5a7b8c9d0e1f2g3h4jkmnpq',
     drawpile_photo_layer_id = 1
 WHERE id = :'drawing_document_id';
 SELECT expected_admin_description_sha256 AS admin_description_sha256
@@ -309,7 +340,7 @@ SET state = 'RUNNING', attempts = 1,
 WHERE idempotency_key = 'drawpile-export-cut-migration-test';
 UPDATE rockdev.drawing_export_jobs
 SET state = 'RUNNING', started_at = clock_timestamp(),
-    adapter_cut_session_ulid = '01J5A7B8C9D0E1F2G3H4JKMNPQ',
+    adapter_cut_session_ulid = '01j5a7b8c9d0e1f2g3h4jkmnpq',
     adapter_cut_reset_start_id = 0,
     adapter_cut_history_position = 42,
     cut_assigned_at = clock_timestamp(),
@@ -317,13 +348,13 @@ SET state = 'RUNNING', started_at = clock_timestamp(),
 WHERE id = '90000000-0000-4000-8000-000000000001';
 UPDATE rockdev.drawing_documents
 SET export_freeze_state = 'FROZEN',
-    frozen_cut_session_ulid = '01J5A7B8C9D0E1F2G3H4JKMNPQ',
+    frozen_cut_session_ulid = '01j5a7b8c9d0e1f2g3h4jkmnpq',
     frozen_cut_reset_start_id = 0,
     frozen_cut_history_position = 42
 WHERE id = :'drawing_document_id';
 UPDATE rockdev.adapter_command_executions
 SET state = 'SUCCEEDED', completed_at = clock_timestamp(),
-    result_payload = '{"historyIndex":{"sessionUlid":"01J5A7B8C9D0E1F2G3H4JKMNPQ","resetStartId":0,"historyPosition":42}}'
+    result_payload = '{"historyIndex":{"sessionUlid":"01j5a7b8c9d0e1f2g3h4jkmnpq","resetStartId":0,"historyPosition":42}}'
 WHERE idempotency_key = 'drawpile-export-cut-migration-test';
 UPDATE rockdev.drawing_export_jobs
 SET state = 'VERIFYING'
@@ -347,10 +378,10 @@ INSERT INTO rockdev.drawing_export_bundles (
 ) VALUES (
   '90000000-0000-4000-8000-000000000002',
   '90000000-0000-4000-8000-000000000001', :'drawing_document_id',
-  '01J5A7B8C9D0E1F2G3H4JKMNPQ', 0, 42,
+  '01j5a7b8c9d0e1f2g3h4jkmnpq', 0, 42,
   jsonb_build_object(
     'historyIndex', jsonb_build_object(
-      'sessionUlid', '01J5A7B8C9D0E1F2G3H4JKMNPQ',
+      'sessionUlid', '01j5a7b8c9d0e1f2g3h4jkmnpq',
       'resetStartId', 0,
       'historyPosition', 42
     ),
@@ -401,7 +432,7 @@ $test$;
 INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
 VALUES (
   'drawpile.session.reset', :'drawing_document_id',
-  '{"successor":{"sessionUlid":"01J5A7B8C9D0E1F2G3H4JKMNPQ","resetStartId":100,"historyPosition":0}}'
+  '{"successor":{"sessionUlid":"01j5a7b8c9d0e1f2g3h4jkmnpq","resetStartId":100,"historyPosition":0}}'
 ) RETURNING id AS reset_outbox_id \gset
 INSERT INTO rockdev.adapter_command_executions (
   idempotency_key, outbox_id, adapter_key, command_topic,
@@ -425,8 +456,8 @@ INSERT INTO rockdev.drawing_controlled_resets (
 ) VALUES (
   :'drawing_document_id',
   '90000000-0000-4000-8000-000000000002', :'raw_artifact_id',
-  '01J5A7B8C9D0E1F2G3H4JKMNPQ', 0, 42,
-  '01J5A7B8C9D0E1F2G3H4JKMNPQ', 100, 0,
+  '01j5a7b8c9d0e1f2g3h4jkmnpq', 0, 42,
+  '01j5a7b8c9d0e1f2g3h4jkmnpq', 100, 0,
   'drawpile-reset-migration-test'
 );
 

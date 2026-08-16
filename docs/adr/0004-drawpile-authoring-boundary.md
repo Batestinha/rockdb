@@ -10,25 +10,41 @@ photo is copied into a known bottom `PHOTO` layer, while each proposed line has
 one stable semantic Rockdev identifier and one separately recorded Drawpile
 numeric layer identifier.
 
-Only users with effective `rockdev.topo.draw` permission may enter a live
-session. The Topomare signer emits a nonce-bound Ed25519 external-auth token
-with the `WEB` flag only. It never emits Drawpile `TRUSTED`, `MOD`, or `HOST`
-flags, never accepts a Drawpile password, and exposes no guest or internal-user
+Rockdev provisions each drawing with a persisted, collision-safe
+`topo-<19-lowercase-hex>` server alias that stays within Drawpile's 32-character
+alias limit. The agent records Drawpile's separately generated, native
+26-character lower-case ULID exactly once after verified hosting. Browser
+clients join only by that ULID; neither the server alias nor a photo UUID is a
+browser connection identifier.
+
+Only users with effective `app.launch` and `rockdev.topo.draw` permission may
+enter Rockdev or a live session. Explicit denial of either permission wins.
+The Topomare signer emits a nonce-bound Ed25519 external-auth token with the
+`WEB` flag only. It never emits Drawpile `TRUSTED`, `MOD`, or `HOST` flags,
+never accepts a Drawpile password, and exposes no guest or internal-user
 fallback for ordinary users.
 Route-layer brush content is available to authenticated session users; the
 `PHOTO` layer and all structural commands remain operator-only.
 
-The Drawpile-visible username is the unpadded base64url encoding of the opaque
-Topomare UUID's 16 bytes. This is a collision-free 22-character projection that
-fits Drawpile 2.3.0's username limit; the full UUID remains the token `uid`.
+The Drawpile-visible username is a stable, explicitly provisioned 22-character
+lower-case alias. A sequence-backed provisioning service assigns it without
+using user profile data, stores it with a case-folded uniqueness constraint,
+and permits only an active effective Rockdev administrator to record the alias
+and provisioning batch in the append-only audit ledger atomically.
+Deployment fails its completeness check while any currently entitled editor
+lacks an alias. It is never derived from email, phone, display name, or another
+provider identifier; the opaque Topomare UUID remains the signed token `uid`.
 Drawpile's non-zero server nonce is accepted only in its native unpadded,
 lowercase 1–16 hexadecimal form.
 
 Rockdev uses its own confidential OIDC client and host-only browser session.
-Drawpile advertises the same-origin `/drawpile-auth/` browser handoff page; that
-page calls `/api/v1/drawpile/auth` with the current Rockdev session and CSRF
-proof. The self-hosted browser client must validate both `postMessage` origin
-and source. The stock hosted client is not part of this architecture.
+Drawpile advertises the same-origin `/drawpile-auth/` browser handoff page. The
+page first resolves the stored alias through the session-only
+`/api/v1/drawpile/identity` endpoint, then calls `/api/v1/drawpile/auth` with
+the native nonce, current Rockdev session, and CSRF proof. Missing aliases and
+revoked application access fail closed. The self-hosted browser client must
+validate both `postMessage` origin and source. The stock hosted client is not
+part of this architecture.
 The API publishes a non-secret, exact signer contract containing the Rockdev
 origin, external-auth group, signing-key identifier and raw-public-key
 fingerprint. Deployment validation must compare it with the server's configured

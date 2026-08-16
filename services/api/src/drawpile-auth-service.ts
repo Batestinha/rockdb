@@ -2,12 +2,13 @@ import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } f
 import {
   canonicalJson,
   DrawpileExternalAuthContractSchema,
+  DrawpileIdentityResponseSchema,
   DrawpileExternalAuthRequestSchema,
   type DrawpileExternalAuthContract,
+  type DrawpileIdentityResponse,
   type DrawpileExternalAuthResponse,
   DrawpileGroupSchema,
   DrawpileKeyIdSchema,
-  topomareDrawpileUsername,
   UuidSchema,
   type DrawpileExternalAuthRequest,
 } from "@topomare/contracts";
@@ -20,7 +21,10 @@ export type { DrawpileExternalAuthRequest };
 export type { DrawpileExternalAuthResponse };
 
 export class DrawpileExternalAuthError extends Error {
-  constructor(readonly code: "invalid_request" | "signing_failed", message: string) {
+  constructor(
+    readonly code: "invalid_request" | "access_denied" | "signing_failed",
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -28,8 +32,11 @@ export class DrawpileExternalAuthError extends Error {
 interface SubjectAccessRow {
   status: string;
   application_enabled: boolean;
-  denied: boolean;
-  allowed: boolean;
+  drawpile_alias: string | null;
+  launch_denied: boolean;
+  launch_allowed: boolean;
+  topo_denied: boolean;
+  topo_allowed: boolean;
 }
 
 type DrawpileAuditStatus =
@@ -120,8 +127,48 @@ export class DrawpileExternalAuthService {
     });
   }
 
-  expectedUsername(userId: string): string {
-    return topomareDrawpileUsername(userId);
+  async identity(userIdInput: string): Promise<DrawpileIdentityResponse> {
+    const userId = UuidSchema.parse(userIdInput);
+    const client = await this.pool.connect();
+    let transactionOpen = false;
+    try {
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      transactionOpen = true;
+      const access = await this.resolveAccess(client, userId);
+      if (!access) {
+        throw new DrawpileExternalAuthError(
+          "access_denied",
+          "Drawpile authentication subject does not exist",
+        );
+      }
+      const denialReason = this.accessDenialReason(access);
+      if (denialReason) {
+        await this.recordIdentityDenial(client, userId, denialReason);
+        await client.query("COMMIT");
+        transactionOpen = false;
+        throw new DrawpileExternalAuthError(
+          "access_denied",
+          "Drawpile identity is unavailable for this Topomare account",
+        );
+      }
+      if (!access.drawpile_alias) {
+        await this.recordIdentityDenial(client, userId, "IDENTITY_ALIAS_MISSING");
+        await client.query("COMMIT");
+        transactionOpen = false;
+        throw new DrawpileExternalAuthError(
+          "access_denied",
+          "Drawpile identity has not been explicitly provisioned",
+        );
+      }
+      await client.query("COMMIT");
+      transactionOpen = false;
+      return DrawpileIdentityResponseSchema.parse({ username: access.drawpile_alias });
+    } catch (error) {
+      if (transactionOpen) await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async authenticate(
@@ -154,7 +201,7 @@ export class DrawpileExternalAuthService {
       }
       const request = parsedRequest.data;
       const identityMatches =
-        request.group === this.#group && request.username === topomareDrawpileUsername(userId);
+        request.group === this.#group && request.username === access.drawpile_alias;
       if (!identityMatches) {
         await this.recordDecision(client, userId, "invalid", "IDENTITY_OR_GROUP_MISMATCH");
         await client.query("COMMIT");
@@ -176,12 +223,23 @@ export class DrawpileExternalAuthService {
         transactionOpen = false;
         return { status: "outgroup", ingroup: this.#group };
       }
-      if (access.denied || !access.allowed) {
+      if (access.launch_denied || !access.launch_allowed) {
         await this.recordDecision(
           client,
           userId,
           "outgroup",
-          access.denied ? "EXPLICIT_DENY" : "DEFAULT_DENY",
+          access.launch_denied ? "APPLICATION_LAUNCH_DENIED" : "APPLICATION_LAUNCH_NOT_GRANTED",
+        );
+        await client.query("COMMIT");
+        transactionOpen = false;
+        return { status: "outgroup", ingroup: this.#group };
+      }
+      if (access.topo_denied || !access.topo_allowed) {
+        await this.recordDecision(
+          client,
+          userId,
+          "outgroup",
+          access.topo_denied ? "EXPLICIT_DENY" : "DEFAULT_DENY",
         );
         await client.query("COMMIT");
         transactionOpen = false;
@@ -222,9 +280,13 @@ export class DrawpileExternalAuthService {
     const result = await client.query<SubjectAccessRow>(
       `
         WITH subject AS (
-          SELECT users.status, applications.enabled AS application_enabled
+          SELECT users.status,
+                 applications.enabled AS application_enabled,
+                 aliases.alias AS drawpile_alias
           FROM iam.users AS users
           CROSS JOIN iam.applications AS applications
+          LEFT JOIN rockdev.drawpile_identity_aliases AS aliases
+            ON aliases.user_id = users.id
           WHERE users.id = $1 AND applications.key = 'rockdev'
         ), effective_principals AS (
           SELECT $1::uuid AS id
@@ -233,35 +295,68 @@ export class DrawpileExternalAuthService {
           FROM iam.group_memberships AS memberships
           WHERE memberships.user_id = $1
         ), effects AS (
-          SELECT grants.effect
+          SELECT permissions.permission_key, grants.effect
           FROM iam.role_grants AS grants
           JOIN effective_principals AS principals ON principals.id = grants.principal_id
           JOIN iam.roles AS roles ON roles.id = grants.role_id
           JOIN iam.role_permissions AS permissions ON permissions.role_id = roles.id
           WHERE roles.application_key = 'rockdev'
-            AND permissions.permission_key = 'rockdev.topo.draw'
+            AND permissions.permission_key IN ('app.launch', 'rockdev.topo.draw')
             AND grants.resource_type IS NULL
             AND (grants.expires_at IS NULL OR grants.expires_at > clock_timestamp())
           UNION ALL
-          SELECT overrides.effect
+          SELECT overrides.permission_key, overrides.effect
           FROM iam.permission_overrides AS overrides
           JOIN effective_principals AS principals ON principals.id = overrides.principal_id
           WHERE overrides.application_key = 'rockdev'
-            AND overrides.permission_key = 'rockdev.topo.draw'
+            AND overrides.permission_key IN ('app.launch', 'rockdev.topo.draw')
             AND overrides.resource_type IS NULL
             AND (overrides.expires_at IS NULL OR overrides.expires_at > clock_timestamp())
         )
         SELECT subject.status,
                subject.application_enabled,
-               coalesce(bool_or(effects.effect = 'DENY'), false) AS denied,
-               coalesce(bool_or(effects.effect = 'ALLOW'), false) AS allowed
+               subject.drawpile_alias,
+               coalesce(
+                 bool_or(effects.effect = 'DENY') FILTER (
+                   WHERE effects.permission_key = 'app.launch'
+                 ),
+                 false
+               ) AS launch_denied,
+               coalesce(
+                 bool_or(effects.effect = 'ALLOW') FILTER (
+                   WHERE effects.permission_key = 'app.launch'
+                 ),
+                 false
+               ) AS launch_allowed,
+               coalesce(
+                 bool_or(effects.effect = 'DENY') FILTER (
+                   WHERE effects.permission_key = 'rockdev.topo.draw'
+                 ),
+                 false
+               ) AS topo_denied,
+               coalesce(
+                 bool_or(effects.effect = 'ALLOW') FILTER (
+                   WHERE effects.permission_key = 'rockdev.topo.draw'
+                 ),
+                 false
+               ) AS topo_allowed
         FROM subject
         LEFT JOIN effects ON true
-        GROUP BY subject.status, subject.application_enabled
+        GROUP BY subject.status, subject.application_enabled, subject.drawpile_alias
       `,
       [userId],
     );
     return result.rows[0];
+  }
+
+  private accessDenialReason(access: SubjectAccessRow): string | undefined {
+    if (access.status !== "ACTIVE") return "ACCOUNT_INACTIVE";
+    if (!access.application_enabled) return "SERVICE_DISABLED";
+    if (access.launch_denied) return "APPLICATION_LAUNCH_DENIED";
+    if (!access.launch_allowed) return "APPLICATION_LAUNCH_NOT_GRANTED";
+    if (access.topo_denied) return "EXPLICIT_DENY";
+    if (!access.topo_allowed) return "DEFAULT_DENY";
+    return undefined;
   }
 
   private async recordDecision(
@@ -279,6 +374,33 @@ export class DrawpileExternalAuthService {
         userId,
         status === "auth" ? "drawpile.external_auth.issued" : "drawpile.external_auth.denied",
         JSON.stringify({ status, reason, group: this.#group, keyId: this.signer.keyId }),
+      ],
+    );
+  }
+
+  private async recordIdentityDenial(
+    client: PoolClient,
+    userId: string,
+    reason: string,
+  ): Promise<void> {
+    await client.query(
+      `
+        INSERT INTO audit.events (actor_user_id, action, target_type, target_id, detail)
+        VALUES (
+          $1::uuid,
+          'drawpile.identity.access_denied',
+          'drawpile.identity',
+          $1::uuid::text,
+          $2::jsonb
+        )
+      `,
+      [
+        userId,
+        JSON.stringify({
+          phase: "IDENTITY_PREFLIGHT",
+          reason,
+          group: this.#group,
+        }),
       ],
     );
   }

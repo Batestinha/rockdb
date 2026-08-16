@@ -14,6 +14,7 @@ import {
   RockdevPhotoPolicyError,
   RockdevPhotoService,
 } from "../src/rockdev/photo-service.js";
+import { MerginProjectRegistrationService } from "../src/rockdev/mergin-project-registration-service.js";
 
 const { Pool } = pg;
 const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
@@ -274,6 +275,7 @@ describe("catalog hierarchy and search", () => {
 
 describe("protected photo policy", () => {
   it("allows uploader deletion before freeze and only admin deletion after Start topo", async () => {
+    const baselineBatchId = randomUUID();
     const batchId = randomUUID();
     const siteId = randomUUID();
     const boulderId = randomUUID();
@@ -286,15 +288,31 @@ describe("protected photo policy", () => {
       `,
       [userId],
     );
+    const upstreamProjectId = randomUUID();
     await pool.query(
       `
-        INSERT INTO rockdev.mergin_projects (
-          id, provider_namespace, project_path, field_schema_version, enabled
-        ) VALUES (
-          'rockdev-field', 'mergin-ce-integration', 'topomare/rockdev-field',
-          'rockdev-field-v1', true
-        )
+        INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+        SELECT $1, role_row.id, 'photo-policy-registration', $1
+        FROM iam.roles AS role_row
+        WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin'
       `,
+      [userId],
+    );
+    await new MerginProjectRegistrationService(pool).register({
+      projectId: "rockdev-field",
+      providerNamespace: "mergin-ce-integration",
+      upstreamProjectId,
+      projectPath: "topomare/rockdev-field",
+      fieldSchemaVersion: "rockdev-field-v1",
+      registrarUserId: userId,
+      enabled: true,
+    });
+    await pool.query(
+      `
+        DELETE FROM iam.role_grants
+        WHERE principal_id = $1 AND source = 'photo-policy-registration'
+      `,
+      [userId],
     );
     await pool.query(
       `
@@ -309,13 +327,45 @@ describe("protected photo policy", () => {
         INSERT INTO rockdev.intake_batches (
           id, project_id, project_version, changeset_sha256, mergin_author,
           actor_user_id, payload, field_schema_version, outcome,
-          change_count, applied_count, quarantined_count
+          provenance_kind, change_count, applied_count, quarantined_count, finalized_at
         ) VALUES (
-          $1, 'rockdev-field', 0, $2, 'integration-user', $3, '{}',
-          'rockdev-field-v1', 'APPLIED', 0, 0, 0
+          $1, 'rockdev-field', 0, $2::text, 'unlinked-upstream-creator', $3,
+          jsonb_build_object(
+            'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_EMPTY_V0',
+            'providerNamespace', 'mergin-ce-integration',
+            'upstreamProjectId', $4::text,
+            'projectPath', 'topomare/rockdev-field', 'projectVersion', 0,
+            'versionManifestSha256', $2::text,
+            'merginAuthor', 'unlinked-upstream-creator', 'changes', '[]'::jsonb
+          ),
+          'rockdev-field-v1', 'APPLIED', 'MERGIN_NATIVE_EMPTY_V0', 0, 0, 0,
+          clock_timestamp()
         )
       `,
-      [batchId, "a".repeat(64), userId],
+      [baselineBatchId, "a".repeat(64), userId, upstreamProjectId],
+    );
+    await pool.query(
+      `
+        INSERT INTO rockdev.intake_batches (
+          id, project_id, project_version, changeset_sha256, mergin_author,
+          actor_user_id, payload, field_schema_version, outcome,
+          provenance_kind, change_count, applied_count, quarantined_count, finalized_at
+        ) VALUES (
+          $1, 'rockdev-field', 1, $2::text, 'integration-user', $3,
+          jsonb_build_object(
+            'schemaVersion', 1, 'provenanceKind', 'ROCKDEV_VERSION_COMPANION_V1',
+            'providerNamespace', 'mergin-ce-integration',
+            'upstreamProjectId', $4::text,
+            'projectPath', 'topomare/rockdev-field', 'projectVersion', 1,
+            'versionManifestSha256', $2::text,
+            'fieldSchemaVersion', 'rockdev-field-v1',
+            'merginAuthor', 'integration-user', 'changes', '[]'::jsonb
+          ),
+          'rockdev-field-v1', 'APPLIED', 'ROCKDEV_VERSION_COMPANION_V1', 0, 0, 0,
+          clock_timestamp()
+        )
+      `,
+      [batchId, "b".repeat(64), userId, upstreamProjectId],
     );
     await pool.query(
       `
@@ -324,7 +374,7 @@ describe("protected photo policy", () => {
           source_project_id, source_feature_id, current_source_version, created_by
         ) VALUES (
           $1, 'Integration Site', ST_SetSRID(ST_Point(-9.14, 38.72), 4326),
-          'SCOUTED', 1, 2, 'rockdev-field', $1, 0, $2
+          'SCOUTED', 1, 2, 'rockdev-field', $1, 1, $2
         )
       `,
       [siteId, userId],
@@ -342,7 +392,7 @@ describe("protected photo policy", () => {
         INSERT INTO rockdev.boulders (
           id, site_id, name, source_project_id, source_feature_id,
           current_source_version, created_by
-        ) VALUES ($1, $2, 'Integration Boulder', 'rockdev-field', $1, 0, $3)
+        ) VALUES ($1, $2, 'Integration Boulder', 'rockdev-field', $1, 1, $3)
       `,
       [boulderId, siteId, userId],
     );

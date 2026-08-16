@@ -12,6 +12,26 @@ export interface DrawpileMessageEventLike {
   data: unknown;
 }
 
+export interface DrawpileHandoffLifetime {
+  readonly signal: AbortSignal;
+  isActive(): boolean;
+  dispose(): void;
+}
+
+export function createDrawpileHandoffLifetime(): DrawpileHandoffLifetime {
+  const controller = new AbortController();
+  let active = true;
+  return {
+    signal: controller.signal,
+    isActive: () => active,
+    dispose: () => {
+      if (!active) return;
+      active = false;
+      controller.abort();
+    },
+  };
+}
+
 export function drawpileSignerRequest(
   message: DrawpileAuthenticateMessage,
   username: string,

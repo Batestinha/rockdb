@@ -246,7 +246,7 @@ export const DrawpileProvisioningContractV1Schema = z
     backgroundBlobId: UuidSchema,
     backgroundBlobSha256: Sha256Schema,
     backgroundPixelSha256: Sha256Schema,
-    sessionAlias: NonEmptyIdentifierSchema,
+    sessionAlias: z.string().regex(/^topo-[0-9a-f]{19}$/u),
     adminDescription: z.string().min(1).max(2_000),
     adminDescriptionSha256: Sha256Schema,
     resetThreshold: z.literal(0),
@@ -268,7 +268,7 @@ export type DrawpileProvisioningContractV1 = z.infer<
 
 export const DrawpileHistoryIndexSchema = z
   .object({
-    sessionUlid: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/u),
+    sessionUlid: z.string().regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u),
     resetStartId: z.number().int().min(0).max(4_294_967_295),
     historyPosition: z.number().int().min(0).max(4_294_967_295),
   })

@@ -9,6 +9,8 @@ import { z } from "zod";
 import {
   AddressableMerginChangeSchema,
   MERGIN_CE_SUPPORTED_VERSION,
+  MERGIN_NATIVE_EMPTY_V0_PROVENANCE,
+  ROCKDEV_COMPANION_V1_PROVENANCE,
   type MerginCeNetworkTransport,
 } from "./mergin-ce-2025-7-3-adapter.js";
 
@@ -72,6 +74,7 @@ const MerginProjectPathSchema = z
 const RequestSchema = z
   .object({
     providerNamespace: NonEmptyIdentifierSchema,
+    expectedProjectId: UuidSchema,
     projectPath: z.string(),
     expectedVersion: z.number().int().nonnegative().safe(),
   })
@@ -190,13 +193,30 @@ const FinalTransportValueSchema = z
   .object({
     schemaVersion: z.literal(1),
     finalized: z.literal(true),
+    provenanceKind: z.literal(ROCKDEV_COMPANION_V1_PROVENANCE),
     providerNamespace: NonEmptyIdentifierSchema,
+    upstreamProjectId: UuidSchema,
     projectPath: z.string(),
-    projectVersion: z.number().int().nonnegative().safe(),
+    projectVersion: z.number().int().positive().safe(),
     versionManifestSha256: Sha256Schema,
     fieldSchemaVersion: NonEmptyIdentifierSchema,
     merginAuthor: NonEmptyIdentifierSchema,
     changes: z.array(AddressableMerginChangeSchema).max(10_000),
+  })
+  .strict();
+
+const NativeEmptyV0TransportValueSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    finalized: z.literal(true),
+    provenanceKind: z.literal(MERGIN_NATIVE_EMPTY_V0_PROVENANCE),
+    providerNamespace: NonEmptyIdentifierSchema,
+    upstreamProjectId: UuidSchema,
+    projectPath: z.string(),
+    projectVersion: z.literal(0),
+    versionManifestSha256: Sha256Schema,
+    merginAuthor: NonEmptyIdentifierSchema,
+    changes: z.array(AddressableMerginChangeSchema).length(0),
   })
   .strict();
 
@@ -317,6 +337,7 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
 
   async readFinalProjectVersion(input: {
     providerNamespace: string;
+    expectedProjectId: string;
     projectPath: string;
     expectedVersion: number;
   }): Promise<unknown | null> {
@@ -351,6 +372,12 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       "current project",
     );
     assertProjectIdentity(currentProject, projectPath.namespace, projectPath.projectName);
+    if (currentProject.id !== request.expectedProjectId) {
+      throw new MerginCeHttpTransportError(
+        "upstream_project_identity_mismatch",
+        "the Mergin project path now resolves to a different immutable project UUID",
+      );
+    }
     const currentVersion = parseVersionNumber(currentProject.version);
     if (currentVersion < request.expectedVersion) return null;
 
@@ -371,7 +398,11 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       "project version snapshot",
     );
     assertProjectIdentity(snapshot, projectPath.namespace, projectPath.projectName);
-    if (snapshot.id !== currentProject.id || snapshot.version !== versionName) {
+    if (
+      snapshot.id !== request.expectedProjectId ||
+      snapshot.id !== currentProject.id ||
+      snapshot.version !== versionName
+    ) {
       throw new MerginCeHttpTransportError(
         "project_version_identity_mismatch",
         "Mergin returned a project snapshot with inconsistent identity",
@@ -404,6 +435,50 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
         "project_version_identity_mismatch",
         "Mergin returned version metadata with inconsistent identity",
       );
+    }
+
+    const manifestFiles = snapshot.files
+      .map((file) => ({ path: file.path, size: file.size, checksum: file.checksum }))
+      .sort((left, right) => compareMerginManifestPaths(left.path, right.path));
+    const versionManifestSha256 = createHash("sha256")
+      .update(
+        canonicalJson({
+          schemaVersion: 1,
+          projectId: snapshot.id,
+          namespace: snapshot.namespace,
+          projectName: snapshot.name,
+          version: snapshot.version,
+          author: version.author,
+          created: version.created,
+          files: manifestFiles,
+        }),
+      )
+      .digest("hex");
+
+    if (request.expectedVersion === 0) {
+      const nativeV0IsEmpty =
+        snapshot.files.length === 0 &&
+        version.changes.added.length === 0 &&
+        version.changes.updated.length === 0 &&
+        version.changes.removed.length === 0;
+      if (!nativeV0IsEmpty) {
+        throw new MerginCeHttpTransportError(
+          "invalid_native_v0_baseline",
+          "Mergin v0 is not the native empty project-creation baseline",
+        );
+      }
+      return NativeEmptyV0TransportValueSchema.parse({
+        schemaVersion: 1,
+        finalized: true,
+        provenanceKind: MERGIN_NATIVE_EMPTY_V0_PROVENANCE,
+        providerNamespace: this.providerNamespace,
+        upstreamProjectId: snapshot.id,
+        projectPath: `${snapshot.namespace}/${snapshot.name}`,
+        projectVersion: 0,
+        versionManifestSha256,
+        merginAuthor: version.author,
+        changes: [],
+      });
     }
 
     const companionMetadata = snapshot.files.find(
@@ -467,28 +542,12 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       );
     }
 
-    const manifestFiles = snapshot.files
-      .map((file) => ({ path: file.path, size: file.size, checksum: file.checksum }))
-      .sort((left, right) => left.path.localeCompare(right.path));
-    const versionManifestSha256 = createHash("sha256")
-      .update(
-        canonicalJson({
-          schemaVersion: 1,
-          projectId: snapshot.id,
-          namespace: snapshot.namespace,
-          projectName: snapshot.name,
-          version: snapshot.version,
-          author: version.author,
-          created: version.created,
-          files: manifestFiles,
-        }),
-      )
-      .digest("hex");
-
     return FinalTransportValueSchema.parse({
       schemaVersion: 1,
       finalized: true,
+      provenanceKind: ROCKDEV_COMPANION_V1_PROVENANCE,
       providerNamespace: this.providerNamespace,
+      upstreamProjectId: snapshot.id,
       projectPath: `${snapshot.namespace}/${snapshot.name}`,
       projectVersion: request.expectedVersion,
       versionManifestSha256,
@@ -706,6 +765,32 @@ function parseVersionNumber(versionName: string): number {
     );
   }
   return parsed;
+}
+
+/**
+ * Orders manifest paths by Unicode scalar value without consulting the host's
+ * locale or ICU data. Unpaired UTF-16 surrogates are compared by their code
+ * unit value, which also remains deterministic for malformed-but-parseable
+ * JSON strings.
+ */
+export function compareMerginManifestPaths(left: string, right: string): number {
+  const leftIterator = left[Symbol.iterator]();
+  const rightIterator = right[Symbol.iterator]();
+  while (true) {
+    const leftPart = leftIterator.next();
+    const rightPart = rightIterator.next();
+    if (leftPart.done || rightPart.done) {
+      if (leftPart.done && rightPart.done) return 0;
+      return leftPart.done ? -1 : 1;
+    }
+    const leftCodePoint = leftPart.value.codePointAt(0);
+    const rightCodePoint = rightPart.value.codePointAt(0);
+    if (leftCodePoint === undefined || rightCodePoint === undefined) {
+      throw new Error("unreachable empty Unicode iterator value");
+    }
+    if (leftCodePoint < rightCodePoint) return -1;
+    if (leftCodePoint > rightCodePoint) return 1;
+  }
 }
 
 function assertProjectIdentity(

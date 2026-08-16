@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createDrawpileHandoffLifetime,
   drawpileSignerRequest,
   suggestedUsername,
   trustedDrawpileAuthenticateMessage,
@@ -7,7 +8,7 @@ import {
 
 const source = {};
 const origin = "https://rockdev.topomare.test";
-const username = "AY_T3X9VfDOyx2bG9_FNKg";
+const username = "tm_alias_test_00000001";
 const data = {
   type: "auth-authenticate",
   args: { nonce: "123456789abcdef", s: "99", group: "topomare-rockdev" },
@@ -50,5 +51,16 @@ describe("Drawpile browser message boundary", () => {
     expect(() => suggestedUsername(`?name=${username}&extra=1`, username)).toThrow(
       /unsupported/u,
     );
+  });
+
+  it("aborts and permanently deactivates a disposed handoff generation", () => {
+    const lifetime = createDrawpileHandoffLifetime();
+    expect(lifetime.isActive()).toBe(true);
+    expect(lifetime.signal.aborted).toBe(false);
+    lifetime.dispose();
+    expect(lifetime.isActive()).toBe(false);
+    expect(lifetime.signal.aborted).toBe(true);
+    lifetime.dispose();
+    expect(lifetime.isActive()).toBe(false);
   });
 });

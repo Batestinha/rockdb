@@ -16,7 +16,9 @@ import type { DatabasePool } from "../database.js";
 import {
   type AddressableMerginChange,
   type MerginCeFinalVersion,
+  MERGIN_NATIVE_EMPTY_V0_PROVENANCE,
   MerginCe2025_7_3Adapter,
+  ROCKDEV_COMPANION_V1_PROVENANCE,
 } from "./mergin-ce-2025-7-3-adapter.js";
 import {
   evaluateSiteChange,
@@ -37,6 +39,8 @@ type EffectiveMutationPermissions = ReadonlySet<MutationPermissionKey>;
 interface ProjectRow {
   id: string;
   provider_namespace: string;
+  upstream_project_id: string;
+  registrar_user_id: string;
   project_path: string;
   field_schema_version: string;
   enabled: boolean;
@@ -162,6 +166,7 @@ export class MerginReconciliationService {
     const finalVersion = await this.adapter.readFinalVersion({
       id: registration.id,
       providerNamespace: registration.provider_namespace,
+      upstreamProjectId: registration.upstream_project_id,
       projectPath: registration.project_path,
       fieldSchemaVersion: registration.field_schema_version,
       nextVersion: requestedNextVersion,
@@ -198,24 +203,28 @@ export class MerginReconciliationService {
         );
       }
 
-      const actorUserId = await this.resolveMerginAuthor(client, lockedProject, finalVersion);
-      const permissions = await this.resolveMutationPermissions(
-        client,
-        actorUserId,
-        lockedProject.id,
-      );
+      const nativeBaseline =
+        finalVersion.provenanceKind === MERGIN_NATIVE_EMPTY_V0_PROVENANCE;
+      const actorUserId = nativeBaseline
+        ? lockedProject.registrar_user_id
+        : await this.resolveMerginAuthor(client, lockedProject, finalVersion);
+      const permissions = nativeBaseline
+        ? new Set<MutationPermissionKey>()
+        : await this.resolveMutationPermissions(client, actorUserId, lockedProject.id);
       const classified = this.classifyChanges(finalVersion);
-      this.validateAcceptedContractSubset(projectId, finalVersion, classified.applicable);
+      if (!nativeBaseline) {
+        this.validateAcceptedContractSubset(projectId, finalVersion, classified.applicable);
+      }
 
       const batch = await client.query<{ id: string }>(
         `
           INSERT INTO rockdev.intake_batches (
             project_id, project_version, field_schema_version, changeset_sha256,
-            mergin_author, actor_user_id, payload, outcome,
+            mergin_author, actor_user_id, payload, outcome, provenance_kind,
             change_count, applied_count, quarantined_count
           ) VALUES (
             $1, $2, $3, $4, $5, $6, $7::jsonb,
-            'APPLIED_WITH_QUARANTINE', $8, 0, $8
+            $8, $9, $10, 0, $10
           )
           RETURNING id
         `,
@@ -227,6 +236,8 @@ export class MerginReconciliationService {
           finalVersion.merginAuthor,
           actorUserId,
           finalVersion.canonicalPayload,
+          nativeBaseline ? "APPLIED" : "APPLIED_WITH_QUARANTINE",
+          finalVersion.provenanceKind,
           finalVersion.changes.length,
         ],
       );
@@ -287,7 +298,8 @@ export class MerginReconciliationService {
           UPDATE rockdev.intake_batches
           SET outcome = $2,
               applied_count = $3,
-              quarantined_count = $4
+              quarantined_count = $4,
+              finalized_at = clock_timestamp()
           WHERE id = $1
         `,
         [batchId, outcome, appliedCount, quarantinedCount],
@@ -297,16 +309,22 @@ export class MerginReconciliationService {
           INSERT INTO audit.events (
             actor_user_id, actor_service, action, target_type, target_id, detail
           ) VALUES (
-            $1, $2, 'rockdev.mergin.version.reconciled',
-            'rockdev.mergin_project_version', $3, $4::jsonb
+            $1, $2, $3,
+            'rockdev.mergin_project_version', $4, $5::jsonb
           )
         `,
         [
           actorUserId,
           RECONCILER_SERVICE_ID,
+          nativeBaseline
+            ? "rockdev.mergin.native_v0_baseline.reconciled"
+            : "rockdev.mergin.version.reconciled",
           `${projectId}:${finalVersion.projectVersion}`,
           JSON.stringify({
             batchId,
+            provenanceKind: finalVersion.provenanceKind,
+            upstreamProjectId: finalVersion.upstreamProjectId,
+            merginAuthor: finalVersion.merginAuthor,
             changesetSha256: finalVersion.changesetSha256,
             versionManifestSha256: finalVersion.versionManifestSha256,
             outcome,
@@ -327,6 +345,7 @@ export class MerginReconciliationService {
             batchId,
             projectId,
             projectVersion: finalVersion.projectVersion,
+            provenanceKind: finalVersion.provenanceKind,
             outcome,
             appliedCount,
             quarantinedCount,
@@ -355,7 +374,8 @@ export class MerginReconciliationService {
   private async readProject(projectId: string): Promise<ProjectRow> {
     const result = await this.pool.query<ProjectRow>(
       `
-        SELECT id, provider_namespace, project_path, field_schema_version,
+        SELECT id, provider_namespace, upstream_project_id, registrar_user_id,
+               project_path, field_schema_version,
                enabled, last_reconciled_version
         FROM rockdev.mergin_projects
         WHERE id = $1
@@ -381,7 +401,8 @@ export class MerginReconciliationService {
   private async lockProject(client: PoolClient, projectId: string): Promise<ProjectRow> {
     const result = await client.query<ProjectRow>(
       `
-        SELECT id, provider_namespace, project_path, field_schema_version,
+        SELECT id, provider_namespace, upstream_project_id, registrar_user_id,
+               project_path, field_schema_version,
                enabled, last_reconciled_version
         FROM rockdev.mergin_projects
         WHERE id = $1
@@ -511,11 +532,23 @@ export class MerginReconciliationService {
   ): void {
     if (
       finalVersion.providerNamespace !== project.provider_namespace ||
+      finalVersion.upstreamProjectId !== project.upstream_project_id ||
       finalVersion.projectPath !== project.project_path
     ) {
       throw new MerginReconciliationError(
         "project_identity_changed",
         "registered Mergin project identity changed while a version was being fetched",
+      );
+    }
+    if (
+      (finalVersion.provenanceKind === MERGIN_NATIVE_EMPTY_V0_PROVENANCE &&
+        (finalVersion.projectVersion !== 0 || finalVersion.changes.length !== 0)) ||
+      (finalVersion.provenanceKind === ROCKDEV_COMPANION_V1_PROVENANCE &&
+        finalVersion.projectVersion === 0)
+    ) {
+      throw new MerginReconciliationError(
+        "project_version_provenance_mismatch",
+        "Mergin project version does not match its verified provenance kind",
       );
     }
     if (finalVersion.fieldSchemaVersion !== project.field_schema_version) {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Sha256Schema, UuidSchema } from "./common.js";
+import { Sha256Schema } from "./common.js";
 
 export const DrawpileGroupSchema = z
   .string()
@@ -13,9 +13,11 @@ export const DrawpileKeyIdSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
 
-// Drawpile 2.3.0 rejects usernames longer than 22 UTF-16 code units. The
-// canonical Topomare projection below is exactly 22 ASCII base64url bytes.
-export const DrawpileUsernameSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/u);
+// Drawpile 2.3.0 rejects usernames longer than 22 UTF-16 code units and
+// compares them case-insensitively. Topomare therefore provisions one stable,
+// lower-case, database-unique provider alias instead of deriving a username
+// from a canonical identity field.
+export const DrawpileUsernameSchema = z.string().regex(/^[a-z0-9_-]{22}$/u);
 
 // The server serializes its non-zero quint64 nonce with
 // QString::number(value, 16), so leading zeroes are omitted.
@@ -48,6 +50,11 @@ export const DrawpileExternalAuthResponseSchema = z.discriminatedUnion("status",
   z.object({ status: z.literal("banned") }).strict(),
 ]);
 export type DrawpileExternalAuthResponse = z.infer<typeof DrawpileExternalAuthResponseSchema>;
+
+export const DrawpileIdentityResponseSchema = z
+  .object({ username: DrawpileUsernameSchema })
+  .strict();
+export type DrawpileIdentityResponse = z.infer<typeof DrawpileIdentityResponseSchema>;
 
 export const DrawpileExternalAuthContractSchema = z
   .object({
@@ -100,26 +107,3 @@ export const DrawpileIdentifiedMessageSchema = z
     token: z.string().min(1).max(16_384),
   })
   .strict();
-
-export function topomareDrawpileUsername(userId: string): string {
-  const hex = UuidSchema.parse(userId).replaceAll("-", "").toLowerCase();
-  const bytes = Array.from({ length: 16 }, (_, index) =>
-    Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16),
-  );
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  let encoded = "";
-  for (let index = 0; index < bytes.length; index += 3) {
-    const first = bytes[index]!;
-    const second = bytes[index + 1];
-    const third = bytes[index + 2];
-    encoded += alphabet[first >> 2];
-    encoded += alphabet[((first & 0x03) << 4) | ((second ?? 0) >> 4)];
-    if (second !== undefined) {
-      encoded += alphabet[((second & 0x0f) << 2) | ((third ?? 0) >> 6)];
-    }
-    if (third !== undefined) {
-      encoded += alphabet[third & 0x3f];
-    }
-  }
-  return DrawpileUsernameSchema.parse(encoded);
-}
