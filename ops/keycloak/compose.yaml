@@ -1,0 +1,21 @@
+services:
+  keycloak:
+    image: "${TOPOMARE_KEYCLOAK_IMAGE:?TOPOMARE_KEYCLOAK_IMAGE is required}"
+    command:
+      - start-dev
+      - --import-realm
+      - --http-host=0.0.0.0
+      - --http-port=8080
+      - --features=passkeys
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: "${KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:?KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME is required}"
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:?KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD is required}"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+    ports:
+      - "${TOPOMARE_KEYCLOAK_BIND_ADDRESS:?launcher must derive TOPOMARE_KEYCLOAK_BIND_ADDRESS}:${TOPOMARE_KEYCLOAK_PORT:?launcher must derive TOPOMARE_KEYCLOAK_PORT}:8080"
+    volumes:
+      - "${TOPOMARE_KEYCLOAK_IMPORT_FILE:?launcher must set TOPOMARE_KEYCLOAK_IMPORT_FILE}:/opt/keycloak/data/import/topomare-realm.json:ro"
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"

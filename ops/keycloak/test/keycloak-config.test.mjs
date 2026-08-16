@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  readRealmTemplate,
+  renderRealmConfiguration,
+  templateTokens,
+  validateRealmConfiguration,
+  writeRealmConfiguration
+} from "../config.mjs";
+
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const templatePath = path.resolve(directory, "../realm.template.json");
+const composePath = path.resolve(directory, "../compose.yaml");
+
+async function fixtureEnvironment() {
+  const temporary = await mkdtemp(path.join(os.tmpdir(), "topomare-keycloak-test-"));
+  const hubSecretFile = path.join(temporary, "hub-secret");
+  const catalogSecretFile = path.join(temporary, "catalog-secret");
+  await writeFile(hubSecretFile, `${"h".repeat(48)}\n`, { mode: 0o600 });
+  await writeFile(catalogSecretFile, `${"c".repeat(48)}\n`, { mode: 0o600 });
+  return {
+    temporary,
+    environment: {
+      TOPOMARE_OIDC_ISSUER: "http://127.0.0.1:58080/realms/topomare",
+      TOPOMARE_OIDC_AUDIENCE: "topomare-api",
+      TOPOMARE_HUB_ORIGIN: "http://hub.localhost:5173",
+      TOPOMARE_CATALOG_ORIGIN: "http://catalog.localhost:5174",
+      TOPOMARE_HUB_OIDC_CLIENT_ID: "topomare-hub",
+      TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: hubSecretFile,
+      TOPOMARE_CATALOG_OIDC_CLIENT_ID: "topomare-catalog",
+      TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile
+    }
+  };
+}
+
+test("tracked realm template is strict, secret-free, and IAM-authoritative", async () => {
+  const source = await readFile(templatePath, "utf8");
+  const realm = JSON.parse(source);
+
+  validateRealmConfiguration(realm);
+  assert.equal(realm.users.length, 0);
+  assert.equal(realm.roles.realm[0].name, "platform-operator-bootstrap");
+  assert.equal(realm.clients.some((client) => client.authorizationServicesEnabled === true), false);
+  assert.equal(source.includes(templateTokens.hubClientSecret), true);
+  assert.equal(source.includes(templateTokens.catalogClientSecret), true);
+  assert.equal(source.includes("local-development-only"), false);
+});
+
+test("local Compose configuration receives image, bind, import, and admin values through the environment", async () => {
+  const source = await readFile(composePath, "utf8");
+
+  assert.match(source, /\$\{TOPOMARE_KEYCLOAK_IMAGE:\?/);
+  assert.match(source, /\$\{KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:\?/);
+  assert.match(source, /\$\{KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:\?/);
+  assert.match(source, /\$\{TOPOMARE_KEYCLOAK_BIND_ADDRESS:\?/);
+  assert.match(source, /\$\{TOPOMARE_KEYCLOAK_PORT:\?/);
+  assert.match(source, /\$\{TOPOMARE_KEYCLOAK_IMPORT_FILE:\?/);
+  assert.match(source, /--import-realm/);
+  assert.match(source, /--features=passkeys/);
+  assert.doesNotMatch(source, /local-development-only|client-secret-secret|topomare-hub-secret/);
+});
+
+test("renderer uses the existing environment contract and exact callbacks", async () => {
+  const { temporary, environment } = await fixtureEnvironment();
+  const { realm } = await renderRealmConfiguration({ environment, templatePath });
+  const hub = realm.clients.find((client) => client.clientId === "topomare-hub");
+  const catalog = realm.clients.find((client) => client.clientId === "topomare-catalog");
+
+  assert.deepEqual(hub.redirectUris, ["http://hub.localhost:5173/api/v1/auth/callback"]);
+  assert.deepEqual(hub.webOrigins, ["http://hub.localhost:5173"]);
+  assert.deepEqual(catalog.redirectUris, ["http://catalog.localhost:5174/api/v1/auth/callback"]);
+  assert.deepEqual(catalog.webOrigins, ["http://catalog.localhost:5174"]);
+  assert.equal(hub.secret, "h".repeat(48));
+  assert.equal(catalog.secret, "c".repeat(48));
+
+  const output = path.join(temporary, "generated", "realm.json");
+  await writeRealmConfiguration(output, realm);
+  assert.equal((await stat(output)).mode & 0o777, 0o600);
+  assert.equal((await readFile(output, "utf8")).includes(templateTokens.hubClientSecret), false);
+});
+
+test("unsafe origins, shared secrets, and weakened clients fail closed", async () => {
+  const { environment } = await fixtureEnvironment();
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: { ...environment, TOPOMARE_HUB_ORIGIN: "https://topomare.test/path" },
+      templatePath
+    }),
+    /must be an origin/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_HUB_ORIGIN: "http://shared.localhost:5173",
+        TOPOMARE_CATALOG_ORIGIN: "http://shared.localhost:5174"
+      },
+      templatePath
+    }),
+    /distinct hostnames for cookie isolation/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE
+      },
+      templatePath
+    }),
+    /secrets must differ/
+  );
+
+  const realm = structuredClone(await readRealmTemplate(templatePath));
+  realm.clients.find((client) => client.clientId === templateTokens.hubClientId).directAccessGrantsEnabled = true;
+  assert.throws(() => validateRealmConfiguration(realm), /disable password\/direct grants/);
+});

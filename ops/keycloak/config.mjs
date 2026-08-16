@@ -1,0 +1,265 @@
+import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+export const templateTokens = Object.freeze({
+  hubClientId: "__TOPOMARE_HUB_CLIENT_ID__",
+  hubClientSecret: "__TOPOMARE_HUB_CLIENT_SECRET__",
+  hubOrigin: "__TOPOMARE_HUB_ORIGIN__",
+  hubBaseUrl: "__TOPOMARE_HUB_BASE_URL__",
+  hubRedirectUri: "__TOPOMARE_HUB_REDIRECT_URI__",
+  catalogClientId: "__TOPOMARE_CATALOG_CLIENT_ID__",
+  catalogClientSecret: "__TOPOMARE_CATALOG_CLIENT_SECRET__",
+  catalogOrigin: "__TOPOMARE_CATALOG_ORIGIN__",
+  catalogBaseUrl: "__TOPOMARE_CATALOG_BASE_URL__",
+  catalogRedirectUri: "__TOPOMARE_CATALOG_REDIRECT_URI__"
+});
+
+const expectedTemplate = Object.freeze({
+  hubClientId: templateTokens.hubClientId,
+  hubClientSecret: templateTokens.hubClientSecret,
+  hubOrigin: templateTokens.hubOrigin,
+  hubBaseUrl: templateTokens.hubBaseUrl,
+  hubRedirectUri: templateTokens.hubRedirectUri,
+  catalogClientId: templateTokens.catalogClientId,
+  catalogClientSecret: templateTokens.catalogClientSecret,
+  catalogOrigin: templateTokens.catalogOrigin,
+  catalogBaseUrl: templateTokens.catalogBaseUrl,
+  catalogRedirectUri: templateTokens.catalogRedirectUri
+});
+
+function invariant(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function requireString(environment, name) {
+  const value = environment[name];
+  invariant(typeof value === "string" && value.length > 0, `${name} is required`);
+  invariant(value === value.trim(), `${name} must not contain surrounding whitespace`);
+  return value;
+}
+
+function validateIssuer(value) {
+  const issuer = new URL(value);
+  invariant(issuer.username === "" && issuer.password === "", "TOPOMARE_OIDC_ISSUER must not contain credentials");
+  invariant(issuer.search === "" && issuer.hash === "", "TOPOMARE_OIDC_ISSUER must not contain a query or fragment");
+  invariant(issuer.pathname.replace(/\/$/, "") === "/realms/topomare", "TOPOMARE_OIDC_ISSUER must identify the topomare realm");
+  invariant(issuer.protocol === "https:" || isLoopbackHttp(issuer), "TOPOMARE_OIDC_ISSUER must use HTTPS except on loopback");
+  return issuer;
+}
+
+function isLoopbackHttp(url) {
+  const hostname = url.hostname.toLowerCase();
+  const isLocalhostName = hostname === "localhost" || hostname.endsWith(".localhost");
+  return url.protocol === "http:" && (["127.0.0.1", "[::1]"].includes(hostname) || isLocalhostName);
+}
+
+function validateOrigin(value, name) {
+  const origin = new URL(value);
+  invariant(origin.username === "" && origin.password === "", `${name} must not contain credentials`);
+  invariant(origin.pathname === "/" && origin.search === "" && origin.hash === "", `${name} must be an origin without a path, query, or fragment`);
+  invariant(origin.protocol === "https:" || isLoopbackHttp(origin), `${name} must use HTTPS except on loopback`);
+  invariant(origin.origin === value, `${name} must use its canonical origin form`);
+  return origin.origin;
+}
+
+async function readClientSecret(filename, name, workingDirectory) {
+  const resolved = path.resolve(workingDirectory, filename);
+  const raw = await readFile(resolved, "utf8");
+  const secret = raw.endsWith("\r\n") ? raw.slice(0, -2) : raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+  invariant(secret.length >= 32, `${name} must contain at least 32 characters`);
+  invariant(!/[\r\n]/u.test(secret), `${name} must contain exactly one line`);
+  invariant(secret === secret.trim(), `${name} must not contain surrounding whitespace`);
+  return secret;
+}
+
+export async function readRealmTemplate(templatePath) {
+  return JSON.parse(await readFile(templatePath, "utf8"));
+}
+
+function replaceTokens(value, replacements) {
+  if (Array.isArray(value)) {
+    return value.map((entry) => replaceTokens(entry, replacements));
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, replaceTokens(entry, replacements)]));
+  }
+  if (typeof value !== "string") {
+    return value;
+  }
+  if (Object.hasOwn(replacements, value)) {
+    return replacements[value];
+  }
+  invariant(!value.includes("__TOPOMARE_"), `unknown or embedded realm template token: ${value}`);
+  return value;
+}
+
+export async function renderRealmConfiguration({ environment, templatePath, workingDirectory = process.cwd() }) {
+  const issuer = validateIssuer(requireString(environment, "TOPOMARE_OIDC_ISSUER"));
+  invariant(requireString(environment, "TOPOMARE_OIDC_AUDIENCE") === "topomare-api", "TOPOMARE_OIDC_AUDIENCE must be topomare-api");
+
+  const hubClientId = requireString(environment, "TOPOMARE_HUB_OIDC_CLIENT_ID");
+  const catalogClientId = requireString(environment, "TOPOMARE_CATALOG_OIDC_CLIENT_ID");
+  invariant(hubClientId !== catalogClientId, "hub and catalog OIDC client IDs must differ");
+  invariant(![hubClientId, catalogClientId].includes("topomare-api"), "interactive client IDs must differ from the API audience");
+
+  const hubOrigin = validateOrigin(requireString(environment, "TOPOMARE_HUB_ORIGIN"), "TOPOMARE_HUB_ORIGIN");
+  const catalogOrigin = validateOrigin(requireString(environment, "TOPOMARE_CATALOG_ORIGIN"), "TOPOMARE_CATALOG_ORIGIN");
+  invariant(hubOrigin !== catalogOrigin, "hub and catalog origins must differ");
+  invariant(new URL(hubOrigin).hostname !== new URL(catalogOrigin).hostname, "hub and catalog origins must use distinct hostnames for cookie isolation");
+
+  const hubClientSecret = await readClientSecret(
+    requireString(environment, "TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE"),
+    "TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE",
+    workingDirectory
+  );
+  const catalogClientSecret = await readClientSecret(
+    requireString(environment, "TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE"),
+    "TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE",
+    workingDirectory
+  );
+  invariant(hubClientSecret !== catalogClientSecret, "hub and catalog OIDC client secrets must differ");
+
+  const replacements = {
+    [templateTokens.hubClientId]: hubClientId,
+    [templateTokens.hubClientSecret]: hubClientSecret,
+    [templateTokens.hubOrigin]: hubOrigin,
+    [templateTokens.hubBaseUrl]: `${hubOrigin}/`,
+    [templateTokens.hubRedirectUri]: `${hubOrigin}/api/v1/auth/callback`,
+    [templateTokens.catalogClientId]: catalogClientId,
+    [templateTokens.catalogClientSecret]: catalogClientSecret,
+    [templateTokens.catalogOrigin]: catalogOrigin,
+    [templateTokens.catalogBaseUrl]: `${catalogOrigin}/`,
+    [templateTokens.catalogRedirectUri]: `${catalogOrigin}/api/v1/auth/callback`
+  };
+
+  const realm = replaceTokens(await readRealmTemplate(templatePath), replacements);
+  const expected = {
+    hubClientId,
+    hubClientSecret,
+    hubOrigin,
+    hubBaseUrl: `${hubOrigin}/`,
+    hubRedirectUri: `${hubOrigin}/api/v1/auth/callback`,
+    catalogClientId,
+    catalogClientSecret,
+    catalogOrigin,
+    catalogBaseUrl: `${catalogOrigin}/`,
+    catalogRedirectUri: `${catalogOrigin}/api/v1/auth/callback`
+  };
+  validateRealmConfiguration(realm, expected);
+  return { realm, issuer };
+}
+
+function findClient(realm, clientId) {
+  return realm.clients?.find((client) => client.clientId === clientId);
+}
+
+function validateInteractiveClient(client, expected, label) {
+  invariant(client !== undefined, `${label} client is missing`);
+  invariant(client.enabled === true, `${label} client must be enabled`);
+  invariant(client.protocol === "openid-connect", `${label} client must use OpenID Connect`);
+  invariant(client.clientAuthenticatorType === "client-secret", `${label} client must use client-secret authentication`);
+  invariant(client.secret === expected.clientSecret, `${label} client secret is not the expected secret or template token`);
+  invariant(client.bearerOnly === false && client.publicClient === false, `${label} client must be confidential`);
+  invariant(client.standardFlowEnabled === true, `${label} client must enable authorization code flow`);
+  invariant(client.implicitFlowEnabled === false, `${label} client must disable implicit flow`);
+  invariant(client.directAccessGrantsEnabled === false, `${label} client must disable password/direct grants`);
+  invariant(client.serviceAccountsEnabled === false, `${label} client must disable service accounts`);
+  invariant(client.authorizationServicesEnabled === false, `${label} client must not own application authorization`);
+  invariant(client.fullScopeAllowed === false, `${label} client must not receive unconstrained realm scopes`);
+  invariant(client.attributes?.["pkce.code.challenge.method"] === "S256", `${label} client must require S256 PKCE`);
+  invariant(client.rootUrl === expected.origin, `${label} client root URL must equal its exact origin`);
+  invariant(client.baseUrl === expected.baseUrl, `${label} client base URL must equal its exact origin`);
+  invariant(JSON.stringify(client.redirectUris) === JSON.stringify([expected.redirectUri]), `${label} client must have one exact callback URI`);
+  invariant(JSON.stringify(client.webOrigins) === JSON.stringify([expected.origin]), `${label} client must have one exact web origin`);
+  invariant(!client.redirectUris.some((uri) => uri.includes("*")), `${label} redirect URI must not contain a wildcard`);
+  invariant(client.defaultClientScopes?.includes("topomare-api-audience"), `${label} client must include the API audience scope`);
+}
+
+export function validateRealmConfiguration(realm, expected = expectedTemplate) {
+  invariant(realm !== null && typeof realm === "object" && !Array.isArray(realm), "realm must be a JSON object");
+  invariant(realm.realm === "topomare", "realm name must be topomare");
+  invariant(realm.enabled === true, "realm must be enabled");
+  invariant(realm.sslRequired === "external", "realm must require TLS outside local development");
+  invariant(realm.registrationAllowed === false, "unmediated Keycloak self-registration must remain disabled");
+  invariant(realm.loginWithEmailAllowed === false, "email must not act as the cross-service login identifier");
+  invariant(realm.bruteForceProtected === true, "brute-force protection must be enabled");
+
+  invariant(realm.webAuthnPolicyUserVerificationRequirement === "preferred", "second-factor WebAuthn must prefer user verification");
+  invariant(realm.webAuthnPolicyResidentKey === "preferred", "WebAuthn discoverable credentials must be preferred");
+  invariant(realm.webAuthnPolicyAvoidSameAuthenticatorRegister === true, "duplicate WebAuthn authenticators must be rejected");
+  invariant(!Object.hasOwn(realm, "webAuthnPolicyRequireResidentKey"), "deprecated WebAuthn resident-key policy must not be used");
+  invariant(realm.webAuthnPolicyPasswordlessResidentKey === "required", "passkeys must require discoverable credentials");
+  invariant(realm.webAuthnPolicyPasswordlessUserVerificationRequirement === "required", "passkeys must require user verification");
+  invariant(realm.webAuthnPolicyPasswordlessAvoidSameAuthenticatorRegister === true, "duplicate passkeys must be rejected");
+  invariant(!Object.hasOwn(realm, "webAuthnPolicyPasswordlessRequireResidentKey"), "deprecated passkey resident-key policy must not be used");
+  invariant(realm.webAuthnPolicyPasswordlessPasskeysEnabled === true, "passkey login support must be enabled");
+  invariant(realm.webAuthnPolicyPasswordlessMediation === "conditional", "passkeys must use conditional mediation");
+  invariant(realm.requiredActions?.some((action) => action.alias === "webauthn-register" && action.enabled === true), "WebAuthn registration action must be enabled");
+  invariant(realm.requiredActions?.some((action) => action.alias === "webauthn-register-passwordless" && action.enabled === true), "passkey registration action must be enabled");
+
+  const realmRoles = realm.roles?.realm ?? [];
+  invariant(realmRoles.length === 1, "the realm may contain only the owner bootstrap role");
+  invariant(realmRoles[0].name === "platform-operator-bootstrap", "the sole realm role must be platform-operator-bootstrap");
+  invariant(realmRoles[0].composite === false && realmRoles[0].clientRole === false, "the bootstrap marker must be a simple realm role");
+  invariant(realmRoles[0].description?.includes("grants no Topomare application access"), "the bootstrap role must state its non-authoritative boundary");
+  invariant(Array.isArray(realm.users) && realm.users.length === 0, "realm import must not contain users or credentials");
+
+  const clients = realm.clients ?? [];
+  invariant(clients.length === 3, "realm must contain exactly the API, hub, and catalog clients");
+  invariant(new Set(clients.map((client) => client.clientId)).size === clients.length, "OIDC client IDs must be unique");
+
+  const apiClient = findClient(realm, "topomare-api");
+  invariant(apiClient?.bearerOnly === true, "topomare-api must be an audience-only bearer client");
+  invariant(apiClient.standardFlowEnabled === false && apiClient.directAccessGrantsEnabled === false, "topomare-api must not expose login grants");
+  invariant(apiClient.authorizationServicesEnabled === false, "Keycloak authorization services must remain disabled");
+
+  validateInteractiveClient(findClient(realm, expected.hubClientId), {
+    clientSecret: expected.hubClientSecret,
+    origin: expected.hubOrigin,
+    baseUrl: expected.hubBaseUrl,
+    redirectUri: expected.hubRedirectUri
+  }, "hub");
+  validateInteractiveClient(findClient(realm, expected.catalogClientId), {
+    clientSecret: expected.catalogClientSecret,
+    origin: expected.catalogOrigin,
+    baseUrl: expected.catalogBaseUrl,
+    redirectUri: expected.catalogRedirectUri
+  }, "catalog");
+
+  const audienceScope = realm.clientScopes?.find((scope) => scope.name === "topomare-api-audience");
+  invariant(audienceScope !== undefined, "topomare-api-audience client scope is missing");
+  const audienceMapper = audienceScope.protocolMappers?.find((mapper) => mapper.protocolMapper === "oidc-audience-mapper");
+  invariant(audienceMapper?.config?.["included.client.audience"] === "topomare-api", "audience mapper must target topomare-api");
+  invariant(audienceMapper?.config?.["access.token.claim"] === "true", "API audience must be emitted in access tokens");
+  invariant(audienceMapper?.config?.["id.token.claim"] === "false", "API audience must not be added to ID tokens");
+
+  return realm;
+}
+
+export async function writeRealmConfiguration(outputPath, realm) {
+  const resolved = path.resolve(outputPath);
+  const parent = path.dirname(resolved);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+
+  try {
+    const existing = await lstat(resolved);
+    invariant(!existing.isSymbolicLink(), "realm output path must not be a symbolic link");
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      throw error;
+    }
+  }
+
+  const temporary = `${resolved}.${process.pid}.tmp`;
+  try {
+    await writeFile(temporary, `${JSON.stringify(realm, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+    await rename(temporary, resolved);
+    await chmod(resolved, 0o600);
+  } catch (error) {
+    await unlink(temporary).catch(() => undefined);
+    throw error;
+  }
+  return resolved;
+}
