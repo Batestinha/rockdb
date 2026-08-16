@@ -1,0 +1,797 @@
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  MerginCe2025_7_3Adapter,
+  type MerginCeNetworkTransport,
+} from "../src/rockdev/mergin-ce-2025-7-3-adapter.js";
+import {
+  MerginReconciliationError,
+  MerginReconciliationService,
+} from "../src/rockdev/mergin-reconciliation-service.js";
+
+const { Pool } = pg;
+const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  throw new Error("TOPOMARE_TEST_DATABASE_URL is required for integration tests");
+}
+
+const pool = new Pool({ connectionString: databaseUrl });
+
+class FakeMerginTransport implements MerginCeNetworkTransport {
+  compatibility: unknown = {
+    product: "Mergin Maps Server",
+    edition: "CE",
+    version: "2025.7.3",
+  };
+
+  finalVersion: unknown | null = null;
+
+  async readCompatibilityDocument(): Promise<unknown> {
+    return this.compatibility;
+  }
+
+  async readFinalProjectVersion(): Promise<unknown | null> {
+    return this.finalVersion;
+  }
+}
+
+interface TestProject {
+  projectId: string;
+  userId: string;
+  username: string;
+  providerNamespace: string;
+  projectPath: string;
+  fieldSchemaVersion: string;
+  transport: FakeMerginTransport;
+  service: MerginReconciliationService;
+}
+
+async function createTestProject(): Promise<TestProject> {
+  const projectId = `mergin-integration-${randomUUID()}`;
+  const userId = randomUUID();
+  const username = `scout-${randomUUID()}`;
+  const providerNamespace = `ce-${randomUUID()}`;
+  const projectPath = `field/${randomUUID()}`;
+  const fieldSchemaVersion = "rockdev-qgis-v1";
+  const transport = new FakeMerginTransport();
+
+  await pool.query("INSERT INTO iam.principals (id, kind) VALUES ($1, 'USER')", [userId]);
+  await pool.query(
+    "INSERT INTO iam.users (id, status, display_name) VALUES ($1, 'ACTIVE', $2)",
+    [userId, "Mergin reconciliation integration scout"],
+  );
+  await pool.query("UPDATE iam.applications SET enabled = true WHERE key = 'rockdev'");
+  await pool.query(
+    `
+      INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+      SELECT $1, role_row.id, 'mergin-reconciliation-integration', $1
+      FROM iam.roles AS role_row
+      WHERE role_row.application_key = 'rockdev' AND role_row.key = 'contributor'
+    `,
+    [userId],
+  );
+  await pool.query(
+    `
+      INSERT INTO rockdev.mergin_account_projections (
+        user_id, mergin_username, credential_secret_ref
+      ) VALUES ($1, $2, $3)
+    `,
+    [userId, username, `secret://integration-only/mergin/${username}`],
+  );
+  await pool.query(
+    `
+      INSERT INTO rockdev.mergin_projects (
+        id, provider_namespace, project_path, field_schema_version, enabled
+      ) VALUES ($1, $2, $3, $4, true)
+    `,
+    [projectId, providerNamespace, projectPath, fieldSchemaVersion],
+  );
+  await pool.query(
+    `
+      INSERT INTO rockdev.mergin_project_memberships (
+        project_id, mergin_username, user_id
+      ) VALUES ($1, $2, $3)
+    `,
+    [projectId, username, userId],
+  );
+
+  return {
+    projectId,
+    userId,
+    username,
+    providerNamespace,
+    projectPath,
+    fieldSchemaVersion,
+    transport,
+    service: new MerginReconciliationService(
+      pool,
+      new MerginCe2025_7_3Adapter(transport),
+    ),
+  };
+}
+
+function version(
+  project: TestProject,
+  input: {
+    projectVersion: number;
+    changes: unknown[];
+    author?: string;
+    fieldSchemaVersion?: string;
+    manifest?: string;
+  },
+): unknown {
+  return {
+    schemaVersion: 1,
+    finalized: true,
+    providerNamespace: project.providerNamespace,
+    projectPath: project.projectPath,
+    projectVersion: input.projectVersion,
+    versionManifestSha256: input.manifest ?? "a".repeat(64),
+    fieldSchemaVersion: input.fieldSchemaVersion ?? project.fieldSchemaVersion,
+    merginAuthor: input.author ?? project.username,
+    changes: input.changes,
+  };
+}
+
+afterAll(async () => {
+  await pool.end();
+});
+
+describe("Mergin reconciliation", () => {
+  it("applies a final version once, resolves its actor, and quarantines untrusted changes", async () => {
+    const project = await createTestProject();
+    const areaFeatureId = randomUUID();
+    const siteFeatureId = randomUUID();
+    const boulderFeatureId = randomUUID();
+    const photoFeatureId = randomUUID();
+    const unknownAreaFeatureId = randomUUID();
+    const unresolvedSiteFeatureId = randomUUID();
+    const invalidBoulderFeatureId = randomUUID();
+    const deletedAreaFeatureId = randomUUID();
+    const observedAt = "2026-08-16T12:00:00+00:00";
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 0,
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "PHOTO_SUBMISSION",
+          featureId: photoFeatureId,
+          payload: {
+            boulderFeatureId,
+            relativePath: "photos/first-boulder.jpg",
+            sha256: "1".repeat(64),
+            byteSize: 2_048,
+            mimeType: "image/jpeg",
+            width: 1_024,
+            height: 768,
+            capturedAt: observedAt,
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "BOULDER",
+          featureId: boulderFeatureId,
+          payload: {
+            siteFeatureId,
+            name: "First boulder",
+            notes: "North face",
+            observedAt,
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteFeatureId,
+          payload: {
+            areaFeatureId,
+            name: "Promising hillside",
+            location: { type: "Point", coordinates: [-9.14, 38.72] },
+            state: "POTENTIAL_UNVISITED",
+            observedAt,
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "AREA",
+          featureId: areaFeatureId,
+          payload: { name: "Sintra", observedAt },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: unresolvedSiteFeatureId,
+          payload: {
+            areaFeatureId: unknownAreaFeatureId,
+            name: "Unknown parent",
+            location: { type: "Point", coordinates: [-9.15, 38.73] },
+            state: "POTENTIAL_UNVISITED",
+            observedAt,
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "BOULDER",
+          featureId: invalidBoulderFeatureId,
+          payload: { name: "Missing its site and observation" },
+        },
+        {
+          operation: "DELETE",
+          entityKind: "AREA",
+          featureId: deletedAreaFeatureId,
+        },
+      ],
+    });
+
+    const concurrentResults = await Promise.all([
+      project.service.reconcileNext(project.projectId),
+      project.service.reconcileNext(project.projectId),
+    ]);
+    expect(concurrentResults.map((result) => result.status).sort()).toEqual([
+      "APPLIED_WITH_QUARANTINE",
+      "REPLAYED",
+    ]);
+    expect(concurrentResults[0]).toMatchObject({
+      changeCount: 7,
+      appliedCount: 4,
+      quarantinedCount: 3,
+    });
+    expect(concurrentResults[1]).toMatchObject({
+      changeCount: 7,
+      appliedCount: 4,
+      quarantinedCount: 3,
+    });
+
+    const batch = await pool.query<{
+      count: string;
+      actor_user_id: string;
+      last_reconciled_version: string;
+    }>(
+      `
+        SELECT count(*)::text AS count,
+               min(batch.actor_user_id::text) AS actor_user_id,
+               min(project.last_reconciled_version)::text AS last_reconciled_version
+        FROM rockdev.intake_batches AS batch
+        JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
+        WHERE batch.project_id = $1
+      `,
+      [project.projectId],
+    );
+    expect(batch.rows[0]).toMatchObject({
+      count: "1",
+      actor_user_id: project.userId,
+      last_reconciled_version: "0",
+    });
+
+    const applied = await pool.query<{ accepted: string; protected: string }>(
+      `
+        SELECT
+          (SELECT count(*)::text FROM rockdev.accepted_events AS event
+           JOIN rockdev.intake_batches AS batch ON batch.id = event.intake_batch_id
+           WHERE batch.project_id = $1) AS accepted,
+          (SELECT count(*)::text FROM rockdev.protected_photos AS photo
+           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+           WHERE submission.source_project_id = $1) AS protected
+      `,
+      [project.projectId],
+    );
+    expect(applied.rows[0]).toEqual({ accepted: "4", protected: "0" });
+
+    const photo = await pool.query<{
+      uploader_user_id: string;
+      source_version: string;
+      relative_path: string;
+    }>(
+      `
+        SELECT uploader_user_id, source_version, relative_path
+        FROM rockdev.photo_submissions
+        WHERE source_project_id = $1 AND source_feature_id = $2
+      `,
+      [project.projectId, photoFeatureId],
+    );
+    expect(photo.rows[0]).toMatchObject({
+      uploader_user_id: project.userId,
+      source_version: "0",
+      relative_path: "photos/first-boulder.jpg",
+    });
+
+    const quarantine = await pool.query<{ reason_code: string }>(
+      `
+        SELECT quarantine.reason_code
+        FROM rockdev.quarantined_changes AS quarantine
+        JOIN rockdev.intake_batches AS batch ON batch.id = quarantine.intake_batch_id
+        WHERE batch.project_id = $1
+        ORDER BY quarantine.reason_code
+      `,
+      [project.projectId],
+    );
+    expect(quarantine.rows.map((row) => row.reason_code)).toEqual([
+      "invalid_change",
+      "source_delete_requires_curator",
+      "unknown_area_reference",
+    ]);
+
+    const mediaOutbox = await pool.query<{ count: string }>(
+      `
+        SELECT count(*)::text AS count
+        FROM rockdev.outbox
+        WHERE topic = 'rockdev.mergin.photo.verification.requested'
+          AND payload ->> 'projectId' = $1
+      `,
+      [project.projectId],
+    );
+    expect(mediaOutbox.rows[0]?.count).toBe("1");
+  });
+
+  it("rejects replay conflicts, cursor gaps, schema drift, and unlinked authors without writes", async () => {
+    const project = await createTestProject();
+    const areaFeatureId = randomUUID();
+    const initialChanges = [
+      {
+        operation: "UPSERT",
+        entityKind: "AREA",
+        featureId: areaFeatureId,
+        payload: { name: "Stable area", observedAt: "2026-08-16T12:00:00+00:00" },
+      },
+    ];
+    project.transport.finalVersion = version(project, {
+      projectVersion: 0,
+      changes: initialChanges,
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+    });
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 0,
+      changes: [
+        {
+          ...initialChanges[0],
+          payload: {
+            name: "Conflicting area",
+            observedAt: "2026-08-16T12:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
+      MerginReconciliationError
+    >({ code: "project_version_replay_conflict" });
+
+    project.transport.finalVersion = version(project, { projectVersion: 2, changes: [] });
+    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
+      MerginReconciliationError
+    >({ code: "project_version_gap" });
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 1,
+      changes: [],
+      fieldSchemaVersion: "future-rockdev-qgis-v2",
+    });
+    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
+      MerginReconciliationError
+    >({ code: "field_schema_mismatch" });
+
+    await pool.query(
+      `
+        UPDATE rockdev.mergin_account_projections
+        SET active = false, revoked_at = clock_timestamp()
+        WHERE user_id = $1
+      `,
+      [project.userId],
+    );
+    project.transport.finalVersion = version(project, { projectVersion: 1, changes: [] });
+    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
+      MerginReconciliationError
+    >({ code: "mergin_author_not_linked" });
+    await pool.query(
+      `
+        UPDATE rockdev.mergin_account_projections
+        SET active = true, revoked_at = NULL
+        WHERE user_id = $1
+      `,
+      [project.userId],
+    );
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 1,
+      changes: [],
+      author: "not-linked-to-this-project",
+    });
+    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
+      MerginReconciliationError
+    >({ code: "mergin_author_not_linked" });
+
+    const unchanged = await pool.query<{
+      cursor: string;
+      batches: string;
+      name: string;
+    }>(
+      `
+        SELECT project.last_reconciled_version::text AS cursor,
+               (SELECT count(*)::text FROM rockdev.intake_batches
+                WHERE project_id = project.id) AS batches,
+               area.name
+        FROM rockdev.mergin_projects AS project
+        JOIN rockdev.areas AS area ON area.source_project_id = project.id
+        WHERE project.id = $1 AND area.source_feature_id = $2
+      `,
+      [project.projectId, areaFeatureId],
+    );
+    expect(unchanged.rows[0]).toEqual({ cursor: "0", batches: "1", name: "Stable area" });
+  });
+
+  it("uses deny-wins global and project permissions for source mutations", async () => {
+    const project = await createTestProject();
+    const siteFeatureId = randomUUID();
+    project.transport.finalVersion = version(project, {
+      projectVersion: 0,
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteFeatureId,
+          payload: {
+            name: "Permission test location",
+            location: { type: "Point", coordinates: [-9.22, 38.76] },
+            state: "POTENTIAL_UNVISITED",
+            observedAt: "2026-08-16T12:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+    });
+
+    await pool.query(
+      `
+        INSERT INTO iam.permission_overrides (
+          principal_id, application_key, permission_key,
+          resource_type, resource_id, effect, source, created_by
+        ) VALUES (
+          $1, 'rockdev', 'rockdev.location.transition',
+          'rockdev.mergin_project', $2, 'DENY',
+          'mergin-reconciliation-project-deny', $1
+        )
+      `,
+      [project.userId, project.projectId],
+    );
+    project.transport.finalVersion = version(project, {
+      projectVersion: 1,
+      manifest: "b".repeat(64),
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteFeatureId,
+          payload: {
+            name: "Permission test location",
+            location: { type: "Point", coordinates: [-9.22, 38.76] },
+            state: "SCOUTED",
+            potential: 2,
+            transitionReason: "Must be denied by project override",
+            observedAt: "2026-08-16T13:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED_WITH_QUARANTINE",
+      appliedCount: 0,
+      quarantinedCount: 1,
+    });
+
+    const result = await pool.query<{
+      current_state: string;
+      current_source_version: string;
+      cursor: string;
+      accepted_count: string;
+      reason_code: string;
+    }>(
+      `
+        SELECT site.current_state,
+               site.current_source_version::text AS current_source_version,
+               project.last_reconciled_version::text AS cursor,
+               (SELECT count(*)::text
+                FROM rockdev.accepted_events AS event
+                WHERE event.entity_type = 'site' AND event.entity_id = site.id) AS accepted_count,
+               quarantine.reason_code
+        FROM rockdev.development_sites AS site
+        JOIN rockdev.mergin_projects AS project ON project.id = site.source_project_id
+        JOIN rockdev.intake_batches AS batch
+          ON batch.project_id = project.id AND batch.project_version = 1
+        JOIN rockdev.quarantined_changes AS quarantine
+          ON quarantine.intake_batch_id = batch.id
+        WHERE project.id = $1 AND site.source_feature_id = $2
+      `,
+      [project.projectId, siteFeatureId],
+    );
+    expect(result.rows[0]).toEqual({
+      current_state: "POTENTIAL_UNVISITED",
+      current_source_version: "0",
+      cursor: "1",
+      accepted_count: "1",
+      reason_code: "permission_denied",
+    });
+  });
+
+  it("allocates entity-local accepted-event versions and rolls late failures back", async () => {
+    const project = await createTestProject();
+    const areaFeatureId = randomUUID();
+    project.transport.finalVersion = version(project, {
+      projectVersion: 0,
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "AREA",
+          featureId: areaFeatureId,
+          payload: {
+            name: "Initial interleaving area",
+            observedAt: "2026-08-16T12:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await project.service.reconcileNext(project.projectId);
+
+    await pool.query(
+      `
+        INSERT INTO rockdev.accepted_events (
+          intake_batch_id, entity_type, entity_id, event_type, event_version,
+          payload, payload_sha256, actor_user_id, occurred_at
+        )
+        SELECT batch.id, 'area', area.id, 'curator.note.recorded', 2,
+               '{"interleaved":true}'::jsonb, repeat('d', 64), $2, clock_timestamp()
+        FROM rockdev.intake_batches AS batch
+        JOIN rockdev.areas AS area ON area.source_project_id = batch.project_id
+        WHERE batch.project_id = $1 AND batch.project_version = 0
+      `,
+      [project.projectId, project.userId],
+    );
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 1,
+      manifest: "e".repeat(64),
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "AREA",
+          featureId: areaFeatureId,
+          payload: {
+            name: "Interleaved update",
+            observedAt: "2026-08-16T13:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+    });
+
+    const interleaved = await pool.query<{
+      event_version: string;
+      source_project_version: string;
+    }>(
+      `
+        SELECT event.event_version::text,
+               event.payload ->> 'sourceProjectVersion' AS source_project_version
+        FROM rockdev.accepted_events AS event
+        JOIN rockdev.areas AS area ON area.id = event.entity_id
+        WHERE area.source_project_id = $1
+          AND area.source_feature_id = $2
+          AND event.event_type = 'mergin.area.updated'
+      `,
+      [project.projectId, areaFeatureId],
+    );
+    expect(interleaved.rows[0]).toEqual({
+      event_version: "3",
+      source_project_version: "1",
+    });
+
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION rockdev.test_mergin_reconciler_late_failure()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      BEGIN
+        IF NEW.name = 'mergin-reconciler-test-force-late-failure' THEN
+          RAISE EXCEPTION 'forced late Mergin reconciliation failure';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      DROP TRIGGER IF EXISTS rockdev_test_mergin_reconciler_late_failure
+        ON rockdev.areas;
+      CREATE TRIGGER rockdev_test_mergin_reconciler_late_failure
+      AFTER UPDATE ON rockdev.areas
+      FOR EACH ROW EXECUTE FUNCTION rockdev.test_mergin_reconciler_late_failure();
+    `);
+    try {
+      project.transport.finalVersion = version(project, {
+        projectVersion: 2,
+        manifest: "f".repeat(64),
+        changes: [
+          {
+            operation: "UPSERT",
+            entityKind: "AREA",
+            featureId: areaFeatureId,
+            payload: {
+              name: "mergin-reconciler-test-force-late-failure",
+              observedAt: "2026-08-16T14:00:00+00:00",
+            },
+          },
+        ],
+      });
+      await expect(project.service.reconcileNext(project.projectId)).rejects.toThrow(
+        "forced late Mergin reconciliation failure",
+      );
+    } finally {
+      await pool.query(`
+        DROP TRIGGER IF EXISTS rockdev_test_mergin_reconciler_late_failure
+          ON rockdev.areas;
+        DROP FUNCTION IF EXISTS rockdev.test_mergin_reconciler_late_failure();
+      `);
+    }
+
+    const rolledBack = await pool.query<{
+      cursor: string;
+      batches: string;
+      name: string;
+      accepted_count: string;
+    }>(
+      `
+        SELECT project.last_reconciled_version::text AS cursor,
+               (SELECT count(*)::text FROM rockdev.intake_batches
+                WHERE project_id = project.id) AS batches,
+               area.name,
+               (SELECT count(*)::text FROM rockdev.accepted_events
+                WHERE entity_type = 'area' AND entity_id = area.id) AS accepted_count
+        FROM rockdev.mergin_projects AS project
+        JOIN rockdev.areas AS area ON area.source_project_id = project.id
+        WHERE project.id = $1 AND area.source_feature_id = $2
+      `,
+      [project.projectId, areaFeatureId],
+    );
+    expect(rolledBack.rows[0]).toEqual({
+      cursor: "1",
+      batches: "2",
+      name: "Interleaved update",
+      accepted_count: "3",
+    });
+  });
+
+  it("records lifecycle observations while source deletes leave canonical records intact", async () => {
+    const project = await createTestProject();
+    const siteFeatureId = randomUUID();
+    const observedAt = "2026-08-16T12:00:00+00:00";
+    project.transport.finalVersion = version(project, {
+      projectVersion: 0,
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteFeatureId,
+          payload: {
+            name: "Unvisited location",
+            location: { type: "Point", coordinates: [-9.2, 38.75] },
+            state: "POTENTIAL_UNVISITED",
+            observedAt,
+          },
+        },
+      ],
+    });
+    await project.service.reconcileNext(project.projectId);
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 1,
+      manifest: "b".repeat(64),
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteFeatureId,
+          payload: {
+            name: "Scouted location",
+            location: { type: "Point", coordinates: [-9.2, 38.75] },
+            state: "SCOUTED",
+            potential: 3,
+            transitionReason: "In-person scouting completed",
+            observedAt: "2026-08-16T13:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+      appliedCount: 1,
+    });
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 2,
+      manifest: "c".repeat(64),
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteFeatureId,
+          payload: {
+            name: "Scouted location",
+            location: { type: "Point", coordinates: [-9.2, 38.75] },
+            state: "SCOUTED",
+            potential: 2,
+            observedAt: "2026-08-16T14:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+      appliedCount: 1,
+    });
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 3,
+      manifest: "d".repeat(64),
+      changes: [
+        {
+          operation: "DELETE",
+          entityKind: "SITE",
+          featureId: siteFeatureId,
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED_WITH_QUARANTINE",
+      appliedCount: 0,
+      quarantinedCount: 1,
+    });
+
+    const site = await pool.query<{
+      current_state: string;
+      current_state_version: string;
+      current_potential: number;
+      current_source_version: string;
+      state_events: string;
+      state_event_versions: string;
+      observation_events: string;
+      visits: string;
+      cursor: string;
+    }>(
+      `
+        SELECT site.current_state,
+               site.current_state_version::text AS current_state_version,
+               site.current_potential,
+               site.current_source_version::text AS current_source_version,
+               (SELECT count(*)::text FROM rockdev.site_state_events
+                WHERE site_id = site.id) AS state_events,
+               (SELECT string_agg(event_version::text, ',' ORDER BY event_version)
+                FROM rockdev.site_state_events
+                WHERE site_id = site.id) AS state_event_versions,
+               (SELECT count(*)::text FROM rockdev.site_state_events
+                WHERE site_id = site.id AND event_version = 3
+                  AND from_state IS NULL AND to_state = 'SCOUTED') AS observation_events,
+               (SELECT count(*)::text FROM rockdev.scouting_visits
+                WHERE site_id = site.id) AS visits,
+               project.last_reconciled_version::text AS cursor
+        FROM rockdev.development_sites AS site
+        JOIN rockdev.mergin_projects AS project ON project.id = site.source_project_id
+        WHERE site.source_project_id = $1 AND site.source_feature_id = $2
+      `,
+      [project.projectId, siteFeatureId],
+    );
+    expect(site.rows[0]).toEqual({
+      current_state: "SCOUTED",
+      current_state_version: "2",
+      current_potential: 2,
+      current_source_version: "2",
+      state_events: "3",
+      state_event_versions: "1,2,3",
+      observation_events: "1",
+      visits: "2",
+      cursor: "3",
+    });
+  });
+});
