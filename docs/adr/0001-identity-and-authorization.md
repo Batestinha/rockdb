@@ -18,6 +18,6 @@ OIDC clients and never impersonate a person implicitly.
 - Replacing the credential provider does not change catalog authorship IDs.
 - Piwigo, WABP, Mergin, and Drawpile identifiers are projections, not identity.
 - Landing-page visibility is presentation; every destination enforces access.
-- Domain and Tailscale operator-console origins use the same principal and
-  `operator_console.full` grant.
-
+- The canonical operator-console origin is
+  `https://wabpconsole.topomare.de`. It and the alternate Tailscale origin use
+  the same principal and `operator_console.full` grant.
