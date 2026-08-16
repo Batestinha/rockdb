@@ -1,0 +1,21 @@
+services:
+  database-test:
+    image: ${TOPOMARE_POSTGRES_IMAGE:?set TOPOMARE_POSTGRES_IMAGE}
+    environment:
+      POSTGRES_DB: topomare_test
+      POSTGRES_USER: topomare_test
+      POSTGRES_PASSWORD: local-test-only
+    ports:
+      - "127.0.0.1:${TOPOMARE_TEST_DATABASE_PORT:-55432}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "test \"$$(cat /proc/1/comm)\" = postgres && pg_isready -U topomare_test -d topomare_test",
+        ]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    restart: "no"

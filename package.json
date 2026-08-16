@@ -1,0 +1,35 @@
+{
+  "name": "topomare-platform",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22",
+    "npm": ">=10"
+  },
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm --workspace @topomare/contracts run build && npm run typecheck --workspaces --if-present",
+    "test": "npm --workspace @topomare/contracts run build && npm run test --workspaces --if-present",
+    "test:integration": "npm --workspace @topomare/api run test:integration",
+    "test:integration:isolated": "./scripts/integration-test.sh",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:verify": "tsx scripts/verify-migrations.ts",
+    "dev:api": "npm --workspace @topomare/api run dev"
+  },
+  "dependencies": {
+    "pg": "^8.22.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "@types/pg": "^8.15.5",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}

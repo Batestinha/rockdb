@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project_name="topomare-platform-integration"
+database_port="${TOPOMARE_TEST_DATABASE_PORT:-55432}"
+database_url="postgresql://topomare_test:local-test-only@127.0.0.1:${database_port}/topomare_test"
+postgres_image="${TOPOMARE_POSTGRES_IMAGE:-postgis/postgis:16-3.4}"
+
+cleanup() {
+  TOPOMARE_POSTGRES_IMAGE="$postgres_image" \
+    TOPOMARE_TEST_DATABASE_PORT="$database_port" \
+    docker compose --project-name "$project_name" -f compose.test.yaml down --remove-orphans >/dev/null 2>&1 || true
+}
+
+finish() {
+  status=$?
+  if (( status != 0 )); then
+    TOPOMARE_POSTGRES_IMAGE="$postgres_image" \
+      TOPOMARE_TEST_DATABASE_PORT="$database_port" \
+      docker compose --project-name "$project_name" -f compose.test.yaml logs database-test || true
+  fi
+  cleanup
+  exit "$status"
+}
+trap finish EXIT
+
+cleanup
+TOPOMARE_POSTGRES_IMAGE="$postgres_image" \
+  TOPOMARE_TEST_DATABASE_PORT="$database_port" \
+  docker compose --project-name "$project_name" -f compose.test.yaml up -d --wait
+
+TOPOMARE_DATABASE_URL="$database_url" npm run db:migrate
+TOPOMARE_DATABASE_URL="$database_url" npm run db:verify
+TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration
