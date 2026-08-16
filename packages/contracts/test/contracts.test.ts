@@ -228,6 +228,8 @@ describe("Rockdev mutation contracts", () => {
 });
 
 describe("identity migration ledger", () => {
+  const waIdentityId = "cm4waidentity0001abcdefghij";
+  const waScopeId = "cm4scope0001abcdefghijklmno";
   const baseLedger = {
     version: 1 as const,
     issuer: "https://accounts.topomare.test/realms/topomare",
@@ -239,15 +241,28 @@ describe("identity migration ledger", () => {
         oidcSubject: "keycloak-subject-one",
         accountState: "ACTIVE" as const,
         piwigoUserId: 2,
-        waIdentityIds: [siteId],
-        waScopeLinks: [],
+        waIdentityIds: [waIdentityId],
+        waScopeLinks: [{ waIdentityId, scopeId: waScopeId, piwigoUserId: 2 }],
         grants: [{ applicationKey: "gallery", roleKey: "viewer", source: "migration" }],
       },
     ],
   };
 
   it("accepts explicit stable mappings", () => {
-    expect(IdentityMigrationLedgerV1Schema.parse(baseLedger).rows).toHaveLength(1);
+    expect(IdentityMigrationLedgerV1Schema.parse(baseLedger).rows[0]).toMatchObject({
+      waIdentityIds: [waIdentityId],
+      waScopeLinks: [{ waIdentityId, scopeId: waScopeId }],
+    });
+  });
+
+  it("accepts WABP CUID anchors but rejects malformed inferred identifiers", () => {
+    expect(IdentityMigrationLedgerV1Schema.safeParse(baseLedger).success).toBe(true);
+    expect(
+      IdentityMigrationLedgerV1Schema.safeParse({
+        ...baseLedger,
+        rows: [{ ...baseLedger.rows[0], waIdentityIds: ["invalid identity with spaces"] }],
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects credentials and inferred identity fields", () => {
@@ -277,7 +292,7 @@ describe("identity migration ledger", () => {
   });
 
   it("rejects scope links that disagree with the explicit row mappings", () => {
-    const wrongWaIdentity = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c";
+    const wrongWaIdentity = "cm4waidentity9999zyxwvutsrq";
     const result = IdentityMigrationLedgerV1Schema.safeParse({
       ...baseLedger,
       rows: [
@@ -286,7 +301,7 @@ describe("identity migration ledger", () => {
           waScopeLinks: [
             {
               waIdentityId: wrongWaIdentity,
-              scopeId: siteId,
+              scopeId: waScopeId,
               piwigoUserId: 3,
             },
           ],

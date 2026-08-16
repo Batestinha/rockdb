@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "issuer": "https://accounts.topomare.test/realms/topomare",
+  "generatedAt": "2026-08-16T10:00:00+00:00",
+  "rows": [
+    {
+      "topomareUserId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
+      "oidcSubject": "keycloak-subject-golden",
+      "accountState": "ACTIVE",
+      "piwigoUserId": 2,
+      "waIdentityIds": [
+        "cm4waidentity0001abcdefghij"
+      ],
+      "waScopeLinks": [
+        {
+          "waIdentityId": "cm4waidentity0001abcdefghij",
+          "scopeId": "cm4scope0001abcdefghijklmno",
+          "piwigoUserId": 2
+        }
+      ],
+      "grants": [
+        {
+          "applicationKey": "gallery",
+          "roleKey": "viewer",
+          "source": "migration"
+        }
+      ]
+    }
+  ],
+  "sourceDigests": {
+    "piwigo": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "wabp": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}

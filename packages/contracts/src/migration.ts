@@ -27,8 +27,8 @@ const LedgerGrantSchema = z
 
 const LedgerWaScopeLinkSchema = z
   .object({
-    waIdentityId: UuidSchema,
-    scopeId: UuidSchema,
+    waIdentityId: NonEmptyIdentifierSchema,
+    scopeId: NonEmptyIdentifierSchema,
     piwigoUserId: z.number().int().positive(),
   })
   .strict();
@@ -39,7 +39,7 @@ const IdentityMigrationLedgerRowSchema = z
     oidcSubject: z.string().min(1).max(512),
     accountState: AccountStatusSchema,
     piwigoUserId: z.number().int().positive(),
-    waIdentityIds: z.array(UuidSchema).max(100),
+    waIdentityIds: z.array(NonEmptyIdentifierSchema).max(100),
     waScopeLinks: z.array(LedgerWaScopeLinkSchema).max(1_000),
     grants: z.array(LedgerGrantSchema).max(1_000),
   })

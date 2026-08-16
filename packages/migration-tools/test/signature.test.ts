@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { parseLedger, signLedger, verifyLedgerSignature } from "../src/signature.js";
 
@@ -59,5 +60,29 @@ describe("detached identity-ledger signature", () => {
         signer.publicKey,
       ),
     ).toThrow();
+  });
+
+  it("verifies the cross-repository CUID golden fixture", async () => {
+    const fixtureBase = new URL("./fixtures/", import.meta.url);
+    const goldenLedger = parseLedger(
+      JSON.parse(
+        await readFile(new URL("identity-ledger-cuid-v1.json", fixtureBase), "utf8"),
+      ),
+    );
+    const signature = JSON.parse(
+      await readFile(
+        new URL("identity-ledger-cuid-v1.signature.json", fixtureBase),
+        "utf8",
+      ),
+    );
+    const publicKey = await readFile(
+      new URL("identity-ledger-cuid-v1.public.pem", fixtureBase),
+      "utf8",
+    );
+
+    expect(goldenLedger.rows[0]?.waIdentityIds).toEqual([
+      "cm4waidentity0001abcdefghij",
+    ]);
+    expect(verifyLedgerSignature(goldenLedger, signature, publicKey)).toEqual(signature);
   });
 });
