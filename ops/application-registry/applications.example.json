@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "applications": [
+    {
+      "key": "hub",
+      "label": "Topomare",
+      "launchUrl": null,
+      "enabled": true,
+      "autoRedirectEligible": false,
+      "sortOrder": 0
+    },
+    {
+      "key": "gallery",
+      "label": "Gallery",
+      "launchUrl": "https://gallery.example.invalid",
+      "enabled": false,
+      "autoRedirectEligible": false,
+      "sortOrder": 10
+    },
+    {
+      "key": "rockdev",
+      "label": "Rock development",
+      "launchUrl": "https://rockdev.example.invalid",
+      "enabled": false,
+      "autoRedirectEligible": false,
+      "sortOrder": 20
+    },
+    {
+      "key": "catalog",
+      "label": "Climbing catalog",
+      "launchUrl": "https://catalog.example.invalid",
+      "enabled": false,
+      "autoRedirectEligible": false,
+      "sortOrder": 30
+    },
+    {
+      "key": "operator-console",
+      "label": "Operator console",
+      "launchUrl": "https://wabpconsole.example.invalid",
+      "enabled": false,
+      "autoRedirectEligible": false,
+      "sortOrder": 90
+    },
+    {
+      "key": "climbing-ingest",
+      "label": "Climbing ingestion",
+      "launchUrl": "https://ingest.example.invalid",
+      "enabled": false,
+      "autoRedirectEligible": false,
+      "sortOrder": 100
+    }
+  ]
+}

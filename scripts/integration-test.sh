@@ -58,3 +58,7 @@ docker compose --project-name "$project_name" -f compose.test.yaml exec -T datab
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --dry-run
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --check
 TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration
+TOPOMARE_DATABASE_URL="$database_url" npm run iam:reconcile-applications -- \
+  --registry ops/application-registry/applications.example.json
+TOPOMARE_DATABASE_URL="$database_url" npm run iam:reconcile-applications -- \
+  --registry ops/application-registry/applications.example.json

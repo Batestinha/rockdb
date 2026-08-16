@@ -19,6 +19,7 @@
     "test:integration:isolated": "./scripts/integration-test.sh",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:verify": "tsx scripts/verify-migrations.ts",
+    "iam:reconcile-applications": "tsx scripts/reconcile-application-registry.ts",
     "drawpile:provision-identities": "tsx scripts/provision-drawpile-identities.ts",
     "dev:api": "npm --workspace @topomare/api run dev"
   },
