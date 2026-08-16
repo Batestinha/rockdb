@@ -1,0 +1,224 @@
+name: ${COMPOSE_PROJECT_NAME:?Set COMPOSE_PROJECT_NAME}
+
+x-backend-environment: &backend-environment
+  FLASK_APP: application
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_DATABASE: ${MERGIN_ACCEPTANCE_DB_NAME:?Set MERGIN_ACCEPTANCE_DB_NAME}
+  DB_USER: ${MERGIN_ACCEPTANCE_DB_USER:?Set MERGIN_ACCEPTANCE_DB_USER}
+  DB_PASSWORD: ${MERGIN_ACCEPTANCE_DB_PASSWORD:?Set MERGIN_ACCEPTANCE_DB_PASSWORD}
+  MERGIN_BASE_URL: ${MERGIN_ACCEPTANCE_INTERNAL_BASE_URL:?Set MERGIN_ACCEPTANCE_INTERNAL_BASE_URL}
+  CONTACT_EMAIL: admin@example.invalid
+  SECRET_KEY: ${MERGIN_ACCEPTANCE_SECRET_KEY:?Set MERGIN_ACCEPTANCE_SECRET_KEY}
+  SECURITY_BEARER_SALT: ${MERGIN_ACCEPTANCE_BEARER_SALT:?Set MERGIN_ACCEPTANCE_BEARER_SALT}
+  SECURITY_EMAIL_SALT: ${MERGIN_ACCEPTANCE_EMAIL_SALT:?Set MERGIN_ACCEPTANCE_EMAIL_SALT}
+  SECURITY_PASSWORD_SALT: ${MERGIN_ACCEPTANCE_PASSWORD_SALT:?Set MERGIN_ACCEPTANCE_PASSWORD_SALT}
+  LOCAL_PROJECTS: /data
+  MAINTENANCE_FILE: /data/MAINTENANCE
+  TEMP_DIR: /data/tmp
+  GEODIFF_WORKING_DIR: /data/geodiff
+  DIAGNOSTIC_LOGS_DIR: /data/diagnostic_logs
+  DIAGNOSTIC_LOGS_URL: ""
+  BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/0
+  COLLECT_STATISTICS: "0"
+  MAIL_SUPPRESS_SEND: "1"
+  MAIL_DEFAULT_SENDER: admin@example.invalid
+  GLOBAL_WORKSPACE: ${MERGIN_ACCEPTANCE_NAMESPACE:?Set MERGIN_ACCEPTANCE_NAMESPACE}
+  GLOBAL_STORAGE: "1073741824"
+  GLOBAL_READ: "0"
+  GLOBAL_WRITE: "0"
+  GLOBAL_ADMIN: "0"
+  USER_SELF_REGISTRATION: "0"
+  USE_X_ACCEL: "0"
+  GEVENT_WORKER: "1"
+  PORT: "5000"
+  SERVICE_ID: ${MERGIN_ACCEPTANCE_SERVICE_ID:?Set MERGIN_ACCEPTANCE_SERVICE_ID}
+
+x-backend-service: &backend-service
+  image: ${MERGIN_BACKEND_IMAGE:?Set MERGIN_BACKEND_IMAGE}
+  pull_policy: never
+  user: "901:999"
+  init: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  networks:
+    - acceptance
+  environment: *backend-environment
+  volumes:
+    - type: volume
+      source: mergin_data
+      target: /data
+
+services:
+  db:
+    image: ${MERGIN_POSTGRES_IMAGE:?Set MERGIN_POSTGRES_IMAGE}
+    pull_policy: never
+    environment:
+      POSTGRES_DB: ${MERGIN_ACCEPTANCE_DB_NAME:?Set MERGIN_ACCEPTANCE_DB_NAME}
+      POSTGRES_USER: ${MERGIN_ACCEPTANCE_DB_USER:?Set MERGIN_ACCEPTANCE_DB_USER}
+      POSTGRES_PASSWORD: ${MERGIN_ACCEPTANCE_DB_PASSWORD:?Set MERGIN_ACCEPTANCE_DB_PASSWORD}
+    volumes:
+      - type: volume
+        source: postgres_data
+        target: /var/lib/postgresql/data
+    networks:
+      - acceptance
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: "no"
+
+  redis:
+    image: ${MERGIN_REDIS_IMAGE:?Set MERGIN_REDIS_IMAGE}
+    pull_policy: never
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    networks:
+      - acceptance
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - ping
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: "no"
+
+  data-init:
+    image: ${MERGIN_BACKEND_IMAGE:?Set MERGIN_BACKEND_IMAGE}
+    pull_policy: never
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+    command:
+      - >-
+        umask 027;
+        mkdir -p /data/geodiff /data/tmp /data/projects_archives /data/diagnostic_logs;
+        chmod 0750 /data /data/geodiff /data/tmp /data/projects_archives /data/diagnostic_logs;
+        chown 901:999 /data/geodiff /data/tmp /data/projects_archives /data/diagnostic_logs /data
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: volume
+        source: mergin_data
+        target: /data
+    networks:
+      - acceptance
+    restart: "no"
+
+  init-db:
+    <<: *backend-service
+    command:
+      - flask init-db
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      data-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  bootstrap-users:
+    <<: *backend-service
+    command:
+      - >-
+        flask user create "$${MERGIN_ACCEPTANCE_SCOUT_A_LOGIN}"
+        "$${MERGIN_ACCEPTANCE_SCOUT_A_PASSWORD}" --is-admin
+        --email scout-a@example.invalid &&
+        flask user create "$${MERGIN_ACCEPTANCE_SCOUT_B_LOGIN}"
+        "$${MERGIN_ACCEPTANCE_SCOUT_B_PASSWORD}" --is-admin
+        --email scout-b@example.invalid
+    environment:
+      <<: *backend-environment
+      MERGIN_ACCEPTANCE_SCOUT_A_LOGIN: ${MERGIN_ACCEPTANCE_SCOUT_A_LOGIN:?Set MERGIN_ACCEPTANCE_SCOUT_A_LOGIN}
+      MERGIN_ACCEPTANCE_SCOUT_A_PASSWORD: ${MERGIN_ACCEPTANCE_SCOUT_A_PASSWORD:?Set MERGIN_ACCEPTANCE_SCOUT_A_PASSWORD}
+      MERGIN_ACCEPTANCE_SCOUT_B_LOGIN: ${MERGIN_ACCEPTANCE_SCOUT_B_LOGIN:?Set MERGIN_ACCEPTANCE_SCOUT_B_LOGIN}
+      MERGIN_ACCEPTANCE_SCOUT_B_PASSWORD: ${MERGIN_ACCEPTANCE_SCOUT_B_PASSWORD:?Set MERGIN_ACCEPTANCE_SCOUT_B_PASSWORD}
+    depends_on:
+      init-db:
+        condition: service_completed_successfully
+    restart: "no"
+
+  server:
+    <<: *backend-service
+    command:
+      - gunicorn --config config.py application:application
+    depends_on:
+      bootstrap-users:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c 'import urllib.request;
+          request=urllib.request.Request("http://127.0.0.1:5000/alive", method="POST");
+          raise SystemExit(0 if urllib.request.urlopen(request, timeout=2).status == 200 else 1)'
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    restart: "no"
+
+  celery-worker:
+    <<: *backend-service
+    command:
+      - celery -A application.celery worker --loglevel=info
+    environment:
+      <<: *backend-environment
+      GEVENT_WORKER: "0"
+      NO_MONKEY_PATCH: "1"
+    depends_on:
+      bootstrap-users:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: "no"
+
+  celery-beat:
+    <<: *backend-service
+    command:
+      - celery -A application.celery beat --loglevel=info
+    environment:
+      <<: *backend-environment
+      GEVENT_WORKER: "0"
+      NO_MONKEY_PATCH: "1"
+    depends_on:
+      bootstrap-users:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: "no"
+
+networks:
+  acceptance:
+    internal: true
+    enable_ipv6: false
+    labels:
+      topomare.test: mergin-ce-acceptance
+
+volumes:
+  mergin_data:
+    labels:
+      topomare.test: mergin-ce-acceptance
+  postgres_data:
+    labels:
+      topomare.test: mergin-ce-acceptance

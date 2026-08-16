@@ -17,8 +17,8 @@ import {
   type AddressableMerginChange,
   type MerginCeFinalVersion,
   MERGIN_NATIVE_EMPTY_V0_PROVENANCE,
+  MERGIN_NATIVE_GPKG_V1_PROVENANCE,
   MerginCe2025_7_3Adapter,
-  ROCKDEV_COMPANION_V1_PROVENANCE,
 } from "./mergin-ce-2025-7-3-adapter.js";
 import {
   evaluateSiteChange,
@@ -220,11 +220,16 @@ export class MerginReconciliationService {
         `
           INSERT INTO rockdev.intake_batches (
             project_id, project_version, field_schema_version, changeset_sha256,
-            mergin_author, actor_user_id, payload, outcome, provenance_kind,
+            version_manifest_sha256, source_geopackage_path,
+            source_geopackage_size, source_geopackage_sha1,
+            source_geopackage_sha256, source_change_kind,
+            native_changeset_sha256, mergin_author, actor_user_id, payload,
+            outcome, provenance_kind,
             change_count, applied_count, quarantined_count
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7::jsonb,
-            $8, $9, $10, 0, $10
+            $1, $2, $3, $4, $5,
+            $6, $7, $8, $9, $10, $11,
+            $12, $13, $14::jsonb, $15, $16, $17, 0, $17
           )
           RETURNING id
         `,
@@ -233,6 +238,25 @@ export class MerginReconciliationService {
           finalVersion.projectVersion,
           finalVersion.fieldSchemaVersion,
           finalVersion.changesetSha256,
+          finalVersion.versionManifestSha256,
+          finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE
+            ? finalVersion.sourceGeoPackagePath
+            : null,
+          finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE
+            ? finalVersion.sourceGeoPackageSize
+            : null,
+          finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE
+            ? finalVersion.sourceGeoPackageSha1
+            : null,
+          finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE
+            ? finalVersion.sourceGeoPackageSha256
+            : null,
+          finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE
+            ? finalVersion.sourceChangeKind
+            : null,
+          finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE
+            ? finalVersion.nativeChangesetSha256
+            : null,
           finalVersion.merginAuthor,
           actorUserId,
           finalVersion.canonicalPayload,
@@ -327,6 +351,16 @@ export class MerginReconciliationService {
             merginAuthor: finalVersion.merginAuthor,
             changesetSha256: finalVersion.changesetSha256,
             versionManifestSha256: finalVersion.versionManifestSha256,
+            ...(finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE
+              ? {
+                  sourceGeoPackagePath: finalVersion.sourceGeoPackagePath,
+                  sourceGeoPackageSize: finalVersion.sourceGeoPackageSize,
+                  sourceGeoPackageSha1: finalVersion.sourceGeoPackageSha1,
+                  sourceGeoPackageSha256: finalVersion.sourceGeoPackageSha256,
+                  sourceChangeKind: finalVersion.sourceChangeKind,
+                  nativeChangesetSha256: finalVersion.nativeChangesetSha256,
+                }
+              : {}),
             outcome,
             changeCount: finalVersion.changes.length,
             appliedCount,
@@ -543,7 +577,7 @@ export class MerginReconciliationService {
     if (
       (finalVersion.provenanceKind === MERGIN_NATIVE_EMPTY_V0_PROVENANCE &&
         (finalVersion.projectVersion !== 0 || finalVersion.changes.length !== 0)) ||
-      (finalVersion.provenanceKind === ROCKDEV_COMPANION_V1_PROVENANCE &&
+      (finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE &&
         finalVersion.projectVersion === 0)
     ) {
       throw new MerginReconciliationError(

@@ -43,6 +43,7 @@ VALUES
 
 INSERT INTO rockdev.intake_batches (
   id, project_id, project_version, field_schema_version, changeset_sha256,
+  version_manifest_sha256,
   mergin_author, actor_user_id, payload, outcome, provenance_kind,
   change_count, applied_count, quarantined_count, finalized_at
 ) VALUES (
@@ -50,6 +51,7 @@ INSERT INTO rockdev.intake_batches (
   'migration-project-one',
   0,
   'rockdev-qgis-v1',
+  repeat('a', 64),
   repeat('a', 64),
   'unlinked-upstream-project-creator',
   '10000000-0000-4000-8000-000000000001',
@@ -78,22 +80,33 @@ BEGIN
   BEGIN
     INSERT INTO rockdev.intake_batches (
       id, project_id, project_version, field_schema_version, changeset_sha256,
+      version_manifest_sha256, source_geopackage_path, source_geopackage_size,
+      source_geopackage_sha1, source_geopackage_sha256, source_change_kind,
+      native_changeset_sha256,
       mergin_author, actor_user_id, payload, outcome, provenance_kind,
       change_count, applied_count, quarantined_count, finalized_at
     ) VALUES (
       '20000000-0000-4000-8000-000000000002',
       'migration-project-one', 2, 'rockdev-qgis-v1', repeat('b', 64),
+      repeat('b', 64), 'rockdev.gpkg', 1024,
+      repeat('b', 40), repeat('c', 64), 'UPDATED', repeat('d', 64),
       'migration-scout', '10000000-0000-4000-8000-000000000001',
       jsonb_build_object(
-        'schemaVersion', 1, 'provenanceKind', 'ROCKDEV_VERSION_COMPANION_V1',
+        'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_GPKG_V1',
         'providerNamespace', 'test-ce',
         'upstreamProjectId', '11000000-0000-4000-8000-000000000001',
         'projectPath', 'test/project-one', 'projectVersion', 2,
         'versionManifestSha256', repeat('b', 64),
         'fieldSchemaVersion', 'rockdev-qgis-v1',
+        'sourceGeoPackagePath', 'rockdev.gpkg',
+        'sourceGeoPackageSize', 1024,
+        'sourceGeoPackageSha1', repeat('b', 40),
+        'sourceGeoPackageSha256', repeat('c', 64),
+        'sourceChangeKind', 'UPDATED',
+        'nativeChangesetSha256', repeat('d', 64),
         'merginAuthor', 'migration-scout', 'changes', '[]'::jsonb
       ),
-      'APPLIED', 'ROCKDEV_VERSION_COMPANION_V1', 0, 0, 0, clock_timestamp()
+      'APPLIED', 'MERGIN_NATIVE_GPKG_V1', 0, 0, 0, clock_timestamp()
     );
     RAISE EXCEPTION 'expected a project version gap';
   EXCEPTION WHEN OTHERS THEN

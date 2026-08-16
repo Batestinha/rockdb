@@ -8,24 +8,22 @@ import {
 import { z } from "zod";
 import {
   AddressableMerginChangeSchema,
-  MERGIN_CE_SUPPORTED_VERSION,
+  MERGIN_CE_IMAGE_TARGET_TAG,
+  MERGIN_CE_REPORTED_BUILD_HASH,
+  MERGIN_CE_REPORTED_VERSION,
   MERGIN_NATIVE_EMPTY_V0_PROVENANCE,
-  ROCKDEV_COMPANION_V1_PROVENANCE,
+  MERGIN_NATIVE_GPKG_V1_PROVENANCE,
+  MerginSourceChangeKindSchema,
+  ROCKDEV_GEOPACKAGE_PATH,
+  type AddressableMerginChange,
   type MerginCeNetworkTransport,
+  type MerginSourceChangeKind,
 } from "./mergin-ce-2025-7-3-adapter.js";
-
-/**
- * This is a Topomare-owned file in the Mergin project, not a Mergin API
- * response. Reading it at `?version=vN` binds semantic intake to one immutable
- * Mergin project version without teaching the reconciler how to inspect a
- * GeoPackage.
- */
-export const ROCKDEV_VERSION_COMPANION_PATH =
-  "topomare/rockdev-version-companion-v1.json" as const;
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_METADATA_MAX_BYTES = 8 * 1024 * 1024;
-const DEFAULT_COMPANION_MAX_BYTES = 16 * 1024 * 1024;
+const DEFAULT_GEOPACKAGE_MAX_BYTES = 32 * 1024 * 1024;
+const DEFAULT_NATIVE_CHANGESET_MAX_BYTES = 16 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const COMPATIBILITY_CACHE_MS = 60_000;
 const TOKEN_REFRESH_SKEW_MS = 30_000;
@@ -77,6 +75,7 @@ const RequestSchema = z
     expectedProjectId: UuidSchema,
     projectPath: z.string(),
     expectedVersion: z.number().int().nonnegative().safe(),
+    fieldSchemaVersion: NonEmptyIdentifierSchema,
   })
   .strict();
 
@@ -88,8 +87,9 @@ const CredentialSchema = z
   .strict();
 
 /*
- * `/config` has an intentionally exact response in the pinned CE release.
- * See server/mergin/tests/test_config.py in tag 2025.7.3.
+ * The image target tag and the server's own reported build are intentionally
+ * pinned separately. The exercised 2025.7.3 image reports 2025.6.2 and this
+ * exact build hash at `/config`.
  */
 const MerginConfigResponseSchema = z
   .object({
@@ -97,14 +97,19 @@ const MerginConfigResponseSchema = z
     server_type: z.literal("ce"),
     blacklist_dirs: z.array(z.string().max(1024)).max(10_000),
     blacklist_files: z.array(z.string().max(1024)).max(10_000),
-    version: z.literal(MERGIN_CE_SUPPORTED_VERSION),
+    version: z.literal(MERGIN_CE_REPORTED_VERSION),
     collect_statistics: z.boolean(),
-    server_configured: z.boolean(),
-    fix: z.literal(3),
+    server_configured: z.literal(true),
+    fix: z.literal(2),
     major: z.literal(2025),
-    minor: z.literal(7),
-    user_self_registration: z.boolean(),
-    build_hash: z.string().max(255),
+    minor: z.literal(6),
+    user_self_registration: z.literal(false),
+    build_hash: z.literal(MERGIN_CE_REPORTED_BUILD_HASH),
+    global_admin: z.literal(false),
+    global_read: z.literal(false),
+    global_write: z.literal(false),
+    enable_superadmin_assignment: z.boolean(),
+    diagnostic_logs_url: z.string().max(2048),
   })
   .strict();
 
@@ -180,20 +185,66 @@ const ProjectVersionResponseSchema = z
   })
   .strip();
 
-const StoredVersionCompanionSchema = z
+const NativeChangeColumnSchema = z
   .object({
-    schemaVersion: z.literal(1),
-    projectVersion: z.number().int().nonnegative().safe(),
+    column: z.number().int().nonnegative().safe(),
+    name: z.string().min(1).max(1024),
+    type: z.string().min(1).max(255),
+    old: z.unknown().optional(),
+    new: z.unknown().optional(),
+  })
+  .strict()
+  .refine(
+    (column) => Object.hasOwn(column, "old") || Object.hasOwn(column, "new"),
+    "native GeoDiff column change must contain old or new",
+  );
+
+const NativeChangeSchema = z
+  .object({
+    table: z.string().min(1).max(1024),
+    type: z.enum(["insert", "update", "delete"]),
+    changes: z.array(NativeChangeColumnSchema).max(10_000),
+  })
+  .strict();
+
+export const NativeMerginChangesetSchema = z.array(NativeChangeSchema).max(10_000);
+export type NativeMerginChangeset = z.infer<typeof NativeMerginChangesetSchema>;
+
+const GeoPackageExtractionOutputSchema = z
+  .object({
     fieldSchemaVersion: NonEmptyIdentifierSchema,
     changes: z.array(AddressableMerginChangeSchema).max(10_000),
   })
   .strict();
 
+export interface MerginGeoPackageExtractionInput {
+  providerNamespace: string;
+  upstreamProjectId: string;
+  projectPath: string;
+  projectVersion: number;
+  expectedFieldSchemaVersion: string;
+  merginAuthor: string;
+  sourceGeoPackage: {
+    path: typeof ROCKDEV_GEOPACKAGE_PATH;
+    bytes: Uint8Array;
+    size: number;
+    sha1: string;
+    sha256: string;
+    changeKind: Exclude<MerginSourceChangeKind, "UNCHANGED">;
+  };
+  nativeChangeset: NativeMerginChangeset | null;
+  nativeChangesetSha256: string | null;
+}
+
+export type MerginGeoPackageExtractor = (
+  input: MerginGeoPackageExtractionInput,
+) => Promise<unknown>;
+
 const FinalTransportValueSchema = z
   .object({
     schemaVersion: z.literal(1),
     finalized: z.literal(true),
-    provenanceKind: z.literal(ROCKDEV_COMPANION_V1_PROVENANCE),
+    provenanceKind: z.literal(MERGIN_NATIVE_GPKG_V1_PROVENANCE),
     providerNamespace: NonEmptyIdentifierSchema,
     upstreamProjectId: UuidSchema,
     projectPath: z.string(),
@@ -201,6 +252,12 @@ const FinalTransportValueSchema = z
     versionManifestSha256: Sha256Schema,
     fieldSchemaVersion: NonEmptyIdentifierSchema,
     merginAuthor: NonEmptyIdentifierSchema,
+    sourceGeoPackagePath: z.literal(ROCKDEV_GEOPACKAGE_PATH),
+    sourceGeoPackageSize: z.number().int().positive().safe(),
+    sourceGeoPackageSha1: Sha1Schema,
+    sourceGeoPackageSha256: Sha256Schema,
+    sourceChangeKind: MerginSourceChangeKindSchema,
+    nativeChangesetSha256: Sha256Schema.nullable(),
     changes: z.array(AddressableMerginChangeSchema).max(10_000),
   })
   .strict();
@@ -231,10 +288,13 @@ export interface MerginCe2025_7_3HttpTransportOptions {
   providerNamespace: string;
   /** Read on login so the transport never exposes or copies a secret to errors. */
   readCredential: () => Promise<unknown>;
+  /** Extracts domain changes from one immutable, integrity-checked GeoPackage. */
+  extractGeoPackage: MerginGeoPackageExtractor;
   fetch?: MerginCeFetch;
   requestTimeoutMs?: number;
   metadataMaxBytes?: number;
-  companionMaxBytes?: number;
+  geoPackageMaxBytes?: number;
+  nativeChangesetMaxBytes?: number;
   now?: () => number;
 }
 
@@ -270,10 +330,12 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
   private readonly baseUrl: URL;
   private readonly providerNamespace: string;
   private readonly readCredential: () => Promise<unknown>;
+  private readonly extractGeoPackage: MerginGeoPackageExtractor;
   private readonly fetchImplementation: MerginCeFetch;
   private readonly requestTimeoutMs: number;
   private readonly metadataMaxBytes: number;
-  private readonly companionMaxBytes: number;
+  private readonly geoPackageMaxBytes: number;
+  private readonly nativeChangesetMaxBytes: number;
   private readonly now: () => number;
   private compatibilityVerifiedAt: number | null = null;
   private token: CachedToken | null = null;
@@ -286,6 +348,10 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       throw new TypeError("Mergin credential reader must be a function");
     }
     this.readCredential = options.readCredential;
+    if (typeof options.extractGeoPackage !== "function") {
+      throw new TypeError("a GeoPackage extractor callback is required");
+    }
+    this.extractGeoPackage = options.extractGeoPackage;
     this.fetchImplementation = options.fetch ?? globalThis.fetch;
     if (typeof this.fetchImplementation !== "function") {
       throw new TypeError("a Fetch implementation is required");
@@ -304,12 +370,19 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       MAX_RESPONSE_BYTES,
       "metadataMaxBytes",
     );
-    this.companionMaxBytes = boundedInteger(
-      options.companionMaxBytes,
-      DEFAULT_COMPANION_MAX_BYTES,
+    this.geoPackageMaxBytes = boundedInteger(
+      options.geoPackageMaxBytes,
+      DEFAULT_GEOPACKAGE_MAX_BYTES,
       256,
       MAX_RESPONSE_BYTES,
-      "companionMaxBytes",
+      "geoPackageMaxBytes",
+    );
+    this.nativeChangesetMaxBytes = boundedInteger(
+      options.nativeChangesetMaxBytes,
+      DEFAULT_NATIVE_CHANGESET_MAX_BYTES,
+      256,
+      MAX_RESPONSE_BYTES,
+      "nativeChangesetMaxBytes",
     );
     this.now = options.now ?? Date.now;
   }
@@ -331,7 +404,9 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
     return {
       product: "Mergin Maps Server",
       edition: "CE",
-      version: config.version,
+      imageTargetTag: MERGIN_CE_IMAGE_TARGET_TAG,
+      reportedVersion: config.version,
+      buildHash: config.build_hash,
     };
   }
 
@@ -340,6 +415,7 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
     expectedProjectId: string;
     projectPath: string;
     expectedVersion: number;
+    fieldSchemaVersion: string;
   }): Promise<unknown | null> {
     const request = RequestSchema.parse(input);
     if (request.providerNamespace !== this.providerNamespace) {
@@ -481,79 +557,150 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       });
     }
 
-    const companionMetadata = snapshot.files.find(
-      (file) => file.path === ROCKDEV_VERSION_COMPANION_PATH,
+    const sourceMetadata = snapshot.files.find(
+      (file) => file.path === ROCKDEV_GEOPACKAGE_PATH,
     );
-    if (!companionMetadata) {
+    if (!sourceMetadata) {
       throw new MerginCeHttpTransportError(
-        "version_companion_missing",
-        "the immutable Mergin version has no Rockdev version companion",
+        "source_geopackage_missing",
+        "the immutable Mergin version has no Rockdev GeoPackage",
       );
     }
-    assertCompanionBelongsToVersion(version.changes, companionMetadata);
-    if (companionMetadata.size > this.companionMaxBytes) {
+    if (sourceMetadata.size === 0) {
+      throw new MerginCeHttpTransportError(
+        "source_geopackage_integrity_failure",
+        "the immutable Rockdev GeoPackage is empty",
+      );
+    }
+    const sourceChangeKind = classifySourceChange(version.changes, sourceMetadata);
+    if (sourceMetadata.size > this.geoPackageMaxBytes) {
       throw new MerginCeHttpTransportError(
         "response_too_large",
-        "the Rockdev version companion exceeds the configured byte limit",
+        "the Rockdev GeoPackage exceeds the configured byte limit",
       );
     }
 
-    const companionUrl = this.url(
+    const sourceUrl = this.url(
       `v1/project/raw/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}`,
     );
-    companionUrl.searchParams.set("file", ROCKDEV_VERSION_COMPANION_PATH);
-    companionUrl.searchParams.set("version", versionName);
-    const companionResult = await this.authenticatedRequest(
-      "project version companion",
-      companionUrl,
-      this.companionMaxBytes,
+    sourceUrl.searchParams.set("file", ROCKDEV_GEOPACKAGE_PATH);
+    sourceUrl.searchParams.set("version", versionName);
+    const sourceResult = await this.authenticatedRequest(
+      "project version GeoPackage",
+      sourceUrl,
+      this.geoPackageMaxBytes,
     );
-    if (companionResult.status === 404) {
+    if (sourceResult.status === 404) {
       throw new MerginCeHttpTransportError(
-        "version_companion_missing",
-        "the immutable Mergin version companion cannot be read",
+        "source_geopackage_missing",
+        "the immutable Rockdev GeoPackage cannot be read",
         404,
       );
     }
-    requireStatus(companionResult, 200, "project version companion");
-    const companionBytes = companionResult.bytes ?? new Uint8Array();
-    if (companionBytes.byteLength !== companionMetadata.size) {
+    requireStatus(sourceResult, 200, "project version GeoPackage");
+    const sourceBytes = sourceResult.bytes ?? new Uint8Array();
+    if (sourceBytes.byteLength !== sourceMetadata.size) {
       throw new MerginCeHttpTransportError(
-        "version_companion_integrity_failure",
-        "the Rockdev version companion size does not match Mergin metadata",
+        "source_geopackage_integrity_failure",
+        "the Rockdev GeoPackage size does not match Mergin metadata",
       );
     }
-    const companionSha1 = createHash("sha1").update(companionBytes).digest("hex");
-    if (companionSha1 !== companionMetadata.checksum) {
+    const sourceGeoPackageSha1 = createHash("sha1").update(sourceBytes).digest("hex");
+    if (sourceGeoPackageSha1 !== sourceMetadata.checksum) {
       throw new MerginCeHttpTransportError(
-        "version_companion_integrity_failure",
-        "the Rockdev version companion checksum does not match Mergin metadata",
+        "source_geopackage_integrity_failure",
+        "the Rockdev GeoPackage checksum does not match Mergin metadata",
       );
     }
-    const companion = parseJsonBytes(
-      companionBytes,
-      StoredVersionCompanionSchema,
-      "project version companion",
-    );
-    if (companion.projectVersion !== request.expectedVersion) {
-      throw new MerginCeHttpTransportError(
-        "project_version_identity_mismatch",
-        "the Rockdev version companion names another Mergin version",
+    const sourceGeoPackageSha256 = createHash("sha256").update(sourceBytes).digest("hex");
+
+    let nativeChangeset: NativeMerginChangeset | null = null;
+    let nativeChangesetSha256: string | null = null;
+    let changes: AddressableMerginChange[] = [];
+    if (sourceChangeKind === "UPDATED") {
+      const nativeChangesetUrl = this.url(
+        `v1/resource/changesets/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}/${encodeURIComponent(versionName)}`,
       );
+      nativeChangesetUrl.searchParams.set("path", ROCKDEV_GEOPACKAGE_PATH);
+      const nativeChangesetResult = await this.authenticatedRequest(
+        "native GeoDiff changeset",
+        nativeChangesetUrl,
+        this.nativeChangesetMaxBytes,
+      );
+      if (nativeChangesetResult.status === 404) {
+        throw new MerginCeHttpTransportError(
+          "native_changeset_unavailable",
+          "Mergin has no native GeoDiff for the updated Rockdev GeoPackage",
+          404,
+        );
+      }
+      requireStatus(nativeChangesetResult, 200, "native GeoDiff changeset");
+      nativeChangeset = parseJsonResponse(
+        nativeChangesetResult,
+        NativeMerginChangesetSchema,
+        "native GeoDiff changeset",
+      );
+      nativeChangesetSha256 = createHash("sha256")
+        .update(canonicalJson(nativeChangeset))
+        .digest("hex");
+    }
+
+    if (sourceChangeKind !== "UNCHANGED") {
+      let extraction: z.infer<typeof GeoPackageExtractionOutputSchema>;
+      try {
+        extraction = GeoPackageExtractionOutputSchema.parse(
+          await this.extractGeoPackage({
+            providerNamespace: this.providerNamespace,
+            upstreamProjectId: snapshot.id,
+            projectPath: `${snapshot.namespace}/${snapshot.name}`,
+            projectVersion: request.expectedVersion,
+            expectedFieldSchemaVersion: request.fieldSchemaVersion,
+            merginAuthor: version.author,
+            sourceGeoPackage: {
+              path: ROCKDEV_GEOPACKAGE_PATH,
+              bytes: sourceBytes.slice(),
+              size: sourceMetadata.size,
+              sha1: sourceGeoPackageSha1,
+              sha256: sourceGeoPackageSha256,
+              changeKind: sourceChangeKind,
+            },
+            nativeChangeset,
+            nativeChangesetSha256,
+          }),
+        );
+      } catch {
+        throw new MerginCeHttpTransportError(
+          "invalid_geopackage_extraction",
+          "the GeoPackage extractor returned an invalid domain change set",
+        );
+      }
+      if (extraction.fieldSchemaVersion !== request.fieldSchemaVersion) {
+        throw new MerginCeHttpTransportError(
+          "field_schema_version_mismatch",
+          "the GeoPackage extractor used another registered field schema version",
+        );
+      }
+      changes = extraction.changes;
     }
 
     return FinalTransportValueSchema.parse({
       schemaVersion: 1,
       finalized: true,
-      provenanceKind: ROCKDEV_COMPANION_V1_PROVENANCE,
+      provenanceKind: MERGIN_NATIVE_GPKG_V1_PROVENANCE,
       providerNamespace: this.providerNamespace,
       upstreamProjectId: snapshot.id,
       projectPath: `${snapshot.namespace}/${snapshot.name}`,
       projectVersion: request.expectedVersion,
       versionManifestSha256,
-      fieldSchemaVersion: companion.fieldSchemaVersion,
+      fieldSchemaVersion: request.fieldSchemaVersion,
       merginAuthor: version.author,
-      changes: companion.changes,
+      sourceGeoPackagePath: ROCKDEV_GEOPACKAGE_PATH,
+      sourceGeoPackageSize: sourceMetadata.size,
+      sourceGeoPackageSha1,
+      sourceGeoPackageSha256,
+      sourceChangeKind,
+      nativeChangesetSha256,
+      changes,
     });
   }
 
@@ -819,27 +966,43 @@ function assertUniqueFilePaths(files: Array<{ path: string }>): void {
   }
 }
 
-function assertCompanionBelongsToVersion(
+function classifySourceChange(
   changes: z.infer<typeof VersionChangesResponseSchema>,
   snapshotFile: z.infer<typeof MerginFileResponseSchema>,
-): void {
-  const activeChanges = [...changes.added, ...changes.updated].filter(
-    (file) => file.path === ROCKDEV_VERSION_COMPANION_PATH,
+): MerginSourceChangeKind {
+  const addedChanges = changes.added.filter(
+    (file) => file.path === ROCKDEV_GEOPACKAGE_PATH,
+  );
+  const updatedChanges = changes.updated.filter(
+    (file) => file.path === ROCKDEV_GEOPACKAGE_PATH,
   );
   const removedChanges = changes.removed.filter(
-    (file) => file.path === ROCKDEV_VERSION_COMPANION_PATH,
+    (file) => file.path === ROCKDEV_GEOPACKAGE_PATH,
   );
-  if (
-    activeChanges.length !== 1 ||
-    removedChanges.length !== 0 ||
-    activeChanges[0]?.size !== snapshotFile.size ||
-    activeChanges[0]?.checksum !== snapshotFile.checksum
-  ) {
+  if (removedChanges.length !== 0) {
     throw new MerginCeHttpTransportError(
-      "invalid_final_version_companion",
-      "the Rockdev version companion is not an exact change in this Mergin version",
+      "source_geopackage_removed",
+      "the immutable version removes the Rockdev GeoPackage",
     );
   }
+  if (addedChanges.length === 0 && updatedChanges.length === 0) return "UNCHANGED";
+  if (addedChanges.length + updatedChanges.length !== 1) {
+    throw new MerginCeHttpTransportError(
+      "invalid_mergin_response",
+      "Mergin returned an ambiguous Rockdev GeoPackage change",
+    );
+  }
+  const changedFile = addedChanges[0] ?? updatedChanges[0];
+  if (
+    changedFile?.size !== snapshotFile.size ||
+    changedFile.checksum !== snapshotFile.checksum
+  ) {
+    throw new MerginCeHttpTransportError(
+      "source_geopackage_integrity_failure",
+      "the Rockdev GeoPackage change does not match the immutable version manifest",
+    );
+  }
+  return addedChanges.length === 1 ? "ADDED" : "UPDATED";
 }
 
 function versionGapError(): MerginCeHttpTransportError {

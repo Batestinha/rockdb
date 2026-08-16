@@ -8,13 +8,7 @@
       {
         "path": "rockdev.gpkg",
         "size": 2048,
-        "checksum": "1111111111111111111111111111111111111111",
-        "mtime": "2026-08-16T10:30:00Z"
-      },
-      {
-        "path": "topomare/rockdev-version-companion-v1.json",
-        "size": 340,
-        "checksum": "cf83d35c53432392c808260724f8b324426e4f38",
+        "checksum": "f3557597a1233c2f2e404835c142f9bc1e52e7be",
         "mtime": "2026-08-16T10:30:00Z"
       }
     ],

@@ -1,40 +1,128 @@
 # ADR 0003: Mergin and Rockdev ownership
 
-Status: provisional pending the isolated CE acceptance exercise
+Status: accepted; production enablement remains blocked on the extraction worker
+and reviewed desktop/mobile client acceptance
 
 ## Decision
 
-Mergin Maps CE owns the field-editable QGIS project. A version-aware reconciler
-treats its changes as untrusted intake and appends accepted events to Rockdev.
-Rockdev does not write field facts back to Mergin in the first release.
+Rockdev is the authoritative development ledger and the source of every
+permission, state transition, protected-media decision, drawing handoff, and
+catalog proposal. Mergin Maps CE is an offline-capable field-editing and sync
+satellite for one registered QGIS project. Rockdev never treats Mergin project
+permissions or current project contents as authorization or canonical state.
 
-The first adapter is pinned to Mergin Maps CE 2025.7.3. Every registration is
-performed by an active, effective Rockdev administrator and records the
-authorization audit and immutable upstream project UUID, provider, path, field
-schema, and Topomare registrar in one transaction. Registrations can be
-disabled, but not deleted or rebound. The UUID is compared before cursor
-decisions so reuse of a project path fails closed. The adapter first verifies
-CE's native, empty project-creation `v0` and records it as a distinct audited
-baseline attributed to the Topomare registrar.
-That baseline has no invented companion, field changes, or Mergin-author grant.
-Versions `v1` and later accept only finalized, project-scoped version companions
-in strict sequential order. Their Mergin author is resolved through an active,
-project-specific account projection; callers cannot assert a Topomare user ID.
-Exact replay is idempotent, version gaps and changed replays fail closed, and
-source deletes are quarantined rather than interpreted as Rockdev deletion.
-Each accepted intake batch is finalized in the same database transaction as
-its effects; its actor, source payload, digest, counts, and provenance then
-become immutable. Canonical JSON key ordering is locale-independent so replay
-digests do not change with the host locale.
+The first provider target is the exact image:
 
-Stock CE users receive centrally provisioned, Mergin-only application
-credentials. No forward-auth or shared-account SSO imitation will be built. If
-that permanent experience is unacceptable, implementation stops for an EE or
-maintained-fork decision.
+```text
+lutraconsulting/merginmaps-backend:2025.7.3@sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40
+```
 
-Mergin attachments are submissions; protected Rockdev media is authoritative
-for deletion policy and topo creation.
+That image reports server version `2025.6.2` and build hash
+`8e650d6ba51695ba3071b0a7ed34e864e1773aa8`. Tag, digest, reported version,
+and build hash are separate compatibility facts. The adapter must validate the
+observed server response and must not override `VERSION` to make the tag and
+runtime report appear equal.
 
-All permissions, state transitions, deletion decisions, catalog proposals, and
-protected-media writes remain in Rockdev. Mergin project permissions are not
-treated as authorization for those actions.
+Every project registration is performed by an active, effective Rockdev
+administrator. Registration records the authorization audit and immutable
+upstream project UUID, provider, path, field schema, and Topomare registrar in
+one transaction. A registration may be disabled, but not deleted or rebound.
+The upstream UUID is compared before cursor decisions so path reuse fails
+closed.
+
+Native empty project creation is immutable `v0`. It is recorded as the
+distinct `MERGIN_NATIVE_EMPTY_V0` baseline, retaining the upstream creator as
+provenance while attributing the Topomare action to the project registrar; it
+requires no Mergin-account projection and contains no field changes. Versions
+`v1` and later are consumed strictly in sequence with provenance
+`MERGIN_NATIVE_GPKG_V1`:
+
+1. Read the exact project snapshot and version detail, binding project UUID,
+   path, version, author, creation time, and a canonical full-manifest digest.
+2. Resolve the author only through an active, project-specific Mergin account
+   projection. A caller cannot assert a Topomare user ID.
+3. If `rockdev.gpkg` changed, download its exact historical bytes and verify
+   size and SHA-1 against the immutable manifest. Read the native GeoDiff for
+   that same version when CE exposes one.
+4. Pass the exact integrity-checked GeoPackage bytes, native GeoDiff, and
+   registered field-schema version to a mandatory deterministic GeoPackage
+   extractor. Its output is Zod-validated; there is no alternate companion-file
+   or payload path.
+5. Persist the normalized intake envelope inside the same Rockdev database
+   transaction that records its source hashes, accepted effects, quarantines,
+   actor, counts, and cursor advancement.
+6. A version that does not change the registered GeoPackage is an attributed,
+   audited domain no-op. It still advances sequentially. A force update,
+   schema drift, malformed stable UUID, unexplained diff, project-file removal,
+   or other change that cannot be derived deterministically fails closed or is
+   quarantined according to the registered policy.
+
+Exact replay is idempotent. Changed replay, version gaps, project identity
+changes, and author mapping failures fail closed. Feature deletes are intake
+observations and are quarantined rather than interpreted as authorization to
+delete Rockdev state.
+
+Mergin attachments are untrusted submissions. Rockdev verifies and imports
+their bytes into protected storage before applying uploader/admin deletion and
+topo-creation rules. The path in a GeoPackage never becomes a protected-media
+ownership record by itself.
+
+Stock CE accounts receive centrally provisioned, Mergin-only application
+credentials. CE does not become a Topomare identity provider, and no
+forward-auth, shared-account, username fallback, or imitation SSO mode will be
+built. Mergin usernames are immutable projections of explicit opaque
+Topomare-user links and are disabled rather than renamed or recycled.
+
+The Topomare Rockdev web application owns the online map, hierarchical view,
+search, sorting, permissions, and navigation. Mergin CE supplies sync APIs for
+QGIS and Mergin clients; it is not used as Rockdev's browser map or catalog.
+
+## Acceptance evidence
+
+The isolated target in `ops/mergin-acceptance` was exercised on 2026-08-16
+against the exact pinned images. It established:
+
+- stable native empty `v0`;
+- sequential `v1` through `v3`, attributed to two independent authenticated
+  accounts;
+- exact historical manifests and raw GeoPackage bytes;
+- a full GeoPackage update with native row-level GeoDiff;
+- a photo file and its GeoPackage reference in one immutable version;
+- explicit stale-version rejection rather than blended attribution;
+- a native feature delete that Rockdev must quarantine;
+- unchanged historical digest on reread; and
+- no Topomare companion file in any version.
+
+The acceptance runner uses fresh credentials, an internal Docker network, no
+published container ports, uniquely named disposable volumes, and a temporary
+host-loopback forwarder. It neither reads nor resets a deployed Mergin volume.
+
+## Rejected alternative: semantic companion file
+
+The earlier provisional design required
+`topomare/rockdev-version-companion-v1.json` in every field version. It is
+rejected and removed, not retained as a fallback.
+
+Stock QGIS and Mergin clients do not produce that file. A post-sync service can
+only add it in a later version with the service as author. Even if a custom
+client placed it atomically beside the GeoPackage, co-location would not prove
+that its UPSERT and DELETE claims match the actual GeoPackage. The previous
+synthetic fixtures proved only that a reader could parse invented JSON; they
+did not exercise CE, a GeoPackage, or native GeoDiff.
+
+## Remaining release gates
+
+- Implement and container-smoke the mandatory deterministic GeoPackage
+  extraction worker, including initial snapshots, normal GeoDiff updates,
+  forced full-file updates, schema drift, and bounded resource use.
+- Run the reviewed QGIS project through supported desktop and Mergin mobile
+  clients, including offline concurrency, retry/rebase, attachments, account
+  disablement, and a configuration-only no-op sync.
+- Rehearse Mergin backup/restore and show that re-reading an old version yields
+  the same Rockdev domain digest after restart and restore.
+- Implement the sequential poller, project/account provisioning, attachment
+  verifier, reconciliation observability, and operator recovery workflow.
+
+Production polling remains disabled until those gates pass. If the permanent
+CE credential and client experience is unacceptable, work stops for an EE or
+maintained-fork decision; it does not add an authentication shim.

@@ -408,7 +408,8 @@ describe("protected photo policy", () => {
         INSERT INTO rockdev.intake_batches (
           id, project_id, project_version, changeset_sha256, mergin_author,
           actor_user_id, payload, field_schema_version, outcome,
-          provenance_kind, change_count, applied_count, quarantined_count, finalized_at
+          provenance_kind, version_manifest_sha256,
+          change_count, applied_count, quarantined_count, finalized_at
         ) VALUES (
           $1, 'rockdev-field', 0, $2::text, 'unlinked-upstream-creator', $3,
           jsonb_build_object(
@@ -419,7 +420,8 @@ describe("protected photo policy", () => {
             'versionManifestSha256', $2::text,
             'merginAuthor', 'unlinked-upstream-creator', 'changes', '[]'::jsonb
           ),
-          'rockdev-field-v1', 'APPLIED', 'MERGIN_NATIVE_EMPTY_V0', 0, 0, 0,
+          'rockdev-field-v1', 'APPLIED', 'MERGIN_NATIVE_EMPTY_V0', $2::text,
+          0, 0, 0,
           clock_timestamp()
         )
       `,
@@ -430,19 +432,31 @@ describe("protected photo policy", () => {
         INSERT INTO rockdev.intake_batches (
           id, project_id, project_version, changeset_sha256, mergin_author,
           actor_user_id, payload, field_schema_version, outcome,
-          provenance_kind, change_count, applied_count, quarantined_count, finalized_at
+          provenance_kind, version_manifest_sha256,
+          source_geopackage_path, source_geopackage_size,
+          source_geopackage_sha1, source_geopackage_sha256,
+          source_change_kind, native_changeset_sha256,
+          change_count, applied_count, quarantined_count, finalized_at
         ) VALUES (
           $1, 'rockdev-field', 1, $2::text, 'integration-user', $3,
           jsonb_build_object(
-            'schemaVersion', 1, 'provenanceKind', 'ROCKDEV_VERSION_COMPANION_V1',
+            'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_GPKG_V1',
             'providerNamespace', 'mergin-ce-integration',
             'upstreamProjectId', $4::text,
             'projectPath', 'topomare/rockdev-field', 'projectVersion', 1,
             'versionManifestSha256', $2::text,
             'fieldSchemaVersion', 'rockdev-field-v1',
+            'sourceGeoPackagePath', 'rockdev.gpkg',
+            'sourceGeoPackageSize', 4096,
+            'sourceGeoPackageSha1', repeat('c', 40),
+            'sourceGeoPackageSha256', repeat('d', 64),
+            'sourceChangeKind', 'ADDED',
+            'nativeChangesetSha256', NULL,
             'merginAuthor', 'integration-user', 'changes', '[]'::jsonb
           ),
-          'rockdev-field-v1', 'APPLIED', 'ROCKDEV_VERSION_COMPANION_V1', 0, 0, 0,
+          'rockdev-field-v1', 'APPLIED', 'MERGIN_NATIVE_GPKG_V1', $2::text,
+          'rockdev.gpkg', 4096, repeat('c', 40), repeat('d', 64),
+          'ADDED', NULL, 0, 0, 0,
           clock_timestamp()
         )
       `,

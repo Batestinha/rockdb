@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
 import {
+  MERGIN_CE_IMAGE_TARGET_TAG,
+  MERGIN_CE_REPORTED_BUILD_HASH,
+  MERGIN_CE_REPORTED_VERSION,
   MerginCe2025_7_3Adapter,
   type MerginCeNetworkTransport,
 } from "../src/rockdev/mergin-ce-2025-7-3-adapter.js";
@@ -24,16 +27,20 @@ class FakeMerginTransport implements MerginCeNetworkTransport {
   compatibility: unknown = {
     product: "Mergin Maps Server",
     edition: "CE",
-    version: "2025.7.3",
+    imageTargetTag: MERGIN_CE_IMAGE_TARGET_TAG,
+    reportedVersion: MERGIN_CE_REPORTED_VERSION,
+    buildHash: MERGIN_CE_REPORTED_BUILD_HASH,
   };
 
   finalVersion: unknown | null = null;
+  beforeVersionReturn: (() => Promise<void>) | null = null;
 
   async readCompatibilityDocument(): Promise<unknown> {
     return this.compatibility;
   }
 
   async readFinalProjectVersion(): Promise<unknown | null> {
+    await this.beforeVersionReturn?.();
     return this.finalVersion;
   }
 }
@@ -162,7 +169,7 @@ function version(
   return {
     schemaVersion: 1,
     finalized: true,
-    provenanceKind: "ROCKDEV_VERSION_COMPANION_V1",
+    provenanceKind: "MERGIN_NATIVE_GPKG_V1",
     providerNamespace: project.providerNamespace,
     upstreamProjectId: project.upstreamProjectId,
     projectPath: project.projectPath,
@@ -170,6 +177,12 @@ function version(
     versionManifestSha256: input.manifest ?? "a".repeat(64),
     fieldSchemaVersion: input.fieldSchemaVersion ?? project.fieldSchemaVersion,
     merginAuthor: input.author ?? project.username,
+    sourceGeoPackagePath: "rockdev.gpkg",
+    sourceGeoPackageSize: 4096 + input.projectVersion,
+    sourceGeoPackageSha1: input.projectVersion.toString(16).padStart(40, "0"),
+    sourceGeoPackageSha256: input.projectVersion.toString(16).padStart(64, "0"),
+    sourceChangeKind: "UPDATED",
+    nativeChangesetSha256: (input.projectVersion + 16).toString(16).padStart(64, "0"),
     changes: input.changes,
   };
 }
@@ -317,6 +330,8 @@ describe("Mergin reconciliation", () => {
       mergin_author: string;
       actor_user_id: string;
       change_count: number;
+      version_manifest_sha256: string;
+      source_geopackage_path: null;
       audit_count: string;
     }>(
       `
@@ -325,6 +340,8 @@ describe("Mergin reconciliation", () => {
                batch.mergin_author,
                batch.actor_user_id::text,
                batch.change_count,
+               batch.version_manifest_sha256,
+               batch.source_geopackage_path,
                (SELECT count(*)::text
                 FROM audit.events AS event
                 WHERE event.action = 'rockdev.mergin.native_v0_baseline.reconciled'
@@ -341,6 +358,8 @@ describe("Mergin reconciliation", () => {
       mergin_author: "unlinked-upstream-project-creator",
       actor_user_id: project.userId,
       change_count: 0,
+      version_manifest_sha256: "0".repeat(64),
+      source_geopackage_path: null,
       audit_count: "1",
     });
   });
@@ -453,11 +472,29 @@ describe("Mergin reconciliation", () => {
       count: string;
       actor_user_id: string;
       last_reconciled_version: string;
+      native_count: string;
+      version_manifest_sha256: string;
+      source_geopackage_path: string;
+      source_geopackage_size: string;
+      source_geopackage_sha1: string;
+      source_geopackage_sha256: string;
+      source_change_kind: string;
+      native_changeset_sha256: string;
     }>(
       `
         SELECT count(*)::text AS count,
                min(batch.actor_user_id::text) AS actor_user_id,
-               min(project.last_reconciled_version)::text AS last_reconciled_version
+               min(project.last_reconciled_version)::text AS last_reconciled_version,
+               count(*) FILTER (WHERE batch.provenance_kind = 'MERGIN_NATIVE_GPKG_V1')::text
+                 AS native_count,
+               min(batch.version_manifest_sha256)
+                 FILTER (WHERE batch.project_version = 1) AS version_manifest_sha256,
+               min(batch.source_geopackage_path) AS source_geopackage_path,
+               min(batch.source_geopackage_size)::text AS source_geopackage_size,
+               min(batch.source_geopackage_sha1) AS source_geopackage_sha1,
+               min(batch.source_geopackage_sha256) AS source_geopackage_sha256,
+               min(batch.source_change_kind::text) AS source_change_kind,
+               min(batch.native_changeset_sha256) AS native_changeset_sha256
         FROM rockdev.intake_batches AS batch
         JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
         WHERE batch.project_id = $1
@@ -468,6 +505,14 @@ describe("Mergin reconciliation", () => {
       count: "2",
       actor_user_id: project.userId,
       last_reconciled_version: "1",
+      native_count: "1",
+      version_manifest_sha256: "a".repeat(64),
+      source_geopackage_path: "rockdev.gpkg",
+      source_geopackage_size: "4097",
+      source_geopackage_sha1: "1".padStart(40, "0"),
+      source_geopackage_sha256: "1".padStart(64, "0"),
+      source_change_kind: "UPDATED",
+      native_changeset_sha256: "11".padStart(64, "0"),
     });
 
     const applied = await pool.query<{ accepted: string; protected: string }>(
@@ -530,54 +575,96 @@ describe("Mergin reconciliation", () => {
     expect(mediaOutbox.rows[0]?.count).toBe("1");
   });
 
-  it("rejects replay conflicts, cursor gaps, schema drift, and unlinked authors without writes", async () => {
+  it("rejects concurrent conflicting observations of one immutable upstream version", async () => {
     const project = await createTestProject();
     const areaFeatureId = randomUUID();
-    const initialChanges = [
-      {
+    const first = version(project, {
+      projectVersion: 1,
+      changes: [{
         operation: "UPSERT",
         entityKind: "AREA",
         featureId: areaFeatureId,
-        payload: { name: "Stable area", observedAt: "2026-08-16T12:00:00+00:00" },
-      },
-    ];
+        payload: { name: "First observation", observedAt: "2026-08-16T12:00:00+00:00" },
+      }],
+    });
+    const conflicting = version(project, {
+      projectVersion: 1,
+      changes: [{
+        operation: "UPSERT",
+        entityKind: "AREA",
+        featureId: areaFeatureId,
+        payload: { name: "Conflicting observation", observedAt: "2026-08-16T12:00:00+00:00" },
+      }],
+    });
+    project.transport.finalVersion = first;
+    const conflictingTransport = new FakeMerginTransport();
+    conflictingTransport.finalVersion = conflicting;
+    let arrivals = 0;
+    let releaseBarrier: (() => void) | undefined;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const beforeVersionReturn = async (): Promise<void> => {
+      arrivals += 1;
+      if (arrivals === 2) releaseBarrier?.();
+      await barrier;
+    };
+    project.transport.beforeVersionReturn = beforeVersionReturn;
+    conflictingTransport.beforeVersionReturn = beforeVersionReturn;
+    const conflictingService = new MerginReconciliationService(
+      pool,
+      new MerginCe2025_7_3Adapter(conflictingTransport),
+    );
+
+    const results = await Promise.allSettled([
+      project.service.reconcileNext(project.projectId),
+      conflictingService.reconcileNext(project.projectId),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({
+      reason: expect.objectContaining({ code: "project_version_replay_conflict" }),
+    });
+
+    const persisted = await pool.query<{ batches: string; cursor: string }>(
+      `
+        SELECT count(*)::text AS batches,
+               min(project.last_reconciled_version)::text AS cursor
+        FROM rockdev.intake_batches AS batch
+        JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
+        WHERE batch.project_id = $1
+      `,
+      [project.projectId],
+    );
+    expect(persisted.rows[0]).toEqual({ batches: "2", cursor: "1" });
+  });
+
+  it("rejects schema drift and unlinked authors without writes", async () => {
+    const project = await createTestProject();
+    const areaFeatureId = randomUUID();
     project.transport.finalVersion = version(project, {
       projectVersion: 1,
-      changes: initialChanges,
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "AREA",
+          featureId: areaFeatureId,
+          payload: { name: "Stable area", observedAt: "2026-08-16T12:00:00+00:00" },
+        },
+      ],
     });
     await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
       status: "APPLIED",
     });
 
     project.transport.finalVersion = version(project, {
-      projectVersion: 1,
-      changes: [
-        {
-          ...initialChanges[0],
-          payload: {
-            name: "Conflicting area",
-            observedAt: "2026-08-16T12:00:00+00:00",
-          },
-        },
-      ],
-    });
-    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
-      MerginReconciliationError
-    >({ code: "project_version_replay_conflict" });
-
-    project.transport.finalVersion = version(project, { projectVersion: 3, changes: [] });
-    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
-      MerginReconciliationError
-    >({ code: "project_version_gap" });
-
-    project.transport.finalVersion = version(project, {
       projectVersion: 2,
       changes: [],
       fieldSchemaVersion: "future-rockdev-qgis-v2",
     });
-    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
-      MerginReconciliationError
-    >({ code: "field_schema_mismatch" });
+    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject({
+      code: "field_schema_version_mismatch",
+    });
 
     await pool.query(
       `

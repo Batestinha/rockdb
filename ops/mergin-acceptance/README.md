@@ -1,0 +1,78 @@
+# Mergin CE native-version acceptance
+
+This is an isolated, disposable acceptance target for the Rockdev field-editing
+boundary. It runs the exact cached Mergin CE backend image and exercises the
+native API with a small QGIS project and GeoPackage. It never connects to or
+resets a deployed Mergin, Topomare, Piwigo, WABP, PostgreSQL, or media volume.
+
+The target exists because the original Rockdev adapter was based on a
+Topomare-authored JSON companion file. Stock QGIS and Mergin Maps clients do
+not create that file. A service cannot add it to an already immutable version,
+and merely placing it beside a GeoPackage would not prove that its semantic
+claims match the GeoPackage. The permanent intake boundary must therefore be
+derived from Mergin's immutable project version, exact file manifest, exact
+historical GeoPackage bytes, and native GeoDiff data.
+
+## Exact target
+
+- Backend image tag: `2025.7.3`
+- Backend image digest: `sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40`
+- PostgreSQL: `14.18` at the digest in `.env.example`
+- Redis: `6.2.17` at the digest in `.env.example`
+
+The pinned backend image reports application version `2025.6.2` and build hash
+`8e650d6ba51695ba3071b0a7ed34e864e1773aa8`. That observed mismatch is part of
+the acceptance contract. `compose.yaml` deliberately does not override
+`VERSION`; the image digest, reported version, and build hash are recorded as
+three distinct facts.
+
+The Mergin browser frontend and reverse proxy are not involved. PostgreSQL,
+Redis, Gunicorn, Celery worker, and Celery beat run on a unique internal Docker
+network. Docker publishes no host ports. During the exercise, `run.sh` starts a
+temporary host `socat` process that binds one ephemeral loopback port and
+forwards only to Gunicorn's address on the internal test bridge. The process is
+terminated by the same cleanup trap as the disposable Compose project.
+
+## Run
+
+Prerequisites are Docker Compose v2, Node.js 22+, OpenSSL, SQLite 3, `socat`,
+and the three exact images already present locally. The exercise is
+intentionally offline and never pulls a tag:
+
+```bash
+cd ops/mergin-acceptance
+./run.sh
+```
+
+Every run creates fresh test credentials, uniquely named containers and
+volumes, and a temporary project workspace. Cleanup removes only resources
+whose generated Compose project starts with `topomare-mergin-acceptance-`.
+
+To retain the machine-readable evidence outside the disposable directory:
+
+```bash
+MERGIN_ACCEPTANCE_REPORT_PATH=/tmp/mergin-acceptance-report.json ./run.sh
+```
+
+The retained report contains no password or bearer token.
+
+## What passing means
+
+A pass establishes against the actual pinned backend that:
+
+- project creation produces a stable UUID and empty `v0`;
+- independent authenticated writers create sequential, attributed versions;
+- exact historical manifests and raw bytes remain addressable;
+- a normal GeoPackage edit produces native GeoDiff row changes;
+- an attachment and its GeoPackage reference can share one atomic version;
+- stale pushes fail instead of blending author attribution;
+- a source deletion is observable for Rockdev quarantine; and
+- no Topomare companion file is needed or present.
+
+It does **not** certify QGIS or mobile UI behavior, offline conflict UX,
+long-running storage operations, backup/restore, or production deployment. A
+manual client pass with the reviewed QGIS project and a Mergin Maps mobile
+client remains a separate release gate. It also does not by itself certify
+Topomare's deterministic GeoPackage extractor or reconciliation worker; those
+components have their own contract and database tests. The rejected companion
+contract is not retained as a fallback.

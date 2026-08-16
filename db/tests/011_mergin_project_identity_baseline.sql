@@ -204,11 +204,13 @@ BEGIN
   BEGIN
     INSERT INTO rockdev.intake_batches (
       id, project_id, project_version, field_schema_version, changeset_sha256,
+      version_manifest_sha256,
       mergin_author, actor_user_id, payload, outcome, provenance_kind,
       change_count, applied_count, quarantined_count, finalized_at
     ) VALUES (
       '93000000-0000-4000-8000-000000000010',
       'mergin-baseline-policy-test', 0, 'rockdev-qgis-v1', repeat('0', 64),
+      repeat('0', 64),
       'unlinked-upstream-creator', '91000000-0000-4000-8000-000000000001',
       jsonb_build_object(
         'schemaVersion', 1, 'providerNamespace', 'mergin-baseline-test-provider',
@@ -227,11 +229,13 @@ BEGIN
   BEGIN
     INSERT INTO rockdev.intake_batches (
       id, project_id, project_version, field_schema_version, changeset_sha256,
+      version_manifest_sha256,
       mergin_author, actor_user_id, payload, outcome, provenance_kind,
       change_count, applied_count, quarantined_count, finalized_at
     ) VALUES (
       '93000000-0000-4000-8000-000000000011',
       'mergin-baseline-policy-test', 0, 'rockdev-qgis-v1', repeat('0', 64),
+      repeat('0', 64),
       'unlinked-upstream-creator', '91000000-0000-4000-8000-000000000001',
       jsonb_build_object(
         'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_EMPTY_V0',
@@ -252,11 +256,13 @@ BEGIN
   BEGIN
     INSERT INTO rockdev.intake_batches (
       id, project_id, project_version, field_schema_version, changeset_sha256,
+      version_manifest_sha256,
       mergin_author, actor_user_id, payload, outcome, provenance_kind,
       change_count, applied_count, quarantined_count, finalized_at
     ) VALUES (
       '93000000-0000-4000-8000-000000000001',
       'mergin-baseline-policy-test', 0, 'rockdev-qgis-v1', repeat('1', 64),
+      repeat('1', 64),
       'unlinked-upstream-creator', '91000000-0000-4000-8000-000000000002',
       jsonb_build_object(
         'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_EMPTY_V0',
@@ -280,11 +286,13 @@ $test$;
 
 INSERT INTO rockdev.intake_batches (
   id, project_id, project_version, field_schema_version, changeset_sha256,
+  version_manifest_sha256,
   mergin_author, actor_user_id, payload, outcome, provenance_kind,
   change_count, applied_count, quarantined_count, finalized_at
 ) VALUES (
   '93000000-0000-4000-8000-000000000002',
   'mergin-baseline-policy-test', 0, 'rockdev-qgis-v1', repeat('2', 64),
+  repeat('2', 64),
   'unlinked-upstream-creator', '91000000-0000-4000-8000-000000000001',
   jsonb_build_object(
     'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_EMPTY_V0',
@@ -347,34 +355,45 @@ INSERT INTO rockdev.mergin_account_projections (
   user_id, mergin_username, credential_secret_ref
 ) VALUES (
   '91000000-0000-4000-8000-000000000001',
-  'linked-companion-author',
-  'secret://test-only/mergin/linked-companion-author'
+  'linked-native-author',
+  'secret://test-only/mergin/linked-native-author'
 );
 INSERT INTO rockdev.mergin_project_memberships (
   project_id, mergin_username, user_id
 ) VALUES (
   'mergin-baseline-policy-test',
-  'linked-companion-author',
+  'linked-native-author',
   '91000000-0000-4000-8000-000000000001'
 );
 INSERT INTO rockdev.intake_batches (
   id, project_id, project_version, field_schema_version, changeset_sha256,
+  version_manifest_sha256, source_geopackage_path, source_geopackage_size,
+  source_geopackage_sha1, source_geopackage_sha256, source_change_kind,
+  native_changeset_sha256,
   mergin_author, actor_user_id, payload, outcome, provenance_kind,
   change_count, applied_count, quarantined_count, finalized_at
 ) VALUES (
   '93000000-0000-4000-8000-000000000004',
   'mergin-baseline-policy-test', 1, 'rockdev-qgis-v1', repeat('4', 64),
-  'linked-companion-author', '91000000-0000-4000-8000-000000000001',
+  repeat('4', 64), 'rockdev.gpkg', 2048,
+  repeat('4', 40), repeat('5', 64), 'ADDED', NULL,
+  'linked-native-author', '91000000-0000-4000-8000-000000000001',
   jsonb_build_object(
-    'schemaVersion', 1, 'provenanceKind', 'ROCKDEV_VERSION_COMPANION_V1',
+    'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_GPKG_V1',
     'providerNamespace', 'mergin-baseline-test-provider',
     'upstreamProjectId', '92000000-0000-4000-8000-000000000001',
     'projectPath', 'test/native-empty-v0', 'projectVersion', 1,
     'versionManifestSha256', repeat('4', 64),
     'fieldSchemaVersion', 'rockdev-qgis-v1',
-    'merginAuthor', 'linked-companion-author', 'changes', '[]'::jsonb
+    'sourceGeoPackagePath', 'rockdev.gpkg',
+    'sourceGeoPackageSize', 2048,
+    'sourceGeoPackageSha1', repeat('4', 40),
+    'sourceGeoPackageSha256', repeat('5', 64),
+    'sourceChangeKind', 'ADDED',
+    'nativeChangesetSha256', NULL,
+    'merginAuthor', 'linked-native-author', 'changes', '[]'::jsonb
   ),
-  'APPLIED', 'ROCKDEV_VERSION_COMPANION_V1', 0, 0, 0, clock_timestamp()
+  'APPLIED', 'MERGIN_NATIVE_GPKG_V1', 0, 0, 0, clock_timestamp()
 );
 
 DO $test$
@@ -383,7 +402,7 @@ BEGIN
     SELECT last_reconciled_version FROM rockdev.mergin_projects
     WHERE id = 'mergin-baseline-policy-test'
   ) <> 1 THEN
-    RAISE EXCEPTION 'strict companion-backed v1 did not advance the project cursor';
+    RAISE EXCEPTION 'strict native GeoPackage v1 did not advance the project cursor';
   END IF;
 END;
 $test$;
