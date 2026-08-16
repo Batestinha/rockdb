@@ -13,9 +13,18 @@ import {
   CatalogProposalService,
   ProposalConflictError,
 } from "./catalog-proposal-service.js";
+import {
+  CatalogPublicationBodySchema,
+  CatalogPublicationError,
+  CatalogPublicationService,
+} from "./catalog-publication-service.js";
 import { CatalogReadService } from "./catalog-read-service.js";
 import type { DatabasePool } from "./database.js";
 import type { WebApplicationConfig } from "./config.js";
+import {
+  RockdevPhotoPolicyError,
+  RockdevPhotoService,
+} from "./rockdev/photo-service.js";
 import { WebAuthService } from "./web-auth-service.js";
 
 const CatalogSearchQuerySchema = z
@@ -29,6 +38,12 @@ const CatalogTreeQuerySchema = z
   .object({
     parentId: UuidSchema.optional(),
   })
+  .strict();
+
+const CatalogProposalParamsSchema = z.object({ proposalId: UuidSchema }).strict();
+const RockdevPhotoParamsSchema = z.object({ photoId: UuidSchema }).strict();
+const RockdevPhotoDeleteBodySchema = z
+  .object({ reason: z.string().trim().min(1).max(2_000) })
   .strict();
 
 export function createServer(input: {
@@ -54,7 +69,9 @@ export function createServer(input: {
   const requirePrincipal = createRequirePrincipal(input.pool, input.identityVerifier, webAuth);
   const access = new AccessService(input.pool);
   const proposals = new CatalogProposalService(input.pool);
+  const publications = new CatalogPublicationService(input.pool);
   const catalogRead = new CatalogReadService(input.pool);
+  const rockdevPhotos = new RockdevPhotoService(input.pool);
 
   const requireCsrf = async (request: Parameters<typeof requirePrincipal>[0], reply: Parameters<typeof requirePrincipal>[1]) => {
     const principal = requireResolvedPrincipal(request);
@@ -67,6 +84,9 @@ export function createServer(input: {
     const application = webAuth.applicationForHost(request.headers.host);
     if (!application) {
       return reply.code(403).send({ error: "untrusted_host" });
+    }
+    if (request.headers.origin !== application.origin) {
+      return reply.code(403).send({ error: "origin_validation_failed" });
     }
     const names = webAuth.cookieNames(application);
     const csrfHeader = request.headers["x-topomare-csrf"];
@@ -268,6 +288,76 @@ export function createServer(input: {
       throw error;
     }
   });
+
+  server.post(
+    "/v1/catalog/proposals/:proposalId/publish",
+    { preHandler: [requirePrincipal, requireCsrf] },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = CatalogProposalParamsSchema.safeParse(request.params);
+      const body = CatalogPublicationBodySchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_publication_request",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+
+      try {
+        const result = await publications.publish(
+          { proposalId: params.data.proposalId, ...body.data },
+          principal.userId,
+        );
+        return reply.code(result.created ? 201 : 200).send(result);
+      } catch (error) {
+        if (error instanceof CatalogPublicationError) {
+          const statusCode =
+            error.code === "permission_denied"
+              ? 403
+              : error.code === "proposal_not_found"
+                ? 404
+                : 409;
+          return reply.code(statusCode).send({ error: error.code, message: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  server.delete(
+    "/v1/rockdev/photos/:photoId",
+    { preHandler: [requirePrincipal, requireCsrf] },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevPhotoParamsSchema.safeParse(request.params);
+      const body = RockdevPhotoDeleteBodySchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_photo_deletion_request",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        return await rockdevPhotos.deletePhoto({
+          photoId: params.data.photoId,
+          actorUserId: principal.userId,
+          reason: body.data.reason,
+        });
+      } catch (error) {
+        if (error instanceof RockdevPhotoPolicyError) {
+          const statusCode = error.code === "photo_not_found" ? 404 : 403;
+          return reply.code(statusCode).send({ error: error.code, message: error.message });
+        }
+        throw error;
+      }
+    },
+  );
 
   return server;
 }

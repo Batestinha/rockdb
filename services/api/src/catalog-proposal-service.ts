@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { canonicalJson, type CatalogProposalEnvelopeV1 } from "@topomare/contracts";
+import {
+  canonicalJson,
+  CatalogProposalEnvelopeV1Schema,
+  type CatalogProposalEnvelopeV1,
+} from "@topomare/contracts";
 import type { DatabasePool } from "./database.js";
 
 export interface StoredProposal {
@@ -14,7 +18,8 @@ export class ProposalConflictError extends Error {}
 export class CatalogProposalService {
   constructor(private readonly pool: DatabasePool) {}
 
-  async submit(envelope: CatalogProposalEnvelopeV1): Promise<StoredProposal> {
+  async submit(envelopeInput: CatalogProposalEnvelopeV1): Promise<StoredProposal> {
+    const envelope = CatalogProposalEnvelopeV1Schema.parse(envelopeInput);
     const payload = canonicalJson(envelope);
     const payloadSha256 = createHash("sha256").update(payload).digest("hex");
     const client = await this.pool.connect();

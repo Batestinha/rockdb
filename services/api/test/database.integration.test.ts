@@ -5,7 +5,15 @@ import { AccessService } from "../src/access-service.js";
 import { CatalogProposalService, ProposalConflictError } from "../src/catalog-proposal-service.js";
 import { createServer } from "../src/server.js";
 import { CatalogReadService } from "../src/catalog-read-service.js";
+import {
+  CatalogPublicationError,
+  CatalogPublicationService,
+} from "../src/catalog-publication-service.js";
 import { WebAuthService } from "../src/web-auth-service.js";
+import {
+  RockdevPhotoPolicyError,
+  RockdevPhotoService,
+} from "../src/rockdev/photo-service.js";
 
 const { Pool } = pg;
 const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
@@ -144,20 +152,112 @@ describe("catalog proposals", () => {
   });
 });
 
+describe("catalog publication", () => {
+  it("publishes a reviewed boulder and problem atomically with stable replay", async () => {
+    const proposalService = new CatalogProposalService(pool);
+    const sourceRecordId = randomUUID();
+    const boulderRef = randomUUID();
+    const problemRef = randomUUID();
+    const proposal = await proposalService.submit({
+      schemaVersion: 1,
+      sourceSystem: "CLIMBING_INGEST",
+      sourceRecordId,
+      sourceVersion: "review:1",
+      idempotencyKey: `ingest:${sourceRecordId}:1`,
+      submittedByUserId: userId,
+      changes: [
+        {
+          entityKind: "PROBLEM",
+          localRef: problemRef,
+          boulder: { kind: "SOURCE", localRef: boulderRef },
+          name: "Integration Traverse",
+          gradeSystem: "Font",
+          gradeValue: "6A",
+          description: "Reviewed source text",
+          visibility: "MEMBERS",
+        },
+        {
+          entityKind: "PLACE",
+          localRef: boulderRef,
+          placeKind: "BOULDER",
+          name: "Integration Publication Boulder",
+          aliases: ["Published Test Boulder"],
+          location: { type: "Point", coordinates: [-9.14, 38.72] },
+          visibility: "MEMBERS",
+        },
+      ],
+      provenance: [{ kind: "SOURCE_DOCUMENT", reference: `candidate:${sourceRecordId}` }],
+    });
+    const publicationRequest = {
+      proposalId: proposal.id,
+      reason: "Reviewed against source evidence",
+      decisions: [
+        { localRef: problemRef, action: "CREATE" as const },
+        { localRef: boulderRef, action: "CREATE" as const },
+      ],
+    };
+    const publication = new CatalogPublicationService(pool);
+
+    await expect(publication.publish(publicationRequest, otherUserId)).rejects.toMatchObject<
+      Partial<CatalogPublicationError>
+    >({ code: "permission_denied" });
+
+    const created = await publication.publish(publicationRequest, userId);
+    expect(created.created).toBe(true);
+    expect(created.entities.map((entity) => entity.localRef)).toEqual(
+      [...created.entities.map((entity) => entity.localRef)].sort(),
+    );
+    const boulder = created.entities.find((entity) => entity.localRef === boulderRef);
+    const problem = created.entities.find((entity) => entity.localRef === problemRef);
+    expect(boulder?.version).toBe(1);
+    expect(problem?.version).toBe(1);
+
+    expect(
+      (
+        await pool.query<{ state: string }>(
+          "SELECT state FROM catalog.publication_proposals WHERE id = $1",
+          [proposal.id],
+        )
+      ).rows[0]?.state,
+    ).toBe("ACCEPTED");
+    expect(
+      (
+        await pool.query<{ boulder_entity_id: string }>(
+          "SELECT boulder_entity_id FROM catalog.problems WHERE entity_id = $1",
+          [problem?.entityId],
+        )
+      ).rows[0]?.boulder_entity_id,
+    ).toBe(boulder?.entityId);
+    expect(
+      (
+        await pool.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM catalog.entity_versions WHERE proposal_id = $1",
+          [proposal.id],
+        )
+      ).rows[0]?.count,
+    ).toBe("2");
+
+    const replayed = await publication.publish(
+      { ...publicationRequest, decisions: [...publicationRequest.decisions].reverse() },
+      userId,
+    );
+    expect(replayed).toEqual({ ...created, created: false });
+  });
+});
+
 describe("catalog hierarchy and search", () => {
   it("returns the same published place through tree and fuzzy search", async () => {
     const entityId = randomUUID();
     await pool.query(
       `
-        INSERT INTO catalog.entities (id, kind, visibility, current_version)
-        VALUES ($1, 'PLACE', 'MEMBERS', 1)
-      `,
-      [entityId],
-    );
-    await pool.query(
-      `
+        WITH inserted_entity AS (
+          INSERT INTO catalog.entities (id, kind, visibility, current_version)
+          VALUES ($1, 'PLACE', 'MEMBERS', 1)
+          RETURNING id
+        )
         INSERT INTO catalog.places (entity_id, place_kind, canonical_name, aliases)
-        VALUES ($1, 'AREA', 'Integration Granite', ARRAY['Test Granite'])
+        SELECT id, 'AREA', 'Integration Granite', ARRAY['Test Granite']
+        FROM inserted_entity
       `,
       [entityId],
     );
@@ -180,20 +280,51 @@ describe("protected photo policy", () => {
 
     await pool.query(
       `
+        INSERT INTO rockdev.mergin_account_projections (
+          user_id, mergin_username, credential_secret_ref
+        ) VALUES ($1, 'integration-user', 'secret://integration/mergin-user')
+      `,
+      [userId],
+    );
+    await pool.query(
+      `
+        INSERT INTO rockdev.mergin_projects (
+          id, provider_namespace, project_path, field_schema_version, enabled
+        ) VALUES (
+          'rockdev-field', 'mergin-ce-integration', 'topomare/rockdev-field',
+          'rockdev-field-v1', true
+        )
+      `,
+    );
+    await pool.query(
+      `
+        INSERT INTO rockdev.mergin_project_memberships (
+          project_id, mergin_username, user_id
+        ) VALUES ('rockdev-field', 'integration-user', $1)
+      `,
+      [userId],
+    );
+    await pool.query(
+      `
         INSERT INTO rockdev.intake_batches (
-          id, project_id, project_version, changeset_sha256, mergin_author, actor_user_id, payload
-        ) VALUES ($1, 'rockdev-field', 1, $2, 'integration-user', $3, '{}')
+          id, project_id, project_version, changeset_sha256, mergin_author,
+          actor_user_id, payload, field_schema_version, outcome,
+          change_count, applied_count, quarantined_count
+        ) VALUES (
+          $1, 'rockdev-field', 0, $2, 'integration-user', $3, '{}',
+          'rockdev-field-v1', 'APPLIED', 0, 0, 0
+        )
       `,
       [batchId, "a".repeat(64), userId],
     );
     await pool.query(
       `
         INSERT INTO rockdev.development_sites (
-          id, name, location, current_state, current_version, source_feature_id,
-          current_source_version, created_by
+          id, name, location, current_state, current_state_version, current_potential,
+          source_project_id, source_feature_id, current_source_version, created_by
         ) VALUES (
           $1, 'Integration Site', ST_SetSRID(ST_Point(-9.14, 38.72), 4326),
-          'SCOUTED', 1, $1, 1, $2
+          'SCOUTED', 1, 2, 'rockdev-field', $1, 0, $2
         )
       `,
       [siteId, userId],
@@ -209,42 +340,58 @@ describe("protected photo policy", () => {
     await pool.query(
       `
         INSERT INTO rockdev.boulders (
-          id, site_id, name, source_feature_id, current_source_version, created_by
-        ) VALUES ($1, $2, 'Integration Boulder', $1, 1, $3)
+          id, site_id, name, source_project_id, source_feature_id,
+          current_source_version, created_by
+        ) VALUES ($1, $2, 'Integration Boulder', 'rockdev-field', $1, 0, $3)
       `,
       [boulderId, siteId, userId],
     );
 
-    const createPhoto = async (version: number, shaCharacter: string) => {
+    const createPhoto = async (version: number, shaCharacter: string, pixelCharacter: string) => {
       const submissionId = randomUUID();
       const photoId = randomUUID();
-      const sha256 = shaCharacter.repeat(64);
+      const blobId = randomUUID();
+      const blobSha256 = shaCharacter.repeat(64);
+      const pixelSha256 = pixelCharacter.repeat(64);
       await pool.query(
         `
           INSERT INTO rockdev.photo_submissions (
-            id, boulder_id, relative_path, submitted_sha256, uploader_user_id,
-            source_feature_id, source_version, captured_at
-          ) VALUES ($1, $2, $3, $4, $5, $1, $6, clock_timestamp())
+            id, boulder_id, source_kind, source_project_id, relative_path,
+            submitted_sha256, uploader_user_id, source_feature_id, source_version, captured_at
+          ) VALUES (
+            $1, $2, 'MERGIN', 'rockdev-field', $3, $4, $5, $1, $6, clock_timestamp()
+          )
         `,
-        [submissionId, boulderId, `photos/${submissionId}.jpg`, sha256, otherUserId, version],
+        [submissionId, boulderId, `photos/${submissionId}.jpg`, blobSha256, userId, version],
+      );
+      await pool.query(
+        `
+          INSERT INTO rockdev.media_blobs (
+            id, object_key, sha256, byte_size, mime_type, width, height, verified_at
+          ) VALUES ($1, $2, $3, 100, 'image/jpeg', 10, 10, clock_timestamp())
+        `,
+        [blobId, `sha256/${blobSha256}`, blobSha256],
       );
       await pool.query(
         `
           INSERT INTO rockdev.protected_photos (
-            id, submission_id, object_key, sha256, byte_size, mime_type,
-            width, height, uploader_user_id
-          ) VALUES ($1, $2, $3, $4, 100, 'image/jpeg', 10, 10, $5)
+            id, submission_id, blob_id, uploader_user_id,
+            canonical_pixel_sha256, pixel_decoder_sha256
+          ) VALUES ($1, $2, $3, $4, $5, $6)
         `,
-        [photoId, submissionId, `sha256/${sha256}`, sha256, otherUserId],
+        [photoId, submissionId, blobId, userId, pixelSha256, "d".repeat(64)],
       );
-      return { photoId, sha256 };
+      return { photoId, blobSha256, pixelSha256 };
     };
 
-    const unfrozen = await createPhoto(1, "b");
-    await pool.query("SELECT rockdev.soft_delete_protected_photo($1, $2, false, 'uploader cleanup')", [
-      unfrozen.photoId,
-      otherUserId,
-    ]);
+    const photos = new RockdevPhotoService(pool);
+    const unfrozen = await createPhoto(1, "b", "e");
+    const deleted = await photos.deletePhoto({
+      photoId: unfrozen.photoId,
+      actorUserId: userId,
+      reason: "uploader cleanup",
+    });
+    expect(deleted.created).toBe(true);
     expect(
       (await pool.query<{ deleted: boolean }>(
         "SELECT deleted_at IS NOT NULL AS deleted FROM rockdev.protected_photos WHERE id = $1",
@@ -252,25 +399,85 @@ describe("protected photo policy", () => {
       )).rows[0]?.deleted,
     ).toBe(true);
 
-    const frozen = await createPhoto(2, "c");
+    const routePhoto = await createPhoto(2, "3", "4");
+    const server = createServer({
+      pool,
+      identityVerifier: {
+        verify: async () => ({
+          issuer: "https://accounts.test.invalid/realms/topomare",
+          subject: "subject-one",
+        }),
+      },
+    });
+    try {
+      const invalidDeletion = await server.inject({
+        method: "DELETE",
+        url: `/v1/rockdev/photos/${routePhoto.photoId}`,
+        headers: { authorization: "Bearer integration-user" },
+        payload: {},
+      });
+      expect(invalidDeletion.statusCode).toBe(400);
+
+      const routeDeletion = await server.inject({
+        method: "DELETE",
+        url: `/v1/rockdev/photos/${routePhoto.photoId}`,
+        headers: { authorization: "Bearer integration-user" },
+        payload: { reason: "uploader cleanup through the API" },
+      });
+      expect(routeDeletion.statusCode).toBe(200);
+      expect(routeDeletion.json()).toMatchObject({ photoId: routePhoto.photoId, created: true });
+    } finally {
+      await server.close();
+    }
+
+    await pool.query(
+      `
+        INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+        SELECT $1, roles.id, 'integration-photo-contributor', $2
+        FROM iam.roles AS roles
+        WHERE roles.application_key = 'rockdev' AND roles.key = 'contributor'
+      `,
+      [otherUserId, userId],
+    );
+    const ownedBySomeoneElse = await createPhoto(2, "c", "f");
+    await expect(
+      photos.deletePhoto({
+        photoId: ownedBySomeoneElse.photoId,
+        actorUserId: otherUserId,
+        reason: "not my upload",
+      }),
+    ).rejects.toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "not_photo_uploader" });
+
+    const frozen = await createPhoto(3, "1", "2");
     const document = await pool.query<{ id: string }>("SELECT rockdev.start_topo($1, $2, $3) AS id", [
       frozen.photoId,
       userId,
-      frozen.sha256,
+      frozen.pixelSha256,
     ]);
     expect(document.rows[0]?.id).toMatch(/^[a-f0-9-]{36}$/u);
 
     await expect(
-      pool.query("SELECT rockdev.soft_delete_protected_photo($1, $2, false, 'uploader cleanup')", [
-        frozen.photoId,
-        otherUserId,
-      ]),
-    ).rejects.toThrow(/not permitted/u);
+      photos.deletePhoto({
+        photoId: frozen.photoId,
+        actorUserId: userId,
+        reason: "uploader cleanup",
+      }),
+    ).rejects.toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "photo_frozen" });
 
-    await pool.query("SELECT rockdev.soft_delete_protected_photo($1, $2, true, 'admin removal')", [
-      frozen.photoId,
-      userId,
-    ]);
+    await pool.query(
+      `
+        INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+        SELECT $1, roles.id, 'integration-photo-admin', $1
+        FROM iam.roles AS roles
+        WHERE roles.application_key = 'rockdev' AND roles.key = 'admin'
+      `,
+      [userId],
+    );
+    await photos.deletePhoto({
+      photoId: frozen.photoId,
+      actorUserId: userId,
+      reason: "admin removal after drawing",
+    });
     expect(
       (await pool.query<{ deleted: boolean }>(
         "SELECT deleted_at IS NOT NULL AS deleted FROM rockdev.protected_photos WHERE id = $1",
@@ -359,6 +566,7 @@ describe("host-only browser sessions", () => {
         url: "/v1/auth/logout",
         headers: {
           host: "hub.test.invalid",
+          origin: "http://hub.test.invalid",
           cookie: `topomare_session=${sessionToken}; topomare_csrf=${csrfToken}`,
           "x-topomare-csrf": csrfToken,
         },
@@ -525,6 +733,7 @@ describe("host-only browser sessions", () => {
         url: "/v1/auth/logout",
         headers: {
           host: "hub.test.invalid",
+          origin: "https://hub.test.invalid",
           cookie:
             `__Host-topomare-session=${sessionToken}; ` +
             `__Host-topomare-csrf=${csrfToken}`,
