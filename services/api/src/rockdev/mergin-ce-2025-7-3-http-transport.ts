@@ -1,0 +1,884 @@
+import { createHash } from "node:crypto";
+import {
+  canonicalJson,
+  NonEmptyIdentifierSchema,
+  Sha256Schema,
+  UuidSchema,
+} from "@topomare/contracts";
+import { z } from "zod";
+import {
+  AddressableMerginChangeSchema,
+  MERGIN_CE_SUPPORTED_VERSION,
+  type MerginCeNetworkTransport,
+} from "./mergin-ce-2025-7-3-adapter.js";
+
+/**
+ * This is a Topomare-owned file in the Mergin project, not a Mergin API
+ * response. Reading it at `?version=vN` binds semantic intake to one immutable
+ * Mergin project version without teaching the reconciler how to inspect a
+ * GeoPackage.
+ */
+export const ROCKDEV_VERSION_COMPANION_PATH =
+  "topomare/rockdev-version-companion-v1.json" as const;
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+const DEFAULT_METADATA_MAX_BYTES = 8 * 1024 * 1024;
+const DEFAULT_COMPANION_MAX_BYTES = 16 * 1024 * 1024;
+const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+const COMPATIBILITY_CACHE_MS = 60_000;
+const TOKEN_REFRESH_SKEW_MS = 30_000;
+const MAX_PROJECT_FILES = 100_000;
+
+const MerginVersionNameSchema = z.string().regex(/^v(?:0|[1-9]\d*)$/u);
+const MerginPathSegmentSchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (value) =>
+      value === value.trim() &&
+      value !== "." &&
+      value !== ".." &&
+      !value.includes("\\") &&
+      !/[\u0000-\u001f\u007f]/u.test(value),
+    { message: "invalid Mergin project-path segment" },
+  );
+const MerginProjectPathSchema = z
+  .string()
+  .min(3)
+  .max(511)
+  .transform((value, context) => {
+    const segments = value.split("/");
+    if (segments.length !== 2) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "expected namespace/project_name",
+      });
+      return z.NEVER;
+    }
+
+    const namespace = MerginPathSegmentSchema.safeParse(segments[0]);
+    const projectName = MerginPathSegmentSchema.safeParse(segments[1]);
+    if (!namespace.success || !projectName.success) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "invalid Mergin project path",
+      });
+      return z.NEVER;
+    }
+    return { namespace: namespace.data, projectName: projectName.data };
+  });
+
+const RequestSchema = z
+  .object({
+    providerNamespace: NonEmptyIdentifierSchema,
+    projectPath: z.string(),
+    expectedVersion: z.number().int().nonnegative().safe(),
+  })
+  .strict();
+
+const CredentialSchema = z
+  .object({
+    login: z.string().min(1).max(255),
+    password: z.string().min(1).max(4096),
+  })
+  .strict();
+
+/*
+ * `/config` has an intentionally exact response in the pinned CE release.
+ * See server/mergin/tests/test_config.py in tag 2025.7.3.
+ */
+const MerginConfigResponseSchema = z
+  .object({
+    docs_url: z.string().min(1).max(2048),
+    server_type: z.literal("ce"),
+    blacklist_dirs: z.array(z.string().max(1024)).max(10_000),
+    blacklist_files: z.array(z.string().max(1024)).max(10_000),
+    version: z.literal(MERGIN_CE_SUPPORTED_VERSION),
+    collect_statistics: z.boolean(),
+    server_configured: z.boolean(),
+    fix: z.literal(3),
+    major: z.literal(2025),
+    minor: z.literal(7),
+    user_self_registration: z.boolean(),
+    build_hash: z.string().max(255),
+  })
+  .strict();
+
+const ParseableDateTimeSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine((value) => Number.isFinite(Date.parse(value)), "invalid date-time");
+
+/*
+ * The 2025.7.3 implementation returns session under `session`, and the pinned
+ * Python client consumes that shape. Other profile fields are deliberately
+ * stripped at this boundary because authentication does not trust or use them.
+ */
+const LoginResponseSchema = z
+  .object({
+    username: z.string().min(1).max(255),
+    session: z
+      .object({
+        token: z.string().min(1).max(8192),
+        expire: ParseableDateTimeSchema,
+      })
+      .strict(),
+  })
+  .strip();
+
+const Sha1Schema = z
+  .string()
+  .regex(/^[a-f0-9]{40}$/u, "expected lowercase SHA-1 hex");
+
+const MerginFileResponseSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    size: z.number().int().nonnegative().safe(),
+    checksum: Sha1Schema,
+  })
+  .strip();
+
+/*
+ * Project endpoints have additional documented access/profile fields. They
+ * are stripped, leaving a strict normalized shape containing only values used
+ * for project/version binding and hashing.
+ */
+const ProjectSummaryResponseSchema = z
+  .object({
+    id: UuidSchema,
+    name: MerginPathSegmentSchema,
+    namespace: MerginPathSegmentSchema,
+    version: MerginVersionNameSchema,
+  })
+  .strip();
+
+const ProjectSnapshotResponseSchema = ProjectSummaryResponseSchema.extend({
+  files: z.array(MerginFileResponseSchema).max(MAX_PROJECT_FILES),
+}).strip();
+
+const VersionChangesResponseSchema = z
+  .object({
+    added: z.array(MerginFileResponseSchema).max(MAX_PROJECT_FILES),
+    updated: z.array(MerginFileResponseSchema).max(MAX_PROJECT_FILES),
+    removed: z.array(MerginFileResponseSchema).max(MAX_PROJECT_FILES),
+  })
+  .strict();
+
+const ProjectVersionResponseSchema = z
+  .object({
+    name: MerginVersionNameSchema,
+    author: NonEmptyIdentifierSchema,
+    created: ParseableDateTimeSchema,
+    changes: VersionChangesResponseSchema,
+    project_name: MerginPathSegmentSchema,
+    namespace: MerginPathSegmentSchema,
+  })
+  .strip();
+
+const StoredVersionCompanionSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    projectVersion: z.number().int().nonnegative().safe(),
+    fieldSchemaVersion: NonEmptyIdentifierSchema,
+    changes: z.array(AddressableMerginChangeSchema).max(10_000),
+  })
+  .strict();
+
+const FinalTransportValueSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    finalized: z.literal(true),
+    providerNamespace: NonEmptyIdentifierSchema,
+    projectPath: z.string(),
+    projectVersion: z.number().int().nonnegative().safe(),
+    versionManifestSha256: Sha256Schema,
+    fieldSchemaVersion: NonEmptyIdentifierSchema,
+    merginAuthor: NonEmptyIdentifierSchema,
+    changes: z.array(AddressableMerginChangeSchema).max(10_000),
+  })
+  .strict();
+
+export interface MerginCeReaderCredential {
+  login: string;
+  password: string;
+}
+
+export interface MerginCe2025_7_3HttpTransportOptions {
+  baseUrl: string | URL;
+  /** Stable identifier for this one configured Mergin server. */
+  providerNamespace: string;
+  /** Read on login so the transport never exposes or copies a secret to errors. */
+  readCredential: () => Promise<unknown>;
+  fetch?: MerginCeFetch;
+  requestTimeoutMs?: number;
+  metadataMaxBytes?: number;
+  companionMaxBytes?: number;
+  now?: () => number;
+}
+
+export type MerginCeFetch = (
+  input: string | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
+export class MerginCeHttpTransportError extends Error {
+  override readonly name = "MerginCeHttpTransportError";
+
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+interface HttpResult {
+  status: number;
+  contentType: string | null;
+  bytes: Uint8Array | null;
+}
+
+interface CachedToken {
+  value: string;
+  expiresAt: number;
+}
+
+export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
+  private readonly baseUrl: URL;
+  private readonly providerNamespace: string;
+  private readonly readCredential: () => Promise<unknown>;
+  private readonly fetchImplementation: MerginCeFetch;
+  private readonly requestTimeoutMs: number;
+  private readonly metadataMaxBytes: number;
+  private readonly companionMaxBytes: number;
+  private readonly now: () => number;
+  private compatibilityVerifiedAt: number | null = null;
+  private token: CachedToken | null = null;
+  private loginPromise: Promise<CachedToken> | null = null;
+
+  constructor(options: MerginCe2025_7_3HttpTransportOptions) {
+    this.baseUrl = parseBaseUrl(options.baseUrl);
+    this.providerNamespace = NonEmptyIdentifierSchema.parse(options.providerNamespace);
+    if (typeof options.readCredential !== "function") {
+      throw new TypeError("Mergin credential reader must be a function");
+    }
+    this.readCredential = options.readCredential;
+    this.fetchImplementation = options.fetch ?? globalThis.fetch;
+    if (typeof this.fetchImplementation !== "function") {
+      throw new TypeError("a Fetch implementation is required");
+    }
+    this.requestTimeoutMs = boundedInteger(
+      options.requestTimeoutMs,
+      DEFAULT_REQUEST_TIMEOUT_MS,
+      25,
+      60_000,
+      "requestTimeoutMs",
+    );
+    this.metadataMaxBytes = boundedInteger(
+      options.metadataMaxBytes,
+      DEFAULT_METADATA_MAX_BYTES,
+      256,
+      MAX_RESPONSE_BYTES,
+      "metadataMaxBytes",
+    );
+    this.companionMaxBytes = boundedInteger(
+      options.companionMaxBytes,
+      DEFAULT_COMPANION_MAX_BYTES,
+      256,
+      MAX_RESPONSE_BYTES,
+      "companionMaxBytes",
+    );
+    this.now = options.now ?? Date.now;
+  }
+
+  async readCompatibilityDocument(): Promise<unknown> {
+    const result = await this.performRequest(
+      "server compatibility",
+      this.url("config"),
+      { method: "GET", headers: { accept: "application/json" } },
+      this.metadataMaxBytes,
+    );
+    requireStatus(result, 200, "server compatibility");
+    const config = parseJsonResponse(
+      result,
+      MerginConfigResponseSchema,
+      "server compatibility",
+    );
+    this.compatibilityVerifiedAt = this.now();
+    return {
+      product: "Mergin Maps Server",
+      edition: "CE",
+      version: config.version,
+    };
+  }
+
+  async readFinalProjectVersion(input: {
+    providerNamespace: string;
+    projectPath: string;
+    expectedVersion: number;
+  }): Promise<unknown | null> {
+    const request = RequestSchema.parse(input);
+    if (request.providerNamespace !== this.providerNamespace) {
+      throw new MerginCeHttpTransportError(
+        "provider_namespace_mismatch",
+        "the registered project belongs to another configured Mergin provider",
+      );
+    }
+    const projectPath = MerginProjectPathSchema.parse(request.projectPath);
+    await this.ensureCompatibility();
+
+    const versionName = `v${request.expectedVersion}`;
+    const projectEndpoint = `v1/project/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}`;
+    const currentResult = await this.authenticatedRequest(
+      "current project",
+      this.url(projectEndpoint),
+      this.metadataMaxBytes,
+    );
+    if (currentResult.status === 404) {
+      throw new MerginCeHttpTransportError(
+        "registered_project_not_found",
+        "the registered Mergin project does not exist or is not readable",
+        404,
+      );
+    }
+    requireStatus(currentResult, 200, "current project");
+    const currentProject = parseJsonResponse(
+      currentResult,
+      ProjectSummaryResponseSchema,
+      "current project",
+    );
+    assertProjectIdentity(currentProject, projectPath.namespace, projectPath.projectName);
+    const currentVersion = parseVersionNumber(currentProject.version);
+    if (currentVersion < request.expectedVersion) return null;
+
+    const snapshotUrl = this.url(projectEndpoint);
+    snapshotUrl.searchParams.set("version", versionName);
+    const snapshotResult = await this.authenticatedRequest(
+      "project version snapshot",
+      snapshotUrl,
+      this.metadataMaxBytes,
+    );
+    if (snapshotResult.status === 404) {
+      throw versionGapError();
+    }
+    requireStatus(snapshotResult, 200, "project version snapshot");
+    const snapshot = parseJsonResponse(
+      snapshotResult,
+      ProjectSnapshotResponseSchema,
+      "project version snapshot",
+    );
+    assertProjectIdentity(snapshot, projectPath.namespace, projectPath.projectName);
+    if (snapshot.id !== currentProject.id || snapshot.version !== versionName) {
+      throw new MerginCeHttpTransportError(
+        "project_version_identity_mismatch",
+        "Mergin returned a project snapshot with inconsistent identity",
+      );
+    }
+    assertUniqueFilePaths(snapshot.files);
+
+    const versionResult = await this.authenticatedRequest(
+      "project version detail",
+      this.url(
+        `v1/project/version/${encodeURIComponent(snapshot.id)}/${encodeURIComponent(versionName)}`,
+      ),
+      this.metadataMaxBytes,
+    );
+    if (versionResult.status === 404) {
+      throw versionGapError();
+    }
+    requireStatus(versionResult, 200, "project version detail");
+    const version = parseJsonResponse(
+      versionResult,
+      ProjectVersionResponseSchema,
+      "project version detail",
+    );
+    if (
+      version.name !== versionName ||
+      version.namespace !== projectPath.namespace ||
+      version.project_name !== projectPath.projectName
+    ) {
+      throw new MerginCeHttpTransportError(
+        "project_version_identity_mismatch",
+        "Mergin returned version metadata with inconsistent identity",
+      );
+    }
+
+    const companionMetadata = snapshot.files.find(
+      (file) => file.path === ROCKDEV_VERSION_COMPANION_PATH,
+    );
+    if (!companionMetadata) {
+      throw new MerginCeHttpTransportError(
+        "version_companion_missing",
+        "the immutable Mergin version has no Rockdev version companion",
+      );
+    }
+    assertCompanionBelongsToVersion(version.changes, companionMetadata);
+    if (companionMetadata.size > this.companionMaxBytes) {
+      throw new MerginCeHttpTransportError(
+        "response_too_large",
+        "the Rockdev version companion exceeds the configured byte limit",
+      );
+    }
+
+    const companionUrl = this.url(
+      `v1/project/raw/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}`,
+    );
+    companionUrl.searchParams.set("file", ROCKDEV_VERSION_COMPANION_PATH);
+    companionUrl.searchParams.set("version", versionName);
+    const companionResult = await this.authenticatedRequest(
+      "project version companion",
+      companionUrl,
+      this.companionMaxBytes,
+    );
+    if (companionResult.status === 404) {
+      throw new MerginCeHttpTransportError(
+        "version_companion_missing",
+        "the immutable Mergin version companion cannot be read",
+        404,
+      );
+    }
+    requireStatus(companionResult, 200, "project version companion");
+    const companionBytes = companionResult.bytes ?? new Uint8Array();
+    if (companionBytes.byteLength !== companionMetadata.size) {
+      throw new MerginCeHttpTransportError(
+        "version_companion_integrity_failure",
+        "the Rockdev version companion size does not match Mergin metadata",
+      );
+    }
+    const companionSha1 = createHash("sha1").update(companionBytes).digest("hex");
+    if (companionSha1 !== companionMetadata.checksum) {
+      throw new MerginCeHttpTransportError(
+        "version_companion_integrity_failure",
+        "the Rockdev version companion checksum does not match Mergin metadata",
+      );
+    }
+    const companion = parseJsonBytes(
+      companionBytes,
+      StoredVersionCompanionSchema,
+      "project version companion",
+    );
+    if (companion.projectVersion !== request.expectedVersion) {
+      throw new MerginCeHttpTransportError(
+        "project_version_identity_mismatch",
+        "the Rockdev version companion names another Mergin version",
+      );
+    }
+
+    const manifestFiles = snapshot.files
+      .map((file) => ({ path: file.path, size: file.size, checksum: file.checksum }))
+      .sort((left, right) => left.path.localeCompare(right.path));
+    const versionManifestSha256 = createHash("sha256")
+      .update(
+        canonicalJson({
+          schemaVersion: 1,
+          projectId: snapshot.id,
+          namespace: snapshot.namespace,
+          projectName: snapshot.name,
+          version: snapshot.version,
+          author: version.author,
+          created: version.created,
+          files: manifestFiles,
+        }),
+      )
+      .digest("hex");
+
+    return FinalTransportValueSchema.parse({
+      schemaVersion: 1,
+      finalized: true,
+      providerNamespace: this.providerNamespace,
+      projectPath: `${snapshot.namespace}/${snapshot.name}`,
+      projectVersion: request.expectedVersion,
+      versionManifestSha256,
+      fieldSchemaVersion: companion.fieldSchemaVersion,
+      merginAuthor: version.author,
+      changes: companion.changes,
+    });
+  }
+
+  private async ensureCompatibility(): Promise<void> {
+    const compatibilityAge =
+      this.compatibilityVerifiedAt === null
+        ? null
+        : this.now() - this.compatibilityVerifiedAt;
+    if (
+      compatibilityAge !== null &&
+      compatibilityAge >= 0 &&
+      compatibilityAge < COMPATIBILITY_CACHE_MS
+    ) {
+      return;
+    }
+    await this.readCompatibilityDocument();
+  }
+
+  private async authenticatedRequest(
+    label: string,
+    url: URL,
+    maxBytes: number,
+  ): Promise<HttpResult> {
+    let token = await this.getToken();
+    let result = await this.performRequest(
+      label,
+      url,
+      {
+        method: "GET",
+        headers: { accept: "application/json", authorization: `Bearer ${token.value}` },
+      },
+      maxBytes,
+    );
+    if (result.status !== 401) return result;
+
+    if (this.token?.value === token.value) this.token = null;
+    token = await this.getToken();
+    result = await this.performRequest(
+      label,
+      url,
+      {
+        method: "GET",
+        headers: { accept: "application/json", authorization: `Bearer ${token.value}` },
+      },
+      maxBytes,
+    );
+    if (result.status === 401) {
+      if (this.token?.value === token.value) this.token = null;
+      throw new MerginCeHttpTransportError(
+        "authentication_failed",
+        "Mergin rejected the dedicated reader session",
+        401,
+      );
+    }
+    return result;
+  }
+
+  private async getToken(): Promise<CachedToken> {
+    if (this.token && this.token.expiresAt - TOKEN_REFRESH_SKEW_MS > this.now()) {
+      return this.token;
+    }
+    if (!this.loginPromise) {
+      this.loginPromise = this.login().finally(() => {
+        this.loginPromise = null;
+      });
+    }
+    this.token = await this.loginPromise;
+    return this.token;
+  }
+
+  private async login(): Promise<CachedToken> {
+    let credential: z.infer<typeof CredentialSchema>;
+    try {
+      credential = CredentialSchema.parse(await this.readCredential());
+    } catch {
+      throw new MerginCeHttpTransportError(
+        "credential_unavailable",
+        "the dedicated Mergin reader credential is unavailable",
+      );
+    }
+
+    const result = await this.performRequest(
+      "reader login",
+      this.url("v1/auth/login"),
+      {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify(credential),
+      },
+      this.metadataMaxBytes,
+    );
+    if (result.status === 400 || result.status === 401 || result.status === 403) {
+      throw new MerginCeHttpTransportError(
+        "authentication_failed",
+        "Mergin rejected the dedicated reader credential",
+        result.status,
+      );
+    }
+    requireStatus(result, 200, "reader login");
+    const response = parseJsonResponse(result, LoginResponseSchema, "reader login");
+    const expiresAt = Date.parse(response.session.expire);
+    if (!Number.isFinite(expiresAt) || expiresAt <= this.now()) {
+      throw new MerginCeHttpTransportError(
+        "invalid_mergin_response",
+        "Mergin returned an expired reader session",
+      );
+    }
+    return { value: response.session.token, expiresAt };
+  }
+
+  private async performRequest(
+    label: string,
+    url: URL,
+    init: RequestInit,
+    maxBytes: number,
+  ): Promise<HttpResult> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+    try {
+      const response = await this.fetchImplementation(url, {
+        ...init,
+        signal: controller.signal,
+        redirect: "error",
+        credentials: "omit",
+      });
+      if (response.status < 200 || response.status >= 300) {
+        await discardResponse(response);
+        return {
+          status: response.status,
+          contentType: response.headers.get("content-type"),
+          bytes: null,
+        };
+      }
+      const bytes = await readBoundedBody(response, maxBytes, label);
+      return {
+        status: response.status,
+        contentType: response.headers.get("content-type"),
+        bytes,
+      };
+    } catch (error) {
+      if (error instanceof MerginCeHttpTransportError) throw error;
+      if (controller.signal.aborted) {
+        throw new MerginCeHttpTransportError(
+          "upstream_timeout",
+          `Mergin ${label} request timed out`,
+        );
+      }
+      throw new MerginCeHttpTransportError(
+        "upstream_network_error",
+        `Mergin ${label} request failed`,
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private url(path: string): URL {
+    return new URL(path, this.baseUrl);
+  }
+}
+
+function parseBaseUrl(input: string | URL): URL {
+  let url: URL;
+  try {
+    url = new URL(input.toString());
+  } catch {
+    throw new TypeError("Mergin base URL must be an absolute URL");
+  }
+  const loopback =
+    url.hostname === "localhost" ||
+    url.hostname.endsWith(".localhost") ||
+    isIpv4Loopback(url.hostname) ||
+    url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    throw new TypeError("Mergin base URL must use HTTPS except on loopback");
+  }
+  if (url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+    throw new TypeError("Mergin base URL must be an origin without credentials or a path");
+  }
+  return url;
+}
+
+function isIpv4Loopback(hostname: string): boolean {
+  const parts = hostname.split(".");
+  if (parts.length !== 4 || parts[0] !== "127") return false;
+  return parts.every((part) => /^\d{1,3}$/u.test(part) && Number(part) <= 255);
+}
+
+function boundedInteger(
+  value: number | undefined,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+  label: string,
+): number {
+  const parsed = value ?? fallback;
+  if (!Number.isSafeInteger(parsed) || parsed < minimum || parsed > maximum) {
+    throw new TypeError(`${label} must be an integer between ${minimum} and ${maximum}`);
+  }
+  return parsed;
+}
+
+function parseVersionNumber(versionName: string): number {
+  const parsed = Number.parseInt(versionName.slice(1), 10);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new MerginCeHttpTransportError(
+      "invalid_mergin_response",
+      "Mergin returned an invalid project version",
+    );
+  }
+  return parsed;
+}
+
+function assertProjectIdentity(
+  project: { namespace: string; name: string },
+  namespace: string,
+  projectName: string,
+): void {
+  if (project.namespace !== namespace || project.name !== projectName) {
+    throw new MerginCeHttpTransportError(
+      "project_identity_mismatch",
+      "Mergin returned a project with inconsistent identity",
+    );
+  }
+}
+
+function assertUniqueFilePaths(files: Array<{ path: string }>): void {
+  const paths = new Set<string>();
+  for (const file of files) {
+    if (paths.has(file.path)) {
+      throw new MerginCeHttpTransportError(
+        "invalid_mergin_response",
+        "Mergin returned duplicate paths in the project manifest",
+      );
+    }
+    paths.add(file.path);
+  }
+}
+
+function assertCompanionBelongsToVersion(
+  changes: z.infer<typeof VersionChangesResponseSchema>,
+  snapshotFile: z.infer<typeof MerginFileResponseSchema>,
+): void {
+  const activeChanges = [...changes.added, ...changes.updated].filter(
+    (file) => file.path === ROCKDEV_VERSION_COMPANION_PATH,
+  );
+  const removedChanges = changes.removed.filter(
+    (file) => file.path === ROCKDEV_VERSION_COMPANION_PATH,
+  );
+  if (
+    activeChanges.length !== 1 ||
+    removedChanges.length !== 0 ||
+    activeChanges[0]?.size !== snapshotFile.size ||
+    activeChanges[0]?.checksum !== snapshotFile.checksum
+  ) {
+    throw new MerginCeHttpTransportError(
+      "invalid_final_version_companion",
+      "the Rockdev version companion is not an exact change in this Mergin version",
+    );
+  }
+}
+
+function versionGapError(): MerginCeHttpTransportError {
+  return new MerginCeHttpTransportError(
+    "project_version_gap",
+    "Mergin reports a later project version but the expected immutable version is missing",
+    404,
+  );
+}
+
+function requireStatus(result: HttpResult, expected: number, label: string): void {
+  if (result.status === expected) return;
+  if (result.status === 401) {
+    throw new MerginCeHttpTransportError(
+      "authentication_failed",
+      "Mergin rejected the dedicated reader session",
+      401,
+    );
+  }
+  if (result.status === 403) {
+    throw new MerginCeHttpTransportError(
+      "upstream_forbidden",
+      `Mergin denied the ${label} request`,
+      403,
+    );
+  }
+  throw new MerginCeHttpTransportError(
+    "upstream_http_error",
+    `Mergin ${label} request returned an unexpected status`,
+    result.status,
+  );
+}
+
+function parseJsonResponse<Output>(
+  result: HttpResult,
+  schema: z.ZodType<Output>,
+  label: string,
+): Output {
+  const contentType = result.contentType?.split(";", 1)[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") {
+    throw new MerginCeHttpTransportError(
+      "invalid_mergin_response",
+      `Mergin ${label} response is not JSON`,
+    );
+  }
+  return parseJsonBytes(result.bytes ?? new Uint8Array(), schema, label);
+}
+
+function parseJsonBytes<Output>(
+  bytes: Uint8Array,
+  schema: z.ZodType<Output>,
+  label: string,
+): Output {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return schema.parse(JSON.parse(text) as unknown);
+  } catch {
+    throw new MerginCeHttpTransportError(
+      "invalid_mergin_response",
+      `Mergin ${label} response failed schema validation`,
+    );
+  }
+}
+
+async function readBoundedBody(
+  response: Response,
+  maxBytes: number,
+  label: string,
+): Promise<Uint8Array> {
+  const declaredLength = response.headers.get("content-length");
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (!Number.isSafeInteger(parsedLength) || parsedLength < 0) {
+      await discardResponse(response);
+      throw new MerginCeHttpTransportError(
+        "invalid_mergin_response",
+        `Mergin ${label} response has an invalid content length`,
+      );
+    }
+    if (parsedLength > maxBytes) {
+      await discardResponse(response);
+      throw new MerginCeHttpTransportError(
+        "response_too_large",
+        `Mergin ${label} response exceeds the configured byte limit`,
+      );
+    }
+  }
+
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      total += chunk.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new MerginCeHttpTransportError(
+          "response_too_large",
+          `Mergin ${label} response exceeds the configured byte limit`,
+        );
+      }
+      chunks.push(chunk.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function discardResponse(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // Error responses are intentionally not read or retained: their bodies may
+    // contain echoed credentials, tokens, internal paths, or proxy details.
+  }
+}

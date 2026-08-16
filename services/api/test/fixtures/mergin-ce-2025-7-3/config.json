@@ -1,0 +1,14 @@
+{
+  "docs_url": "https://merginmaps.com/docs",
+  "server_type": "ce",
+  "blacklist_dirs": [".mergin"],
+  "blacklist_files": [".DS_Store"],
+  "version": "2025.7.3",
+  "collect_statistics": false,
+  "server_configured": true,
+  "fix": 3,
+  "major": 2025,
+  "minor": 7,
+  "user_self_registration": false,
+  "build_hash": "fixture-2025-7-3"
+}

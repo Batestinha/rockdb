@@ -1,0 +1,15 @@
+{
+  "id": 17,
+  "username": "rockdev-reader",
+  "email": "reader@example.invalid",
+  "verified_email": true,
+  "name": "Rockdev reader",
+  "storage": 1073741824,
+  "disk_usage": 4096,
+  "has_project": true,
+  "tier": "free",
+  "session": {
+    "token": "fixture-reader-token",
+    "expire": "2035-01-01T12:00:00+00:00"
+  }
+}

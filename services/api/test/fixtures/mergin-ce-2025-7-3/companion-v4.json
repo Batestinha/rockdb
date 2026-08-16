@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "projectVersion": 4,
+  "fieldSchemaVersion": "rockdev-qgis-v1",
+  "changes": [
+    {
+      "operation": "UPSERT",
+      "entityKind": "SITE",
+      "featureId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
+      "payload": {
+        "name": "Fixture boulder field",
+        "siteState": "POTENTIAL"
+      }
+    }
+  ]
+}
