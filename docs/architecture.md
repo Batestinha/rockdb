@@ -18,6 +18,11 @@ No service may read or mutate another service's database. Cross-service changes
 use authenticated APIs, immutable object references, idempotency keys, and
 outboxes.
 
+Rockdev browser actions enter the accepted ledger directly. Mergin changes enter
+through sequential, provenance-bound reconciliation. These are two explicit
+sources in one canonical ledger, not dual writes: Mergin remains a field-sync
+satellite and cannot overwrite a direct action by matching names or coordinates.
+
 ## Publication lifecycle
 
 Ingestion and Rockdev submit immutable, versioned proposals. The catalog owns

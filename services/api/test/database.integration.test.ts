@@ -466,10 +466,10 @@ describe("protected photo policy", () => {
       `
         INSERT INTO rockdev.development_sites (
           id, name, location, current_state, current_state_version, current_potential,
-          source_project_id, source_feature_id, current_source_version, created_by
+          source_kind, source_project_id, source_feature_id, current_source_version, created_by
         ) VALUES (
           $1, 'Integration Site', ST_SetSRID(ST_Point(-9.14, 38.72), 4326),
-          'SCOUTED', 1, 2, 'rockdev-field', $1, 1, $2
+          'SCOUTED', 1, 2, 'MERGIN', 'rockdev-field', $1, 1, $2
         )
       `,
       [siteId, userId],

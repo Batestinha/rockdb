@@ -23,6 +23,7 @@ import {
 import {
   evaluateSiteChange,
   SiteChangeValidationError,
+  type RockdevSiteState,
   type SiteChangeEvaluation,
 } from "./state-machine.js";
 
@@ -1078,11 +1079,11 @@ export class MerginReconciliationService {
         `
           INSERT INTO rockdev.development_sites (
             id, area_id, name, location, current_state, current_state_version,
-            current_potential, source_project_id, source_feature_id,
+            current_potential, source_kind, source_project_id, source_feature_id,
             current_source_version, created_by
           ) VALUES (
             $1, $2, $3, ST_SetSRID(ST_Point($4, $5), 4326),
-            $6, $7, $8, $9, $10, $11, $12
+            $6, $7, $8, 'MERGIN', $9, $10, $11, $12
           )
         `,
         [
@@ -1186,6 +1187,9 @@ export class MerginReconciliationService {
     const boulder = existing.rows[0];
     this.assertMutableSourceRecord(boulder, finalVersion.projectVersion, "boulder");
     const siteId = await this.resolveSiteId(client, project.id, change.payload.siteFeatureId);
+    if (!boulder || boulder.site_id !== siteId) {
+      await this.assertSiteAcceptsNewMedia(client, siteId);
+    }
     const boulderId = boulder?.id ?? randomUUID();
     if (boulder) {
       await client.query(
@@ -1269,6 +1273,9 @@ export class MerginReconciliationService {
       project.id,
       change.payload.boulderFeatureId,
     );
+    if (!photo || photo.boulder_id !== boulderId) {
+      await this.assertBoulderAcceptsNewMedia(client, boulderId);
+    }
     const protectedContentChanged =
       photo?.protected === true &&
       (photo.boulder_id !== boulderId ||
@@ -1663,6 +1670,43 @@ export class MerginReconciliationService {
       );
     }
     return row.id;
+  }
+
+  private async assertSiteAcceptsNewMedia(
+    client: PoolClient,
+    siteId: string,
+  ): Promise<void> {
+    const result = await client.query<{ current_state: RockdevSiteState }>(
+      `SELECT current_state FROM rockdev.development_sites WHERE id = $1`,
+      [siteId],
+    );
+    if (result.rows[0]?.current_state === "BUSTED") {
+      throw new ChangeQuarantineError(
+        "busted_site_rejects_boulder",
+        "Busted sites cannot accept new boulders",
+      );
+    }
+  }
+
+  private async assertBoulderAcceptsNewMedia(
+    client: PoolClient,
+    boulderId: string,
+  ): Promise<void> {
+    const result = await client.query<{ current_state: RockdevSiteState }>(
+      `
+        SELECT site.current_state
+        FROM rockdev.boulders AS boulder
+        JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+        WHERE boulder.id = $1
+      `,
+      [boulderId],
+    );
+    if (result.rows[0]?.current_state === "BUSTED") {
+      throw new ChangeQuarantineError(
+        "busted_site_rejects_photo",
+        "Busted sites cannot accept new photos",
+      );
+    }
   }
 
   private async areaContains(

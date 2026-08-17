@@ -9,6 +9,9 @@ import {
   PiwigoServiceOperationAuthorizationRequestV1Schema,
   PiwigoServiceOperationAuthorizationResponseV1Schema,
   PiwigoSubjectAuthorizationRequestV1Schema,
+  RockdevSiteCreateRequestSchema,
+  RockdevSiteStateSchema,
+  RockdevSiteTransitionRequestSchema,
   UuidSchema,
 } from "@topomare/contracts";
 import cookie from "@fastify/cookie";
@@ -54,6 +57,10 @@ import {
   RockdevPhotoPolicyError,
   RockdevPhotoService,
 } from "./rockdev/photo-service.js";
+import {
+  RockdevSiteService,
+  RockdevSiteWorkflowError,
+} from "./rockdev/site-service.js";
 import { WebAuthService } from "./web-auth-service.js";
 
 const CatalogSearchQuerySchema = z
@@ -83,6 +90,53 @@ const RockdevPhotoParamsSchema = z.object({ photoId: UuidSchema }).strict();
 const RockdevPhotoDeleteBodySchema = z
   .object({ reason: z.string().trim().min(1).max(2_000) })
   .strict();
+const RockdevSiteParamsSchema = z.object({ siteId: UuidSchema }).strict();
+const RockdevSiteListQuerySchema = z
+  .object({
+    q: z.string().trim().max(240).default(""),
+    state: RockdevSiteStateSchema.optional(),
+    west: z.coerce.number().min(-180).max(180).optional(),
+    south: z.coerce.number().min(-90).max(90).optional(),
+    east: z.coerce.number().min(-180).max(180).optional(),
+    north: z.coerce.number().min(-90).max(90).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(100),
+    offset: z.coerce.number().int().min(0).max(100_000).default(0),
+  })
+  .strict()
+  .superRefine((query, context) => {
+    const bounds = [query.west, query.south, query.east, query.north];
+    const supplied = bounds.filter((value) => value !== undefined).length;
+    if (supplied !== 0 && supplied !== 4) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["west"],
+        message: "west, south, east, and north must be supplied together",
+      });
+      return;
+    }
+    if (
+      query.west !== undefined &&
+      query.east !== undefined &&
+      query.west >= query.east
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["east"],
+        message: "east must be greater than west",
+      });
+    }
+    if (
+      query.south !== undefined &&
+      query.north !== undefined &&
+      query.south >= query.north
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["north"],
+        message: "north must be greater than south",
+      });
+    }
+  });
 
 export function createServer(input: {
   pool: DatabasePool;
@@ -186,6 +240,7 @@ export function createServer(input: {
   const publications = new CatalogPublicationService(input.pool);
   const catalogRead = new CatalogReadService(input.pool);
   const rockdevPhotos = new RockdevPhotoService(input.pool);
+  const rockdevSites = new RockdevSiteService(input.pool, access);
 
   const requireCsrf = async (request: Parameters<typeof requirePrincipal>[0], reply: Parameters<typeof requirePrincipal>[1]) => {
     const principal = requireResolvedPrincipal(request);
@@ -232,8 +287,7 @@ export function createServer(input: {
     const application = webAuth?.applicationForHost(request.headers.host);
     if (
       principal.applicationKey !== "rockdev" ||
-      application?.applicationKey !== "rockdev" ||
-      application.origin !== input.drawpileExternalAuth?.publicContract().origin
+      application?.applicationKey !== "rockdev"
     ) {
       return reply.code(403).send({ error: "rockdev_session_required" });
     }
@@ -705,6 +759,140 @@ export function createServer(input: {
           return reply.code(statusCode).send({ error: error.code, message: error.message });
         }
         throw error;
+      }
+    },
+  );
+
+  const rockdevSiteErrorResponse = (
+    error: unknown,
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    if (!(error instanceof RockdevSiteWorkflowError)) throw error;
+    const statusCode =
+      error.code === "permission_denied"
+        ? 403
+        : error.code === "site_not_found"
+          ? 404
+          : error.code === "invalid_transition"
+            ? 400
+            : 409;
+    return reply.code(statusCode).send({
+      error: error.code,
+      message: error.message,
+      ...(error.permission ? { requiredPermission: error.permission } : {}),
+      ...(error.accessReason ? { reason: error.accessReason } : {}),
+    });
+  };
+
+  server.get(
+    "/v1/rockdev/sites",
+    {
+      preHandler: [
+        setNoStore,
+        requirePrincipal,
+        requireWebSession,
+        requireApplicationLaunch,
+        requireRockdevWebSession,
+      ],
+    },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const query = RockdevSiteListQuerySchema.safeParse(request.query);
+      if (!query.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_site_query",
+          issues: query.error.issues,
+        });
+      }
+      try {
+        return await rockdevSites.list(principal.userId, {
+          query: query.data.q,
+          ...(query.data.state ? { state: query.data.state } : {}),
+          ...(query.data.west !== undefined &&
+            query.data.south !== undefined &&
+            query.data.east !== undefined &&
+            query.data.north !== undefined
+            ? {
+                bounds: {
+                  west: query.data.west,
+                  south: query.data.south,
+                  east: query.data.east,
+                  north: query.data.north,
+                },
+              }
+            : {}),
+          limit: query.data.limit,
+          offset: query.data.offset,
+        });
+      } catch (error) {
+        return rockdevSiteErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/sites",
+    {
+      preHandler: [
+        setNoStore,
+        requirePrincipal,
+        requireWebSession,
+        requireApplicationLaunch,
+        requireRockdevWebSession,
+        requireCsrf,
+      ],
+    },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const body = RockdevSiteCreateRequestSchema.safeParse(request.body);
+      if (!body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_site_creation",
+          issues: body.error.issues,
+        });
+      }
+      try {
+        const response = await rockdevSites.create(principal.userId, body.data);
+        return reply.code(response.replayed ? 200 : 201).send(response);
+      } catch (error) {
+        return rockdevSiteErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/sites/:siteId/transitions",
+    {
+      preHandler: [
+        setNoStore,
+        requirePrincipal,
+        requireWebSession,
+        requireApplicationLaunch,
+        requireRockdevWebSession,
+        requireCsrf,
+      ],
+    },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevSiteParamsSchema.safeParse(request.params);
+      const body = RockdevSiteTransitionRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_site_transition",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        return await rockdevSites.transition(
+          principal.userId,
+          params.data.siteId,
+          body.data,
+        );
+      } catch (error) {
+        return rockdevSiteErrorResponse(error, reply);
       }
     },
   );

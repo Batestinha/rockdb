@@ -124,13 +124,13 @@ $test$;
 
 INSERT INTO rockdev.development_sites (
   id, name, location, current_state, current_state_version, current_potential,
-  source_project_id, source_feature_id, current_source_version, created_by
+  source_kind, source_project_id, source_feature_id, current_source_version, created_by
 ) VALUES
   (
     '40000000-0000-4000-8000-000000000001',
     'Project one site',
     ST_SetSRID(ST_Point(-9.14, 38.72), 4326),
-    'SCOUTED', 1, 2,
+    'SCOUTED', 1, 2, 'MERGIN',
     'migration-project-one', '30000000-0000-4000-8000-000000000001', 0,
     '10000000-0000-4000-8000-000000000001'
   ),
@@ -138,7 +138,7 @@ INSERT INTO rockdev.development_sites (
     '40000000-0000-4000-8000-000000000002',
     'Project two site',
     ST_SetSRID(ST_Point(-9.15, 38.73), 4326),
-    'POTENTIAL_UNVISITED', 1, NULL,
+    'POTENTIAL_UNVISITED', 1, NULL, 'MERGIN',
     'migration-project-two', '30000000-0000-4000-8000-000000000001', 0,
     '10000000-0000-4000-8000-000000000001'
   );

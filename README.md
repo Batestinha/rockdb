@@ -9,16 +9,17 @@ accounts or any previous Rockdev representation.
 ## Product flow
 
 ```text
-guide source -> ingestion review ----\
-                                     -> catalog proposal -> curator -> catalog
-Mergin -> Rockdev accepted ledger ---/
+guide source -> ingestion review --------\
+                                         -> catalog proposal -> curator -> catalog
+Rockdev web map -> accepted ledger ------/
+Mergin offline sync -> reconciled intake /
                        |
                        +-> protected photos -> Drawpile -> immutable topo export
 ```
 
 - Ingestion owns extraction evidence and candidate review.
-- Mergin owns field editing and offline synchronization.
-- Rockdev accepts and audits development observations.
+- Mergin owns offline field editing and synchronization history.
+- Rockdev owns online map actions, accepted observations, and their audit trail.
 - Catalog owns published climbing facts and immutable versions.
 - Keycloak owns credentials; `iam` owns application authorization.
 
@@ -33,6 +34,7 @@ architecture document are complete.
 
 The repository currently contains the identity and permission ledger,
 authenticated hub/catalog foundations, canonical catalog publication,
-Rockdev intake/drawing ledgers, and pre-production Mergin and Drawpile
+Rockdev map/list and state-transition workflow, intake/drawing ledgers, and
+pre-production Mergin and Drawpile
 boundaries. Live Mergin polling, the reviewed Drawpile browser/agent build, and
 the coordinated Piwigo/WABP cutover remain release gates.

@@ -77,6 +77,15 @@ The Topomare Rockdev web application owns the online map, hierarchical view,
 search, sorting, permissions, and navigation. Mergin CE supplies sync APIs for
 QGIS and Mergin clients; it is not used as Rockdev's browser map or catalog.
 
+Online location proposals and state transitions are written directly to the
+canonical Rockdev ledger. They use immutable actor-scoped mutation IDs, exact
+request digests, optimistic state versions, audit events, and transactional
+outbox messages. They are not represented as synthetic Mergin projects,
+features, versions, or authors. Mergin-origin records retain their separate
+project/feature/version provenance; a later projection worker may transport a
+canonical online action into the field project, but that projection cannot
+become the authoritative action or rewrite its actor.
+
 ## Acceptance evidence
 
 The isolated target in `ops/mergin-acceptance` was exercised on 2026-08-16

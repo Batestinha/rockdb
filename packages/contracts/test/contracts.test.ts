@@ -17,6 +17,9 @@ import {
   RockdevDrawingExportRequestSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
+  RockdevSiteCreateRequestSchema,
+  RockdevSiteRecordSchema,
+  RockdevSiteTransitionRequestSchema,
 } from "../src/index.js";
 
 const userId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
@@ -232,6 +235,74 @@ describe("Mergin intake contract", () => {
             payload: { ...areaEnvelope.changes[0]?.payload, id: areaFeatureId },
           },
         ],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("Rockdev direct site contract", () => {
+  it("creates only a named coordinate proposal with no caller-asserted state", () => {
+    const request = {
+      mutationId: userId,
+      name: "  South ridge prospect  ",
+      location: { type: "Point" as const, coordinates: [-9.14, 38.72] as [number, number] },
+    };
+    expect(RockdevSiteCreateRequestSchema.parse(request).name).toBe("South ridge prospect");
+    expect(
+      RockdevSiteCreateRequestSchema.safeParse({
+        ...request,
+        state: "DEVELOPMENT_ADVANCED",
+      }).success,
+    ).toBe(false);
+    expect(
+      RockdevSiteCreateRequestSchema.safeParse({
+        ...request,
+        location: { type: "Point", coordinates: [-181, 38.72] },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("requires potential exactly when transitioning to scouted", () => {
+    const request = {
+      mutationId: userId,
+      expectedStateVersion: 1,
+      state: "SCOUTED" as const,
+      potential: 3,
+      reason: "Visited the location in person",
+      observedAt: "2026-08-17T12:00:00+00:00",
+    };
+    expect(RockdevSiteTransitionRequestSchema.parse(request).potential).toBe(3);
+    expect(
+      RockdevSiteTransitionRequestSchema.safeParse({ ...request, potential: undefined }).success,
+    ).toBe(false);
+    expect(
+      RockdevSiteTransitionRequestSchema.safeParse({
+        ...request,
+        state: "BUSTED",
+      }).success,
+    ).toBe(false);
+    expect(
+      RockdevSiteTransitionRequestSchema.safeParse({ ...request, reason: " " }).success,
+    ).toBe(false);
+  });
+
+  it("exposes the busted-media restriction as an exact response invariant", () => {
+    const record = {
+      id: siteId,
+      name: "No legal access",
+      location: { type: "Point" as const, coordinates: [-9.14, 38.72] as [number, number] },
+      state: "BUSTED" as const,
+      stateVersion: 2,
+      aggregateRevision: 2,
+      source: "DIRECT" as const,
+      acceptsNewBoulderMedia: false,
+      updatedAt: "2026-08-17T12:00:00+00:00",
+    };
+    expect(RockdevSiteRecordSchema.parse(record).acceptsNewBoulderMedia).toBe(false);
+    expect(
+      RockdevSiteRecordSchema.safeParse({
+        ...record,
+        acceptsNewBoulderMedia: true,
       }).success,
     ).toBe(false);
   });

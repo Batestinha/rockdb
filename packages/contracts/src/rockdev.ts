@@ -394,3 +394,143 @@ export const RockdevCatalogProposalResponseSchema = z
 export type RockdevCatalogProposalResponse = z.infer<
   typeof RockdevCatalogProposalResponseSchema
 >;
+
+export const RockdevSiteSourceSchema = z.enum(["DIRECT", "MERGIN"]);
+export type RockdevSiteSource = z.infer<typeof RockdevSiteSourceSchema>;
+
+export const RockdevSiteRecordSchema = z
+  .object({
+    id: UuidSchema,
+    name: z.string().trim().min(1).max(240),
+    location: GeoJsonPointSchema,
+    state: RockdevSiteStateSchema,
+    potential: z.number().int().min(1).max(3).optional(),
+    stateVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    aggregateRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    source: RockdevSiteSourceSchema,
+    acceptsNewBoulderMedia: z.boolean(),
+    updatedAt: IsoDateTimeSchema,
+  })
+  .strict()
+  .superRefine((site, context) => {
+    if ((site.state === "SCOUTED") !== (site.potential !== undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["potential"],
+        message: "potential is present exactly for scouted sites",
+      });
+    }
+    if (site.acceptsNewBoulderMedia !== (site.state !== "BUSTED")) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["acceptsNewBoulderMedia"],
+        message: "busted sites cannot accept new boulder media",
+      });
+    }
+  });
+export type RockdevSiteRecord = z.infer<typeof RockdevSiteRecordSchema>;
+
+export const RockdevSiteBoundsSchema = z
+  .object({
+    west: z.number().min(-180).max(180),
+    south: z.number().min(-90).max(90),
+    east: z.number().min(-180).max(180),
+    north: z.number().min(-90).max(90),
+  })
+  .strict()
+  .superRefine((bounds, context) => {
+    if (bounds.west >= bounds.east) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["east"],
+        message: "east must be greater than west",
+      });
+    }
+    if (bounds.south >= bounds.north) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["north"],
+        message: "north must be greater than south",
+      });
+    }
+  });
+export type RockdevSiteBounds = z.infer<typeof RockdevSiteBoundsSchema>;
+
+export const RockdevSiteListRequestSchema = z
+  .object({
+    query: z.string().trim().max(240).default(""),
+    state: RockdevSiteStateSchema.optional(),
+    bounds: RockdevSiteBoundsSchema.optional(),
+    limit: z.number().int().min(1).max(200).default(100),
+    offset: z.number().int().min(0).max(100_000).default(0),
+  })
+  .strict();
+export type RockdevSiteListRequest = z.infer<typeof RockdevSiteListRequestSchema>;
+
+export const RockdevSiteCapabilitiesSchema = z
+  .object({
+    canCreate: z.boolean(),
+    canTransition: z.boolean(),
+  })
+  .strict();
+export type RockdevSiteCapabilities = z.infer<typeof RockdevSiteCapabilitiesSchema>;
+
+export const RockdevSiteListResponseSchema = z
+  .object({
+    sites: z.array(RockdevSiteRecordSchema).max(200),
+    total: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    limit: z.number().int().min(1).max(200),
+    offset: z.number().int().min(0).max(100_000),
+    capabilities: RockdevSiteCapabilitiesSchema,
+  })
+  .strict();
+export type RockdevSiteListResponse = z.infer<typeof RockdevSiteListResponseSchema>;
+
+export const RockdevSiteCreateRequestSchema = z
+  .object({
+    mutationId: UuidSchema,
+    name: z.string().trim().min(1).max(240),
+    location: GeoJsonPointSchema,
+  })
+  .strict();
+export type RockdevSiteCreateRequest = z.infer<typeof RockdevSiteCreateRequestSchema>;
+
+export const RockdevSiteTransitionRequestSchema = z
+  .object({
+    mutationId: UuidSchema,
+    expectedStateVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    state: RockdevSiteStateSchema,
+    potential: z.number().int().min(1).max(3).optional(),
+    reason: z.string().trim().min(1).max(2_000),
+    observedAt: IsoDateTimeSchema,
+  })
+  .strict()
+  .superRefine((transition, context) => {
+    if (transition.state === "SCOUTED" && transition.potential === undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["potential"],
+        message: "scouted transitions require potential from 1 to 3",
+      });
+    }
+    if (transition.state !== "SCOUTED" && transition.potential !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["potential"],
+        message: "potential applies only to scouted transitions",
+      });
+    }
+  });
+export type RockdevSiteTransitionRequest = z.infer<
+  typeof RockdevSiteTransitionRequestSchema
+>;
+
+export const RockdevSiteMutationResponseSchema = z
+  .object({
+    site: RockdevSiteRecordSchema,
+    replayed: z.boolean(),
+  })
+  .strict();
+export type RockdevSiteMutationResponse = z.infer<
+  typeof RockdevSiteMutationResponseSchema
+>;
