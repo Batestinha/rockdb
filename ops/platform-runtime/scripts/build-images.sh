@@ -38,8 +38,10 @@ common_args=(
   --build-arg "VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=${TOPOMARE_ROCKDEV_MAP_TILE_ATTRIBUTION}"
 )
 
+media_gateway_tag=""
 for specification in \
   "api:${TOPOMARE_API_BUILD_TAG:?set TOPOMARE_API_BUILD_TAG}" \
+  "media-gateway:${TOPOMARE_MEDIA_GATEWAY_BUILD_TAG:?set TOPOMARE_MEDIA_GATEWAY_BUILD_TAG}" \
   "operator:${TOPOMARE_OPERATOR_BUILD_TAG:?set TOPOMARE_OPERATOR_BUILD_TAG}" \
   "hub-web:${TOPOMARE_HUB_WEB_BUILD_TAG:?set TOPOMARE_HUB_WEB_BUILD_TAG}" \
   "catalog-web:${TOPOMARE_CATALOG_WEB_BUILD_TAG:?set TOPOMARE_CATALOG_WEB_BUILD_TAG}" \
@@ -51,11 +53,22 @@ for specification in \
   docker buildx build "${common_args[@]}" --target "${target}" --tag "${tag}" --load "${repository_root}"
   image_result="$(docker image inspect --format '{{.Id}}\t{{.Size}}\t{{.Config.User}}' "${tag}")"
   printf '%s\t%s\t%s\n' "${target}" "${tag}" "${image_result}" >>"${results}"
+  [[ "${target}" != media-gateway ]] || media_gateway_tag="${tag}"
 done
+
+[[ -n "${media_gateway_tag}" ]] || platform_die "media gateway image was not built"
+decoder_output="$(docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges:true --entrypoint node "${media_gateway_tag}" \
+  services/media-gateway/dist/print-decoder-digest.js)"
+decoder_digest="${decoder_output%% *}"
+[[ "${decoder_digest}" =~ ^[a-f0-9]{64}$ ]] ||
+  platform_die "media gateway image returned an invalid decoder digest"
 
 node "${platform_runtime_dir}/scripts/write-build-manifest.mjs" \
   "${TOPOMARE_BUILD_MANIFEST_FILE:?set TOPOMARE_BUILD_MANIFEST_FILE}" \
-  "${results}" "${source_commit}" "${source_tree}" "${version}" "${node_image}" "${nginx_image}"
+  "${results}" "${source_commit}" "${source_tree}" "${version}" "${node_image}" "${nginx_image}" \
+  "${decoder_digest}"
+unset decoder_output decoder_digest media_gateway_tag
 cleanup
 trap - EXIT
 printf 'images built locally and recorded; push them and put immutable RepoDigests in the deploy environment\n'

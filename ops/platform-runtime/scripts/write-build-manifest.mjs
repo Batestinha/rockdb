@@ -3,7 +3,16 @@
 import { lstat, open, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-const [outputPath, resultPath, sourceCommit, sourceTree, version, nodeImage, nginxImage] =
+const [
+  outputPath,
+  resultPath,
+  sourceCommit,
+  sourceTree,
+  version,
+  nodeImage,
+  nginxImage,
+  mediaGatewayPixelDecoderSha256,
+] =
   process.argv.slice(2);
 if (
   !outputPath ||
@@ -13,11 +22,15 @@ if (
   !version ||
   !nodeImage ||
   !nginxImage ||
-  process.argv.length !== 9
+  !mediaGatewayPixelDecoderSha256 ||
+  process.argv.length !== 10
 ) {
   throw new Error("invalid build-manifest arguments");
 }
 if (!path.isAbsolute(outputPath)) throw new Error("build manifest output must be absolute");
+if (!/^[a-f0-9]{64}$/u.test(mediaGatewayPixelDecoderSha256)) {
+  throw new Error("invalid media gateway decoder digest");
+}
 
 const requestedParent = path.dirname(outputPath);
 const requestedParentStat = await lstat(requestedParent);
@@ -39,8 +52,24 @@ const rows = (await readFile(resultPath, "utf8"))
     }
     return { target, tag, imageId, sizeBytes: Number(size), user };
   });
-if (rows.length !== 5 || new Set(rows.map((row) => row.target)).size !== 5) {
-  throw new Error("build manifest requires all five image targets");
+if (rows.length !== 6 || new Set(rows.map((row) => row.target)).size !== 6) {
+  throw new Error("build manifest requires all six image targets");
+}
+const expectedUsers = new Map([
+  ["api", "10001:10001"],
+  ["media-gateway", "10002:10002"],
+  ["operator", "10001:10001"],
+  ["hub-web", "101:101"],
+  ["catalog-web", "101:101"],
+  ["rockdev-web", "101:101"],
+]);
+for (const row of rows) {
+  if (row.user !== expectedUsers.get(row.target)) {
+    throw new Error(`image target has an unexpected runtime user: ${row.target}`);
+  }
+}
+if ([...expectedUsers.keys()].some((target) => !rows.some((row) => row.target === target))) {
+  throw new Error("build manifest image target set differs from the reviewed release");
 }
 
 const manifest = {
@@ -50,6 +79,7 @@ const manifest = {
   buildFrontend:
     "docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e",
   baseImages: { node: nodeImage, nginx: nginxImage },
+  mediaGatewayPixelDecoderSha256,
   buildArguments: {
     drawpileExtAuthGroup: process.env.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
     merginUrl: process.env.TOPOMARE_ROCKDEV_MERGIN_URL,

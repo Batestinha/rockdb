@@ -11,8 +11,10 @@ fixture_env="${test_dir}/runtime.env"
 secret_dir="${test_dir}/secrets"
 generated_dir="${test_dir}/generated"
 data_dir="${test_dir}/postgres"
+media_data_dir="${test_dir}/media"
 config_dir="${test_dir}/config"
-mkdir -m 0700 -- "${secret_dir}" "${generated_dir}" "${data_dir}" "${config_dir}"
+mkdir -m 0700 -- "${secret_dir}" "${generated_dir}" "${data_dir}" \
+  "${media_data_dir}" "${config_dir}"
 
 secret_names=(
   postgres-owner-password postgres-owner-password-operator runtime-database-password keycloak-database-password-init
@@ -21,12 +23,18 @@ secret_names=(
   hub-oidc-client-secret gallery-oidc-client-secret catalog-oidc-client-secret
   rockdev-oidc-client-secret operator-console-oidc-client-secret
   wabp-gallery-service-oidc-client-secret piwigo-gallery-callback-oidc-client-secret
-  drawpile-signing-private.pem rockdev-media-gateway-token
+  drawpile-signing-private.pem rockdev-media-gateway-token media-gateway-service-token
+  media-gateway-capability-hmac-key
 )
 for name in "${secret_names[@]}"; do
   printf '%s\n' "test-only-${name}-$(printf 'x%.0s' {1..40})" >"${secret_dir}/${name}"
   chmod 0600 "${secret_dir}/${name}"
 done
+cp -- "${secret_dir}/rockdev-media-gateway-token" \
+  "${secret_dir}/media-gateway-service-token"
+printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway-capability-hmac-key"
+chmod 0600 "${secret_dir}/media-gateway-service-token" \
+  "${secret_dir}/media-gateway-capability-hmac-key"
 printf '%s\n' 'test-only-shared-keycloak-database-password-xxxxxxxxxxxxxxxxxxxxxxxx' \
   >"${secret_dir}/keycloak-database-password-init"
 cp -- "${secret_dir}/keycloak-database-password-init" \
@@ -55,6 +63,7 @@ sed \
   -e 's/@sha256:0\{64\}/@sha256:1111111111111111111111111111111111111111111111111111111111111111/g' \
   -e 's|registry.example.invalid|registry.topomare.de|g' \
   -e "s|/var/lib/topomare/postgres|${data_dir}|" \
+  -e "s|/var/lib/topomare/media|${media_data_dir}|" \
   -e "s|/etc/topomare/secrets|${secret_dir}|g" \
   -e "s|/etc/topomare/generated/topomare-realm.json|${generated_dir}/topomare-realm.json|" \
   -e "s|/etc/topomare/config/applications.v1.json|${config_dir}/applications.json|" \
@@ -64,8 +73,11 @@ sed \
   -e "s/^TOPOMARE_KEYCLOAK_GID=.*/TOPOMARE_KEYCLOAK_GID=$(id -g)/" \
   -e "s/^TOPOMARE_OPERATOR_UID=.*/TOPOMARE_OPERATOR_UID=$(id -u)/" \
   -e "s/^TOPOMARE_OPERATOR_GID=.*/TOPOMARE_OPERATOR_GID=$(id -g)/" \
+  -e "s/^TOPOMARE_MEDIA_GATEWAY_UID=.*/TOPOMARE_MEDIA_GATEWAY_UID=$(id -u)/" \
+  -e "s/^TOPOMARE_MEDIA_GATEWAY_GID=.*/TOPOMARE_MEDIA_GATEWAY_GID=$(id -g)/" \
+  -e 's/^TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=.*/TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416/' \
   -e 's|00000000-0000-4000-8000-000000000001|11111111-1111-4111-8111-111111111111|' \
-  -e 's|https://media-gateway.example.invalid|https://media.topomare.de|' \
+  -e 's|media-gateway.example.invalid|media.topomare.de|g' \
   -e 's|https://mergin.example.invalid|https://mergin.topomare.de|' \
   -e 's|https://tiles.example.invalid|https://tiles.topomare.de|' \
   "${runtime_dir}/.env.example" >"${fixture_env}"
@@ -75,6 +87,32 @@ TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" "${runtime_dir}/scripts/render-realm
 
 TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
   "${runtime_dir}/scripts/validate.sh" >/dev/null
+
+build_results="${test_dir}/build-results.tsv"
+build_manifest="${test_dir}/build-manifest.json"
+for image_row in \
+  'api registry.topomare.de/topomare/api:test 10001:10001' \
+  'media-gateway registry.topomare.de/topomare/media-gateway:test 10002:10002' \
+  'operator registry.topomare.de/topomare/operator:test 10001:10001' \
+  'hub-web registry.topomare.de/topomare/hub-web:test 101:101' \
+  'catalog-web registry.topomare.de/topomare/catalog-web:test 101:101' \
+  'rockdev-web registry.topomare.de/topomare/rockdev-web:test 101:101'; do
+  read -r image_target image_tag image_user <<<"${image_row}"
+  printf '%s\t%s\tsha256:%064d\t12345\t%s\n' \
+    "${image_target}" "${image_tag}" 1 "${image_user}" >>"${build_results}"
+done
+node "${runtime_dir}/scripts/write-build-manifest.mjs" \
+  "${build_manifest}" "${build_results}" "$(printf 'a%.0s' {1..40})" \
+  "$(printf 'b%.0s' {1..40})" '1.0.0-precutover.2' \
+  'node@sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  'nginx@sha256:2222222222222222222222222222222222222222222222222222222222222222' \
+  'e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416'
+node -e '
+  const manifest = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  if (manifest.images.length !== 6 ||
+      manifest.mediaGatewayPixelDecoderSha256 !==
+        "e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416") process.exit(1);
+' "${build_manifest}"
 
 expect_validation_failure() {
   local label="$1"
@@ -105,6 +143,17 @@ replace_reserved_media_url() {
     's|^TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=.*|TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=https://media-gateway.example.invalid|' \
     "$1"
 }
+reuse_rockdev_media_hostname() {
+  sed -i \
+    -e 's|^TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=.*|TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=https://rockdev.topomare.de|' \
+    -e 's|^TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME=.*|TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME=rockdev.topomare.de|' \
+    "$1"
+}
+exceed_media_upload_capacity() {
+  sed -i \
+    's/^TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS=.*/TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS=33/' \
+    "$1"
+}
 append_unknown_key() {
   printf '%s\n' 'TOPOMARE_UNDECLARED_RUNTIME_INPUT=forbidden' >>"$1"
 }
@@ -115,6 +164,8 @@ append_test_control() {
 expect_validation_failure reserved-image replace_reserved_image
 expect_validation_failure placeholder-owner replace_placeholder_owner
 expect_validation_failure reserved-media-url replace_reserved_media_url
+expect_validation_failure shared-media-cookie-host reuse_rockdev_media_hostname
+expect_validation_failure excessive-media-upload-capacity exceed_media_upload_capacity
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
 
@@ -127,11 +178,13 @@ fi
 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" "${runtime_dir}/scripts/render-realm.sh" >/dev/null
 
 rendered="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" --profile operator config)"
-[[ "$(grep -c 'host_ip: 127.0.0.1' <<<"${rendered}")" -eq 6 ]]
-[[ "$(grep -c 'published:' <<<"${rendered}")" -eq 6 ]]
+[[ "$(grep -c 'host_ip: 127.0.0.1' <<<"${rendered}")" -eq 7 ]]
+[[ "$(grep -c 'published:' <<<"${rendered}")" -eq 7 ]]
 grep -q 'published: "3200"' <<<"${rendered}"
 grep -q 'published: "58080"' <<<"${rendered}"
 grep -q 'published: "59000"' <<<"${rendered}"
+grep -q 'published: "3213"' <<<"${rendered}"
+grep -q 'media.topomare.de=host-gateway' <<<"${rendered}"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]]
 [[ "${rendered}" != *'published: "5432"'* ]]
 

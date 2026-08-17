@@ -103,6 +103,10 @@ for key in TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE TOPOMARE_OWNER_DATABAS
   TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE; do
   add_secret "${key}" "${TOPOMARE_OPERATOR_UID}"
 done
+for key in TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE \
+  TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE; do
+  add_secret "${key}" "${TOPOMARE_MEDIA_GATEWAY_UID}"
+done
 add_optional_secret TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE "${TOPOMARE_POSTGRES_UID}"
 
 data_dir="${TOPOMARE_POSTGRES_DATA_DIR:-}"
@@ -118,6 +122,22 @@ fi
 [[ "$(stat -c '%u:%a' -- "${canonical_data_dir}")" == "${TOPOMARE_POSTGRES_UID}:700" ]] ||
   platform_die "Postgres data directory must be service-owned mode 0700"
 
+media_data_dir="${TOPOMARE_MEDIA_GATEWAY_DATA_DIR:-}"
+[[ -d "${media_data_dir}" && ! -L "${media_data_dir}" ]] ||
+  platform_die "protected-media data directory is invalid"
+canonical_media_data_dir="$(realpath -e -- "${media_data_dir}")"
+if [[ "${test_disposable}" == 1 ]]; then
+  [[ "${canonical_media_data_dir}" == "${test_root}/media" ]] ||
+    platform_die "disposable protected-media data is outside the exact startup-test root"
+else
+  [[ "${canonical_media_data_dir}" == /var/lib/topomare/media || \
+     "${canonical_media_data_dir}" == /srv/topomare/media ]] ||
+    platform_die "protected-media data directory is outside the approved dedicated paths"
+fi
+[[ "$(stat -c '%u:%a' -- "${canonical_media_data_dir}")" == \
+   "${TOPOMARE_MEDIA_GATEWAY_UID}:700" ]] ||
+  platform_die "protected-media data directory must be service-owned mode 0700"
+
 tracked_sources=(
   "${platform_runtime_dir}/postgres-init.sh"
   "${platform_runtime_dir}/provision-runtime-access.sql"
@@ -132,9 +152,11 @@ done
 # reliably pass z/Z to the engine. Apply the shared container type explicitly;
 # Unix ownership and mode remain the per-service confidentiality boundary.
 chcon -R -t container_file_t -l s0 -- "${canonical_data_dir}"
+chcon -R -t container_file_t -l s0 -- "${canonical_media_data_dir}"
 chcon -t container_file_t -l s0 -- "${bind_parents[@]}" "${bind_sources[@]}" "${tracked_sources[@]}"
 
-for path in "${canonical_data_dir}" "${bind_parents[@]}" "${bind_sources[@]}" "${tracked_sources[@]}"; do
+for path in "${canonical_data_dir}" "${canonical_media_data_dir}" "${bind_parents[@]}" \
+  "${bind_sources[@]}" "${tracked_sources[@]}"; do
   context="$(stat -c '%C' -- "${path}")"
   [[ "${context}" == *:container_file_t:s0 ]] ||
     platform_die "SELinux bind context was not applied: ${path} (${context})"

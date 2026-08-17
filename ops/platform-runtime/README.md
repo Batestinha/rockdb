@@ -1,7 +1,8 @@
 # Topomare platform production runtime target
 
-Target `1.0.0-precutover.1` packages the central account/API service, the Hub,
-Catalog and Rockdev browser applications, Keycloak, and Postgres. It is a
+Target `1.0.0-precutover.2` packages the central account/API service, the Hub,
+Catalog and Rockdev browser applications, the protected-media gateway,
+Keycloak, and Postgres. It is a
 pre-cutover target: it can be built and rehearsed without exposing a hostname,
 but it must not be published until every gate in [OPERATIONS.md](OPERATIONS.md)
 is complete.
@@ -19,16 +20,19 @@ host Caddy / Cloudflare Tunnel
   -> 127.0.0.1:3211  Catalog static image
   -> 127.0.0.1:3212  Rockdev static image
   -> 127.0.0.1:3200  Topomare API
+  -> 127.0.0.1:3213  protected-media gateway
   -> 127.0.0.1:58080 Keycloak
   -> 127.0.0.1:59000 Keycloak health management (never gateway-routed)
 
 API + Keycloak -> private Postgres network
 API + Keycloak -> ordinary outbound network (restricted by the release firewall/proxy gate)
+API -> media gateway canonical HTTPS host through an exact host-gateway split-DNS entry
 ```
 
 Postgres is never published. All runtime and management ports bind host
 loopback only; the Keycloak management port is not public gateway input.
-Static containers and the API are read-only, capability-free,
+Static containers, the API, and the gateway root filesystem are read-only,
+capability-free,
 and have `no-new-privileges`. No service mounts the Docker socket.
 
 Postgres initializes three distinct roles: owner/migrator,
@@ -47,8 +51,13 @@ account cannot read the complete credential set.
 1. Copy `.env.example` to `.env`, set mode `0600`, replace every reserved
    hostname/UUID/example digest, and create every secret as a mode-`0600`
    non-symlink file. Database URL files use the fixed internal host `database`
-   and their matching dedicated role.
-2. Pin the Node and Nginx build bases, set the five local build tags, and run:
+   and their matching dedicated role. Create the protected-media data directory
+   as mode `0700`, owned by the configured media UID. The API-owned and
+   gateway-owned copies of the service token must be byte-identical; the
+   capability key is canonical base64 for exactly 32 bytes. The explicit media
+   gateway hostname must exactly match the hostname of its canonical HTTPS
+   origin and must differ from the Rockdev cookie hostname.
+2. Pin the Node and Nginx build bases, set the six local build tags, and run:
 
    ```bash
    TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
@@ -59,8 +68,11 @@ account cannot read the complete credential set.
    image values with immutable `@sha256:` RepoDigests. A local tag is never a
    production deployment input. The builder refuses a dirty worktree and
    writes the no-overwrite `TOPOMARE_BUILD_MANIFEST_FILE`, linking the clean
-   source commit/tree, VERSION, bases, public build arguments and five local
-   image IDs.
+   source commit/tree, VERSION, bases, public build arguments and six local
+   image IDs. The build runs the gateway's executable decoder known-answer
+   check inside the isolated image and records its exact decoder digest in the
+   same manifest. Copy that reviewed digest into the release environment;
+   production validation reruns the attestation in the digest-pinned image.
 3. Render the secret-bearing Keycloak realm from the same environment:
 
    ```bash
@@ -121,7 +133,7 @@ TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/validate.sh
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
-  ops/platform-runtime/scripts/compose.sh up -d keycloak api hub-web catalog-web rockdev-web
+  ops/platform-runtime/scripts/compose.sh up -d keycloak api media-gateway hub-web catalog-web rockdev-web
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/smoke.sh
 ```
@@ -152,6 +164,15 @@ paths to the corresponding loopback web port. `auth.topomare.de` proxies only
 to the Keycloak loopback port; it must deny `/admin`, master-realm, and
 administration REST surfaces. The operator console remains a separate WABP
 surface at `wabpconsole.topomare.de`; its browser-auth endpoints use this API.
+The exact protected-media origin proxies only to the media-gateway loopback
+port. The API container resolves that exact hostname to Docker's host gateway,
+so its service calls traverse the same reviewed TLS certificate without public
+DNS hairpinning or an alternate plaintext origin. The host firewall and gateway
+must admit the bearer-protected authorization/finalization routes only from the
+dedicated API bridge source; public clients receive only `OPTIONS`/`PUT`
+`/v1/uploads/*/content` and `GET /v1/objects/*`. Those browser routes require
+their short-lived, method-bound capabilities. Gateway access logs must redact
+the entire query string because it contains those capabilities.
 
 Do not add an apex Piwigo fallback or legacy login/register proxy to this
 target. The atomic cutover either installs the new release and signed identity

@@ -7,6 +7,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${script_dir}/lib.sh"
 
 platform_require_command docker
+platform_require_command base64
 platform_require_command cmp
 platform_require_command mktemp
 platform_require_command node
@@ -22,7 +23,7 @@ fi
 required_images=(
   TOPOMARE_POSTGRES_IMAGE TOPOMARE_KEYCLOAK_IMAGE TOPOMARE_API_IMAGE
   TOPOMARE_OPERATOR_IMAGE TOPOMARE_HUB_WEB_IMAGE TOPOMARE_CATALOG_WEB_IMAGE
-  TOPOMARE_ROCKDEV_WEB_IMAGE
+  TOPOMARE_ROCKDEV_WEB_IMAGE TOPOMARE_MEDIA_GATEWAY_IMAGE
 )
 for key in "${required_images[@]}"; do
   value="${!key:-}"
@@ -34,6 +35,9 @@ done
 
 for uid_key in TOPOMARE_POSTGRES_UID TOPOMARE_POSTGRES_GID TOPOMARE_KEYCLOAK_UID \
   TOPOMARE_KEYCLOAK_GID TOPOMARE_OPERATOR_UID TOPOMARE_OPERATOR_GID; do
+  [[ "${!uid_key:-}" =~ ^[1-9][0-9]*$ ]] || platform_die "${uid_key} must be a positive numeric ID"
+done
+for uid_key in TOPOMARE_MEDIA_GATEWAY_UID TOPOMARE_MEDIA_GATEWAY_GID; do
   [[ "${!uid_key:-}" =~ ^[1-9][0-9]*$ ]] || platform_die "${uid_key} must be a positive numeric ID"
 done
 
@@ -55,6 +59,10 @@ operator_secrets=(
   TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE
 )
+media_gateway_secrets=(
+  TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE
+  TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE
+)
 for key in "${postgres_secrets[@]}"; do
   [[ -n "${!key:-}" ]] || platform_die "${key} is required"
   platform_require_secret_file "${!key}" "${TOPOMARE_POSTGRES_UID}"
@@ -67,10 +75,15 @@ for key in "${operator_secrets[@]}"; do
   [[ -n "${!key:-}" ]] || platform_die "${key} is required"
   platform_require_secret_file "${!key}" "${TOPOMARE_OPERATOR_UID}"
 done
+for key in "${media_gateway_secrets[@]}"; do
+  [[ -n "${!key:-}" ]] || platform_die "${key} is required"
+  platform_require_secret_file "${!key}" "${TOPOMARE_MEDIA_GATEWAY_UID}"
+done
 if [[ "${test_disposable}" != 1 ]]; then
   [[ "$(stat -c '%u' -- "${platform_runtime_env_file}")" == 0 ]] ||
     platform_die "production environment file must be root-owned"
-  for key in "${postgres_secrets[@]}" "${keycloak_secrets[@]}" "${operator_secrets[@]}"; do
+  for key in "${postgres_secrets[@]}" "${keycloak_secrets[@]}" "${operator_secrets[@]}" \
+    "${media_gateway_secrets[@]}"; do
     parent="$(dirname -- "${!key}")"
     [[ -d "${parent}" && ! -L "${parent}" && "$(realpath -e -- "${parent}")" == "${parent}" ]] ||
       platform_die "secret parent must be an absolute non-symlink directory: ${parent}"
@@ -85,6 +98,37 @@ cmp --silent -- "${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE}" \
 cmp --silent -- "${TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE}" \
   "${TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE}" ||
   platform_die "the separately owned Postgres owner password files differ"
+cmp --silent -- "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE}" \
+  "${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}" ||
+  platform_die "the separately owned media gateway service-token files differ"
+
+media_service_token="$(<"${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}")"
+[[ "${media_service_token}" =~ ^[A-Za-z0-9._~-]{32,512}$ ]] ||
+  platform_die "media gateway service token has an invalid format"
+media_capability_key="$(<"${TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE}")"
+[[ "${media_capability_key}" =~ ^[A-Za-z0-9+/]{43}=$ ]] ||
+  platform_die "media gateway capability key must be canonical base64 for 32 bytes"
+[[ "$(printf '%s' "${media_capability_key}" | base64 --decode | wc -c)" -eq 32 ]] ||
+  platform_die "media gateway capability key must decode to exactly 32 bytes"
+unset media_service_token media_capability_key
+
+[[ "${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] ||
+  platform_die "media gateway decoder digest must be lowercase SHA-256"
+[[ "${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256}" != \
+  0000000000000000000000000000000000000000000000000000000000000000 ]] ||
+  platform_die "media gateway decoder digest still uses the example value"
+if [[ "${test_disposable}" != 1 ]]; then
+  image_decoder_output="$(docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --entrypoint node \
+    "${TOPOMARE_MEDIA_GATEWAY_IMAGE}" \
+    services/media-gateway/dist/print-decoder-digest.js)" ||
+    platform_die "media gateway decoder attestation could not run in the pinned image"
+  image_decoder_digest="${image_decoder_output%% *}"
+  [[ "${image_decoder_digest}" == \
+     "${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256}" ]] ||
+    platform_die "pinned media gateway image has an unreviewed decoder digest"
+  unset image_decoder_output image_decoder_digest
+fi
 
 for password_file in \
   "${TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE}" \
@@ -124,6 +168,34 @@ for url_key in TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN TOPOMARE_ROCKDEV_MERGIN_URL
 done
 unset url
 
+media_origin_hostname="$(node -e '
+  const value = process.argv[1];
+  const url = new URL(value);
+  if (value !== url.origin || url.protocol !== "https:" || url.username || url.password) process.exit(64);
+  process.stdout.write(url.hostname);
+' "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN}")" ||
+  platform_die "protected-media origin must be one canonical credential-free HTTPS origin"
+[[ "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME:-}" == "${media_origin_hostname}" ]] ||
+  platform_die "protected-media split-DNS hostname must exactly match its public origin"
+[[ "${media_origin_hostname}" != "$(node -e 'process.stdout.write(new URL(process.argv[1]).hostname)' \
+  "${TOPOMARE_ROCKDEV_ORIGIN}")" ]] ||
+  platform_die "protected-media and Rockdev must use distinct hostnames"
+unset media_origin_hostname
+
+for numeric_contract in \
+  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS \
+  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS \
+  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS; do
+  [[ "${!numeric_contract:-}" =~ ^[1-9][0-9]*$ ]] ||
+    platform_die "${numeric_contract} must be a positive integer"
+done
+(( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS <= 32 )) ||
+  platform_die "media gateway upload concurrency exceeds the reviewed maximum"
+(( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS <= 16 )) ||
+  platform_die "media gateway finalization concurrency exceeds the reviewed maximum"
+(( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS <= 64 )) ||
+  platform_die "media gateway read concurrency exceeds the reviewed maximum"
+
 [[ -d "${TOPOMARE_POSTGRES_DATA_DIR:-}" && ! -L "${TOPOMARE_POSTGRES_DATA_DIR}" ]] ||
   platform_die "Postgres data path must be a real directory"
 canonical_data_dir="$(realpath -e -- "${TOPOMARE_POSTGRES_DATA_DIR}")"
@@ -135,6 +207,24 @@ else
     platform_die "Postgres data path must be the approved dedicated directory"
 fi
 [[ "$(stat -c '%a' -- "${canonical_data_dir}")" == 700 ]] || platform_die "Postgres data path must have mode 0700"
+
+[[ -d "${TOPOMARE_MEDIA_GATEWAY_DATA_DIR:-}" && ! -L "${TOPOMARE_MEDIA_GATEWAY_DATA_DIR}" ]] ||
+  platform_die "protected-media data path must be a real directory"
+canonical_media_dir="$(realpath -e -- "${TOPOMARE_MEDIA_GATEWAY_DATA_DIR}")"
+if [[ "${test_disposable}" == 1 ]]; then
+  [[ "${canonical_media_dir}" == /tmp/topomare-platform-runtime-test.*/* ]] ||
+    platform_die "disposable protected-media data path is outside the exact test root"
+else
+  [[ "${canonical_media_dir}" == /var/lib/topomare/media || \
+     "${canonical_media_dir}" == /srv/topomare/media ]] ||
+    platform_die "protected-media data path must be the approved dedicated directory"
+fi
+[[ "$(stat -c '%a' -- "${canonical_media_dir}")" == 700 ]] ||
+  platform_die "protected-media data path must have mode 0700"
+if [[ "${test_disposable}" != 1 ]]; then
+  [[ "$(stat -c '%u' -- "${canonical_media_dir}")" == "${TOPOMARE_MEDIA_GATEWAY_UID}" ]] ||
+    platform_die "protected-media data path must be owned by TOPOMARE_MEDIA_GATEWAY_UID"
+fi
 if [[ "${test_disposable}" != 1 ]]; then
   [[ "$(stat -c '%u' -- "${canonical_data_dir}")" == "${TOPOMARE_POSTGRES_UID}" ]] ||
     platform_die "Postgres data path must be owned by TOPOMARE_POSTGRES_UID"
@@ -177,9 +267,9 @@ registry_sha="$(node "${platform_runtime_dir}/scripts/validate-release-inputs.mj
 
 rendered="$(platform_compose --profile operator config)"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]] || platform_die "runtime must not mount the Docker socket"
-[[ "$(grep -c 'host_ip: 127.0.0.1' <<<"${rendered}")" -eq 6 ]] ||
-  platform_die "all six runtime and management listeners must bind loopback"
-[[ "$(grep -c 'published:' <<<"${rendered}")" -eq 6 ]] ||
+[[ "$(grep -c 'host_ip: 127.0.0.1' <<<"${rendered}")" -eq 7 ]] ||
+  platform_die "all seven runtime and management listeners must bind loopback"
+[[ "$(grep -c 'published:' <<<"${rendered}")" -eq 7 ]] ||
   platform_die "runtime exposes an unexpected additional published port"
 [[ "${rendered}" != *'create_host_path: true'* ]] ||
   platform_die "bind sources must never be created implicitly"

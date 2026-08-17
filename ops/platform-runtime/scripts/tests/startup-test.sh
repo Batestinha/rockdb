@@ -9,6 +9,7 @@ secret_dir="${test_dir}/secrets"
 generated_dir="${test_dir}/generated"
 config_dir="${test_dir}/config"
 data_dir="${test_dir}/postgres"
+media_data_dir="${test_dir}/media"
 sentinel="${test_dir}/postgres-initialize-once"
 test_suffix="$(printf '%s' "${test_dir##*.}" | tr '[:upper:]' '[:lower:]')"
 project_name="topomare-startup-test-${test_suffix}"
@@ -85,10 +86,14 @@ secret_names=(
   runtime-database-url keycloak-bootstrap-admin-password hub-oidc-client-secret
   gallery-oidc-client-secret catalog-oidc-client-secret rockdev-oidc-client-secret
   operator-console-oidc-client-secret drawpile-signing-private.pem rockdev-media-gateway-token
+  media-gateway-service-token media-gateway-capability-hmac-key
 )
 for name in "${secret_names[@]}"; do
   printf '%s\n' "startup-${name}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" >"${secret_dir}/${name}"
 done
+cp -- "${secret_dir}/rockdev-media-gateway-token" \
+  "${secret_dir}/media-gateway-service-token"
+printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway-capability-hmac-key"
 printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password"
 printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password-operator"
 printf '%s\n' "${runtime_password}" >"${secret_dir}/runtime-database-password"
@@ -115,12 +120,16 @@ chown 10001:10001 "${secret_dir}/postgres-owner-password-operator" \
   "${secret_dir}/operator-console-oidc-client-secret" \
   "${secret_dir}/drawpile-signing-private.pem" "${secret_dir}/rockdev-media-gateway-token" \
   "${config_dir}/applications.json"
+chown 10002:10002 "${secret_dir}/media-gateway-service-token" \
+  "${secret_dir}/media-gateway-capability-hmac-key"
 
 sed \
   -e "s|^COMPOSE_PROJECT_NAME=.*|COMPOSE_PROJECT_NAME=${project_name}|" \
   -e "s|^TOPOMARE_POSTGRES_IMAGE=.*|TOPOMARE_POSTGRES_IMAGE=${postgres_image}|" \
   -e "s|^TOPOMARE_OPERATOR_IMAGE=.*|TOPOMARE_OPERATOR_IMAGE=${operator_image}|" \
   -e "s|^TOPOMARE_POSTGRES_DATA_DIR=.*|TOPOMARE_POSTGRES_DATA_DIR=${test_dir}/missing-postgres|" \
+  -e "s|^TOPOMARE_MEDIA_GATEWAY_DATA_DIR=.*|TOPOMARE_MEDIA_GATEWAY_DATA_DIR=${media_data_dir}|" \
+  -e 's/^TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=.*/TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416/' \
   -e "s|^TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE=.*|TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE=${sentinel}|" \
   -e "s|/etc/topomare/secrets|${secret_dir}|g" \
   -e "s|/etc/topomare/generated/topomare-realm.json|${generated_dir}/topomare-realm.json|" \
@@ -140,8 +149,9 @@ fi
   exit 1
 }
 
-mkdir -m 0700 -- "${data_dir}"
+mkdir -m 0700 -- "${data_dir}" "${media_data_dir}"
 chown 999:999 "${data_dir}"
+chown 10002:10002 "${media_data_dir}"
 sed -i "s|^TOPOMARE_POSTGRES_DATA_DIR=.*|TOPOMARE_POSTGRES_DATA_DIR=${data_dir}|" "${fixture_env}"
 
 TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
