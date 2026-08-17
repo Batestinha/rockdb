@@ -86,13 +86,17 @@ secret_names=(
   runtime-database-url keycloak-bootstrap-admin-password hub-oidc-client-secret
   gallery-oidc-client-secret catalog-oidc-client-secret rockdev-oidc-client-secret
   operator-console-oidc-client-secret drawpile-signing-private.pem rockdev-media-gateway-token
-  media-gateway-service-token media-gateway-capability-hmac-key
+  media-gateway-service-token media-gateway-retention-service-token
+  media-gateway-capability-hmac-key media-retention-database-password
+  media-retention-database-url media-retention-gateway-token
 )
 for name in "${secret_names[@]}"; do
   printf '%s\n' "startup-${name}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" >"${secret_dir}/${name}"
 done
 cp -- "${secret_dir}/rockdev-media-gateway-token" \
   "${secret_dir}/media-gateway-service-token"
+cp -- "${secret_dir}/media-gateway-retention-service-token" \
+  "${secret_dir}/media-retention-gateway-token"
 printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway-capability-hmac-key"
 printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password"
 printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password-operator"
@@ -103,6 +107,10 @@ printf 'postgresql://topomare_owner:%s@database:5432/topomare\n' "${owner_passwo
   >"${secret_dir}/owner-database-url"
 printf 'postgresql://topomare_runtime:%s@database:5432/topomare\n' "${runtime_password}" \
   >"${secret_dir}/runtime-database-url"
+retention_password='startup-retention-password-xxxxxxxxxxxxxxxxxxxxxxxxxx'
+printf '%s\n' "${retention_password}" >"${secret_dir}/media-retention-database-password"
+printf 'postgresql://topomare_media_retention_worker:%s@database:5432/topomare?sslmode=require\n' \
+  "${retention_password}" >"${secret_dir}/media-retention-database-url"
 printf '{}\n' >"${generated_dir}/topomare-realm.json"
 printf '{}\n' >"${config_dir}/applications.json"
 chmod 0600 "${secret_dir}"/* "${generated_dir}/topomare-realm.json" \
@@ -119,9 +127,13 @@ chown 10001:10001 "${secret_dir}/postgres-owner-password-operator" \
   "${secret_dir}/catalog-oidc-client-secret" "${secret_dir}/rockdev-oidc-client-secret" \
   "${secret_dir}/operator-console-oidc-client-secret" \
   "${secret_dir}/drawpile-signing-private.pem" "${secret_dir}/rockdev-media-gateway-token" \
+  "${secret_dir}/media-retention-database-password" \
   "${config_dir}/applications.json"
 chown 10002:10002 "${secret_dir}/media-gateway-service-token" \
+  "${secret_dir}/media-gateway-retention-service-token" \
   "${secret_dir}/media-gateway-capability-hmac-key"
+chown 10003:10003 "${secret_dir}/media-retention-database-url" \
+  "${secret_dir}/media-retention-gateway-token"
 
 sed \
   -e "s|^COMPOSE_PROJECT_NAME=.*|COMPOSE_PROJECT_NAME=${project_name}|" \

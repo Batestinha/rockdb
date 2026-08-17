@@ -35,7 +35,7 @@ curl --fail --silent --show-error --max-time 10 \
   platform_die "Keycloak readiness failed"
 
 actual_services="$(platform_compose ps --services --status running | sort)"
-expected_services=$'api\ncatalog-web\ndatabase\nhub-web\nkeycloak\nmedia-gateway\nrockdev-web'
+expected_services=$'api\ncatalog-web\ndatabase\nhub-web\nkeycloak\nmedia-gateway\nmedia-retention-worker\nrockdev-web'
 [[ "${actual_services}" == "${expected_services}" ]] ||
   platform_die "unexpected running service set"
 printf 'platform runtime loopback smoke passed\n'

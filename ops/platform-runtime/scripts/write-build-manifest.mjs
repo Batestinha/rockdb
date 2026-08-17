@@ -52,12 +52,13 @@ const rows = (await readFile(resultPath, "utf8"))
     }
     return { target, tag, imageId, sizeBytes: Number(size), user };
   });
-if (rows.length !== 6 || new Set(rows.map((row) => row.target)).size !== 6) {
-  throw new Error("build manifest requires all six image targets");
+if (rows.length !== 7 || new Set(rows.map((row) => row.target)).size !== 7) {
+  throw new Error("build manifest requires all seven image targets");
 }
 const expectedUsers = new Map([
   ["api", "10001:10001"],
   ["media-gateway", "10002:10002"],
+  ["media-retention-worker", "10003:10003"],
   ["operator", "10001:10001"],
   ["hub-web", "101:101"],
   ["catalog-web", "101:101"],

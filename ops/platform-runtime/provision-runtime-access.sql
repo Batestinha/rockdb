@@ -67,7 +67,6 @@ GRANT INSERT ON
   rockdev.drawing_documents,
   rockdev.intake_batches,
   rockdev.media_blobs,
-  rockdev.media_purge_requests,
   rockdev.outbox,
   rockdev.photo_submissions,
   rockdev.photo_upload_intents,
@@ -94,7 +93,6 @@ GRANT UPDATE ON
   rockdev.development_sites,
   rockdev.intake_batches,
   rockdev.media_blobs,
-  rockdev.media_purge_requests,
   rockdev.photo_submissions,
   rockdev.photo_upload_intents,
   rockdev.protected_photos

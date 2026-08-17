@@ -2,7 +2,7 @@
 
 Target `1.0.0-precutover.2` packages the central account/API service, the Hub,
 Catalog and Rockdev browser applications, the protected-media gateway,
-Keycloak, and Postgres. It is a
+the audited media-retention worker, Keycloak, and Postgres. It is a
 pre-cutover target: it can be built and rehearsed without exposing a hostname,
 but it must not be published until every gate in [OPERATIONS.md](OPERATIONS.md)
 is complete.
@@ -27,6 +27,7 @@ host Caddy / Cloudflare Tunnel
 API + Keycloak -> private Postgres network
 API + Keycloak -> ordinary outbound network (restricted by the release firewall/proxy gate)
 API -> media gateway canonical HTTPS host through an exact host-gateway split-DNS entry
+retention worker -> private Postgres + the same exact HTTPS media-gateway route
 ```
 
 Postgres is never published. All runtime and management ports bind host
@@ -41,6 +42,11 @@ URL. Migration and application-registry jobs are explicit `operator` profile
 one-shots. The runtime grant contract makes the signed identity ledger and its
 Piwigo/WABP projections read-only to the API.
 
+The media cleanup service uses the separately provisioned
+`topomare_media_retention_worker` login. Its create/rotate/revoke procedure and
+the required private-file boundaries are documented in
+[the retention worker operations guide](../media-retention-worker/README.md).
+
 ## Assemble a release
 
 These commands intentionally require a narrowly scoped root deployment
@@ -54,10 +60,12 @@ account cannot read the complete credential set.
    and their matching dedicated role. Create the protected-media data directory
    as mode `0700`, owned by the configured media UID. The API-owned and
    gateway-owned copies of the service token must be byte-identical; the
-   capability key is canonical base64 for exactly 32 bytes. The explicit media
+   independent retention-worker token is mounted only in the gateway and the
+   audited cleanup worker and must never equal that API token. The capability
+   key is canonical base64 for exactly 32 bytes. The explicit media
    gateway hostname must exactly match the hostname of its canonical HTTPS
    origin and must differ from the Rockdev cookie hostname.
-2. Pin the Node and Nginx build bases, set the six local build tags, and run:
+2. Pin the Node and Nginx build bases, set the seven local build tags, and run:
 
    ```bash
    TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
@@ -68,7 +76,7 @@ account cannot read the complete credential set.
    image values with immutable `@sha256:` RepoDigests. A local tag is never a
    production deployment input. The builder refuses a dirty worktree and
    writes the no-overwrite `TOPOMARE_BUILD_MANIFEST_FILE`, linking the clean
-   source commit/tree, VERSION, bases, public build arguments and six local
+   source commit/tree, VERSION, bases, public build arguments and seven local
    image IDs. The build runs the gateway's executable decoder known-answer
    check inside the isolated image and records its exact decoder digest in the
    same manifest. Copy that reviewed digest into the release environment;
@@ -122,6 +130,8 @@ TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh --profile operator run --rm migrate
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh --profile operator run --rm provision-runtime-access
+# From the restricted database-administration context, provision the exact
+# topomare_media_retention_worker role using ops/media-retention-worker.
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh --profile operator run --rm reconcile-applications
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
@@ -133,7 +143,7 @@ TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/validate.sh
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
-  ops/platform-runtime/scripts/compose.sh up -d keycloak api media-gateway hub-web catalog-web rockdev-web
+  ops/platform-runtime/scripts/compose.sh up -d keycloak api media-gateway media-retention-worker hub-web catalog-web rockdev-web
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/smoke.sh
 ```

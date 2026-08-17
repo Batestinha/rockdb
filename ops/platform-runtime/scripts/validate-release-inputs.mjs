@@ -3,25 +3,44 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-const [registryPath, ownerUrlPath, runtimeUrlPath, ownerPasswordPath, runtimePasswordPath] =
-  process.argv.slice(2);
+const [
+  registryPath,
+  ownerUrlPath,
+  runtimeUrlPath,
+  ownerPasswordPath,
+  runtimePasswordPath,
+  retentionUrlPath,
+  retentionPasswordPath,
+] = process.argv.slice(2);
 if (
   !registryPath ||
   !ownerUrlPath ||
   !runtimeUrlPath ||
   !ownerPasswordPath ||
   !runtimePasswordPath ||
-  process.argv.length !== 7
+  !retentionUrlPath ||
+  !retentionPasswordPath ||
+  process.argv.length !== 9
 ) {
   throw new Error(
-    "usage: validate-release-inputs.mjs <registry> <owner-url> <runtime-url> <owner-password> <runtime-password>",
+    "usage: validate-release-inputs.mjs <registry> <owner-url> <runtime-url> <owner-password> <runtime-password> <retention-url> <retention-password>",
   );
 }
 
 const ownerPassword = (await readFile(ownerPasswordPath, "utf8")).trimEnd();
 const runtimePassword = (await readFile(runtimePasswordPath, "utf8")).trimEnd();
+const retentionPassword = (await readFile(retentionPasswordPath, "utf8")).trimEnd();
 await assertDatabaseUrl(ownerUrlPath, "topomare_owner", ownerPassword);
 await assertDatabaseUrl(runtimeUrlPath, "topomare_runtime", runtimePassword);
+await assertDatabaseUrl(
+  retentionUrlPath,
+  "topomare_media_retention_worker",
+  retentionPassword,
+  "?sslmode=require",
+);
+if (new Set([ownerPassword, runtimePassword, retentionPassword]).size !== 3) {
+  throw new Error("database roles require independent credentials");
+}
 
 const bytes = await readFile(registryPath);
 if (bytes.length === 0 || bytes.length > 1024 * 1024) {
@@ -110,9 +129,9 @@ function assertProductionHttpsUrl(value, label) {
   }
 }
 
-async function assertDatabaseUrl(filePath, expectedUser, expectedPassword) {
+async function assertDatabaseUrl(filePath, expectedUser, expectedPassword, expectedSearch = "") {
   const value = (await readFile(filePath, "utf8")).trimEnd();
-  const expected = `postgresql://${expectedUser}:${expectedPassword}@database:5432/topomare`;
+  const expected = `postgresql://${expectedUser}:${expectedPassword}@database:5432/topomare${expectedSearch}`;
   if (value !== expected) throw new Error(`${expectedUser} database URL is stale or non-canonical`);
   const parsedUrl = new URL(value);
   if (
@@ -122,7 +141,7 @@ async function assertDatabaseUrl(filePath, expectedUser, expectedPassword) {
     parsedUrl.hostname !== "database" ||
     parsedUrl.port !== "5432" ||
     parsedUrl.pathname !== "/topomare" ||
-    parsedUrl.search ||
+    parsedUrl.search !== expectedSearch ||
     parsedUrl.hash
   ) {
     throw new Error(`${expectedUser} database URL fields are invalid`);

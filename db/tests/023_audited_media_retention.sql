@@ -224,7 +224,61 @@ INSERT INTO rockdev.media_blobs (
   ('23000000-0000-4000-8000-000000000038', 'sha256/40/' || repeat('40', 32), repeat('40', 32), 100, 'image/png', 10, 10, clock_timestamp()),
   ('23000000-0000-4000-8000-000000000039', 'sha256/50/' || repeat('50', 32), repeat('50', 32), 100, 'image/png', 10, 10, clock_timestamp()),
   ('23000000-0000-4000-8000-00000000003a', 'sha256/60/' || repeat('60', 32), repeat('60', 32), 100, 'image/png', 10, 10, clock_timestamp()),
-  ('23000000-0000-4000-8000-00000000003b', 'sha256/70/' || repeat('70', 32), repeat('70', 32), 100, 'image/png', 10, 10, clock_timestamp());
+  ('23000000-0000-4000-8000-00000000003b', 'sha256/70/' || repeat('70', 32), repeat('70', 32), 100, 'image/png', 10, 10, clock_timestamp()),
+  ('23000000-0000-4000-8000-00000000003c', 'sha256/80/' || repeat('80', 32), repeat('80', 32), 100, 'image/png', 10, 10, clock_timestamp()),
+  ('23000000-0000-4000-8000-00000000003d', 'sha256/90/' || repeat('90', 32), repeat('90', 32), 100, 'image/png', 10, 10, clock_timestamp());
+
+-- Install an already committed Catalog source checkpoint without manufacturing
+-- its unrelated import graph. Replica mode bypasses only the 022 fixture
+-- validators; purgeability is evaluated normally after the row is present.
+SET LOCAL session_replication_role = replica;
+INSERT INTO catalog.rockdev_topo_media_checkpoints (
+  id, import_receipt_id, proposal_id, topo_local_ref,
+  source_snapshot_id, protected_photo_id, photo_source_blob_id,
+  drawing_document_id, drawing_export_bundle_id, drawing_export_artifact_id,
+  photo_asset_id, export_asset_id, photo_blob_sha256,
+  background_pixel_sha256, export_bundle_sha256, export_manifest_sha256,
+  export_artifact_sha256, line_mapping_sha256
+) VALUES (
+  '23000000-0000-4000-8000-000000000070',
+  '23000000-0000-4000-8000-000000000071',
+  '23000000-0000-4000-8000-000000000072',
+  'retention-existing-source',
+  '23000000-0000-4000-8000-000000000073',
+  '23000000-0000-4000-8000-000000000074',
+  '23000000-0000-4000-8000-00000000003c',
+  '23000000-0000-4000-8000-000000000075',
+  '23000000-0000-4000-8000-000000000076',
+  '23000000-0000-4000-8000-000000000077',
+  '23000000-0000-4000-8000-000000000078',
+  '23000000-0000-4000-8000-000000000079',
+  repeat('8', 64), repeat('1', 64), repeat('2', 64),
+  repeat('3', 64), repeat('4', 64), repeat('5', 64)
+);
+SET LOCAL session_replication_role = origin;
+
+DO $test$
+BEGIN
+  IF rockdev.media_blob_is_purgeable(
+    '23000000-0000-4000-8000-00000000003c'
+  ) THEN
+    RAISE EXCEPTION 'Catalog checkpoint source was considered purgeable';
+  END IF;
+  BEGIN
+    PERFORM rockdev.schedule_media_blob_purge(
+      '23000000-0000-4000-8000-00000000003c',
+      '23000000-0000-4000-8000-000000000001',
+      'Must preserve a Catalog import source', interval '30 days'
+    );
+    RAISE EXCEPTION 'expected Catalog checkpoint source cleanup rejection';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM = 'expected Catalog checkpoint source cleanup rejection'
+       OR position('still referenced' IN SQLERRM) = 0 THEN
+      RAISE;
+    END IF;
+  END;
+END;
+$test$;
 
 SELECT rockdev.schedule_media_blob_purge(
   '23000000-0000-4000-8000-000000000030',
@@ -417,6 +471,56 @@ BEGIN
   );
 END;
 $helper$;
+
+SELECT rockdev.schedule_media_blob_purge(
+  '23000000-0000-4000-8000-00000000003d',
+  '23000000-0000-4000-8000-000000000001',
+  'Catalog source-reference lock review', interval '30 days'
+);
+SELECT rockdev.review_media_cleanup_request(
+  (SELECT id FROM rockdev.media_cleanup_requests
+   WHERE blob_id = '23000000-0000-4000-8000-00000000003d'
+     AND state = 'REQUESTED'),
+  '23000000-0000-4000-8000-000000000002',
+  true, 'Lock the reviewed source before its retention window',
+  interval '30 days'
+);
+
+DO $test$
+BEGIN
+  BEGIN
+    INSERT INTO catalog.rockdev_topo_media_checkpoints (
+      id, import_receipt_id, proposal_id, topo_local_ref,
+      source_snapshot_id, protected_photo_id, photo_source_blob_id,
+      drawing_document_id, drawing_export_bundle_id, drawing_export_artifact_id,
+      photo_asset_id, export_asset_id, photo_blob_sha256,
+      background_pixel_sha256, export_bundle_sha256, export_manifest_sha256,
+      export_artifact_sha256, line_mapping_sha256
+    ) VALUES (
+      '23000000-0000-4000-8000-00000000007a',
+      '23000000-0000-4000-8000-00000000007b',
+      '23000000-0000-4000-8000-00000000007c',
+      'retention-late-source',
+      '23000000-0000-4000-8000-00000000007d',
+      '23000000-0000-4000-8000-00000000007e',
+      '23000000-0000-4000-8000-00000000003d',
+      '23000000-0000-4000-8000-00000000007f',
+      '23000000-0000-4000-8000-000000000080',
+      '23000000-0000-4000-8000-000000000081',
+      '23000000-0000-4000-8000-000000000082',
+      '23000000-0000-4000-8000-000000000083',
+      repeat('9', 64), repeat('1', 64), repeat('2', 64),
+      repeat('3', 64), repeat('4', 64), repeat('5', 64)
+    );
+    RAISE EXCEPTION 'expected reviewed Catalog source reference lock rejection';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM = 'expected reviewed Catalog source reference lock rejection'
+       OR position('locked for reviewed cleanup' IN SQLERRM) = 0 THEN
+      RAISE;
+    END IF;
+  END;
+END;
+$test$;
 
 SELECT pg_temp.insert_due_approved_cleanup(
   '23000000-0000-4000-8000-000000000050',

@@ -23,6 +23,7 @@ COPY packages/migration-tools/package.json packages/migration-tools/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
 COPY apps/hub-web/package.json apps/hub-web/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
@@ -46,6 +47,7 @@ COPY packages/migration-tools/package.json packages/migration-tools/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
 COPY apps/hub-web/package.json apps/hub-web/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
@@ -59,10 +61,25 @@ COPY packages/migration-tools/package.json packages/migration-tools/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
 COPY apps/hub-web/package.json apps/hub-web/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
 RUN npm ci --omit=dev --workspace @topomare/media-gateway --include-workspace-root=false
+
+FROM ${TOPOMARE_NODE_BUILD_IMAGE} AS media-retention-worker-dependencies
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/migration-tools/package.json packages/migration-tools/package.json
+COPY packages/web-ui/package.json packages/web-ui/package.json
+COPY services/api/package.json services/api/package.json
+COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
+COPY apps/hub-web/package.json apps/hub-web/package.json
+COPY apps/catalog-web/package.json apps/catalog-web/package.json
+COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
+RUN npm ci --omit=dev --workspace @topomare/media-retention-worker --include-workspace-root=false
 
 FROM ${TOPOMARE_NODE_BUILD_IMAGE} AS api
 WORKDIR /app
@@ -85,6 +102,17 @@ COPY --from=build /src/services/media-gateway/package.json services/media-gatewa
 COPY --from=build /src/services/media-gateway/dist services/media-gateway/dist
 USER 10002:10002
 CMD ["node", "services/media-gateway/dist/main.js"]
+
+FROM ${TOPOMARE_NODE_BUILD_IMAGE} AS media-retention-worker
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=media-retention-worker-dependencies /src/node_modules node_modules
+COPY --from=build /src/packages/contracts/package.json packages/contracts/package.json
+COPY --from=build /src/packages/contracts/dist packages/contracts/dist
+COPY --from=build /src/services/media-retention-worker/package.json services/media-retention-worker/package.json
+COPY --from=build /src/services/media-retention-worker/dist services/media-retention-worker/dist
+USER 10003:10003
+CMD ["node", "services/media-retention-worker/dist/main.js"]
 
 FROM ${TOPOMARE_NODE_BUILD_IMAGE} AS operator
 WORKDIR /app

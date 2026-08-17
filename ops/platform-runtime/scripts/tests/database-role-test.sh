@@ -68,6 +68,10 @@ docker exec -i -e "PGPASSWORD=${owner_password}" "${test_name}" \
   <"${runtime_dir}/provision-runtime-access.sql" >/dev/null
 
 (
+  cd -- "${repository_root}"
+  npm --workspace @topomare/contracts run build >/dev/null
+)
+(
   cd -- "${repository_root}/services/api"
   TOPOMARE_TEST_DATABASE_URL="postgresql://topomare_owner:${owner_password}@127.0.0.1:${port}/topomare" \
   TOPOMARE_RUNTIME_TEST_DATABASE_URL="postgresql://topomare_runtime:${runtime_password}@127.0.0.1:${port}/topomare" \
@@ -94,6 +98,14 @@ actual="$(docker exec -e "PGPASSWORD=${runtime_password}" "${test_name}" \
            NOT has_table_privilege(current_user, 'rockdev.runtime_future_guard', 'SELECT'),
            NOT has_table_privilege(current_user, 'rockdev.runtime_future_guard', 'INSERT'),
            has_function_privilege(current_user, 'rockdev.start_topo(uuid,uuid,text)', 'EXECUTE'),
+           has_function_privilege(current_user, 'rockdev.schedule_media_blob_purge(uuid,uuid,text,interval)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.review_media_cleanup_request(uuid,uuid,boolean,text,interval)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.cancel_media_cleanup_request(uuid,uuid,text)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.claim_media_cleanup(uuid,interval)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.fail_media_cleanup(uuid,uuid,rockdev.media_cleanup_failure_code)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.complete_media_cleanup(uuid,uuid,jsonb)', 'EXECUTE')
+             AND NOT has_table_privilege(current_user, 'rockdev.media_cleanup_requests', 'INSERT,UPDATE,DELETE,TRUNCATE')
+             AND NOT has_table_privilege(current_user, 'rockdev.media_cleanup_events', 'INSERT,UPDATE,DELETE,TRUNCATE'),
            NOT has_function_privilege(current_user, 'rockdev.claim_next_drawpile_command(text,integer,integer,integer,integer)', 'EXECUTE'),
            NOT has_function_privilege(current_user, 'rockdev.fail_drawpile_command(bigint,text,text,integer,text,uuid,rockdev.drawpile_command_failure_code,boolean)', 'EXECUTE'),
            NOT has_function_privilege(current_user, 'rockdev.complete_drawpile_document_provision(bigint,text,text,integer,text,uuid,text,bigint,jsonb)', 'EXECUTE'),
@@ -143,7 +155,7 @@ actual="$(docker exec -e "PGPASSWORD=${runtime_password}" "${test_name}" \
                 OR has_table_privilege(current_user, protected_table.name, 'TRUNCATE')
            );
   ")"
-[[ "${actual}" == 'topomare_runtime|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t' ]] || {
+[[ "${actual}" == 'topomare_runtime|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t' ]] || {
   printf 'unexpected runtime privilege result: %s\n' "${actual}" >&2
   exit 1
 }

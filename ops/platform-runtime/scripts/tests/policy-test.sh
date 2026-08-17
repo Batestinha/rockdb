@@ -24,7 +24,9 @@ secret_names=(
   rockdev-oidc-client-secret operator-console-oidc-client-secret
   wabp-gallery-service-oidc-client-secret piwigo-gallery-callback-oidc-client-secret
   drawpile-signing-private.pem rockdev-media-gateway-token media-gateway-service-token
-  media-gateway-capability-hmac-key
+  media-gateway-retention-service-token media-gateway-capability-hmac-key
+  media-retention-database-password media-retention-database-url
+  media-retention-gateway-token
 )
 for name in "${secret_names[@]}"; do
   printf '%s\n' "test-only-${name}-$(printf 'x%.0s' {1..40})" >"${secret_dir}/${name}"
@@ -32,8 +34,11 @@ for name in "${secret_names[@]}"; do
 done
 cp -- "${secret_dir}/rockdev-media-gateway-token" \
   "${secret_dir}/media-gateway-service-token"
+cp -- "${secret_dir}/media-gateway-retention-service-token" \
+  "${secret_dir}/media-retention-gateway-token"
 printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway-capability-hmac-key"
 chmod 0600 "${secret_dir}/media-gateway-service-token" \
+  "${secret_dir}/media-gateway-retention-service-token" \
   "${secret_dir}/media-gateway-capability-hmac-key"
 printf '%s\n' 'test-only-shared-keycloak-database-password-xxxxxxxxxxxxxxxxxxxxxxxx' \
   >"${secret_dir}/keycloak-database-password-init"
@@ -43,10 +48,13 @@ cp -- "${secret_dir}/postgres-owner-password" \
   "${secret_dir}/postgres-owner-password-operator"
 owner_fixture_password="$(<"${secret_dir}/postgres-owner-password")"
 runtime_fixture_password="$(<"${secret_dir}/runtime-database-password")"
+retention_fixture_password="$(<"${secret_dir}/media-retention-database-password")"
 printf 'postgresql://topomare_owner:%s@database:5432/topomare\n' "${owner_fixture_password}" \
   >"${secret_dir}/owner-database-url"
 printf 'postgresql://topomare_runtime:%s@database:5432/topomare\n' "${runtime_fixture_password}" \
   >"${secret_dir}/runtime-database-url"
+printf 'postgresql://topomare_media_retention_worker:%s@database:5432/topomare?sslmode=require\n' \
+  "${retention_fixture_password}" >"${secret_dir}/media-retention-database-url"
 chmod 0600 "${secret_dir}/owner-database-url" "${secret_dir}/runtime-database-url"
 
 cp -- "${runtime_dir}/../../ops/application-registry/applications.example.json" \
@@ -75,6 +83,8 @@ sed \
   -e "s/^TOPOMARE_OPERATOR_GID=.*/TOPOMARE_OPERATOR_GID=$(id -g)/" \
   -e "s/^TOPOMARE_MEDIA_GATEWAY_UID=.*/TOPOMARE_MEDIA_GATEWAY_UID=$(id -u)/" \
   -e "s/^TOPOMARE_MEDIA_GATEWAY_GID=.*/TOPOMARE_MEDIA_GATEWAY_GID=$(id -g)/" \
+  -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_UID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_UID=$(id -u)/" \
+  -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_GID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_GID=$(id -g)/" \
   -e 's/^TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=.*/TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416/' \
   -e 's|00000000-0000-4000-8000-000000000001|11111111-1111-4111-8111-111111111111|' \
   -e 's|media-gateway.example.invalid|media.topomare.de|g' \
@@ -93,6 +103,7 @@ build_manifest="${test_dir}/build-manifest.json"
 for image_row in \
   'api registry.topomare.de/topomare/api:test 10001:10001' \
   'media-gateway registry.topomare.de/topomare/media-gateway:test 10002:10002' \
+  'media-retention-worker registry.topomare.de/topomare/media-retention-worker:test 10003:10003' \
   'operator registry.topomare.de/topomare/operator:test 10001:10001' \
   'hub-web registry.topomare.de/topomare/hub-web:test 101:101' \
   'catalog-web registry.topomare.de/topomare/catalog-web:test 101:101' \
@@ -109,7 +120,7 @@ node "${runtime_dir}/scripts/write-build-manifest.mjs" \
   'e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416'
 node -e '
   const manifest = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-  if (manifest.images.length !== 6 ||
+  if (manifest.images.length !== 7 ||
       manifest.mediaGatewayPixelDecoderSha256 !==
         "e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416") process.exit(1);
 ' "${build_manifest}"
@@ -154,6 +165,12 @@ exceed_media_upload_capacity() {
     's/^TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS=.*/TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS=33/' \
     "$1"
 }
+weaken_retention_lease() {
+  sed -i \
+    -e 's/^TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS=.*/TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS=30/' \
+    -e 's/^TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS=.*/TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS=30000/' \
+    "$1"
+}
 append_unknown_key() {
   printf '%s\n' 'TOPOMARE_UNDECLARED_RUNTIME_INPUT=forbidden' >>"$1"
 }
@@ -166,6 +183,7 @@ expect_validation_failure placeholder-owner replace_placeholder_owner
 expect_validation_failure reserved-media-url replace_reserved_media_url
 expect_validation_failure shared-media-cookie-host reuse_rockdev_media_hostname
 expect_validation_failure excessive-media-upload-capacity exceed_media_upload_capacity
+expect_validation_failure weak-retention-lease weaken_retention_lease
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
 
@@ -187,6 +205,30 @@ grep -q 'published: "3213"' <<<"${rendered}"
 grep -q 'media.topomare.de=host-gateway' <<<"${rendered}"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]]
 [[ "${rendered}" != *'published: "5432"'* ]]
+
+compose_model="${test_dir}/compose-model.json"
+docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+  --profile operator config --format json >"${compose_model}"
+node --input-type=module - "${compose_model}" <<'NODE'
+import { readFile } from "node:fs/promises";
+const model = JSON.parse(await readFile(process.argv[2], "utf8"));
+const worker = model.services?.["media-retention-worker"];
+const gateway = model.services?.["media-gateway"];
+if (!worker || !gateway
+  || worker.read_only !== true || worker.privileged === true
+  || worker.ports !== undefined || worker.expose !== undefined
+  || worker.pids_limit !== 128 || worker.mem_limit !== "536870912"
+  || worker.cap_drop?.join(",") !== "ALL"
+  || !worker.security_opt?.includes("no-new-privileges:true")
+  || Object.keys(worker.networks ?? {}).sort().join(",") !== "backend,egress"
+  || worker.volumes?.length !== 2
+  || worker.volumes.some((volume) => volume.type !== "bind"
+    || volume.read_only !== true || volume.bind?.create_host_path !== false)
+  || gateway.volumes?.length !== 4
+  || JSON.stringify(model).includes("/var/run/docker.sock")) {
+  throw new Error("media retention worker or gateway Compose isolation drifted");
+}
+NODE
 
 mv -- "${secret_dir}/hub-oidc-client-secret" "${secret_dir}/hub-secret-real"
 ln -s -- "${secret_dir}/hub-secret-real" "${secret_dir}/hub-oidc-client-secret"

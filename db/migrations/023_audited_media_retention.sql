@@ -871,6 +871,11 @@ AS $$
     SELECT 1
     FROM rockdev.promotion_snapshot_blobs AS snapshot_blob
     WHERE snapshot_blob.blob_id = target_blob_id
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM catalog.rockdev_topo_media_checkpoints AS checkpoint
+    WHERE checkpoint.photo_source_blob_id = target_blob_id
   );
 $$;
 
@@ -965,8 +970,12 @@ BEGIN
     target_blob_id := NEW.background_blob_id;
   ELSIF TG_TABLE_NAME = 'promotion_snapshot_blobs' THEN
     target_blob_id := NEW.blob_id;
+  ELSIF TG_TABLE_SCHEMA = 'catalog'
+        AND TG_TABLE_NAME = 'rockdev_topo_media_checkpoints' THEN
+    target_blob_id := NEW.photo_source_blob_id;
   ELSE
-    RAISE EXCEPTION 'unsupported protected-media reference table %', TG_TABLE_NAME;
+    RAISE EXCEPTION 'unsupported protected-media reference table %.%',
+      TG_TABLE_SCHEMA, TG_TABLE_NAME;
   END IF;
 
   PERFORM 1
@@ -1002,6 +1011,11 @@ FOR EACH ROW EXECUTE FUNCTION rockdev.reject_locked_or_purged_media_reference();
 
 CREATE TRIGGER rockdev_promotion_snapshot_rejects_cleanup_locked_blob
 BEFORE INSERT OR UPDATE OF blob_id ON rockdev.promotion_snapshot_blobs
+FOR EACH ROW EXECUTE FUNCTION rockdev.reject_locked_or_purged_media_reference();
+
+CREATE TRIGGER catalog_topo_media_checkpoint_rejects_cleanup_locked_blob
+BEFORE INSERT OR UPDATE OF photo_source_blob_id
+ON catalog.rockdev_topo_media_checkpoints
 FOR EACH ROW EXECUTE FUNCTION rockdev.reject_locked_or_purged_media_reference();
 
 CREATE OR REPLACE FUNCTION rockdev.prevent_upload_intent_identity_mutation()

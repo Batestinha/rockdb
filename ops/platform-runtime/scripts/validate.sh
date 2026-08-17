@@ -24,6 +24,7 @@ required_images=(
   TOPOMARE_POSTGRES_IMAGE TOPOMARE_KEYCLOAK_IMAGE TOPOMARE_API_IMAGE
   TOPOMARE_OPERATOR_IMAGE TOPOMARE_HUB_WEB_IMAGE TOPOMARE_CATALOG_WEB_IMAGE
   TOPOMARE_ROCKDEV_WEB_IMAGE TOPOMARE_MEDIA_GATEWAY_IMAGE
+  TOPOMARE_MEDIA_RETENTION_WORKER_IMAGE
 )
 for key in "${required_images[@]}"; do
   value="${!key:-}"
@@ -40,6 +41,14 @@ done
 for uid_key in TOPOMARE_MEDIA_GATEWAY_UID TOPOMARE_MEDIA_GATEWAY_GID; do
   [[ "${!uid_key:-}" =~ ^[1-9][0-9]*$ ]] || platform_die "${uid_key} must be a positive numeric ID"
 done
+for uid_key in TOPOMARE_MEDIA_RETENTION_WORKER_UID TOPOMARE_MEDIA_RETENTION_WORKER_GID; do
+  [[ "${!uid_key:-}" =~ ^[1-9][0-9]*$ ]] || platform_die "${uid_key} must be a positive numeric ID"
+done
+if [[ "${test_disposable}" != 1 ]]; then
+  [[ "${TOPOMARE_MEDIA_RETENTION_WORKER_UID}:${TOPOMARE_MEDIA_RETENTION_WORKER_GID}" == \
+     '10003:10003' ]] ||
+    platform_die "production media retention worker identity must remain 10003:10003"
+fi
 
 postgres_secrets=(
   TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE
@@ -58,10 +67,16 @@ operator_secrets=(
   TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE
+  TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE
 )
 media_gateway_secrets=(
   TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE
+  TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE
+)
+media_retention_worker_secrets=(
+  TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE
+  TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE
 )
 for key in "${postgres_secrets[@]}"; do
   [[ -n "${!key:-}" ]] || platform_die "${key} is required"
@@ -79,11 +94,15 @@ for key in "${media_gateway_secrets[@]}"; do
   [[ -n "${!key:-}" ]] || platform_die "${key} is required"
   platform_require_secret_file "${!key}" "${TOPOMARE_MEDIA_GATEWAY_UID}"
 done
+for key in "${media_retention_worker_secrets[@]}"; do
+  [[ -n "${!key:-}" ]] || platform_die "${key} is required"
+  platform_require_secret_file "${!key}" "${TOPOMARE_MEDIA_RETENTION_WORKER_UID}"
+done
 if [[ "${test_disposable}" != 1 ]]; then
   [[ "$(stat -c '%u' -- "${platform_runtime_env_file}")" == 0 ]] ||
     platform_die "production environment file must be root-owned"
   for key in "${postgres_secrets[@]}" "${keycloak_secrets[@]}" "${operator_secrets[@]}" \
-    "${media_gateway_secrets[@]}"; do
+    "${media_gateway_secrets[@]}" "${media_retention_worker_secrets[@]}"; do
     parent="$(dirname -- "${!key}")"
     [[ -d "${parent}" && ! -L "${parent}" && "$(realpath -e -- "${parent}")" == "${parent}" ]] ||
       platform_die "secret parent must be an absolute non-symlink directory: ${parent}"
@@ -105,12 +124,29 @@ cmp --silent -- "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE}" \
 media_service_token="$(<"${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}")"
 [[ "${media_service_token}" =~ ^[A-Za-z0-9._~-]{32,512}$ ]] ||
   platform_die "media gateway service token has an invalid format"
+media_retention_token="$(<"${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}")"
+[[ "${media_retention_token}" =~ ^[A-Za-z0-9._~-]{32,512}$ ]] ||
+  platform_die "media gateway retention token has an invalid format"
+[[ "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}" != \
+   "${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}" \
+   && "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}")" != \
+      "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}")" \
+   && "${media_retention_token}" != "${media_service_token}" ]] ||
+  platform_die "media gateway API and retention credentials must be distinct files and values"
+cmp --silent -- "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}" \
+  "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}" ||
+  platform_die "gateway-owned and worker-owned retention token files differ"
+[[ "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}")" != \
+   "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}")" \
+   && "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE}")" != \
+      "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}")" ]] ||
+  platform_die "retention credentials must use separate private inodes"
 media_capability_key="$(<"${TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE}")"
 [[ "${media_capability_key}" =~ ^[A-Za-z0-9+/]{43}=$ ]] ||
   platform_die "media gateway capability key must be canonical base64 for 32 bytes"
 [[ "$(printf '%s' "${media_capability_key}" | base64 --decode | wc -c)" -eq 32 ]] ||
   platform_die "media gateway capability key must decode to exactly 32 bytes"
-unset media_service_token media_capability_key
+unset media_service_token media_retention_token media_capability_key
 
 [[ "${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] ||
   platform_die "media gateway decoder digest must be lowercase SHA-256"
@@ -128,12 +164,31 @@ if [[ "${test_disposable}" != 1 ]]; then
      "${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256}" ]] ||
     platform_die "pinned media gateway image has an unreviewed decoder digest"
   unset image_decoder_output image_decoder_digest
+  [[ "$(docker image inspect --format '{{.Config.User}}' \
+    "${TOPOMARE_MEDIA_RETENTION_WORKER_IMAGE}")" == '10003:10003' ]] ||
+    platform_die "pinned media retention worker image has an unexpected runtime identity"
+  docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --entrypoint node \
+    "${TOPOMARE_MEDIA_RETENTION_WORKER_IMAGE}" --input-type=module --eval '
+      const [{ MediaCleanupClaimSchema }, worker, database, gateway] = await Promise.all([
+        import("./packages/contracts/dist/index.js"),
+        import("./services/media-retention-worker/dist/worker.js"),
+        import("./services/media-retention-worker/dist/database.js"),
+        import("./services/media-retention-worker/dist/gateway.js")
+      ]);
+      if (process.getuid() !== 10003 || process.getgid() !== 10003
+        || typeof MediaCleanupClaimSchema?.safeParse !== "function"
+        || typeof worker.MediaRetentionWorker !== "function"
+        || typeof database.MediaRetentionDatabase !== "function"
+        || typeof gateway.MediaRetentionGatewayClient !== "function") process.exit(1);
+    ' || platform_die "pinned media retention worker image failed its isolated executable smoke"
 fi
 
 for password_file in \
   "${TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE}" \
   "${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}" \
-  "${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE}"; do
+  "${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE}" \
+  "${TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE}"; do
   password="$(<"${password_file}")"
   [[ "${password}" =~ ^[A-Za-z0-9_-]{32,256}$ ]] ||
     platform_die "database passwords must use 32-256 URL/pgpass-safe characters"
@@ -195,6 +250,26 @@ done
   platform_die "media gateway finalization concurrency exceeds the reviewed maximum"
 (( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS <= 64 )) ||
   platform_die "media gateway read concurrency exceeds the reviewed maximum"
+
+for numeric_contract in \
+  TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS \
+  TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS \
+  TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS; do
+  [[ "${!numeric_contract:-}" =~ ^[1-9][0-9]*$ ]] ||
+    platform_die "${numeric_contract} must be a positive integer"
+done
+(( TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS >= 250 \
+   && TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS <= 60000 )) ||
+  platform_die "media retention poll interval is outside the reviewed bounds"
+(( TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS >= 30 \
+   && TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS <= 900 )) ||
+  platform_die "media retention lease is outside the reviewed bounds"
+(( TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS >= 250 \
+   && TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS <= 30000 )) ||
+  platform_die "media retention gateway timeout is outside the reviewed bounds"
+(( TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS * 1000 >= \
+   TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS + 30000 )) ||
+  platform_die "media retention lease lacks the required gateway timeout margin"
 
 [[ -d "${TOPOMARE_POSTGRES_DATA_DIR:-}" && ! -L "${TOPOMARE_POSTGRES_DATA_DIR}" ]] ||
   platform_die "Postgres data path must be a real directory"
@@ -263,7 +338,9 @@ registry_sha="$(node "${platform_runtime_dir}/scripts/validate-release-inputs.mj
   "${TOPOMARE_OWNER_DATABASE_URL_FILE}" \
   "${TOPOMARE_RUNTIME_DATABASE_URL_FILE}" \
   "${TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE}" \
-  "${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}")"
+  "${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}" \
+  "${TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE}" \
+  "${TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE}")"
 
 rendered="$(platform_compose --profile operator config)"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]] || platform_die "runtime must not mount the Docker socket"
