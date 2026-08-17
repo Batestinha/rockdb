@@ -73,6 +73,47 @@ export type PiwigoServiceOperationAuthorizationResponseV1 = z.infer<
   typeof PiwigoServiceOperationAuthorizationResponseV1Schema
 >;
 
+export const PIWIGO_ACTIVE_USERS_FILTER_MAX_IDS = 500;
+
+const PiwigoUserIdSchema = z.number().int().positive().safe();
+const SortedUniquePiwigoUserIdsSchema = z
+  .array(PiwigoUserIdSchema)
+  .max(PIWIGO_ACTIVE_USERS_FILTER_MAX_IDS)
+  .superRefine((piwigoUserIds, context) => {
+    for (let index = 1; index < piwigoUserIds.length; index += 1) {
+      if (piwigoUserIds[index]! <= piwigoUserIds[index - 1]!) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Piwigo user IDs must be strictly ascending and duplicate-free",
+          path: [index],
+        });
+        return;
+      }
+    }
+  });
+
+export const PiwigoActiveUsersFilterRequestV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    piwigoProviderNamespace: NonEmptyIdentifierSchema,
+    piwigoUserIds: SortedUniquePiwigoUserIdsSchema,
+  })
+  .strict();
+export type PiwigoActiveUsersFilterRequestV1 = z.infer<
+  typeof PiwigoActiveUsersFilterRequestV1Schema
+>;
+
+export const PiwigoActiveUsersFilterResponseV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    piwigoProviderNamespace: NonEmptyIdentifierSchema,
+    activePiwigoUserIds: SortedUniquePiwigoUserIdsSchema,
+  })
+  .strict();
+export type PiwigoActiveUsersFilterResponseV1 = z.infer<
+  typeof PiwigoActiveUsersFilterResponseV1Schema
+>;
+
 export const PiwigoSessionProjectionV1Schema = z
   .object({
     schemaVersion: z.literal(1),

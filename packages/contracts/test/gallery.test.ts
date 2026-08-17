@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  PIWIGO_ACTIVE_USERS_FILTER_MAX_IDS,
+  PiwigoActiveUsersFilterRequestV1Schema,
+  PiwigoActiveUsersFilterResponseV1Schema,
   PiwigoSessionProjectionV1Schema,
   PiwigoServiceOperationAuthorizationRequestV1Schema,
   PiwigoServiceOperationAuthorizationResponseV1Schema,
@@ -135,5 +138,88 @@ describe("Piwigo integration contracts", () => {
         authorized: false,
       }).success,
     ).toBe(false);
+  });
+
+  it("accepts only bounded, strictly sorted, duplicate-free Piwigo ID filters", () => {
+    const request = {
+      schemaVersion: 1,
+      piwigoProviderNamespace: "piwigo-production",
+      piwigoUserIds: [1, 42, Number.MAX_SAFE_INTEGER],
+    } as const;
+    const response = {
+      schemaVersion: 1,
+      piwigoProviderNamespace: "piwigo-production",
+      activePiwigoUserIds: [1, Number.MAX_SAFE_INTEGER],
+    } as const;
+
+    expect(PiwigoActiveUsersFilterRequestV1Schema.parse(request)).toEqual(request);
+    expect(PiwigoActiveUsersFilterResponseV1Schema.parse(response)).toEqual(response);
+    expect(PiwigoActiveUsersFilterRequestV1Schema.parse({
+      ...request,
+      piwigoUserIds: [],
+    }).piwigoUserIds).toEqual([]);
+    expect(PiwigoActiveUsersFilterRequestV1Schema.parse({
+      ...request,
+      piwigoUserIds: Array.from(
+        { length: PIWIGO_ACTIVE_USERS_FILTER_MAX_IDS },
+        (_, index) => index + 1,
+      ),
+    }).piwigoUserIds).toHaveLength(PIWIGO_ACTIVE_USERS_FILTER_MAX_IDS);
+    expect(PiwigoActiveUsersFilterRequestV1Schema.safeParse({
+      ...request,
+      piwigoUserIds: Array.from(
+        { length: PIWIGO_ACTIVE_USERS_FILTER_MAX_IDS + 1 },
+        (_, index) => index + 1,
+      ),
+    }).success).toBe(false);
+
+    for (const piwigoUserIds of [
+      [1, 1],
+      [42, 1],
+      [0],
+      [-1],
+      [1.5],
+      [Number.MAX_SAFE_INTEGER + 1],
+    ]) {
+      expect(PiwigoActiveUsersFilterRequestV1Schema.safeParse({
+        ...request,
+        piwigoUserIds,
+      }).success).toBe(false);
+      expect(PiwigoActiveUsersFilterResponseV1Schema.safeParse({
+        ...response,
+        activePiwigoUserIds: piwigoUserIds,
+      }).success).toBe(false);
+    }
+  });
+
+  it("rejects identity inputs and extra fields from the active-user filter", () => {
+    const request = {
+      schemaVersion: 1,
+      piwigoProviderNamespace: "piwigo-production",
+      piwigoUserIds: [42],
+    } as const;
+
+    for (const identityField of [
+      { topomareUserId: userId },
+      { whatsappJid: "351000000000@s.whatsapp.net" },
+      { phone: "+351000000000" },
+      { email: "person@example.invalid" },
+      { username: "legacy-gallery-user" },
+    ]) {
+      expect(PiwigoActiveUsersFilterRequestV1Schema.safeParse({
+        ...request,
+        ...identityField,
+      }).success).toBe(false);
+    }
+    expect(PiwigoActiveUsersFilterRequestV1Schema.safeParse({
+      schemaVersion: 1,
+      piwigoUserIds: [42],
+    }).success).toBe(false);
+    expect(PiwigoActiveUsersFilterResponseV1Schema.safeParse({
+      schemaVersion: 1,
+      piwigoProviderNamespace: "piwigo-production",
+      activePiwigoUserIds: [42],
+      deniedPiwigoUserIds: [43],
+    }).success).toBe(false);
   });
 });

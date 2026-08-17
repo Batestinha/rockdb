@@ -4,6 +4,7 @@ import {
   CatalogReadEntityKindSchema,
   CatalogSearchSortSchema,
   CatalogSortDirectionSchema,
+  PiwigoActiveUsersFilterRequestV1Schema,
   PiwigoServiceOperationAuthorizationRequestV1Schema,
   PiwigoServiceOperationAuthorizationResponseV1Schema,
   PiwigoSubjectAuthorizationRequestV1Schema,
@@ -40,6 +41,10 @@ import {
   GalleryIntegrationError,
   GalleryIntegrationService,
 } from "./gallery-integration-service.js";
+import {
+  PiwigoActiveUsersFilterError,
+  PiwigoActiveUsersFilterService,
+} from "./piwigo-active-users-filter-service.js";
 import {
   PiwigoSubjectAuthorizationError,
   PiwigoSubjectAuthorizationService,
@@ -162,6 +167,16 @@ export function createServer(input: {
           wabpProviderNamespace: input.wabpProviderNamespace,
           piwigoProviderNamespace: input.piwigoProviderNamespace,
         })
+      : undefined;
+  const piwigoActiveUsersFilter =
+    input.galleryServiceIdentityVerifier !== undefined &&
+    input.wabpProviderNamespace !== undefined &&
+    input.piwigoProviderNamespace !== undefined
+      ? new PiwigoActiveUsersFilterService(
+          input.pool,
+          access,
+          input.piwigoProviderNamespace,
+        )
       : undefined;
   const proposals = new CatalogProposalService(input.pool);
   const publications = new CatalogPublicationService(input.pool);
@@ -403,7 +418,11 @@ export function createServer(input: {
     );
   }
 
-  if (piwigoSubjectAuthorization && requireGalleryServiceIdentity) {
+  if (
+    piwigoSubjectAuthorization &&
+    piwigoActiveUsersFilter &&
+    requireGalleryServiceIdentity
+  ) {
     server.post(
       "/v1/integrations/piwigo/authorize-service-operation",
       { preHandler: [setNoStore, requireGalleryServiceIdentity] },
@@ -451,6 +470,36 @@ export function createServer(input: {
           }
           request.log.error({ err: error }, "WABP Gallery subject authorization failed closed");
           return reply.code(503).send({ error: "gallery_subject_authorization_unavailable" });
+        }
+      },
+    );
+
+    server.post(
+      "/v1/integrations/piwigo/filter-active-users",
+      { preHandler: [setNoStore, requireGalleryServiceIdentity] },
+      async (request, reply) => {
+        const parsed = PiwigoActiveUsersFilterRequestV1Schema.safeParse(request.body);
+        if (!parsed.success) {
+          return reply.code(400).send({
+            error: "invalid_gallery_active_users_filter_request",
+          });
+        }
+        try {
+          return await piwigoActiveUsersFilter.filter(parsed.data);
+        } catch (error) {
+          if (
+            error instanceof PiwigoActiveUsersFilterError &&
+            error.code === "piwigo_namespace_mismatch"
+          ) {
+            return reply.code(403).send({ error: "gallery_active_users_filter_denied" });
+          }
+          request.log.error(
+            { err: error },
+            "WABP Gallery active-user filtering failed closed",
+          );
+          return reply.code(503).send({
+            error: "gallery_active_users_filter_unavailable",
+          });
         }
       },
     );

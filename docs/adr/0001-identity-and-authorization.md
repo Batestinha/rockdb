@@ -19,7 +19,12 @@ RS256, and the exact configured `azp`/`client_id`. User-scoped Piwigo calls also
 bind an immutable namespaced WABP identity to the supplied opaque Topomare user,
 then evaluate `app.launch` and the requested Gallery grant. The three userless
 status/media-metadata/announcement-download operations use a separate exact
-operation enum; they never invent or impersonate a dummy user.
+operation enum; they never invent or impersonate a dummy user. Piwigo may also
+submit a bounded, strictly sorted list of IDs from the configured immutable
+Piwigo namespace to the service-only active-user filter. The filter returns
+only IDs linked to active Topomare accounts that currently pass both
+`app.launch` and `gallery.view`; missing links, expired grants, and any explicit
+deny are omitted without disclosing a reason for an individual ID.
 
 ## Consequences
 

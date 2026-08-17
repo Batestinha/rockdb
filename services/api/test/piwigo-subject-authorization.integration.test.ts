@@ -33,6 +33,8 @@ let viewer: SubjectFixture;
 let noLaunch: SubjectFixture;
 let inactive: SubjectFixture;
 let missingPiwigo: SubjectFixture;
+let explicitlyDenied: SubjectFixture;
+let expiredViewer: SubjectFixture;
 let browserSessionCookie: string;
 
 async function token(
@@ -189,6 +191,32 @@ beforeAll(async () => {
     label: "Missing Piwigo projection",
     role: "viewer",
   });
+  explicitlyDenied = await createSubject({
+    label: "Explicitly denied Gallery viewer",
+    role: "viewer",
+    piwigoUserId: 820005,
+  });
+  await pool.query(
+    `
+      INSERT INTO iam.permission_overrides (
+        principal_id, application_key, permission_key, effect, source, created_by
+      ) VALUES ($1, 'gallery', 'gallery.view', 'DENY', $2, $1)
+    `,
+    [explicitlyDenied.userId, `piwigo-service-test-${randomUUID()}`],
+  );
+  expiredViewer = await createSubject({
+    label: "Expired Gallery viewer",
+    role: "viewer",
+    piwigoUserId: 820006,
+  });
+  await pool.query(
+    `
+      UPDATE iam.role_grants
+      SET expires_at = clock_timestamp() - interval '1 minute'
+      WHERE principal_id = $1
+    `,
+    [expiredViewer.userId],
+  );
 
   const externalIdentityId = randomUUID();
   const sessionToken = `browser-session-${randomUUID()}`;
@@ -367,6 +395,148 @@ describe("WABP service to Piwigo subject authorization", () => {
         payload: { schemaVersion: 1, operation: "INTEGRATION_STATUS", topomareUserId: allowed.userId },
       });
       expect(extraField.statusCode).toBe(400);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("filters Piwigo IDs to ACTIVE users with current launch and view access", async () => {
+    const server = configuredServer();
+    try {
+      const response = await server.inject({
+        method: "POST",
+        url: "/v1/integrations/piwigo/filter-active-users",
+        headers: { authorization: `Bearer ${serviceToken}` },
+        payload: {
+          schemaVersion: 1,
+          piwigoProviderNamespace,
+          piwigoUserIds: [
+            allowed.piwigoUserId,
+            viewer.piwigoUserId,
+            noLaunch.piwigoUserId,
+            inactive.piwigoUserId,
+            explicitlyDenied.piwigoUserId,
+            expiredViewer.piwigoUserId,
+            829999,
+          ],
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json()).toEqual({
+        schemaVersion: 1,
+        piwigoProviderNamespace,
+        activePiwigoUserIds: [allowed.piwigoUserId, viewer.piwigoUserId],
+      });
+
+      const empty = await server.inject({
+        method: "POST",
+        url: "/v1/integrations/piwigo/filter-active-users",
+        headers: { authorization: `Bearer ${serviceToken}` },
+        payload: { schemaVersion: 1, piwigoProviderNamespace, piwigoUserIds: [] },
+      });
+      expect(empty.statusCode).toBe(200);
+      expect(empty.json()).toEqual({
+        schemaVersion: 1,
+        piwigoProviderNamespace,
+        activePiwigoUserIds: [],
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps active-user filter validation and namespace denials generic", async () => {
+    const server = configuredServer();
+    try {
+      for (const payload of [
+        {
+          schemaVersion: 1,
+          piwigoProviderNamespace,
+          piwigoUserIds: [viewer.piwigoUserId, allowed.piwigoUserId],
+        },
+        {
+          schemaVersion: 1,
+          piwigoProviderNamespace,
+          piwigoUserIds: [allowed.piwigoUserId, allowed.piwigoUserId],
+        },
+        {
+          schemaVersion: 1,
+          piwigoProviderNamespace,
+          piwigoUserIds: [allowed.piwigoUserId],
+          topomareUserId: allowed.userId,
+        },
+      ]) {
+        const response = await server.inject({
+          method: "POST",
+          url: "/v1/integrations/piwigo/filter-active-users",
+          headers: { authorization: `Bearer ${serviceToken}` },
+          payload,
+        });
+        expect(response.statusCode).toBe(400);
+        expect(response.headers["cache-control"]).toBe("no-store");
+        expect(response.json()).toEqual({
+          error: "invalid_gallery_active_users_filter_request",
+        });
+      }
+
+      const namespaceMismatch = await server.inject({
+        method: "POST",
+        url: "/v1/integrations/piwigo/filter-active-users",
+        headers: { authorization: `Bearer ${serviceToken}` },
+        payload: {
+          schemaVersion: 1,
+          piwigoProviderNamespace: "piwigo-other",
+          piwigoUserIds: [allowed.piwigoUserId],
+        },
+      });
+      expect(namespaceMismatch.statusCode).toBe(403);
+      expect(namespaceMismatch.headers["cache-control"]).toBe("no-store");
+      expect(namespaceMismatch.json()).toEqual({
+        error: "gallery_active_users_filter_denied",
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("allows only the exact service principal to reach the active-user filter", async () => {
+    const server = configuredServer();
+    const payload = {
+      schemaVersion: 1,
+      piwigoProviderNamespace,
+      piwigoUserIds: [allowed.piwigoUserId],
+    };
+    try {
+      for (const invalidToken of [
+        await token({ azp: serviceClientId }, {
+          tokenIssuer: "https://wrong.test.invalid/realms/topomare",
+        }),
+        await token({ azp: serviceClientId }, { tokenAudience: "wrong-api" }),
+        await token({ azp: "another-service" }),
+        await token({}),
+        await token({ azp: "topomare-gallery" }),
+      ]) {
+        const response = await server.inject({
+          method: "POST",
+          url: "/v1/integrations/piwigo/filter-active-users",
+          headers: { authorization: `Bearer ${invalidToken}` },
+          payload,
+        });
+        expect(response.statusCode).toBe(401);
+        expect(response.headers["cache-control"]).toBe("no-store");
+        expect(response.json()).toEqual({ error: "invalid_service_token" });
+      }
+
+      const session = await server.inject({
+        method: "POST",
+        url: "/v1/integrations/piwigo/filter-active-users",
+        headers: { host: new URL(galleryOrigin).host, cookie: browserSessionCookie },
+        payload,
+      });
+      expect(session.statusCode).toBe(401);
+      expect(session.headers["cache-control"]).toBe("no-store");
+      expect(session.json()).toEqual({ error: "service_authentication_required" });
     } finally {
       await server.close();
     }
