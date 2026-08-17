@@ -2,6 +2,7 @@ import type {
   RockdevBoulderRecord,
   RockdevPhotoRecord,
 } from "@topomare/contracts";
+import { RockdevProtectedPhotoMimeTypeSchema } from "@topomare/contracts";
 import {
   Alert,
   Button,
@@ -147,7 +148,7 @@ export function RockdevMediaPanel({
         mutationId: crypto.randomUUID(),
         fileName: uploadFile.name,
         byteSize: uploadFile.size,
-        mimeType: uploadFile.type,
+        mimeType: RockdevProtectedPhotoMimeTypeSchema.parse(uploadFile.type),
         sha256: declared.sha256,
         width: declared.width,
         height: declared.height,

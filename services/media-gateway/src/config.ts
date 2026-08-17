@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
-import { pixelDecoderSha256 } from "./decoder.js";
+import { pixelDecoderSha256, verifyPixelDecoderKnownAnswer } from "./decoder.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const ServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
@@ -58,6 +58,24 @@ const EnvironmentSchema = z
       .min(30)
       .max(900)
       .default(300),
+    TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(16)
+      .default(2),
+    TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(32)
+      .default(4),
+    TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(64)
+      .default(8),
   })
   .strict();
 
@@ -74,6 +92,9 @@ export interface MediaGatewayConfig {
   maxPixels: number;
   maxUploadAuthorizationSeconds: number;
   readAuthorizationSeconds: number;
+  maxConcurrentFinalizations: number;
+  maxConcurrentUploads: number;
+  maxConcurrentReads: number;
 }
 
 async function readPrivateFile(path: string, maximumBytes: number): Promise<string> {
@@ -120,6 +141,12 @@ export async function loadMediaGatewayConfig(
       environment.TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_AUTH_SECONDS,
     TOPOMARE_MEDIA_GATEWAY_READ_AUTH_SECONDS:
       environment.TOPOMARE_MEDIA_GATEWAY_READ_AUTH_SECONDS,
+    TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS:
+      environment.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS,
+    TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS:
+      environment.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS,
+    TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS:
+      environment.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS,
   });
   if (
     !isAbsolute(parsed.TOPOMARE_MEDIA_GATEWAY_DATA_ROOT) ||
@@ -128,8 +155,11 @@ export async function loadMediaGatewayConfig(
   ) {
     throw new Error("media gateway data root must be one normalized absolute non-root path");
   }
-  if (parsed.TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN === parsed.TOPOMARE_MEDIA_GATEWAY_ROCKDEV_ORIGIN) {
-    throw new Error("media gateway and Rockdev must use distinct origins");
+  if (
+    new URL(parsed.TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN).hostname ===
+      new URL(parsed.TOPOMARE_MEDIA_GATEWAY_ROCKDEV_ORIGIN).hostname
+  ) {
+    throw new Error("media gateway and Rockdev must use distinct hostnames");
   }
 
   const [serviceTokenText, hmacKeyText] = await Promise.all([
@@ -142,12 +172,12 @@ export async function loadMediaGatewayConfig(
   }
   const capabilityHmacKey = Buffer.from(hmacKeyText, "base64");
   if (
-    capabilityHmacKey.length < 32 ||
-    capabilityHmacKey.length > 64 ||
+    capabilityHmacKey.length !== 32 ||
     capabilityHmacKey.toString("base64") !== hmacKeyText
   ) {
-    throw new Error("media gateway capability key must decode to 32 through 64 bytes");
+    throw new Error("media gateway capability key must decode to exactly 32 bytes");
   }
+  await verifyPixelDecoderKnownAnswer();
   const decoderDigest = pixelDecoderSha256();
   if (decoderDigest !== parsed.TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256) {
     throw new Error("media gateway pixel decoder digest does not match the reviewed release");
@@ -166,5 +196,9 @@ export async function loadMediaGatewayConfig(
     maxPixels: parsed.TOPOMARE_MEDIA_GATEWAY_MAX_PIXELS,
     maxUploadAuthorizationSeconds: parsed.TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_AUTH_SECONDS,
     readAuthorizationSeconds: parsed.TOPOMARE_MEDIA_GATEWAY_READ_AUTH_SECONDS,
+    maxConcurrentFinalizations:
+      parsed.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS,
+    maxConcurrentUploads: parsed.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS,
+    maxConcurrentReads: parsed.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS,
   };
 }

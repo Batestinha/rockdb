@@ -9,7 +9,7 @@ import {
   realpath,
   unlink,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { canonicalJson, RockdevProtectedPhotoMimeTypeSchema } from "@topomare/contracts";
 import { z } from "zod";
 
@@ -75,6 +75,19 @@ export const FinalizedUploadRecordSchema = z
   .strict();
 export type FinalizedUploadRecord = z.infer<typeof FinalizedUploadRecordSchema>;
 
+export const RejectedUploadRecordSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    uploadId: UuidSchema,
+    stagedObjectKey: z.string().regex(/^staged\/rockdev\/[0-9a-f-]{36}$/u),
+    expectedSha256: Sha256Schema,
+    pixelDecoderSha256: Sha256Schema,
+    reason: z.enum(["image_decode_rejected", "image_evidence_rejected"]),
+    rejectedAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type RejectedUploadRecord = z.infer<typeof RejectedUploadRecordSchema>;
+
 export class MediaStoreError extends Error {
   constructor(readonly code: "not_found" | "conflict" | "corrupt") {
     super(code);
@@ -84,9 +97,12 @@ export class MediaStoreError extends Error {
 export class MediaStore {
   readonly #authorizations: string;
   readonly #staged: string;
+  readonly #objectsRoot: string;
   readonly #objects: string;
+  readonly #objectMetadataRoot: string;
   readonly #objectMetadata: string;
   readonly #finalized: string;
+  readonly #rejected: string;
   readonly #uploadOperations = new Map<string, Promise<void>>();
 
   constructor(
@@ -95,31 +111,43 @@ export class MediaStore {
   ) {
     this.#authorizations = join(root, "authorizations");
     this.#staged = join(root, "staged");
-    this.#objects = join(root, "objects", "sha256");
-    this.#objectMetadata = join(root, "object-metadata", "sha256");
+    this.#objectsRoot = join(root, "objects");
+    this.#objects = join(this.#objectsRoot, "sha256");
+    this.#objectMetadataRoot = join(root, "object-metadata");
+    this.#objectMetadata = join(this.#objectMetadataRoot, "sha256");
     this.#finalized = join(root, "finalized-uploads");
+    this.#rejected = join(root, "rejected-uploads");
   }
 
   async initialize(): Promise<void> {
-    const rootStat = await lstat(this.root).catch(() => undefined);
-    if (!rootStat?.isDirectory() || rootStat.isSymbolicLink() || await realpath(this.root) !== this.root) {
-      throw new Error("media gateway data root must be an existing real directory");
-    }
-    await this.assertPrivateDirectory(this.root);
+    await this.assertCanonicalRoot();
     for (const path of [
       this.#authorizations,
       this.#staged,
+      this.#objectsRoot,
       this.#objects,
+      this.#objectMetadataRoot,
       this.#objectMetadata,
       this.#finalized,
+      this.#rejected,
     ]) {
-      await mkdir(path, { mode: 0o700, recursive: true });
-      await this.assertPrivateDirectory(path);
+      await this.ensurePrivateDirectory(path);
     }
+    await this.recoverOrphanTemporaryFiles();
   }
 
   async assertReady(): Promise<void> {
-    for (const path of [this.#authorizations, this.#staged, this.#objects, this.#finalized]) {
+    await this.assertCanonicalRoot();
+    for (const path of [
+      this.#authorizations,
+      this.#staged,
+      this.#objectsRoot,
+      this.#objects,
+      this.#objectMetadataRoot,
+      this.#objectMetadata,
+      this.#finalized,
+      this.#rejected,
+    ]) {
       await this.assertPrivateDirectory(path);
     }
   }
@@ -146,6 +174,26 @@ export class MediaStore {
       if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
       throw error;
     }
+  }
+
+  async readRejected(uploadId: string): Promise<RejectedUploadRecord | undefined> {
+    const path = this.rejectedPath(UuidSchema.parse(uploadId));
+    try {
+      return RejectedUploadRecordSchema.parse(await this.readJson(path, 65_536));
+    } catch (error) {
+      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
+      throw error;
+    }
+  }
+
+  async rejectUpload(recordInput: RejectedUploadRecord): Promise<RejectedUploadRecord> {
+    const record = RejectedUploadRecordSchema.parse(recordInput);
+    const bytes = this.jsonBytes(record);
+    if (!(await this.writeAtomicExclusive(this.rejectedPath(record.uploadId), bytes))) {
+      await this.assertExactFile(this.rejectedPath(record.uploadId), bytes, 65_536);
+    }
+    await this.removeAuthorization(record.uploadId);
+    return record;
   }
 
   async withUploadLock<T>(uploadIdInput: string, operation: () => Promise<T>): Promise<T> {
@@ -190,10 +238,8 @@ export class MediaStore {
     const stagedPath = this.stagedPath(authorization.uploadId);
     const objectPath = this.objectPath(object.sha256);
     const metadataPath = this.objectMetadataPath(object.sha256);
-    await mkdir(dirname(objectPath), { recursive: true, mode: 0o700 });
-    await mkdir(dirname(metadataPath), { recursive: true, mode: 0o700 });
-    await this.assertPrivateDirectory(dirname(objectPath));
-    await this.assertPrivateDirectory(dirname(metadataPath));
+    await this.ensurePrivateDirectory(dirname(objectPath));
+    await this.ensurePrivateDirectory(dirname(metadataPath));
     try {
       await link(stagedPath, objectPath);
       await this.syncDirectory(dirname(objectPath));
@@ -205,14 +251,21 @@ export class MediaStore {
       }
     }
     const objectBytes = this.jsonBytes(object);
+    let stableObject = object;
     if (!(await this.writeAtomicExclusive(metadataPath, objectBytes))) {
-      await this.assertExactFile(metadataPath, objectBytes, 65_536);
+      const existing = ObjectMetadataSchema.parse(await this.readJson(metadataPath, 65_536));
+      this.assertSameObjectEvidence(existing, object);
+      stableObject = existing;
+    }
+    const verifiedObject = await this.readVerifiedObject(object.sha256);
+    if (!this.objectMetadataEqual(verifiedObject.metadata, stableObject)) {
+      throw new MediaStoreError("corrupt");
     }
     const finalized = FinalizedUploadRecordSchema.parse({
       schemaVersion: 1,
       uploadId: authorization.uploadId,
       stagedObjectKey: authorization.stagedObjectKey,
-      object,
+      object: stableObject,
     });
     const finalizedBytes = this.jsonBytes(finalized);
     if (!(await this.writeAtomicExclusive(this.finalizedPath(authorization.uploadId), finalizedBytes))) {
@@ -222,10 +275,27 @@ export class MediaStore {
         65_536,
       );
     }
-    await unlink(stagedPath).catch((error) => {
-      if (this.errorCode(error) !== "ENOENT") throw error;
-    });
-    await this.syncDirectory(this.#staged);
+    await this.cleanupTerminalUpload(authorization.uploadId);
+    return finalized;
+  }
+
+  async readVerifiedFinalized(uploadIdInput: string): Promise<FinalizedUploadRecord | undefined> {
+    const uploadId = UuidSchema.parse(uploadIdInput);
+    const finalized = await this.readFinalized(uploadId);
+    if (!finalized) return undefined;
+    let verified: Awaited<ReturnType<MediaStore["readVerifiedObject"]>>;
+    try {
+      verified = await this.readVerifiedObject(finalized.object.sha256);
+    } catch (error) {
+      if (error instanceof MediaStoreError && error.code === "not_found") {
+        throw new MediaStoreError("corrupt");
+      }
+      throw error;
+    }
+    if (!this.objectMetadataEqual(verified.metadata, finalized.object)) {
+      throw new MediaStoreError("corrupt");
+    }
+    await this.cleanupTerminalUpload(uploadId);
     return finalized;
   }
 
@@ -248,31 +318,6 @@ export class MediaStore {
     return { metadata, bytes };
   }
 
-  async sweepExpired(now: Date): Promise<number> {
-    let removed = 0;
-    const names = await readdir(this.#authorizations);
-    for (const name of names) {
-      if (!/^[0-9a-f-]{36}\.json$/u.test(name)) continue;
-      const uploadId = basename(name, ".json");
-      let authorization: UploadAuthorizationRecord;
-      try {
-        authorization = await this.readAuthorization(uploadId);
-      } catch {
-        continue;
-      }
-      if (new Date(authorization.expiresAt).getTime() >= now.getTime()) continue;
-      if (await this.readFinalized(uploadId)) continue;
-      await this.withUploadLock(uploadId, async () => {
-        await unlink(this.stagedPath(uploadId)).catch(() => undefined);
-        await unlink(this.authorizationPath(uploadId)).catch(() => undefined);
-        await this.syncDirectory(this.#staged);
-        await this.syncDirectory(this.#authorizations);
-      });
-      removed += 1;
-    }
-    return removed;
-  }
-
   private authorizationPath(uploadId: string): string {
     return join(this.#authorizations, `${uploadId}.json`);
   }
@@ -285,6 +330,10 @@ export class MediaStore {
     return join(this.#finalized, `${uploadId}.json`);
   }
 
+  private rejectedPath(uploadId: string): string {
+    return join(this.#rejected, `${uploadId}.json`);
+  }
+
   private objectPath(sha256: string): string {
     return join(this.#objects, sha256.slice(0, 2), sha256);
   }
@@ -295,6 +344,47 @@ export class MediaStore {
 
   private jsonBytes(value: unknown): Buffer {
     return Buffer.from(`${canonicalJson(value)}\n`, "utf8");
+  }
+
+  private objectMetadataEqual(left: ObjectMetadata, right: ObjectMetadata): boolean {
+    return canonicalJson(left) === canonicalJson(right);
+  }
+
+  private assertSameObjectEvidence(existing: ObjectMetadata, candidate: ObjectMetadata): void {
+    if (
+      existing.objectKey !== candidate.objectKey ||
+      existing.sha256 !== candidate.sha256 ||
+      existing.byteSize !== candidate.byteSize ||
+      existing.mimeType !== candidate.mimeType ||
+      existing.width !== candidate.width ||
+      existing.height !== candidate.height ||
+      existing.canonicalPixelSha256 !== candidate.canonicalPixelSha256
+    ) {
+      throw new MediaStoreError("conflict");
+    }
+  }
+
+  private async cleanupTerminalUpload(uploadId: string): Promise<void> {
+    let stagedRemoved = false;
+    try {
+      await unlink(this.stagedPath(uploadId));
+      stagedRemoved = true;
+    } catch (error) {
+      if (this.errorCode(error) !== "ENOENT") throw error;
+    }
+    await this.removeAuthorization(uploadId);
+    if (stagedRemoved) await this.syncDirectory(this.#staged);
+  }
+
+  private async removeAuthorization(uploadId: string): Promise<void> {
+    let removed = false;
+    try {
+      await unlink(this.authorizationPath(uploadId));
+      removed = true;
+    } catch (error) {
+      if (this.errorCode(error) !== "ENOENT") throw error;
+    }
+    if (removed) await this.syncDirectory(this.#authorizations);
   }
 
   private async readJson(path: string, maximumBytes: number): Promise<unknown> {
@@ -311,7 +401,14 @@ export class MediaStore {
     try {
       handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
       const stat = await handle.stat();
-      if (!stat.isFile() || stat.size <= 0 || stat.size > maximumBytes) {
+      const currentUid = process.getuid?.();
+      if (
+        !stat.isFile() ||
+        stat.size <= 0 ||
+        stat.size > maximumBytes ||
+        (stat.mode & 0o077) !== 0 ||
+        (currentUid !== undefined && stat.uid !== currentUid)
+      ) {
         throw new MediaStoreError("corrupt");
       }
       return await handle.readFile();
@@ -351,7 +448,14 @@ export class MediaStore {
       }
     } finally {
       await handle?.close().catch(() => undefined);
-      await unlink(temporaryPath).catch(() => undefined);
+      let removed = false;
+      try {
+        await unlink(temporaryPath);
+        removed = true;
+      } catch (error) {
+        if (this.errorCode(error) !== "ENOENT") throw error;
+      }
+      if (removed) await this.syncDirectory(dirname(path));
     }
   }
 
@@ -372,6 +476,76 @@ export class MediaStore {
     ) {
       throw new Error("media gateway storage directory is not private");
     }
+  }
+
+  private async assertCanonicalRoot(): Promise<void> {
+    const rootStat = await lstat(this.root).catch(() => undefined);
+    if (
+      !rootStat?.isDirectory() ||
+      rootStat.isSymbolicLink() ||
+      await realpath(this.root) !== this.root
+    ) {
+      throw new Error("media gateway data root must be an existing real directory");
+    }
+    await this.assertPrivateDirectory(this.root);
+  }
+
+  private async ensurePrivateDirectory(path: string): Promise<void> {
+    try {
+      await mkdir(path, { mode: 0o700 });
+    } catch (error) {
+      if (this.errorCode(error) !== "EEXIST") throw error;
+    }
+    await this.assertPrivateDirectory(path);
+    await this.syncDirectory(dirname(path));
+  }
+
+  private async recoverOrphanTemporaryFiles(): Promise<void> {
+    for (const path of [
+      this.#authorizations,
+      this.#staged,
+      this.#finalized,
+      this.#rejected,
+    ]) {
+      await this.recoverTemporaryFilesInDirectory(path);
+    }
+    for (const base of [this.#objects, this.#objectMetadata]) {
+      await this.recoverTemporaryFilesInDirectory(base);
+      const entries = await readdir(base, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!/^[a-f0-9]{2}$/u.test(entry.name)) continue;
+        const path = join(base, entry.name);
+        if (!entry.isDirectory() || entry.isSymbolicLink()) {
+          throw new MediaStoreError("corrupt");
+        }
+        await this.assertPrivateDirectory(path);
+        await this.recoverTemporaryFilesInDirectory(path);
+      }
+    }
+  }
+
+  private async recoverTemporaryFilesInDirectory(path: string): Promise<void> {
+    let changed = false;
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      if (!/^\.tmp-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(entry.name)) {
+        continue;
+      }
+      const temporaryPath = join(path, entry.name);
+      const stat = await lstat(temporaryPath);
+      const currentUid = process.getuid?.();
+      if (
+        !entry.isFile() ||
+        entry.isSymbolicLink() ||
+        !stat.isFile() ||
+        (stat.mode & 0o777) !== 0o600 ||
+        (currentUid !== undefined && stat.uid !== currentUid)
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      await unlink(temporaryPath);
+      changed = true;
+    }
+    if (changed) await this.syncDirectory(path);
   }
 
   private async syncDirectory(path: string): Promise<void> {

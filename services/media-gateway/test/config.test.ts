@@ -60,6 +60,10 @@ describe("media gateway configuration", () => {
     })).rejects.toThrow(/HTTPS/u);
     await expect(loadMediaGatewayConfig({
       ...base,
+      TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN: "https://rockdev.test.invalid:8443",
+    })).rejects.toThrow(/distinct hostnames/u);
+    await expect(loadMediaGatewayConfig({
+      ...base,
       TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: "0".repeat(64),
     })).rejects.toThrow(/reviewed release/u);
 

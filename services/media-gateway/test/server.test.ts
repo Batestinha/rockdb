@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -38,6 +38,9 @@ async function fixture() {
     maxPixels: 1_000,
     maxUploadAuthorizationSeconds: 900,
     readAuthorizationSeconds: 300,
+    maxConcurrentFinalizations: 2,
+    maxConcurrentUploads: 4,
+    maxConcurrentReads: 8,
   };
   const server = await createMediaGatewayServer({ config, now: () => now });
   return { server, config, bytes, sha256, dataRoot };
@@ -118,6 +121,18 @@ describe("protected media gateway", () => {
       pixelDecoderSha256: pixelDecoderSha256(),
     });
     expect((await server.inject(completeRequest)).json()).toEqual(completed.json());
+    const terminalPut = await server.inject({
+      method: "PUT",
+      url: `${uploadUrl.pathname}${uploadUrl.search}`,
+      headers: {
+        origin: "https://rockdev.test.invalid",
+        ...authorized.requiredHeaders,
+      },
+      payload: bytes,
+    });
+    expect(terminalPut.statusCode).toBe(404);
+    expect(terminalPut.headers["access-control-allow-origin"])
+      .toBe("https://rockdev.test.invalid");
 
     const readAuthorization = await server.inject({
       method: "POST",
@@ -143,7 +158,7 @@ describe("protected media gateway", () => {
   });
 
   it("persists exact replay evidence across a service restart", async () => {
-    const { server, config, bytes, sha256 } = await fixture();
+    const { server, config, bytes, sha256, dataRoot } = await fixture();
     const expiresAt = "2026-08-17T18:10:00.000Z";
     const authorizedResponse = await server.inject({
       method: "POST",
@@ -178,6 +193,18 @@ describe("protected media gateway", () => {
     const restarted = await createMediaGatewayServer({ config, now: () => now });
     expect((await restarted.inject(request)).json()).toEqual(first.json());
     await restarted.close();
+    await unlink(join(dataRoot, "objects", "sha256", sha256.slice(0, 2), sha256));
+    const operationalErrors: string[] = [];
+    const corrupt = await createMediaGatewayServer({
+      config,
+      now: () => now,
+      reportOperationalError: (code) => operationalErrors.push(code),
+    });
+    const corruptReplay = await corrupt.inject(request);
+    expect(corruptReplay.statusCode).toBe(503);
+    expect(corruptReplay.json()).toEqual({ error: "storage_unavailable" });
+    expect(operationalErrors).toEqual(["storage_integrity_failure"]);
+    await corrupt.close();
   });
 
   it("fails closed on bearer, origin, capability, declaration, and byte mismatches", async () => {
@@ -186,6 +213,12 @@ describe("protected media gateway", () => {
       method: "POST",
       url: "/v1/upload-authorizations",
       payload: {},
+    })).statusCode).toBe(401);
+    expect((await server.inject({
+      method: "POST",
+      url: "/v1/upload-authorizations",
+      headers: { "content-type": "application/json" },
+      payload: Buffer.alloc(100_000, 0x20),
     })).statusCode).toBe(401);
     const response = await server.inject({
       method: "POST",
@@ -202,7 +235,7 @@ describe("protected media gateway", () => {
       },
     });
     const url = new URL(response.json<{ uploadUrl: string }>().uploadUrl);
-    expect((await server.inject({
+    const rejectedCapability = await server.inject({
       method: "PUT",
       url: `${url.pathname}${url.search}`,
       headers: {
@@ -212,9 +245,11 @@ describe("protected media gateway", () => {
         "x-topomare-upload-id": uploadId,
       },
       payload: bytes,
-    })).statusCode).toBe(403);
+    });
+    expect(rejectedCapability.statusCode).toBe(403);
+    expect(rejectedCapability.headers["access-control-allow-origin"]).toBeUndefined();
     url.searchParams.set("cap", "A".repeat(43));
-    expect((await server.inject({
+    const rejectedExactOrigin = await server.inject({
       method: "PUT",
       url: `${url.pathname}${url.search}`,
       headers: {
@@ -224,12 +259,15 @@ describe("protected media gateway", () => {
         "x-topomare-upload-id": uploadId,
       },
       payload: bytes,
-    })).statusCode).toBe(403);
+    });
+    expect(rejectedExactOrigin.statusCode).toBe(403);
+    expect(rejectedExactOrigin.headers["access-control-allow-origin"])
+      .toBe("https://rockdev.test.invalid");
     await server.close();
   });
 
   it("never promotes bytes that do not decode as their declared raster type", async () => {
-    const { server } = await fixture();
+    const { server, config, dataRoot } = await fixture();
     const bytes = Buffer.from("not a PNG", "utf8");
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const authorization = await server.inject({
@@ -257,14 +295,30 @@ describe("protected media gateway", () => {
       headers: { origin: "https://rockdev.test.invalid", ...authorized.requiredHeaders },
       payload: bytes,
     })).statusCode).toBe(204);
-    const finalized = await server.inject({
+    const finalizeRequest = {
       method: "POST",
       url: `/v1/uploads/${uploadId}/finalize`,
       headers: bearerHeaders(),
       payload: { schemaVersion: 1, uploadId, stagedObjectKey: `staged/rockdev/${uploadId}` },
-    });
-    expect(finalized.statusCode).toBe(422);
-    expect(finalized.json()).toEqual({ error: "image_decode_rejected" });
+    } as const;
+    const finalized = await Promise.all([
+      server.inject(finalizeRequest),
+      server.inject(finalizeRequest),
+    ]);
+    expect(finalized.map((response) => response.statusCode)).toEqual([422, 422]);
+    expect(finalized.map((response) => response.json())).toEqual([
+      { error: "image_decode_rejected" },
+      { error: "image_decode_rejected" },
+    ]);
+    expect((await server.inject(finalizeRequest)).json())
+      .toEqual({ error: "image_decode_rejected" });
+    await expect(access(join(dataRoot, "staged", uploadId))).resolves.toBeUndefined();
+    await expect(access(join(dataRoot, "authorizations", `${uploadId}.json`)))
+      .rejects.toMatchObject({ code: "ENOENT" });
     await server.close();
+    const restarted = await createMediaGatewayServer({ config, now: () => now });
+    expect((await restarted.inject(finalizeRequest)).json())
+      .toEqual({ error: "image_decode_rejected" });
+    await restarted.close();
   });
 });
