@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1.7
+
+ARG TOPOMARE_NODE_BUILD_IMAGE
+
+FROM ${TOPOMARE_NODE_BUILD_IMAGE} AS build
+WORKDIR /src
+
+COPY package.json package-lock.json ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/migration-tools/package.json packages/migration-tools/package.json
+COPY packages/web-ui/package.json packages/web-ui/package.json
+COPY services/api/package.json services/api/package.json
+COPY apps/hub-web/package.json apps/hub-web/package.json
+COPY apps/catalog-web/package.json apps/catalog-web/package.json
+COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
+RUN npm ci
+
+COPY tsconfig.base.json ./
+COPY packages/contracts packages/contracts
+COPY services/api services/api
+RUN npm --workspace @topomare/contracts run build \
+    && npm --workspace @topomare/api run build \
+    && npm prune --omit=dev
+
+FROM ${TOPOMARE_NODE_BUILD_IMAGE} AS mergin-intake-worker
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build /src/node_modules node_modules
+COPY --from=build /src/packages/contracts/package.json packages/contracts/package.json
+COPY --from=build /src/packages/contracts/dist packages/contracts/dist
+COPY --from=build /src/services/api/package.json services/api/package.json
+COPY --from=build /src/services/api/dist services/api/dist
+USER 10001:10001
+CMD ["node", "services/api/dist/rockdev/mergin-intake-worker-main.js"]

@@ -240,6 +240,19 @@ export type MerginGeoPackageExtractor = (
   input: MerginGeoPackageExtractionInput,
 ) => Promise<unknown>;
 
+/**
+ * A stable, non-sensitive reason emitted by the deterministic extractor. The
+ * transport preserves this code in poll evidence while continuing to hide
+ * SQLite contents and upstream response bodies from logs and errors.
+ */
+export class MerginGeoPackageExtractionError extends Error {
+  override readonly name = "MerginGeoPackageExtractionError";
+
+  constructor(readonly code: string) {
+    super("the immutable GeoPackage failed deterministic extraction");
+  }
+}
+
 const FinalTransportValueSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -668,7 +681,13 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
             nativeChangesetSha256,
           }),
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof MerginGeoPackageExtractionError) {
+          throw new MerginCeHttpTransportError(
+            error.code,
+            "the immutable GeoPackage failed deterministic extraction",
+          );
+        }
         throw new MerginCeHttpTransportError(
           "invalid_geopackage_extraction",
           "the GeoPackage extractor returned an invalid domain change set",

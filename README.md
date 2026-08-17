@@ -39,7 +39,9 @@ direct boulder, protected-photo, transactionally frozen topo workflows, and
 immutable curator-reviewed Rockdev-to-Catalog proposal submission.
 The protected-media gateway and Drawpile provisioning/layer commands have
 strict application contracts, but their live workers are not deployed here.
-Live Mergin polling, reviewed Mergin attachment import, the reviewed Drawpile
-browser/agent build and export verifier, Catalog topo-media import/review UI,
-production deployment, and the coordinated Piwigo/WABP cutover remain release
-gates.
+Mergin now has a digest-pinned, deployment-disabled production target plus a
+native exact-version GeoPackage/GeoDiff extractor and durable sequential poller.
+Reviewed Mergin desktop/mobile acceptance, account/project provisioning,
+attachment import, backup/restore rehearsal, the reviewed Drawpile browser/agent
+build and export verifier, Catalog topo-media import/review UI, production
+deployment, and the coordinated Piwigo/WABP cutover remain release gates.

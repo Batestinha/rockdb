@@ -5,6 +5,7 @@ import {
   compareMerginManifestPaths,
   MerginCe2025_7_3HttpTransport,
   MerginCeHttpTransportError,
+  MerginGeoPackageExtractionError,
   type MerginCeFetch,
   type MerginGeoPackageExtractor,
 } from "../src/rockdev/mergin-ce-2025-7-3-http-transport.js";
@@ -318,6 +319,17 @@ describe("Mergin CE 2025.7.3 HTTP transport", () => {
         }),
       ),
     ).rejects.toMatchObject({ code: "field_schema_version_mismatch" });
+
+    const driftFixture = fixtureFetch();
+    await expect(
+      readV4(
+        transport(driftFixture.fetch, {
+          extractGeoPackage: async () => {
+            throw new MerginGeoPackageExtractionError("geopackage_schema_drift");
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "geopackage_schema_drift" });
   });
 
   it("fails closed when raw bytes or native GeoDiff do not match the immutable metadata", async () => {

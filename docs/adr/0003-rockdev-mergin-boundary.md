@@ -121,16 +121,20 @@ did not exercise CE, a GeoPackage, or native GeoDiff.
 
 ## Remaining release gates
 
-- Implement and container-smoke the mandatory deterministic GeoPackage
-  extraction worker, including initial snapshots, normal GeoDiff updates,
-  forced full-file updates, schema drift, and bounded resource use.
+- The deterministic `rockdev-field-v1` extractor and durable sequential poller
+  are implemented and container-smoked in the digest-pinned production target.
+  They cover initial snapshots, normal GeoDiff updates, forced empty updates,
+  schema drift, bounded resources, exact intake-batch linkage, failure evidence,
+  backoff, and interrupted-attempt recovery. Keep the `polling` profile disabled
+  until the remaining gates pass.
 - Run the reviewed QGIS project through supported desktop and Mergin mobile
   clients, including offline concurrency, retry/rebase, attachments, account
   disablement, and a configuration-only no-op sync.
 - Rehearse Mergin backup/restore and show that re-reading an old version yields
   the same Rockdev domain digest after restart and restore.
-- Implement the sequential poller, project/account provisioning, attachment
-  verifier, reconciliation observability, and operator recovery workflow.
+- Implement audited project/account provisioning and the attachment byte
+  verifier/importer, then exercise the documented reconciliation observability
+  and operator recovery workflow in a deployment rehearsal.
 
 Production polling remains disabled until those gates pass. If the permanent
 CE credential and client experience is unacceptable, work stops for an EE or

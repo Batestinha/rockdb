@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+runtime_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+test_dir="$(mktemp -d /tmp/topomare-mergin-production-policy.XXXXXX)"
+cleanup() { rm -rf -- "${test_dir}"; }
+trap cleanup EXIT
+
+secret_dir="${test_dir}/secrets"
+project_data="${test_dir}/projects"
+postgres_data="${test_dir}/postgres"
+redis_data="${test_dir}/redis"
+env_file="${test_dir}/runtime.env"
+rendered_file="${test_dir}/compose.json"
+mkdir -m 0700 -- "${secret_dir}" "${project_data}" "${postgres_data}" "${redis_data}"
+
+current_uid="$(id -u)"
+current_gid="$(id -g)"
+database_password="$(printf 'd%.0s' {1..64})"
+redis_password="$(printf 'e%.0s' {1..64})"
+
+printf '%s\n' "${database_password}" >"${secret_dir}/database-password.postgres"
+cp -- "${secret_dir}/database-password.postgres" "${secret_dir}/database-password.backend"
+printf '%s\n' "${redis_password}" >"${secret_dir}/redis-password.backend"
+cp -- "${secret_dir}/redis-password.backend" "${secret_dir}/redis-password.redis"
+printf 'user default on >%s ~* +@all\n' "${redis_password}" >"${secret_dir}/redis-users.acl"
+for name in flask-secret bearer-salt email-salt password-salt; do
+  printf 'test-only-%s-%s\n' "${name}" "$(printf 'f%.0s' {1..64})" >"${secret_dir}/${name}"
+done
+printf '%s\n' \
+  'postgresql://topomare_runtime:test-only-password@database:5432/topomare' \
+  >"${secret_dir}/topomare-runtime-database-url"
+printf '%s\n' \
+  '{"login":"test-reader","password":"test-only-reader-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}' \
+  >"${secret_dir}/reader-credential.json"
+chmod 0600 "${secret_dir}"/*
+
+sed \
+  -e 's/@sha256:0\{64\}/@sha256:1111111111111111111111111111111111111111111111111111111111111111/' \
+  -e 's|https://mergin.example.invalid|https://mergin.topomare.test|' \
+  -e "s|/var/lib/topomare/mergin/projects|${project_data}|" \
+  -e "s|/var/lib/topomare/mergin/postgres|${postgres_data}|" \
+  -e "s|/var/lib/topomare/mergin/redis|${redis_data}|" \
+  -e "s|/etc/topomare/mergin/secrets|${secret_dir}|g" \
+  -e "s/^MERGIN_BACKEND_UID=.*/MERGIN_BACKEND_UID=${current_uid}/" \
+  -e "s/^MERGIN_BACKEND_DATA_GID=.*/MERGIN_BACKEND_DATA_GID=${current_gid}/" \
+  -e "s/^MERGIN_POSTGRES_UID=.*/MERGIN_POSTGRES_UID=${current_uid}/" \
+  -e "s/^MERGIN_POSTGRES_GID=.*/MERGIN_POSTGRES_GID=${current_gid}/" \
+  -e "s/^MERGIN_REDIS_UID=.*/MERGIN_REDIS_UID=${current_uid}/" \
+  -e "s/^MERGIN_REDIS_GID=.*/MERGIN_REDIS_GID=${current_gid}/" \
+  -e "s/^TOPOMARE_MERGIN_WORKER_UID=.*/TOPOMARE_MERGIN_WORKER_UID=${current_uid}/" \
+  -e "s/^TOPOMARE_MERGIN_WORKER_GID=.*/TOPOMARE_MERGIN_WORKER_GID=${current_gid}/" \
+  "${runtime_dir}/.env.example" >"${env_file}"
+chmod 0600 "${env_file}"
+
+TOPOMARE_MERGIN_ENV_FILE="${env_file}" "${runtime_dir}/scripts/validate.sh" >/dev/null
+docker compose --env-file "${env_file}" --file "${runtime_dir}/compose.yaml" \
+  --profile operator --profile polling config --format json >"${rendered_file}"
+
+node --input-type=module - "${rendered_file}" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const model = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const services = model.services;
+const backend = "lutraconsulting/merginmaps-backend:2025.7.3@sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40";
+const postgres = "postgres:14.18@sha256:90da0743e4ed7939b08e2945e0451401b4d7abd792530c7d3cc2da82ed534f08";
+const redis = "redis:6.2.17@sha256:3a2bd6da7a0ad2a1786539c1d340ff9bd8ba6c3214f41d585e29a905e0281909";
+
+assert.equal(services.database.image, postgres);
+assert.equal(services.redis.image, redis);
+for (const name of ["data-init", "init-db", "server", "celery-worker", "celery-beat"]) {
+  assert.equal(services[name].image, backend, `${name} backend pin`);
+  assert.equal(services[name].pull_policy, "never", `${name} pull policy`);
+}
+assert.match(services["intake-worker"].image, /@sha256:1{64}$/u);
+assert.equal(services["intake-worker"].pull_policy, "never");
+assert.ok(services["intake-worker"].profiles.includes("polling"));
+assert.equal(services.server.ports[0].host_ip, "127.0.0.1");
+assert.equal(services.server.ports[0].target, 5000);
+assert.equal(Object.hasOwn(services.database, "ports"), false);
+assert.equal(Object.hasOwn(services.redis, "ports"), false);
+assert.equal(model.networks.mergin_backend.internal, true);
+assert.notEqual(model.networks.mergin_edge.internal, true);
+assert.notEqual(model.networks.worker_egress.internal, true);
+assert.equal(model.networks.topomare_platform.external, true);
+
+for (const name of ["init-db", "server", "celery-worker", "celery-beat", "intake-worker"]) {
+  assert.equal(services[name].read_only, true, `${name} root filesystem`);
+  assert.deepEqual(services[name].cap_drop, ["ALL"], `${name} capabilities`);
+  assert.ok(services[name].security_opt.includes("no-new-privileges:true"));
+}
+for (const name of ["init-db", "server", "celery-worker", "celery-beat"]) {
+  const dataMount = services[name].volumes.find((volume) => volume.target === "/data");
+  assert.equal(dataMount.bind.selinux, "z", `${name} shared /data SELinux label`);
+}
+assert.deepEqual(services["data-init"].cap_drop, ["ALL"]);
+assert.notEqual(services["data-init"].user, "0:0");
+assert.ok(services["init-db"].profiles.includes("operator"));
+assert.equal(services.server.environment.USER_SELF_REGISTRATION, "0");
+assert.equal(services.server.environment.GLOBAL_READ, "0");
+assert.equal(services.server.environment.GLOBAL_WRITE, "0");
+assert.equal(services.server.environment.GLOBAL_ADMIN, "0");
+assert.equal(Object.hasOwn(services.server.environment, "VERSION"), false);
+for (const forbidden of [
+  "DB_PASSWORD", "SECRET_KEY", "SECURITY_BEARER_SALT", "SECURITY_EMAIL_SALT",
+  "SECURITY_PASSWORD_SALT", "BROKER_URL", "CELERY_RESULT_BACKEND",
+]) {
+  assert.equal(Object.hasOwn(services.server.environment, forbidden), false, forbidden);
+}
+assert.equal(services.database.environment.POSTGRES_PASSWORD_FILE, "/run/secrets/mergin-database-password");
+assert.ok(services.redis.command.includes("/run/secrets/mergin-redis.acl"));
+assert.equal(services.redis.command.includes("--requirepass"), false);
+assert.equal(services["intake-worker"].environment.TOPOMARE_MERGIN_ORIGIN, "https://mergin.topomare.test");
+assert.deepEqual(
+  Object.keys(services["intake-worker"].networks).sort(),
+  ["topomare_platform", "worker_egress"],
+);
+assert.deepEqual(Object.keys(services.server.networks).sort(), ["mergin_backend", "mergin_edge"]);
+for (const name of ["database", "redis", "celery-worker", "celery-beat"]) {
+  assert.deepEqual(Object.keys(services[name].networks), ["mergin_backend"]);
+}
+assert.equal(JSON.stringify(model).includes("/var/run/docker.sock"), false);
+NODE
+
+mv -- "${secret_dir}/flask-secret" "${secret_dir}/flask-secret-real"
+ln -s -- "${secret_dir}/flask-secret-real" "${secret_dir}/flask-secret"
+if TOPOMARE_MERGIN_ENV_FILE="${env_file}" "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  printf '%s\n' 'validator accepted a symlink secret' >&2
+  exit 1
+fi
+
+printf '%s\n' 'Mergin production runtime policy tests passed.'
