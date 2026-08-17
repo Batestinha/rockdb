@@ -48,7 +48,8 @@ interface ReplayRow {
 type RockdevSitePermission =
   | "rockdev.view"
   | "rockdev.location.create"
-  | "rockdev.location.transition";
+  | "rockdev.location.transition"
+  | "rockdev.curate";
 
 export class RockdevSiteWorkflowError extends Error {
   constructor(
@@ -80,7 +81,7 @@ export class RockdevSiteService {
   ): Promise<RockdevSiteListResponse> {
     const request = RockdevSiteListRequestSchema.parse(requestInput);
     await this.requirePermission(actorUserId, "rockdev.view");
-    const [createDecision, transitionDecision] = await Promise.all([
+    const [createDecision, transitionDecision, curateDecision] = await Promise.all([
       this.access.check({
         userId: actorUserId,
         applicationKey: "rockdev",
@@ -90,6 +91,11 @@ export class RockdevSiteService {
         userId: actorUserId,
         applicationKey: "rockdev",
         permissionKey: "rockdev.location.transition",
+      }),
+      this.access.check({
+        userId: actorUserId,
+        applicationKey: "rockdev",
+        permissionKey: "rockdev.curate",
       }),
     ]);
 
@@ -161,6 +167,7 @@ export class RockdevSiteService {
       capabilities: {
         canCreate: createDecision.allowed,
         canTransition: transitionDecision.allowed,
+        canCurate: curateDecision.allowed,
       },
     });
   }

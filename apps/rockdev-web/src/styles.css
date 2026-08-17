@@ -73,6 +73,17 @@ body {
   margin-top: 16px;
 }
 
+.hierarchy-local-toolbar {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(130px, 180px) minmax(130px, 180px) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.promotion-copy {
+  margin-bottom: 0 !important;
+}
+
 .rockdev-results,
 .site-detail-panel {
   min-width: 0;
@@ -133,6 +144,10 @@ body {
   .create-location-grid,
   .rockdev-content-grid,
   .photo-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hierarchy-local-toolbar {
     grid-template-columns: 1fr;
   }
 

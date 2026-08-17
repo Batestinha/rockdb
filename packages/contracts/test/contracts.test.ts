@@ -17,6 +17,8 @@ import {
   RockdevDrawingExportRequestSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
+  RockdevPromotionSnapshotPayloadV1Schema,
+  RockdevCatalogProposalRequestSchema,
   RockdevSiteCreateRequestSchema,
   RockdevSiteRecordSchema,
   RockdevSiteTransitionRequestSchema,
@@ -79,6 +81,73 @@ describe("catalog proposal contract", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("Rockdev immutable promotion contract", () => {
+  it("binds submission to the exact reviewed snapshot digest, revision, and visibility", () => {
+    expect(
+      RockdevCatalogProposalRequestSchema.parse({
+        expectedSnapshotSha256: "a".repeat(64),
+        expectedAggregateRevision: 17,
+        visibility: "MEMBERS",
+      }),
+    ).toEqual({
+      expectedSnapshotSha256: "a".repeat(64),
+      expectedAggregateRevision: 17,
+      visibility: "MEMBERS",
+    });
+    expect(
+      RockdevCatalogProposalRequestSchema.safeParse({
+        expectedSnapshotSha256: "a".repeat(64),
+        expectedAggregateRevision: 17,
+        visibility: "MEMBERS",
+        envelope: {},
+      }).success,
+    ).toBe(false);
+  });
+
+  it("allows only an embedded Rockdev envelope owned by the reviewing curator", () => {
+    const snapshotId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31";
+    const snapshot = {
+      schemaVersion: 1 as const,
+      kind: "ROCKDEV_CATALOG_PROMOTION" as const,
+      snapshotId,
+      siteId,
+      aggregateRevision: 17,
+      visibility: "MEMBERS" as const,
+      reviewedByUserId: userId,
+      evidence: {
+        areaIds: [],
+        boulders: [{ id: siteId, photoIds: [] }],
+        photos: [],
+        exports: [],
+      },
+      envelope: {
+        schemaVersion: 1 as const,
+        sourceSystem: "ROCKDEV" as const,
+        sourceRecordId: `site:${siteId}`,
+        sourceVersion: "aggregate:17:visibility:MEMBERS",
+        idempotencyKey: `rockdev-promotion:${snapshotId}`,
+        submittedByUserId: userId,
+        changes: [{
+          entityKind: "PLACE" as const,
+          localRef: `site:${siteId}`,
+          placeKind: "CRAG" as const,
+          name: "Reviewed crag",
+          aliases: [],
+          visibility: "MEMBERS" as const,
+        }],
+        provenance: [{ kind: "FIELD_OBSERVATION" as const, reference: `rockdev:site:${siteId}` }],
+      },
+    };
+    expect(RockdevPromotionSnapshotPayloadV1Schema.parse(snapshot).snapshotId).toBe(snapshotId);
+    expect(
+      RockdevPromotionSnapshotPayloadV1Schema.safeParse({
+        ...snapshot,
+        envelope: { ...snapshot.envelope, submittedByUserId: snapshotId },
+      }).success,
+    ).toBe(false);
   });
 });
 

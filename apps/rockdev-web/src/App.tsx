@@ -1,6 +1,7 @@
 import { AppShell, AuthGate } from "@topomare/web-ui";
 import { DrawpileAuthPage } from "./DrawpileAuthPage.js";
 import {
+  configuredCatalogReviewUrl,
   configuredDrawpileClientUrl,
   configuredMerginProjectUrl,
   configuredRockdevMapTiles,
@@ -14,6 +15,8 @@ function RockdevHome({ userName }: { userName: string }) {
   let tileConfigurationError: string | undefined;
   let drawpileClientOrigin: string | undefined;
   let drawpileConfigurationError: string | undefined;
+  let catalogReviewUrlTemplate: string | undefined;
+  let catalogReviewConfigurationError: string | undefined;
   try {
     merginUrl = configuredMerginProjectUrl(import.meta.env.VITE_ROCKDEV_MERGIN_URL);
   } catch (error) {
@@ -28,6 +31,20 @@ function RockdevHome({ userName }: { userName: string }) {
     }
   } catch (error) {
     drawpileConfigurationError = error instanceof Error ? error.message : "Invalid Drawpile client origin.";
+  }
+  try {
+    const configuredTemplate = import.meta.env.VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE;
+    if (typeof configuredTemplate === "string" && configuredTemplate !== "") {
+      configuredCatalogReviewUrl(
+        configuredTemplate,
+        "00000000-0000-4000-8000-000000000001",
+      );
+      catalogReviewUrlTemplate = configuredTemplate;
+    }
+  } catch (error) {
+    catalogReviewConfigurationError = error instanceof Error
+      ? error.message
+      : "Invalid Catalog review URL template.";
   }
   try {
     tileConfig = configuredRockdevMapTiles(
@@ -53,6 +70,8 @@ function RockdevHome({ userName }: { userName: string }) {
         {...(tileConfigurationError ? { tileError: tileConfigurationError } : {})}
         {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
         {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
+        {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
+        {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})}
       />
     </AppShell>
   );

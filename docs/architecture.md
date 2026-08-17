@@ -34,6 +34,19 @@ against the catalog version it observed.
 separate lifecycle: `not_ready`, `ready_for_review`, `submitted`,
 `changes_requested`, `published`.
 
+Readiness is calculated server-side after `rockdev.curate` authorization. A
+curator freezes the complete working hierarchy at one aggregate revision and
+one visibility; the initial promotion event seals the snapshot's protected
+blob and verified-export evidence links. Catalog submission must echo that
+revision, visibility, and snapshot SHA-256. If any Rockdev child changes after
+review, submission fails and a new snapshot is required. Rockdev submits only
+through the catalog proposal service and never writes published catalog tables.
+
+The Rockdev hierarchy is a working view of sites, boulders, protected photos,
+and Drawpile line records. It is intentionally separate from Catalog's
+published hierarchy and search; publishing or matching occurs only through an
+explicit Catalog curator decision.
+
 ## Visibility
 
 The catalog contains canonical entities with explicit visibility. A derived

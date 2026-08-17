@@ -88,7 +88,11 @@ describe("Rockdev canonical site workflow", () => {
     });
 
     const viewerPage = await service.list(viewerId, { query: "", limit: 50, offset: 0 });
-    expect(viewerPage.capabilities).toEqual({ canCreate: false, canTransition: false });
+    expect(viewerPage.capabilities).toEqual({
+      canCreate: false,
+      canTransition: false,
+      canCurate: false,
+    });
   });
 
   it("creates a direct proposal idempotently and transitions through every state kind", async () => {

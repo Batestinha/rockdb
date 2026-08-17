@@ -6,6 +6,11 @@ import {
   Sha256Schema,
   UuidSchema,
 } from "./common.js";
+import {
+  CatalogProposalEnvelopeV1Schema,
+  CatalogProposalStateSchema,
+  CatalogVisibilitySchema,
+} from "./catalog.js";
 
 export const RockdevSiteStateSchema = z.enum([
   "POTENTIAL_UNVISITED",
@@ -344,8 +349,10 @@ export const RockdevPromotionBlockerCodeSchema = z.enum([
   "INVALID_HIERARCHY",
   "INVALID_KIND_MAPPING",
   "DELETED_MEDIA_INCLUDED",
+  "PHOTO_NOT_PROTECTED",
   "TOPO_EXPORT_UNVERIFIED",
   "LINE_METADATA_INCOMPLETE",
+  "PROPOSAL_TOO_LARGE",
 ]);
 
 export const RockdevPromotionReadinessResponseSchema = z
@@ -379,10 +386,146 @@ export type RockdevPromotionReadinessResponse = z.infer<
   typeof RockdevPromotionReadinessResponseSchema
 >;
 
-export const RockdevCatalogProposalRequestSchema = z
+export const RockdevPromotionSnapshotRequestSchema = z
   .object({
     expectedAggregateRevision: z.number().int().positive(),
-    visibility: z.enum(["PRIVATE", "MEMBERS", "PUBLIC"]),
+    visibility: CatalogVisibilitySchema,
+  })
+  .strict();
+export type RockdevPromotionSnapshotRequest = z.infer<
+  typeof RockdevPromotionSnapshotRequestSchema
+>;
+
+const RockdevPromotionEvidenceSchema = z
+  .object({
+    areaIds: z.array(UuidSchema).max(100),
+    boulders: z
+      .array(
+        z
+          .object({
+            id: UuidSchema,
+            photoIds: z.array(UuidSchema).max(1_000),
+          })
+          .strict(),
+      )
+      .max(2_000),
+    photos: z
+      .array(
+        z
+          .object({
+            id: UuidSchema,
+            blobId: UuidSchema,
+            blobSha256: Sha256Schema,
+            canonicalPixelSha256: Sha256Schema,
+            drawingDocumentId: UuidSchema.optional(),
+          })
+          .strict(),
+      )
+      .max(5_000),
+    exports: z
+      .array(
+        z
+          .object({
+            id: UuidSchema,
+            drawingDocumentId: UuidSchema,
+            bundleSha256: Sha256Schema,
+            manifestSha256: Sha256Schema,
+            lineIds: z.array(UuidSchema).min(1).max(1_000),
+          })
+          .strict(),
+      )
+      .max(5_000),
+  })
+  .strict();
+
+export const RockdevPromotionSnapshotPayloadV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("ROCKDEV_CATALOG_PROMOTION"),
+    snapshotId: UuidSchema,
+    siteId: UuidSchema,
+    aggregateRevision: z.number().int().positive(),
+    visibility: CatalogVisibilitySchema,
+    reviewedByUserId: UuidSchema,
+    evidence: RockdevPromotionEvidenceSchema,
+    envelope: CatalogProposalEnvelopeV1Schema,
+  })
+  .strict()
+  .superRefine((snapshot, context) => {
+    if (
+      snapshot.envelope.sourceSystem !== "ROCKDEV" ||
+      snapshot.envelope.submittedByUserId !== snapshot.reviewedByUserId ||
+      snapshot.envelope.sourceRecordId !== `site:${snapshot.siteId}` ||
+      snapshot.envelope.sourceVersion !==
+        `aggregate:${snapshot.aggregateRevision}:visibility:${snapshot.visibility}` ||
+      snapshot.envelope.idempotencyKey !== `rockdev-promotion:${snapshot.snapshotId}`
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["envelope"],
+        message: "the embedded proposal identity must exactly match its reviewed Rockdev snapshot",
+      });
+    }
+    if (
+      snapshot.envelope.changes.some(
+        (change) =>
+          change.entityKind !== "TOPO" && change.visibility !== snapshot.visibility,
+      )
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["envelope", "changes"],
+        message: "every visibility-bearing change must match the reviewed visibility",
+      });
+    }
+    for (const [path, values] of [
+      ["areaIds", snapshot.evidence.areaIds],
+      ["boulders", snapshot.evidence.boulders.map((boulder) => boulder.id)],
+      ["photos", snapshot.evidence.photos.map((photo) => photo.id)],
+      ["exports", snapshot.evidence.exports.map((bundle) => bundle.id)],
+    ] as const) {
+      if (new Set(values).size !== values.length) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["evidence", path],
+          message: "promotion evidence identifiers must be unique",
+        });
+      }
+    }
+  });
+export type RockdevPromotionSnapshotPayloadV1 = z.infer<
+  typeof RockdevPromotionSnapshotPayloadV1Schema
+>;
+
+export const RockdevPromotionSnapshotResponseSchema = z
+  .object({
+    snapshotId: UuidSchema,
+    snapshotSha256: Sha256Schema,
+    aggregateRevision: z.number().int().positive(),
+    visibility: CatalogVisibilitySchema,
+    promotionState: z.literal("READY_FOR_REVIEW"),
+    counts: z
+      .object({
+        areas: z.number().int().nonnegative(),
+        boulders: z.number().int().nonnegative(),
+        photos: z.number().int().nonnegative(),
+        topos: z.number().int().nonnegative(),
+        lines: z.number().int().nonnegative(),
+        proposalChanges: z.number().int().positive(),
+      })
+      .strict(),
+    created: z.boolean(),
+  })
+  .strict();
+export type RockdevPromotionSnapshotResponse = z.infer<
+  typeof RockdevPromotionSnapshotResponseSchema
+>;
+
+export const RockdevCatalogProposalRequestSchema = z
+  .object({
+    expectedSnapshotSha256: Sha256Schema,
+    expectedAggregateRevision: z.number().int().positive(),
+    visibility: CatalogVisibilitySchema,
   })
   .strict();
 export type RockdevCatalogProposalRequest = z.infer<
@@ -396,11 +539,52 @@ export const RockdevCatalogProposalResponseSchema = z
     aggregateRevision: z.number().int().positive(),
     catalogProposalId: UuidSchema,
     idempotencyKey: NonEmptyIdentifierSchema,
-    promotionState: z.enum(["SUBMITTED", "CHANGES_REQUESTED", "PUBLISHED"]),
+    catalogState: CatalogProposalStateSchema,
+    promotionState: z.literal("SUBMITTED"),
+    replayed: z.boolean(),
   })
   .strict();
 export type RockdevCatalogProposalResponse = z.infer<
   typeof RockdevCatalogProposalResponseSchema
+>;
+
+export const RockdevPromotionSnapshotStatusResponseSchema = z
+  .object({
+    snapshotId: UuidSchema,
+    siteId: UuidSchema,
+    snapshotSha256: Sha256Schema,
+    aggregateRevision: z.number().int().positive(),
+    visibility: CatalogVisibilitySchema,
+    reviewedByUserId: UuidSchema,
+    promotionState: z.enum([
+      "READY_FOR_REVIEW",
+      "SUBMITTED",
+      "CHANGES_REQUESTED",
+      "PUBLISHED",
+    ]),
+    createdAt: IsoDateTimeSchema,
+    catalogProposal: z
+      .object({
+        id: UuidSchema,
+        state: CatalogProposalStateSchema,
+        submittedAt: IsoDateTimeSchema,
+        publishedEntityIds: z.array(UuidSchema).max(1_000),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type RockdevPromotionSnapshotStatusResponse = z.infer<
+  typeof RockdevPromotionSnapshotStatusResponseSchema
+>;
+
+export const RockdevPromotionSiteStatusResponseSchema = z
+  .object({
+    latestSnapshot: RockdevPromotionSnapshotStatusResponseSchema.optional(),
+  })
+  .strict();
+export type RockdevPromotionSiteStatusResponse = z.infer<
+  typeof RockdevPromotionSiteStatusResponseSchema
 >;
 
 export const RockdevSiteSourceSchema = z.enum(["DIRECT", "MERGIN"]);
@@ -479,6 +663,7 @@ export const RockdevSiteCapabilitiesSchema = z
   .object({
     canCreate: z.boolean(),
     canTransition: z.boolean(),
+    canCurate: z.boolean(),
   })
   .strict();
 export type RockdevSiteCapabilities = z.infer<typeof RockdevSiteCapabilitiesSchema>;

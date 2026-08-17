@@ -7,7 +7,6 @@ import {
   Form,
   Input,
   InputNumber,
-  List,
   Modal,
   Pagination,
   Popover,
@@ -21,10 +20,9 @@ import {
 import {
   ExternalLink,
   Info,
-  List as ListIcon,
+  ListTree,
   Map as MapIcon,
   MapPinPlus,
-  MapPinned,
   RefreshCw,
   Replace,
   Search,
@@ -34,6 +32,8 @@ import type { RockdevMapTileConfig } from "./config.js";
 import { createSite, loadSites, transitionSite } from "./site-api.js";
 import { SiteMap } from "./SiteMap.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
+import { RockdevHierarchyView } from "./RockdevHierarchyView.js";
+import { RockdevPromotionPanel } from "./RockdevPromotionPanel.js";
 
 const states: RockdevSiteState[] = [
   "POTENTIAL_UNVISITED",
@@ -51,7 +51,7 @@ const statePresentation: Record<RockdevSiteState, { label: string; color: string
   DEVELOPMENT_ADVANCED: { label: "Development advanced", color: "green" },
 };
 
-type WorkspaceView = "MAP" | "LIST";
+type WorkspaceView = "MAP" | "HIERARCHY";
 
 interface CreateFields {
   name: string;
@@ -81,6 +81,8 @@ export function RockdevWorkspace({
   tileError,
   drawpileClientOrigin,
   drawpileConfigurationError,
+  catalogReviewUrlTemplate,
+  catalogReviewConfigurationError,
 }: {
   merginUrl?: string;
   merginError?: string;
@@ -88,6 +90,8 @@ export function RockdevWorkspace({
   tileError?: string;
   drawpileClientOrigin?: string;
   drawpileConfigurationError?: string;
+  catalogReviewUrlTemplate?: string;
+  catalogReviewConfigurationError?: string;
 }) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<RockdevSiteState>();
@@ -273,7 +277,7 @@ export function RockdevWorkspace({
           onChange={setView}
           options={[
             { value: "MAP", label: "Map", icon: <MapIcon size={15} /> },
-            { value: "LIST", label: "List", icon: <ListIcon size={15} /> },
+            { value: "HIERARCHY", label: "Hierarchy", icon: <ListTree size={15} /> },
           ]}
         />
         <Button
@@ -339,22 +343,11 @@ export function RockdevWorkspace({
               {tileConfig ? <Typography.Text className="map-attribution" type="secondary">{tileConfig.attribution}</Typography.Text> : null}
             </>
           ) : null}
-          {page && view === "LIST" ? (
-            <List
-              dataSource={page.sites}
-              locale={{ emptyText: "No development locations match these filters." }}
-              renderItem={(site) => (
-                <List.Item
-                  className={site.id === selectedSiteId ? "site-list-item site-list-item--selected" : "site-list-item"}
-                  actions={[<Button key="select" type="link" onClick={() => setSelectedSiteId(site.id)}>Details</Button>]}
-                >
-                  <List.Item.Meta
-                    avatar={<MapPinned size={21} />}
-                    title={site.name}
-                    description={<Space wrap><StateTag site={site} /><Tag>{site.source === "DIRECT" ? "Web" : "Mergin"}</Tag></Space>}
-                  />
-                </List.Item>
-              )}
+          {page && view === "HIERARCHY" ? (
+            <RockdevHierarchyView
+              sites={page.sites}
+              {...(selectedSiteId ? { selectedSiteId } : {})}
+              onSelectSite={setSelectedSiteId}
             />
           ) : null}
           {page && page.total > 0 ? (
@@ -391,6 +384,15 @@ export function RockdevWorkspace({
                   {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
                   {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
                 />
+                {page?.capabilities.canCurate ? (
+                  <RockdevPromotionPanel
+                    siteId={selectedSite.id}
+                    {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
+                    {...(catalogReviewConfigurationError
+                      ? { catalogReviewConfigurationError }
+                      : {})}
+                  />
+                ) : null}
               </Space>
             </Card>
           ) : (

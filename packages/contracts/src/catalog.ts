@@ -8,6 +8,15 @@ import {
 } from "./common.js";
 
 export const CatalogProposalSourceSchema = z.enum(["CLIMBING_INGEST", "ROCKDEV"]);
+export const CatalogProposalStateSchema = z.enum([
+  "SUBMITTED",
+  "IN_REVIEW",
+  "CHANGES_REQUESTED",
+  "ACCEPTED",
+  "REJECTED",
+  "WITHDRAWN",
+]);
+export type CatalogProposalState = z.infer<typeof CatalogProposalStateSchema>;
 export const CatalogPlaceKindSchema = z.enum([
   "REGION",
   "AREA",

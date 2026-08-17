@@ -63,6 +63,40 @@ export function drawpileSessionUrl(clientOrigin: string, sessionUlid: string): s
   return url.href;
 }
 
+export function configuredCatalogReviewUrl(
+  templateValue: unknown,
+  proposalId: string,
+): string | undefined {
+  if (templateValue === undefined || templateValue === "") return undefined;
+  if (typeof templateValue !== "string") {
+    throw new Error("The Catalog review URL template must be a string.");
+  }
+  if (templateValue.split("{proposalId}").length !== 2) {
+    throw new Error("The Catalog review URL template must contain {proposalId} exactly once.");
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(proposalId)) {
+    throw new Error("The Catalog proposal identifier is invalid.");
+  }
+  let url: URL;
+  try {
+    url = new URL(templateValue.replace("{proposalId}", proposalId));
+  } catch {
+    throw new Error("The Catalog review URL template must be an absolute HTTPS URL.");
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    throw new Error(
+      "The Catalog review URL template must use HTTPS without credentials, query, or fragment.",
+    );
+  }
+  return url.href;
+}
+
 export function configuredRockdevMapTiles(
   urlTemplateValue: unknown,
   attributionValue: unknown,

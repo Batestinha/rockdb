@@ -10,6 +10,7 @@ import {
   PiwigoServiceOperationAuthorizationResponseV1Schema,
   PiwigoSubjectAuthorizationRequestV1Schema,
   RockdevBoulderCreateRequestSchema,
+  RockdevCatalogProposalRequestSchema,
   RockdevLineCreateRequestSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadCompletionRequestSchema,
@@ -17,6 +18,7 @@ import {
   RockdevSiteCreateRequestSchema,
   RockdevSiteStateSchema,
   RockdevSiteTransitionRequestSchema,
+  RockdevPromotionSnapshotRequestSchema,
   RockdevTopoStartRequestSchema,
   UuidSchema,
 } from "@topomare/contracts";
@@ -68,6 +70,10 @@ import {
   RockdevSiteService,
   RockdevSiteWorkflowError,
 } from "./rockdev/site-service.js";
+import {
+  RockdevPromotionError,
+  RockdevPromotionService,
+} from "./rockdev/promotion-service.js";
 import { WebAuthService } from "./web-auth-service.js";
 
 const CatalogSearchQuerySchema = z
@@ -98,6 +104,7 @@ const RockdevSiteParamsSchema = z.object({ siteId: UuidSchema }).strict();
 const RockdevBoulderParamsSchema = z.object({ boulderId: UuidSchema }).strict();
 const RockdevUploadParamsSchema = z.object({ uploadId: UuidSchema }).strict();
 const RockdevDrawingParamsSchema = z.object({ drawingDocumentId: UuidSchema }).strict();
+const RockdevPromotionSnapshotParamsSchema = z.object({ snapshotId: UuidSchema }).strict();
 const RockdevSiteListQuerySchema = z
   .object({
     q: z.string().trim().max(240).default(""),
@@ -253,6 +260,7 @@ export function createServer(input: {
     input.rockdevMediaGateway,
   );
   const rockdevSites = new RockdevSiteService(input.pool, access);
+  const rockdevPromotions = new RockdevPromotionService(input.pool, access, proposals);
 
   const requireCsrf = async (request: Parameters<typeof requirePrincipal>[0], reply: Parameters<typeof requirePrincipal>[1]) => {
     const principal = requireResolvedPrincipal(request);
@@ -714,13 +722,17 @@ export function createServer(input: {
       return reply.code(403).send({ error: "submitter_mismatch" });
     }
 
-    const applicationKey = parsed.data.sourceSystem === "ROCKDEV" ? "rockdev" : "climbing-ingest";
-    const permissionKey =
-      parsed.data.sourceSystem === "ROCKDEV" ? "rockdev.curate" : "climbing_ingest.submit";
+    if (parsed.data.sourceSystem === "ROCKDEV") {
+      return reply.code(409).send({
+        error: "rockdev_snapshot_submission_required",
+        message: "Rockdev proposals are submitted only from immutable curator snapshots",
+      });
+    }
+
     const decision = await access.check({
       userId: principal.userId,
-      applicationKey,
-      permissionKey,
+      applicationKey: "climbing-ingest",
+      permissionKey: "climbing_ingest.submit",
     });
     if (!decision.allowed) {
       return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
@@ -948,6 +960,142 @@ export function createServer(input: {
     ...rockdevBrowserReadHandlers,
     requireCsrf,
   ];
+
+  const rockdevPromotionErrorResponse = (
+    error: unknown,
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    if (!(error instanceof RockdevPromotionError)) throw error;
+    const statusCode =
+      error.code === "permission_denied"
+        ? 403
+        : error.code === "site_not_found" || error.code === "snapshot_not_found"
+          ? 404
+          : 409;
+    return reply.code(statusCode).send({
+      error: error.code,
+      message: error.message,
+      ...(error.accessReason ? { reason: error.accessReason } : {}),
+    });
+  };
+
+  server.get(
+    "/v1/rockdev/sites/:siteId/promotion-status",
+    { preHandler: rockdevBrowserReadHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevSiteParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_promotion_site",
+          issues: params.error.issues,
+        });
+      }
+      try {
+        return await rockdevPromotions.latestStatus(principal.userId, params.data.siteId);
+      } catch (error) {
+        return rockdevPromotionErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.get(
+    "/v1/rockdev/sites/:siteId/promotion-readiness",
+    { preHandler: rockdevBrowserReadHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevSiteParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_promotion_site",
+          issues: params.error.issues,
+        });
+      }
+      try {
+        return await rockdevPromotions.readiness(principal.userId, params.data.siteId);
+      } catch (error) {
+        return rockdevPromotionErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/sites/:siteId/promotion-snapshots",
+    { preHandler: rockdevBrowserMutationHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevSiteParamsSchema.safeParse(request.params);
+      const body = RockdevPromotionSnapshotRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_promotion_snapshot",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        const result = await rockdevPromotions.createSnapshot(
+          principal.userId,
+          params.data.siteId,
+          body.data,
+        );
+        return reply.code(result.created ? 201 : 200).send(result);
+      } catch (error) {
+        return rockdevPromotionErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.get(
+    "/v1/rockdev/promotion-snapshots/:snapshotId",
+    { preHandler: rockdevBrowserReadHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevPromotionSnapshotParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_promotion_snapshot_id",
+          issues: params.error.issues,
+        });
+      }
+      try {
+        return await rockdevPromotions.status(principal.userId, params.data.snapshotId);
+      } catch (error) {
+        return rockdevPromotionErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/promotion-snapshots/:snapshotId/catalog-submission",
+    { preHandler: rockdevBrowserMutationHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevPromotionSnapshotParamsSchema.safeParse(request.params);
+      const body = RockdevCatalogProposalRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_catalog_submission",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        const result = await rockdevPromotions.submitSnapshot(
+          principal.userId,
+          params.data.snapshotId,
+          body.data,
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) {
+        return rockdevPromotionErrorResponse(error, reply);
+      }
+    },
+  );
 
   server.get(
     "/v1/rockdev/sites/:siteId/media",

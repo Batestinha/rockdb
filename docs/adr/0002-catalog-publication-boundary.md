@@ -19,6 +19,16 @@ changing places. Runtime and integration roles must not receive direct write
 privileges on catalog tables. Database triggers are defense in depth; arbitrary
 direct SQL at a different isolation level is not a supported write interface.
 
+Rockdev's runtime submission path is narrower than the generic proposal
+contract. A `rockdev.curate` user first reviews readiness for one exact site
+aggregate revision and visibility. Rockdev then stores and seals an immutable
+snapshot containing its hierarchy, accepted protected-photo evidence, verified
+Drawpile exports, and the derived `CatalogProposalEnvelopeV1`. Submission reads
+that envelope back from the sealed snapshot and calls the catalog proposal
+service inside the same transaction that records the Rockdev submission,
+promotion event, audit event, and outbox message. The public generic proposal
+route is ingestion-only and rejects caller-authored Rockdev envelopes.
+
 ## Consequences
 
 - Multiple sources can describe the same physical boulder without creating

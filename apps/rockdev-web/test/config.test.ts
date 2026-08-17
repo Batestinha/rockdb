@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   configuredDrawpileClientUrl,
+  configuredCatalogReviewUrl,
   configuredMerginProjectUrl,
   configuredRockdevMapTiles,
   drawpileSessionUrl,
@@ -67,5 +68,27 @@ describe("Rockdev map tile configuration", () => {
     expect(() =>
       configuredRockdevMapTiles("https://tiles.example.invalid/{z}/{x}.png", "Example"),
     ).toThrow(/\{y\}/u);
+  });
+});
+
+describe("Rockdev Catalog review link configuration", () => {
+  it("substitutes one exact proposal ID into a credential-free HTTPS template", () => {
+    const proposalId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
+    expect(
+      configuredCatalogReviewUrl(
+        "https://catalog.example.invalid/review/proposals/{proposalId}",
+        proposalId,
+      ),
+    ).toBe(`https://catalog.example.invalid/review/proposals/${proposalId}`);
+    expect(configuredCatalogReviewUrl(undefined, proposalId)).toBeUndefined();
+    expect(() =>
+      configuredCatalogReviewUrl("https://catalog.example.invalid/review", proposalId),
+    ).toThrow(/\{proposalId\}/u);
+    expect(() =>
+      configuredCatalogReviewUrl(
+        "https://user:secret@catalog.example.invalid/{proposalId}",
+        proposalId,
+      ),
+    ).toThrow(/without credentials/u);
   });
 });
