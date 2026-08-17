@@ -38,11 +38,15 @@ Rockdev map/hierarchy and state-transition workflow, intake/drawing ledgers,
 direct boulder, protected-photo, transactionally frozen topo workflows,
 immutable curator-reviewed Rockdev-to-Catalog proposal submission, and a
 separate capability-authenticated protected-media gateway. The gateway, strict
-Drawpile provisioning/layer contracts, crash-safe Drawpile outbox worker target,
-and database reconciliation ledger are implemented but undeployed; the pinned
-native-protocol companion that actually hosts sessions and writes layers is a
-separate remaining gate, including provisioning its dedicated internal
-`HOST`+`PERSIST` account and session operator authority. Mergin has a
+Drawpile provisioning/layer contracts, crash-safe Drawpile outbox worker,
+durable HTTPS command-agent candidate, and database reconciliation ledger are
+implemented but undeployed. The combined command-agent image deliberately
+remains release-blocked until its exact native-protocol image, route replay,
+dedicated internal `HOST`+`PERSIST` account, server certificate, and derived
+session-operator authority are pinned and rehearsed together. The runtime must
+also pin the Topomare 2.3.0 server fork that advertises and implements
+`topomare-durable-sync-v1`; the official stock image cannot back a durable
+command receipt. Mergin has a
 digest-pinned, deployment-disabled production target, native exact-version
 GeoPackage/GeoDiff extraction, and a durable sequential poller.
 Reviewed Mergin desktop/mobile acceptance, account/project provisioning,

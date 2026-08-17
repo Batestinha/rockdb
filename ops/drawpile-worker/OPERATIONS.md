@@ -102,10 +102,12 @@ Drawpile health checks pass may the exact-Origin public route reopen.
 
 This worker does not close these separately reviewed milestones:
 
-- the pinned protocol companion implementation and its server-side durable
-  command/result store, dedicated internal account provisioning, and operator-
-  authority verification (the administration `/users` drain is not an
-  `/accounts` inventory);
+- the exact native companion image pin, dedicated internal account
+  provisioning, derived operator-authority verification, exact custom
+  Drawpile server fork/image provenance, live `topomare-durable-sync-v1`
+  readiness, and combined provision/route/SIGKILL crash-replay rehearsal (the
+  durable outer store is packaged in `ops/drawpile-command-agent`, while
+  `/users` drain is not `/accounts` inventory);
 - the self-hosted Drawpile browser artifact inventory;
 - frozen-history cut, retained raw history, ACL-filtered replay and immutable
   export verifier; or

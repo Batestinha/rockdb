@@ -179,6 +179,7 @@ export const DrawpileRouteLayerAgentRequestSchema = CommandEnvelopeSchema.extend
   lineId: UuidSchema,
   semanticLayerId: UuidSchema,
   stableCode: DrawpileStableCodeSchema,
+  label: DrawpileRouteLabelSchema,
   layerName: DrawpileLayerNameSchema,
   brushPolicy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
 })
@@ -189,6 +190,13 @@ export const DrawpileRouteLayerAgentRequestSchema = CommandEnvelopeSchema.extend
         code: z.ZodIssueCode.custom,
         path: ["idempotencyKey"],
         message: "route-layer idempotency key must be derived from the line ID",
+      });
+    }
+    if (value.layerName !== drawpileRouteLayerName(value.stableCode, value.label)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["layerName"],
+        message: "route-layer name must be derived from the original label",
       });
     }
   });
@@ -282,7 +290,11 @@ export const DrawpileCommandAgentRejectionSchema = z.discriminatedUnion("command
   CommandEnvelopeSchema.extend({
     status: z.literal("rejected"),
     commandTopic: z.literal("drawpile.route_layer.create"),
-    code: z.enum(["layer_identity_conflict", "document_unavailable"]),
+    code: z.enum([
+      "layer_identity_conflict",
+      "session_contract_mismatch",
+      "document_unavailable",
+    ]),
   }).strict(),
 ]);
 

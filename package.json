@@ -12,9 +12,9 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/web-ui run build && npm run build --workspaces --if-present",
-    "typecheck": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/web-ui run build && npm run typecheck --workspaces --if-present",
-    "test": "npm run test:scripts && npm --workspace @topomare/contracts run build && npm --workspace @topomare/web-ui run build && npm run test --workspaces --if-present",
+    "build": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run build --workspaces --if-present",
+    "typecheck": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run typecheck --workspaces --if-present",
+    "test": "npm run test:scripts && npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run test --workspaces --if-present",
     "test:scripts": "vitest run scripts/test",
     "test:integration": "npm --workspace @topomare/api run test:integration",
     "test:integration:isolated": "./scripts/integration-test.sh",

@@ -438,6 +438,7 @@ export class DrawpileOutboxWorker {
       lineId: payload.lineId,
       semanticLayerId: payload.semanticLayerId,
       stableCode: payload.stableCode,
+      label: payload.label,
       layerName: payload.layerName,
       brushPolicy: payload.brushPolicy,
     });

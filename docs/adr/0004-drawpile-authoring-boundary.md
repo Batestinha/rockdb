@@ -10,11 +10,12 @@ photo is copied into a known bottom `PHOTO` layer, while each proposed line has
 one stable semantic Rockdev identifier and one separately recorded Drawpile
 numeric layer identifier.
 
-That service account is a target requirement, not a capability of the current
-server scaffold or outbox worker. The still-unimplemented pinned native-
-protocol companion must provision and exclusively own a dedicated internal
-account with `HOST` and `PERSIST`, plus either per-session operator authority or
-one deliberately enduring operator connection. Drawpile's administration
+That service account is a target requirement, not a capability of the server
+scaffold or outbox worker. The release-blocked command-agent candidate owns the
+durable HTTPS boundary, exact protected-media decoder, and anonymous-FD runner,
+while the separately pinned native-protocol image must provision and
+exclusively own a dedicated internal account with `HOST` and `PERSIST` plus
+per-session derived operator authority. Drawpile's administration
 `/users` endpoint reports connected users; an empty response is a cutover-drain
 check and does not prove that the required account exists in `/accounts`.
 
@@ -48,6 +49,19 @@ The protected-media decoder admits only opaque canonical RGBA8 pixels. This
 keeps the exact bytes representable across Drawpile's premultiplied `QImage`
 storage path; the companion still verifies the byte-exact conversion before
 hosting and rejects any mismatch.
+The outer service independently reconstructs the PostgreSQL `jsonb::text`
+payload digest (including the original route label), writes a
+`synchronous=FULL` PENDING receipt before side effects, excludes the expiring
+read authorization from durable identity, and retains successful provision
+evidence for strict PHOTO/session verification around route-layer mutation.
+Before reporting readiness, its credential-free native probe completes STARTTLS
+against the exact pinned server certificate and requires the fork-only
+`TOPOMARE-DURABLE-SYNC-V1` greeting. Every successful native mutation then
+requires the operator-only `topomare-durable-sync: synced-v1` acknowledgement
+after verification. Stock Drawpile 2.3.0 lacks this disk-sync boundary and is
+not an acceptable runtime image even though public receipts continue to report
+the compatible release and protocol numbers; immutable image and source
+provenance must distinguish the reviewed Topomare fork.
 
 Database-owned claim and completion functions are the reconciliation boundary.
 They recover stale attempts, append claim/failure/success evidence, re-check

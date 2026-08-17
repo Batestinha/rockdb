@@ -15,10 +15,15 @@ commands. Consequently, this worker refuses to start until a private companion
 publishes the exact `topomare-drawpile-command-agent` contract for Drawpile
 2.3.0/protocol 25.1. There is no administrative-API emulation, guest host,
 password account, template fallback, or direct state-file mutation.
-That separate companion must also provision and exclusively control its
-dedicated Drawpile internal `HOST`+`PERSIST` account and session operator
-authority; neither this worker nor the current `ops/drawpile` server scaffold
-does so.
+The release-blocked candidate for that boundary lives in
+`ops/drawpile-command-agent`. It durably verifies command identity and invokes
+the native image, which must provision and exclusively control its dedicated
+Drawpile internal `HOST`+`PERSIST` account and derived session operator
+authority. Its live readiness also requires the Topomare 2.3.0 server fork's
+credential-free `topomare-durable-sync-v1` greeting; command success requires
+that fork's operator-only disk-sync acknowledgement. Neither this worker nor
+the official image pinned by the current standalone `ops/drawpile` server
+scaffold provides that durable command boundary.
 
 ## Durable command model
 

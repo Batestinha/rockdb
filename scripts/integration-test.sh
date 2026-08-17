@@ -89,6 +89,8 @@ TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- -
 TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration
 TOPOMARE_RETENTION_TEST_DATABASE_URL="$database_url" \
   npm --workspace @topomare/media-retention-worker run test:integration
+TOPOMARE_DRAWPILE_AGENT_TEST_DATABASE_URL="$database_url" \
+  npm --workspace @topomare/drawpile-command-agent run test:integration
 TOPOMARE_DATABASE_URL="$database_url" npm run iam:reconcile-applications -- \
   --registry ops/application-registry/applications.example.json
 TOPOMARE_DATABASE_URL="$database_url" npm run iam:reconcile-applications -- \

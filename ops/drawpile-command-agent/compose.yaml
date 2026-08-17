@@ -1,0 +1,91 @@
+name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}
+
+# Merge this candidate overlay with ../drawpile/compose.yaml. Sharing the
+# Drawpile server network namespace is intentional: its native listener is
+# loopback-only and is never published on the host.
+services:
+  drawpile-srv:
+    # This deliberately overrides ops/drawpile/compose.yaml. Stock Drawpile
+    # 2.3.0 has no durable recording acknowledgement and is not compatible
+    # with the command-agent receipt boundary.
+    image: ${TOPOMARE_DRAWPILE_SERVER_IMAGE:?set Topomare durable-sync server image}
+
+  drawpile-command-agent:
+    image: ${TOPOMARE_DRAWPILE_AGENT_IMAGE:?set command-agent image}
+    network_mode: service:drawpile-srv
+    depends_on:
+      drawpile-srv:
+        condition: service_started
+    environment:
+      TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: 0.0.0.0
+      TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT: ${TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT:?set HTTPS port}
+      TOPOMARE_DRAWPILE_AGENT_STATE_ROOT: /var/lib/topomare/drawpile-command-agent
+      TOPOMARE_DRAWPILE_AGENT_SERVICE_TOKEN_FILE: /run/secrets/service-token
+      TOPOMARE_DRAWPILE_AGENT_TLS_KEY_FILE: /run/secrets/tls-key
+      TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE: /run/secrets/tls-certificate
+      TOPOMARE_DRAWPILE_AGENT_ACCOUNT_PASSWORD_FILE: /run/secrets/account-password
+      TOPOMARE_DRAWPILE_AGENT_OPERATOR_ROOT_FILE: /run/secrets/operator-root
+      TOPOMARE_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE: /run/secrets/drawpile-server-certificate
+      TOPOMARE_DRAWPILE_AGENT_NATIVE_EXECUTABLE: /usr/local/bin/topomare-drawpile-native
+      TOPOMARE_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN: ${TOPOMARE_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN:?set protected-media origin}
+      TOPOMARE_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: ${TOPOMARE_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256:?set decoder digest}
+      TOPOMARE_DRAWPILE_AGENT_MAXIMUM_BACKGROUND_BYTES: ${TOPOMARE_DRAWPILE_AGENT_MAXIMUM_BACKGROUND_BYTES:?set byte bound}
+      TOPOMARE_DRAWPILE_AGENT_MAXIMUM_PIXELS: ${TOPOMARE_DRAWPILE_AGENT_MAXIMUM_PIXELS:?set pixel bound}
+      TOPOMARE_DRAWPILE_AGENT_MEDIA_TIMEOUT_MS: ${TOPOMARE_DRAWPILE_AGENT_MEDIA_TIMEOUT_MS:?set media timeout}
+      TOPOMARE_DRAWPILE_AGENT_NATIVE_TIMEOUT_MS: ${TOPOMARE_DRAWPILE_AGENT_NATIVE_TIMEOUT_MS:?set native timeout}
+      TOPOMARE_DRAWPILE_AGENT_READINESS_TIMEOUT_MS: ${TOPOMARE_DRAWPILE_AGENT_READINESS_TIMEOUT_MS:?set readiness timeout}
+      TOPOMARE_DRAWPILE_AGENT_MINIMUM_AUTHORIZATION_LIFETIME_MS: ${TOPOMARE_DRAWPILE_AGENT_MINIMUM_AUTHORIZATION_LIFETIME_MS:?set auth lifetime}
+      TOPOMARE_DRAWPILE_AGENT_MAXIMUM_CONCURRENT_COMMANDS: ${TOPOMARE_DRAWPILE_AGENT_MAXIMUM_CONCURRENT_COMMANDS:?set concurrency}
+      TOPOMARE_DRAWPILE_AGENT_MAXIMUM_CONNECTIONS: ${TOPOMARE_DRAWPILE_AGENT_MAXIMUM_CONNECTIONS:?set connection bound}
+      TOPOMARE_DRAWPILE_AGENT_REQUEST_TIMEOUT_MS: ${TOPOMARE_DRAWPILE_AGENT_REQUEST_TIMEOUT_MS:?set request timeout}
+    user: "10001:10001"
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_DRAWPILE_AGENT_STATE_ROOT:?set state root}
+        target: /var/lib/topomare/drawpile-command-agent
+        bind: { selinux: Z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_DRAWPILE_AGENT_SECRET_ROOT:?set secret root}/service-token
+        target: /run/secrets/service-token
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_DRAWPILE_AGENT_SECRET_ROOT:?set secret root}/tls-key
+        target: /run/secrets/tls-key
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_DRAWPILE_AGENT_SECRET_ROOT:?set secret root}/tls-certificate
+        target: /run/secrets/tls-certificate
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_DRAWPILE_AGENT_SECRET_ROOT:?set secret root}/account-password
+        target: /run/secrets/account-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_DRAWPILE_AGENT_SECRET_ROOT:?set secret root}/operator-root
+        target: /run/secrets/operator-root
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_DRAWPILE_AGENT_SECRET_ROOT:?set secret root}/drawpile-server-certificate
+        target: /run/secrets/drawpile-server-certificate
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 150s
+    mem_limit: 768m
+    pids_limit: 128
+    ulimits:
+      core: { soft: 0, hard: 0 }
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }

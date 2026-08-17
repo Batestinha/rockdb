@@ -305,6 +305,7 @@ describe("Drawpile command-agent HTTP boundary", () => {
         lineId,
         semanticLayerId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d24",
         stableCode: "R000001",
+        label: "North Arete",
         layerName: "R000001 North Arete",
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
       }),

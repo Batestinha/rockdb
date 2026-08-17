@@ -425,6 +425,7 @@ describe("Drawpile outbox worker durable reconciliation", () => {
       commandTopic: "drawpile.route_layer.create",
     });
     expect(agent.layerRequests).toHaveLength(1);
+    expect(agent.layerRequests[0]?.label).toBe("North arete");
     expect(agent.layerRequests[0]?.layerName).toMatch(/^R[0-9]+ North arete$/u);
 
     const state = await pool.query<{
