@@ -1,30 +1,40 @@
-import { createHash, sign, verify } from "node:crypto";
-import type { KeyObject } from "node:crypto";
+import { createHash, createPublicKey, KeyObject, sign, verify } from "node:crypto";
 import {
   canonicalJson,
-  IdentityMigrationLedgerV1Schema,
-  type IdentityMigrationLedgerV1,
+  IdentityLedgerSigningKeyIdSchema,
+  IdentityMigrationLedgerV2Schema,
+  type IdentityMigrationLedgerV2,
 } from "@topomare/contracts";
 import { z } from "zod";
 
 export const DetachedLedgerSignatureSchema = z
   .object({
     algorithm: z.literal("Ed25519"),
-    keyId: z.string().min(1).max(255),
+    keyId: IdentityLedgerSigningKeyIdSchema,
     contentSha256: z.string().regex(/^[a-f0-9]{64}$/u),
     signatureBase64: z
       .string()
       .length(88)
-      .regex(/^[A-Za-z0-9+/]{86}==$/u, "expected canonical base64 for a 64-byte Ed25519 signature"),
+      .regex(/^[A-Za-z0-9+/]{86}==$/u, "expected base64 for a 64-byte Ed25519 signature")
+      .refine(
+        (value) => Buffer.from(value, "base64").toString("base64") === value,
+        "expected canonical base64 for a 64-byte Ed25519 signature",
+      ),
   })
   .strict();
 export type DetachedLedgerSignature = z.infer<typeof DetachedLedgerSignatureSchema>;
 
-export function parseLedger(input: unknown): IdentityMigrationLedgerV1 {
-  return IdentityMigrationLedgerV1Schema.parse(input);
+export function publicKeySpkiSha256(key: KeyObject | string | Buffer): string {
+  const publicKey = key instanceof KeyObject && key.type === "public" ? key : createPublicKey(key);
+  const spki = publicKey.export({ type: "spki", format: "der" });
+  return createHash("sha256").update(spki).digest("hex");
 }
 
-export function ledgerBytes(ledger: IdentityMigrationLedgerV1): Buffer {
+export function parseLedger(input: unknown): IdentityMigrationLedgerV2 {
+  return IdentityMigrationLedgerV2Schema.parse(input);
+}
+
+export function ledgerBytes(ledger: IdentityMigrationLedgerV2): Buffer {
   return Buffer.from(canonicalJson(ledger), "utf8");
 }
 
@@ -34,23 +44,21 @@ function signedMetadataBytes(input: {
   contentSha256: string;
 }): Buffer {
   return Buffer.from(
-    `topomare.identity-ledger-signature.v1\n${canonicalJson(input)}`,
+    `topomare.identity-ledger-signature.v2\n${canonicalJson(input)}`,
     "utf8",
   );
 }
 
 export function signLedger(
-  ledger: IdentityMigrationLedgerV1,
+  ledger: IdentityMigrationLedgerV2,
   privateKey: KeyObject | string | Buffer,
   keyId: string,
 ): DetachedLedgerSignature {
-  if (!keyId || keyId.length > 255) {
-    throw new Error("keyId must contain 1 to 255 characters");
-  }
+  const parsedKeyId = IdentityLedgerSigningKeyIdSchema.parse(keyId);
   const bytes = ledgerBytes(ledger);
   const metadata = {
     algorithm: "Ed25519",
-    keyId,
+    keyId: parsedKeyId,
     contentSha256: createHash("sha256").update(bytes).digest("hex"),
   } as const;
   return {
@@ -60,7 +68,7 @@ export function signLedger(
 }
 
 export function verifyLedgerSignature(
-  ledger: IdentityMigrationLedgerV1,
+  ledger: IdentityMigrationLedgerV2,
   signatureInput: unknown,
   publicKey: KeyObject | string | Buffer,
 ): DetachedLedgerSignature {

@@ -17,14 +17,17 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --exclude test/identity-ledger-migration.integration.test.ts",
+    "test:integration": "vitest run test/identity-ledger-migration.integration.test.ts"
   },
   "dependencies": {
     "@topomare/contracts": "0.1.0",
+    "pg": "^8.22.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
+    "@types/pg": "^8.15.5",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"
   }

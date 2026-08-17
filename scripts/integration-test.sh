@@ -4,6 +4,8 @@ set -euo pipefail
 project_name="topomare-platform-integration"
 database_port="${TOPOMARE_TEST_DATABASE_PORT:-55432}"
 database_url="postgresql://topomare_test:local-test-only@127.0.0.1:${database_port}/topomare_test"
+identity_database_name="topomare_identity_migration_test"
+identity_database_url="postgresql://topomare_test:local-test-only@127.0.0.1:${database_port}/${identity_database_name}"
 postgres_image="${TOPOMARE_POSTGRES_IMAGE:-postgis/postgis:16-3.4}"
 
 cleanup() {
@@ -62,3 +64,10 @@ TOPOMARE_DATABASE_URL="$database_url" npm run iam:reconcile-applications -- \
   --registry ops/application-registry/applications.example.json
 TOPOMARE_DATABASE_URL="$database_url" npm run iam:reconcile-applications -- \
   --registry ops/application-registry/applications.example.json
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  createdb --username topomare_test --owner topomare_test "$identity_database_name"
+TOPOMARE_DATABASE_URL="$identity_database_url" npm run db:migrate
+TOPOMARE_DATABASE_URL="$identity_database_url" npm run db:verify
+TOPOMARE_MIGRATION_TEST_DATABASE_URL="$identity_database_url" \
+  TOPOMARE_MIGRATION_TEST_DISPOSABLE=1 \
+  npm --workspace @topomare/migration-tools run test:integration

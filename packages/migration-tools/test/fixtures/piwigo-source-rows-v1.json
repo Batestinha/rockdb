@@ -1,0 +1,136 @@
+{
+  "users": [
+    { "id": 12, "username": "ＡLICE", "mailAddress": "alice@example.test" },
+    { "id": 2, "username": "guest", "mailAddress": null },
+    { "id": 11, "username": " Alice ", "mailAddress": "ALICE@example.test" }
+  ],
+  "userInfos": [
+    { "userId": 11, "status": "normal", "registrationDate": "2026-08-14T09:00:00Z", "level": 0 },
+    { "userId": 2, "status": "guest", "registrationDate": null, "level": 0 },
+    { "userId": 12, "status": "webmaster", "registrationDate": "2026-08-15T10:30:00Z", "level": 8 }
+  ],
+  "groups": [
+    { "id": 7, "name": "Pending Approval", "isDefault": false },
+    { "id": 3, "name": "Gallery Members", "isDefault": true }
+  ],
+  "userGroups": [
+    { "userId": 12, "groupId": 3 },
+    { "userId": 11, "groupId": 7 }
+  ],
+  "userCategoryAccess": [
+    { "userId": 12, "categoryId": 42 }
+  ],
+  "groupCategoryAccess": [
+    { "groupId": 3, "categoryId": 41 }
+  ],
+  "categories": [
+    {
+      "id": 42,
+      "parentId": 1,
+      "upperCategoryIds": [1, 42],
+      "status": "public",
+      "visible": false,
+      "communityOwnerUserId": 12
+    },
+    {
+      "id": 1,
+      "parentId": null,
+      "upperCategoryIds": [1],
+      "status": "public",
+      "visible": true,
+      "communityOwnerUserId": null
+    },
+    {
+      "id": 41,
+      "parentId": 1,
+      "upperCategoryIds": [1, 41],
+      "status": "private",
+      "visible": true,
+      "communityOwnerUserId": 11
+    }
+  ],
+  "communityConfiguration": {
+    "userAlbumsEnabled": false,
+    "userAlbumsParentCategoryId": null
+  },
+  "communityPermissions": [
+    {
+      "id": 3,
+      "type": "group",
+      "groupId": 3,
+      "userId": null,
+      "categoryId": 42,
+      "userAlbum": false,
+      "recursive": true,
+      "createSubcategories": false,
+      "moderated": true,
+      "nbPhotos": 0,
+      "storageMegabytes": -1
+    },
+    {
+      "id": 1,
+      "type": "any_registered_user",
+      "groupId": null,
+      "userId": null,
+      "categoryId": 1,
+      "userAlbum": false,
+      "recursive": true,
+      "createSubcategories": true,
+      "moderated": false,
+      "nbPhotos": null,
+      "storageMegabytes": null
+    },
+    {
+      "id": 2,
+      "type": "user",
+      "groupId": null,
+      "userId": 11,
+      "categoryId": 41,
+      "userAlbum": false,
+      "recursive": false,
+      "createSubcategories": false,
+      "moderated": true,
+      "nbPhotos": 25,
+      "storageMegabytes": 512
+    }
+  ],
+  "communityDeleteGrants": [
+    {
+      "ownerUserId": 11,
+      "granteeUserId": 12,
+      "grantedOn": "2026-08-15T09:00:00Z",
+      "acceptedOn": "2026-08-15T09:05:00Z"
+    }
+  ],
+  "mediaItems": [
+    { "imageId": 103, "addedByUserId": 12, "storageCategoryId": 42, "privacyLevel": 0 },
+    { "imageId": 101, "addedByUserId": 11, "storageCategoryId": 41, "privacyLevel": 0 },
+    { "imageId": 102, "addedByUserId": 11, "storageCategoryId": 41, "privacyLevel": 8 }
+  ],
+  "mediaCategoryMemberships": [
+    { "imageId": 102, "categoryId": 42 },
+    { "imageId": 103, "categoryId": 42 },
+    { "imageId": 101, "categoryId": 41 },
+    { "imageId": 102, "categoryId": 41 }
+  ],
+  "finalizedWabpLinks": [
+    {
+      "userId": 11,
+      "scopeId": "scope-alpha",
+      "whatsappJid": "123456789@c.us",
+      "linkedOn": "2026-08-14T09:05:00Z",
+      "lastUsedOn": null
+    }
+  ],
+  "wabpAccountMarkers": [
+    { "userId": 11, "createdOn": "2026-08-14T09:01:00Z", "passwordSetupOn": null }
+  ],
+  "plugins": [
+    { "id": "piwigo-wabp-integration", "state": "active", "version": "3.1.1" },
+    { "id": "local_admin_approval", "state": "active", "version": "1.0.0" }
+  ],
+  "registrationPolicy": {
+    "allowUserRegistration": true,
+    "localAdminApprovalRegistrationOpen": true
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "snapshot": {
+    "schemaVersion": 1,
+    "source": "KEYCLOAK",
+    "issuer": "https://accounts.topomare.test/realms/topomare",
+    "providerNamespace": "https://accounts.topomare.test/realms/topomare",
+    "authorityIsolation": {
+      "externalUserFederation": "ABSENT",
+      "legacyIdentityProviders": "ABSENT"
+    },
+    "subjects": [
+      {
+        "subject": "keycloak-subject-alpha",
+        "enabled": true,
+        "emailVerified": false,
+        "localAccount": true,
+        "requiredActions": [],
+        "credentialTypes": [
+          "otp"
+        ]
+      },
+      {
+        "subject": "keycloak-subject-zeta",
+        "enabled": false,
+        "emailVerified": true,
+        "localAccount": true,
+        "requiredActions": [
+          "UPDATE_PASSWORD",
+          "VERIFY_EMAIL"
+        ],
+        "credentialTypes": [
+          "password",
+          "webauthn"
+        ]
+      }
+    ]
+  },
+  "sourceDigestSha256": "175fc7e3a229b510214b9c1a4b6c4a642610d3f5cbabdb7d0330fd4e2668116a"
+}

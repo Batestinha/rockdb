@@ -9,7 +9,9 @@ import {
   DrawpileIdentityResponseSchema,
   DrawpileHistoryIndexSchema,
   DrawpileProvisioningContractV1Schema,
-  IdentityMigrationLedgerV1Schema,
+  IdentityLedgerImportExpectationsV1Schema,
+  IdentityLedgerImportReportV1Schema,
+  IdentityMigrationLedgerV2Schema,
   MerginChangesetEnvelopeV1Schema,
   RockdevLineCreateRequestSchema,
   RockdevDrawingExportRequestSchema,
@@ -378,62 +380,107 @@ describe("Drawpile browser handoff contract", () => {
 
 describe("identity migration ledger", () => {
   const waIdentityId = "cm4waidentity0001abcdefghij";
-  const waScopeId = "cm4scope0001abcdefghijklmno";
+  const wabpScopeId = "cm4scope0001abcdefghijklmno";
+  const oidcNamespace = "https://accounts.topomare.test/realms/topomare";
+  const piwigoNamespace = "topomare-piwigo-production";
+  const wabpNamespace = "topomare-wabp-production";
   const baseLedger = {
-    version: 1 as const,
-    issuer: "https://accounts.topomare.test/realms/topomare",
+    version: 2 as const,
+    issuer: oidcNamespace,
+    providerNamespaces: {
+      oidc: oidcNamespace,
+      piwigo: piwigoNamespace,
+      wabp: wabpNamespace,
+    },
     generatedAt: "2026-08-16T10:00:00+00:00",
-    sourceDigests: { piwigo: "d".repeat(64), wabp: "e".repeat(64) },
+    evidenceDigests: {
+      oidcEnrollment: "c".repeat(64),
+      piwigo: "d".repeat(64),
+      wabp: "e".repeat(64),
+    },
     rows: [
       {
         topomareUserId: userId,
-        oidcSubject: "keycloak-subject-one",
+        displayName: "Test Climber",
+        locale: "pt-PT",
         accountState: "ACTIVE" as const,
-        piwigoUserId: 2,
-        waIdentityIds: [waIdentityId],
-        waScopeLinks: [{ waIdentityId, scopeId: waScopeId, piwigoUserId: 2 }],
-        grants: [{ applicationKey: "gallery", roleKey: "viewer", source: "migration" }],
+        oidcIdentity: {
+          providerNamespace: oidcNamespace,
+          providerSubject: "keycloak-subject-one",
+        },
+        piwigoIdentity: {
+          providerNamespace: piwigoNamespace,
+          providerSubject: 2,
+        },
+        wabpIdentities: [{
+          providerNamespace: wabpNamespace,
+          providerSubject: waIdentityId,
+        }],
+        wabpScopeLinks: [{
+          wabpProviderNamespace: wabpNamespace,
+          wabpProviderSubject: waIdentityId,
+          scopeId: wabpScopeId,
+          piwigoProviderNamespace: piwigoNamespace,
+          piwigoProviderSubject: 2,
+        }],
+        grants: [{ applicationKey: "gallery", roleKey: "viewer" }],
       },
     ],
   };
 
-  it("accepts explicit stable mappings", () => {
-    expect(IdentityMigrationLedgerV1Schema.parse(baseLedger).rows[0]).toMatchObject({
-      waIdentityIds: [waIdentityId],
-      waScopeLinks: [{ waIdentityId, scopeId: waScopeId }],
+  it("accepts complete, explicitly namespaced stable mappings", () => {
+    expect(IdentityMigrationLedgerV2Schema.parse(baseLedger).rows[0]).toMatchObject({
+      displayName: "Test Climber",
+      wabpIdentities: [{ providerSubject: waIdentityId }],
+      wabpScopeLinks: [{ wabpProviderSubject: waIdentityId, scopeId: wabpScopeId }],
     });
   });
 
-  it("accepts WABP CUID anchors but rejects malformed inferred identifiers", () => {
-    expect(IdentityMigrationLedgerV1Schema.safeParse(baseLedger).success).toBe(true);
+  it("accepts WABP CUID anchors but rejects malformed stable subjects", () => {
+    expect(IdentityMigrationLedgerV2Schema.safeParse(baseLedger).success).toBe(true);
     expect(
-      IdentityMigrationLedgerV1Schema.safeParse({
+      IdentityMigrationLedgerV2Schema.safeParse({
         ...baseLedger,
-        rows: [{ ...baseLedger.rows[0], waIdentityIds: ["invalid identity with spaces"] }],
+        rows: [{
+          ...baseLedger.rows[0],
+          wabpIdentities: [{
+            providerNamespace: wabpNamespace,
+            providerSubject: "invalid identity with spaces",
+          }],
+        }],
       }).success,
     ).toBe(false);
   });
 
-  it("rejects credentials and inferred identity fields", () => {
+  it("rejects credentials, inferred identity fields, and the retired v1 shape", () => {
     for (const forbidden of ["password", "email", "whatsappJid"]) {
-      const result = IdentityMigrationLedgerV1Schema.safeParse({
+      const result = IdentityMigrationLedgerV2Schema.safeParse({
         ...baseLedger,
         rows: [{ ...baseLedger.rows[0], [forbidden]: "must-not-be-present" }],
       });
       expect(result.success).toBe(false);
     }
+    expect(IdentityMigrationLedgerV2Schema.safeParse({ ...baseLedger, version: 1 }).success)
+      .toBe(false);
   });
 
-  it("rejects a WaIdentity linked to multiple central users", () => {
-    const result = IdentityMigrationLedgerV1Schema.safeParse({
+  it("rejects a WABP identity linked to multiple central users", () => {
+    const result = IdentityMigrationLedgerV2Schema.safeParse({
       ...baseLedger,
       rows: [
         baseLedger.rows[0],
         {
           ...baseLedger.rows[0],
           topomareUserId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
-          oidcSubject: "keycloak-subject-two",
-          piwigoUserId: 3,
+          oidcIdentity: {
+            providerNamespace: oidcNamespace,
+            providerSubject: "keycloak-subject-two",
+          },
+          piwigoIdentity: {
+            providerNamespace: piwigoNamespace,
+            providerSubject: 3,
+          },
+          wabpScopeLinks: [],
         },
       ],
     });
@@ -442,21 +489,134 @@ describe("identity migration ledger", () => {
 
   it("rejects scope links that disagree with the explicit row mappings", () => {
     const wrongWaIdentity = "cm4waidentity9999zyxwvutsrq";
-    const result = IdentityMigrationLedgerV1Schema.safeParse({
+    const result = IdentityMigrationLedgerV2Schema.safeParse({
       ...baseLedger,
       rows: [
         {
           ...baseLedger.rows[0],
-          waScopeLinks: [
+          wabpScopeLinks: [
             {
-              waIdentityId: wrongWaIdentity,
-              scopeId: waScopeId,
-              piwigoUserId: 3,
+              wabpProviderNamespace: wabpNamespace,
+              wabpProviderSubject: wrongWaIdentity,
+              scopeId: wabpScopeId,
+              piwigoProviderNamespace: piwigoNamespace,
+              piwigoProviderSubject: 3,
             },
           ],
         },
       ],
     });
     expect(result.success).toBe(false);
+  });
+
+  it("requires exact operator expectations and emits versioned reports", () => {
+    expect(IdentityLedgerImportExpectationsV1Schema.parse({
+      schemaVersion: 1,
+      expectedIssuer: oidcNamespace,
+      expectedKeyId: "cutover-2026-08",
+      expectedPublicKeySpkiSha256: "c".repeat(64),
+      expectedEvidenceDigests: baseLedger.evidenceDigests,
+      expectedProviderNamespaces: {
+        piwigo: piwigoNamespace,
+        wabp: wabpNamespace,
+      },
+    })).toMatchObject({ expectedIssuer: oidcNamespace });
+
+    expect(IdentityLedgerImportReportV1Schema.safeParse({
+      schemaVersion: 1,
+      mode: "dry-run",
+      outcome: "planned",
+      issuer: oidcNamespace,
+      ledgerGeneratedAt: baseLedger.generatedAt,
+      ledgerContentSha256: "a".repeat(64),
+      planSha256: "b".repeat(64),
+      signature: {
+        algorithm: "Ed25519",
+        keyId: "cutover-2026-08",
+        publicKeySpkiSha256: "c".repeat(64),
+      },
+      evidenceDigests: baseLedger.evidenceDigests,
+      providerNamespaces: { piwigo: piwigoNamespace, wabp: wabpNamespace },
+      totals: {
+        usersDesired: 1,
+        usersCreate: 1,
+        usersUnchanged: 0,
+        oidcIdentitiesCreate: 1,
+        oidcIdentitiesUnchanged: 0,
+        piwigoLinksCreate: 1,
+        piwigoLinksUnchanged: 0,
+        wabpLinksCreate: 1,
+        wabpLinksUnchanged: 0,
+        grantsCreate: 1,
+        grantsUnchanged: 0,
+      },
+    }).success).toBe(true);
+  });
+
+  it("requires one canonical credential-free HTTPS Keycloak realm and subject syntax", () => {
+    for (const invalidIssuer of [
+      "http://accounts.topomare.test/realms/topomare",
+      "https://operator:secret@accounts.topomare.test/realms/topomare",
+      "https://accounts.topomare.test:443/realms/topomare",
+      "https://accounts.topomare.test/realms/../realms/topomare",
+      "https://accounts.topomare.test/realms/topomare/",
+    ]) {
+      expect(IdentityMigrationLedgerV2Schema.safeParse({
+        ...baseLedger,
+        issuer: invalidIssuer,
+        providerNamespaces: { ...baseLedger.providerNamespaces, oidc: invalidIssuer },
+        rows: [{
+          ...baseLedger.rows[0],
+          oidcIdentity: {
+            ...baseLedger.rows[0].oidcIdentity,
+            providerNamespace: invalidIssuer,
+          },
+        }],
+      }).success).toBe(false);
+    }
+
+    expect(IdentityMigrationLedgerV2Schema.safeParse({
+      ...baseLedger,
+      rows: [{
+        ...baseLedger.rows[0],
+        oidcIdentity: {
+          ...baseLedger.rows[0].oidcIdentity,
+          providerSubject: "subject with spaces",
+        },
+      }],
+    }).success).toBe(false);
+  });
+
+  it("requires exact stable namespaces, safe Piwigo IDs, and signing key IDs", () => {
+    for (const invalidNamespace of [" bad", "bad namespace", `a${"b".repeat(255)}`]) {
+      expect(IdentityMigrationLedgerV2Schema.safeParse({
+        ...baseLedger,
+        providerNamespaces: {
+          ...baseLedger.providerNamespaces,
+          piwigo: invalidNamespace,
+        },
+      }).success).toBe(false);
+    }
+    expect(IdentityMigrationLedgerV2Schema.safeParse({
+      ...baseLedger,
+      rows: [{
+        ...baseLedger.rows[0],
+        piwigoIdentity: {
+          ...baseLedger.rows[0].piwigoIdentity,
+          providerSubject: Number.MAX_SAFE_INTEGER + 1,
+        },
+      }],
+    }).success).toBe(false);
+    expect(IdentityLedgerImportExpectationsV1Schema.safeParse({
+      schemaVersion: 1,
+      expectedIssuer: oidcNamespace,
+      expectedKeyId: " key with spaces ",
+      expectedPublicKeySpkiSha256: "c".repeat(64),
+      expectedEvidenceDigests: baseLedger.evidenceDigests,
+      expectedProviderNamespaces: {
+        piwigo: piwigoNamespace,
+        wabp: wabpNamespace,
+      },
+    }).success).toBe(false);
   });
 });

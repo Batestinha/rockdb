@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "issuer": "https://accounts.topomare.test/realms/topomare",
+  "providerNamespaces": {
+    "oidc": "https://accounts.topomare.test/realms/topomare",
+    "piwigo": "topomare-piwigo-production",
+    "wabp": "topomare-wabp-production"
+  },
+  "generatedAt": "2026-08-16T10:00:00+00:00",
+  "rows": [
+    {
+      "topomareUserId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
+      "displayName": "Golden Test Climber",
+      "locale": "pt-PT",
+      "accountState": "ACTIVE",
+      "oidcIdentity": {
+        "providerNamespace": "https://accounts.topomare.test/realms/topomare",
+        "providerSubject": "keycloak-subject-golden"
+      },
+      "piwigoIdentity": {
+        "providerNamespace": "topomare-piwigo-production",
+        "providerSubject": 2
+      },
+      "wabpIdentities": [
+        {
+          "providerNamespace": "topomare-wabp-production",
+          "providerSubject": "cm4waidentity0001abcdefghij"
+        }
+      ],
+      "wabpScopeLinks": [
+        {
+          "wabpProviderNamespace": "topomare-wabp-production",
+          "wabpProviderSubject": "cm4waidentity0001abcdefghij",
+          "scopeId": "cm4scope0001abcdefghijklmno",
+          "piwigoProviderNamespace": "topomare-piwigo-production",
+          "piwigoProviderSubject": 2
+        }
+      ],
+      "grants": [
+        {
+          "applicationKey": "gallery",
+          "roleKey": "viewer"
+        }
+      ]
+    }
+  ],
+  "evidenceDigests": {
+    "oidcEnrollment": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "piwigo": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "wabp": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}
