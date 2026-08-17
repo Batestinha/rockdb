@@ -44,6 +44,10 @@ immutable outbox key plus payload SHA-256. The worker never writes Drawpile
 state files, hosts through a guest/password account, or treats an admin API
 operation as a substitute. It obtains only a short-lived protected-media read
 authorization for the background and submits the complete version 2 contract.
+The protected-media decoder admits only opaque canonical RGBA8 pixels. This
+keeps the exact bytes representable across Drawpile's premultiplied `QImage`
+storage path; the companion still verifies the byte-exact conversion before
+hosting and rejects any mismatch.
 
 Database-owned claim and completion functions are the reconciliation boundary.
 They recover stale attempts, append claim/failure/success evidence, re-check

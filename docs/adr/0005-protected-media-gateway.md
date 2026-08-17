@@ -21,11 +21,16 @@ The accepted direct-upload formats are exactly JPEG, PNG, and WebP. Completion
 measures the original byte SHA-256 and size, sniffs the decoded format, rejects
 multi-page/animated input and pixel bombs, applies embedded orientation,
 converts to sRGB, and hashes a canonical header followed by the exact RGBA8
-bytes. JPEG, PNG, and WebP signatures and exact container termination are
-checked before Sharp sees the bytes; all other decoder entry points are out of
-scope. The decoder evidence is a SHA-256 of a canonical manifest containing the
-pixel contract, every Sharp/libvips/codec version, one fixed input/output
-known-answer vector, one decoder worker, and the bounded Sharp cache policy.
+bytes. The accepted RGBA8 domain is opaque-only: after color conversion every
+alpha byte must be `255`, including for formats that carry an alpha channel.
+Transparent and semi-transparent pixels fail closed because Drawpile stores
+canvas pixels through a premultiplied `QImage`, which cannot round-trip every
+unassociated RGBA tuple byte for byte. JPEG, PNG, and WebP signatures and exact
+container termination are checked before Sharp sees the bytes; all other
+decoder entry points are out of scope. The decoder evidence is a SHA-256 of a
+canonical manifest containing the pixel contract, every Sharp/libvips/codec
+version, one fixed input/output opaque known-answer vector, the opaque-only
+alpha policy, one decoder worker, and the bounded Sharp cache policy.
 Startup executes that vector and fails unless both its output and the manifest
 digest equal the reviewed release. The immutable runtime-image manifest binds
 that behavior to the exact source commit, source tree, build arguments, and

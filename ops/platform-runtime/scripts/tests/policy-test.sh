@@ -85,7 +85,7 @@ sed \
   -e "s/^TOPOMARE_MEDIA_GATEWAY_GID=.*/TOPOMARE_MEDIA_GATEWAY_GID=$(id -g)/" \
   -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_UID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_UID=$(id -u)/" \
   -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_GID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_GID=$(id -g)/" \
-  -e 's/^TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=.*/TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416/' \
+  -e 's/^TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=.*/TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264/' \
   -e 's|00000000-0000-4000-8000-000000000001|11111111-1111-4111-8111-111111111111|' \
   -e 's|media-gateway.example.invalid|media.topomare.de|g' \
   -e 's|https://mergin.example.invalid|https://mergin.topomare.de|' \
@@ -117,12 +117,12 @@ node "${runtime_dir}/scripts/write-build-manifest.mjs" \
   "$(printf 'b%.0s' {1..40})" '1.0.0-precutover.2' \
   'node@sha256:1111111111111111111111111111111111111111111111111111111111111111' \
   'nginx@sha256:2222222222222222222222222222222222222222222222222222222222222222' \
-  'e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416'
+  'b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264'
 node -e '
   const manifest = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
   if (manifest.images.length !== 7 ||
       manifest.mediaGatewayPixelDecoderSha256 !==
-        "e3badd3e61ac1b3ad7a967be0039054d75f772576d417cc5360138925cb6c416") process.exit(1);
+        "b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264") process.exit(1);
 ' "${build_manifest}"
 
 expect_validation_failure() {

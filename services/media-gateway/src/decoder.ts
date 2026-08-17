@@ -6,11 +6,11 @@ import { sha256Hex } from "./capability.js";
 export const CANONICAL_PIXEL_CONTRACT = "TOPOMARE_RGBA8_SRGB_AUTO_ORIENTED_V1";
 
 const DECODER_KNOWN_ANSWER_INPUT_BASE64 =
-  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAFUlEQVQI12P4z8DwHwgbGIA0CDAAAEPTCHnmUl2kAAAAAElFTkSuQmCC";
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQ1Y38D8IMMAYAM+YGaW/gw7sAAAAASUVORK5CYII=";
 const DECODER_KNOWN_ANSWER_INPUT_SHA256 =
-  "3a368916518828abd97730e4002cca8983307501af9914d6b98b553a0b39ec56";
+  "0c409342f72d7095afe4d67e59fbd63082162383305a7b74a6a55fa67c8bd225";
 const DECODER_KNOWN_ANSWER_PIXEL_SHA256 =
-  "e11e3f5a07a70faae6f44b46823366501dea7f3728c66790d71a76675732fbd8";
+  "cbf6bf51fff5d3809d7df963af5c55f605980451d9114cfb83761b88cf6d1ec4";
 
 sharp.concurrency(1);
 sharp.cache({ memory: 32, files: 0, items: 16 });
@@ -25,6 +25,7 @@ const decoderManifest = {
     channels: 4,
     depth: "uchar",
     orientation: "auto",
+    alpha: "opaque-only",
   },
   runtimePolicy: {
     concurrency: 1,
@@ -35,7 +36,7 @@ const decoderManifest = {
   executableKnownAnswer: {
     inputEncoding: "base64",
     inputSha256: DECODER_KNOWN_ANSWER_INPUT_SHA256,
-    inputByteSize: 99,
+    inputByteSize: 95,
     maximumPixels: 100,
     expectedMimeType: "image/png",
     expectedWidth: 2,
@@ -144,6 +145,13 @@ async function decodeCanonicalPixels(
     decoded.data.length !== width * height * 4
   ) {
     throw new Error("decoded image shape is invalid");
+  }
+  // Drawpile stores canvas pixels in a premultiplied QImage. Only opaque
+  // unassociated RGBA tuples are guaranteed to survive that conversion exactly.
+  for (let offset = 3; offset < decoded.data.length; offset += 4) {
+    if (decoded.data[offset] !== 0xff) {
+      throw new Error("decoded image contains non-opaque pixels");
+    }
   }
   const pixelHeader = Buffer.from(
     `${canonicalJson({
