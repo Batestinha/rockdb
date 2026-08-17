@@ -7,6 +7,7 @@
     "wabp": "topomare-wabp-production"
   },
   "generatedAt": "2026-08-16T10:00:00+00:00",
+  "operatorConsoleOwnerTopomareUserId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
   "rows": [
     {
       "topomareUserId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
@@ -40,6 +41,10 @@
         {
           "applicationKey": "gallery",
           "roleKey": "viewer"
+        },
+        {
+          "applicationKey": "operator-console",
+          "roleKey": "platform-operator"
         }
       ]
     }
@@ -48,5 +53,14 @@
     "oidcEnrollment": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "piwigo": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "wabp": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "composition": {
+    "captureEpochSha256": "9999999999999999999999999999999999999999999999999999999999999999",
+    "operatorMappingSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "reconciliationReportSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "joinToken": {
+      "algorithm": "HMAC-SHA-256",
+      "domain": "topomare.identity-migration.wabp-piwigo-join.v1"
+    }
   }
 }

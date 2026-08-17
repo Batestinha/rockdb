@@ -1,7 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
+  PIWIGO_COMMUNITY_EFFECTIVE_RIGHTS_CONTRACT,
+  PIWIGO_WABP_JOIN_TOKEN_ALGORITHM,
   PIWIGO_WABP_JOIN_TOKEN_DOMAIN,
+  PiwigoSourceSnapshotV1Schema,
   buildPiwigoSourceSnapshot,
   createHmacWabpJoinTokenFactory,
   type PiwigoSourceSnapshotReader,
@@ -28,6 +31,7 @@ interface SourceRows {
 
 const fixtureUrl = new URL("fixtures/piwigo-source-rows-v1.json", import.meta.url);
 const hmacKey = new Uint8Array(32).fill(0x11);
+const captureEpochSha256 = "9".repeat(64);
 
 async function sourceRows(): Promise<SourceRows> {
   return JSON.parse(await readFile(fixtureUrl, "utf8")) as SourceRows;
@@ -42,6 +46,7 @@ function reader(source: SourceRows): PiwigoSourceSnapshotReader {
 }
 
 const hmacOptions = {
+  captureEpochSha256,
   providerNamespace: "piwigo-production",
   hmacKey,
   canonicalizeWabpJid(value: string) {
@@ -64,7 +69,13 @@ describe("Piwigo source snapshot", () => {
     expect(first.canonicalPayload).toBe(second.canonicalPayload);
     expect(first.snapshotSha256).toBe(second.snapshotSha256);
     expect(first.snapshot).toMatchObject({
+      captureEpochSha256,
       providerNamespace: "piwigo-production",
+      wabpJoinTokenMetadata: {
+        algorithm: "HMAC-SHA-256",
+        domain: "topomare.identity-migration.wabp-piwigo-join.v1",
+      },
+      communityEffectiveRightsContract: "PIWIGO_COMMUNITY_16_F_EFFECTIVE_RIGHTS_V1",
       pendingApprovalGroupId: 7,
       registrationPolicy: {
         allowUserRegistration: true,
@@ -90,6 +101,7 @@ describe("Piwigo source snapshot", () => {
         mediaOwnerCount: 2,
         categoryMediaOwnerCount: 3,
         finalizedWabpLinkCount: 1,
+        pluginCount: 3,
       },
     });
     expect(first.snapshot.humanAccounts.map((row) => row.piwigoUserId)).toEqual([11, 12]);
@@ -129,6 +141,30 @@ describe("Piwigo source snapshot", () => {
         storageQuotaMegabytes: { sourceValue: -1, mode: "UNLIMITED", limit: null },
       }),
     ]);
+    expect(first.snapshot.effectiveCommunityRights).toEqual([
+      {
+        piwigoUserId: 11,
+        communityEnabled: true,
+        hasEffectiveUpload: true,
+        uploadWholeGallery: false,
+        createWholeGallery: false,
+        userAlbum: false,
+        uploadCategoryIds: [1],
+        createCategoryIds: [1],
+        permissionIds: [1, 2],
+      },
+      {
+        piwigoUserId: 12,
+        communityEnabled: true,
+        hasEffectiveUpload: true,
+        uploadWholeGallery: true,
+        createWholeGallery: true,
+        userAlbum: false,
+        uploadCategoryIds: [1, 41, 42],
+        createCategoryIds: [1, 41, 42],
+        permissionIds: [1, 3],
+      },
+    ]);
     expect(first.snapshot.communityDeleteGrants).toEqual([
       expect.objectContaining({ ownerUserId: 11, granteeUserId: 12 }),
     ]);
@@ -167,6 +203,199 @@ describe("Piwigo source snapshot", () => {
     expect(first.snapshot).not.toHaveProperty("generatedAt");
   });
 
+  it("normalizes direct, group, any-registered, and recursive Community rights", async () => {
+    const source = await sourceRows();
+    const userInfos = source.userInfos as Array<Record<string, unknown>>;
+    const categories = source.categories as Array<Record<string, unknown>>;
+    const permission = {
+      groupId: null,
+      userId: null,
+      categoryId: null,
+      userAlbum: false,
+      recursive: false,
+      createSubcategories: false,
+      moderated: false,
+      nbPhotos: null,
+      storageMegabytes: null,
+    };
+    const artifact = await buildPiwigoSourceSnapshot(
+      reader({
+        ...source,
+        userInfos: userInfos.map((row) =>
+          row.userId === 12 ? { ...row, status: "normal" } : row,
+        ),
+        categories: [
+          ...categories.map((category) => ({
+            ...category,
+            status: "public",
+            visible: true,
+          })),
+          {
+            id: 43,
+            parentId: 41,
+            upperCategoryIds: [1, 41, 43],
+            status: "public",
+            visible: true,
+            communityOwnerUserId: null,
+          },
+        ],
+        communityPermissions: [
+          {
+            ...permission,
+            id: 11,
+            type: "user",
+            userId: 11,
+            categoryId: 41,
+            recursive: true,
+            createSubcategories: true,
+          },
+          {
+            ...permission,
+            id: 12,
+            type: "group",
+            groupId: 3,
+            categoryId: 42,
+          },
+          {
+            ...permission,
+            id: 13,
+            type: "any_registered_user",
+            categoryId: 1,
+          },
+        ],
+      }),
+      hmacOptions,
+    );
+
+    expect(artifact.snapshot.effectiveCommunityRights).toEqual([
+      expect.objectContaining({
+        piwigoUserId: 11,
+        uploadCategoryIds: [1, 41, 43],
+        createCategoryIds: [41, 43],
+        permissionIds: [11, 13],
+      }),
+      expect.objectContaining({
+        piwigoUserId: 12,
+        uploadCategoryIds: [1, 42],
+        createCategoryIds: [],
+        permissionIds: [12, 13],
+      }),
+    ]);
+  });
+
+  it("pins user-album, disabled-plugin, and view-only Community behavior", async () => {
+    const userAlbumSource = await sourceRows();
+    const userAlbum = await buildPiwigoSourceSnapshot(
+      reader({
+        ...userAlbumSource,
+        communityConfiguration: {
+          userAlbumsEnabled: true,
+          userAlbumsParentCategoryId: 1,
+        },
+        communityPermissions: [
+          {
+            id: 21,
+            type: "user",
+            groupId: null,
+            userId: 11,
+            categoryId: null,
+            userAlbum: true,
+            recursive: false,
+            createSubcategories: false,
+            moderated: true,
+            nbPhotos: null,
+            storageMegabytes: null,
+          },
+        ],
+      }),
+      hmacOptions,
+    );
+    expect(userAlbum.snapshot.effectiveCommunityRights[0]).toEqual({
+      piwigoUserId: 11,
+      communityEnabled: true,
+      hasEffectiveUpload: true,
+      uploadWholeGallery: false,
+      createWholeGallery: false,
+      userAlbum: true,
+      uploadCategoryIds: [],
+      createCategoryIds: [],
+      permissionIds: [21],
+    });
+
+    const disabledSource = await sourceRows();
+    const plugins = disabledSource.plugins as Array<Record<string, unknown>>;
+    const disabled = await buildPiwigoSourceSnapshot(
+      reader({
+        ...disabledSource,
+        plugins: plugins.map((plugin) =>
+          plugin.id === "community" ? { ...plugin, state: "inactive" } : plugin,
+        ),
+      }),
+      hmacOptions,
+    );
+    expect(disabled.snapshot.effectiveCommunityRights).toEqual([
+      expect.objectContaining({
+        piwigoUserId: 11,
+        communityEnabled: false,
+        hasEffectiveUpload: false,
+        uploadCategoryIds: [],
+        permissionIds: [],
+      }),
+      expect.objectContaining({
+        piwigoUserId: 12,
+        communityEnabled: false,
+        hasEffectiveUpload: false,
+        uploadWholeGallery: false,
+        createWholeGallery: false,
+        uploadCategoryIds: [],
+        permissionIds: [],
+      }),
+    ]);
+
+    const viewOnlySource = await sourceRows();
+    const viewOnly = await buildPiwigoSourceSnapshot(
+      reader({
+        ...viewOnlySource,
+        communityPermissions: [],
+        userCategoryAccess: [{ userId: 11, categoryId: 41 }],
+      }),
+      hmacOptions,
+    );
+    expect(viewOnly.snapshot.effectiveCommunityRights[0]).toMatchObject({
+      piwigoUserId: 11,
+      communityEnabled: false,
+      hasEffectiveUpload: false,
+      uploadCategoryIds: [],
+      createCategoryIds: [],
+      permissionIds: [],
+    });
+  });
+
+  it("rejects an effective-upload attestation that disagrees with its signed facts", async () => {
+    const artifact = await buildPiwigoSourceSnapshot(reader(await sourceRows()), hmacOptions);
+    const tampered = structuredClone(artifact.snapshot);
+    tampered.effectiveCommunityRights[0]!.hasEffectiveUpload = false;
+
+    expect(PiwigoSourceSnapshotV1Schema.safeParse(tampered).success).toBe(false);
+  });
+
+  it("fails closed when the active Community plugin is outside the pinned semantics", async () => {
+    const source = await sourceRows();
+    const plugins = source.plugins as Array<Record<string, unknown>>;
+
+    await expect(
+      buildPiwigoSourceSnapshot(
+        reader({
+          ...source,
+          plugins: plugins.map((plugin) =>
+            plugin.id === "community" ? { ...plugin, version: "17.0" } : plugin,
+          ),
+        }),
+        hmacOptions,
+      ),
+    ).rejects.toMatchObject({ code: "inconsistent_source_rows" });
+  });
+
   it("reads one coherent frozen source object exactly once", async () => {
     const source = await sourceRows();
     let readCount = 0;
@@ -191,6 +420,10 @@ describe("Piwigo source snapshot", () => {
 
     expect(PIWIGO_WABP_JOIN_TOKEN_DOMAIN).toBe(
       "topomare.identity-migration.wabp-piwigo-join.v1",
+    );
+    expect(PIWIGO_WABP_JOIN_TOKEN_ALGORITHM).toBe("HMAC-SHA-256");
+    expect(PIWIGO_COMMUNITY_EFFECTIVE_RIGHTS_CONTRACT).toBe(
+      "PIWIGO_COMMUNITY_16_F_EFFECTIVE_RIGHTS_V1",
     );
     expect(token).toBe("4f5ce6171d0bb804ab9c58a47a7a5f34e4f1c3152550bc31e8fb682b6063a4f0");
   });
@@ -273,6 +506,7 @@ describe("Piwigo source snapshot", () => {
     let thrown: unknown;
     try {
       await buildPiwigoSourceSnapshot(reader(source), {
+        captureEpochSha256,
         providerNamespace: "piwigo-production",
         createWabpJoinToken: ({ whatsappJid }) => {
           throw new Error(`join adapter leaked ${whatsappJid}`);
@@ -530,6 +764,7 @@ describe("Piwigo source snapshot", () => {
           ],
         }),
         {
+          captureEpochSha256,
           providerNamespace: "piwigo-production",
           createWabpJoinToken: () => "a".repeat(64),
         },

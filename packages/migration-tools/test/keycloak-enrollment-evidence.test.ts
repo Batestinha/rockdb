@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import {
-  buildKeycloakEnrollmentEvidenceSnapshot,
-  exportKeycloakEnrollmentEvidence,
+  buildKeycloakEnrollmentEvidenceSnapshot as buildSnapshotWithEpoch,
+  exportKeycloakEnrollmentEvidence as exportEvidenceWithEpoch,
   KeycloakEnrollmentEvidenceError,
   type KeycloakEnrollmentEvidenceReadAdapter,
 } from "../src/keycloak-enrollment-evidence.js";
@@ -11,6 +11,8 @@ const issuer = "https://accounts.topomare.test/realms/topomare";
 const providerNamespace = issuer;
 const alphaSubject = "keycloak-subject-alpha";
 const zetaSubject = "keycloak-subject-zeta";
+const captureEpochSha256 = "9".repeat(64);
+const captureOptions = { captureEpochSha256 } as const;
 const fixtureUrl = new URL("./fixtures/keycloak-enrollment-evidence-v1.json", import.meta.url);
 
 function sourceRows() {
@@ -19,12 +21,14 @@ function sourceRows() {
     providerNamespace,
     externalUserFederationPresent: false,
     legacyIdentityProviderPresent: false,
+    registrationAllowed: false,
     subjects: [
       {
         subject: zetaSubject,
         enabled: false,
         emailVerified: true,
         localAccount: true,
+        platformOperatorBootstrap: false,
         requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD"],
         credentialTypes: ["webauthn", "password"],
       },
@@ -33,6 +37,7 @@ function sourceRows() {
         enabled: true,
         emailVerified: false,
         localAccount: true,
+        platformOperatorBootstrap: true,
         requiredActions: [],
         credentialTypes: ["otp"],
       },
@@ -44,6 +49,16 @@ function reader(value: unknown): KeycloakEnrollmentEvidenceReadAdapter {
   return {
     readFrozenEnrollmentEvidence: vi.fn(async () => value),
   };
+}
+
+function buildKeycloakEnrollmentEvidenceSnapshot(source: unknown) {
+  return buildSnapshotWithEpoch(source, captureOptions);
+}
+
+function exportKeycloakEnrollmentEvidence(
+  sourceReader: KeycloakEnrollmentEvidenceReadAdapter,
+) {
+  return exportEvidenceWithEpoch(sourceReader, captureOptions);
 }
 
 function expectCode(operation: () => unknown, code: string): KeycloakEnrollmentEvidenceError {
@@ -81,6 +96,14 @@ describe("Keycloak enrollment evidence snapshot", () => {
     );
     expect(first.canonicalPayload).not.toContain("generatedAt");
     expect(first.sourceDigestSha256).toMatch(/^[a-f0-9]{64}$/u);
+    expect(first.snapshot.captureEpochSha256).toBe(captureEpochSha256);
+  });
+
+  it("requires the operator-supplied coordinated capture epoch", () => {
+    expectCode(
+      () => buildSnapshotWithEpoch(sourceRows(), { captureEpochSha256: "invalid" }),
+      "INVALID_CAPTURE_EPOCH",
+    );
   });
 
   it("preserves disabled and unverified facts without inventing a readiness decision", () => {
@@ -90,6 +113,7 @@ describe("Keycloak enrollment evidence snapshot", () => {
       enabled: false,
       emailVerified: true,
       localAccount: true,
+      platformOperatorBootstrap: false,
       requiredActions: ["UPDATE_PASSWORD", "VERIFY_EMAIL"],
       credentialTypes: ["password", "webauthn"],
     });
@@ -98,11 +122,21 @@ describe("Keycloak enrollment evidence snapshot", () => {
       enabled: true,
       emailVerified: false,
       localAccount: true,
+      platformOperatorBootstrap: true,
       requiredActions: [],
       credentialTypes: ["otp"],
     });
     expect(snapshot).not.toHaveProperty("ready");
     expect(snapshot.subjects.every((subject) => !("ready" in subject))).toBe(true);
+  });
+
+  it("preserves the exact realm self-registration state for the composition freeze gate", () => {
+    const snapshot = buildKeycloakEnrollmentEvidenceSnapshot({
+      ...sourceRows(),
+      registrationAllowed: true,
+    });
+
+    expect(snapshot.authorityIsolation.registrationAllowed).toBe(true);
   });
 
   it("fails closed on duplicate subjects, actions, and credential types", () => {
@@ -133,6 +167,30 @@ describe("Keycloak enrollment evidence snapshot", () => {
         }],
       }),
       "CREDENTIAL_TYPE_COLLISION",
+    );
+  });
+
+  it("requires exactly one explicit platform-operator bootstrap subject", () => {
+    const rows = sourceRows();
+    expectCode(
+      () => buildKeycloakEnrollmentEvidenceSnapshot({
+        ...rows,
+        subjects: rows.subjects.map((subject) => ({
+          ...subject,
+          platformOperatorBootstrap: false,
+        })),
+      }),
+      "INVALID_OPERATOR_BOOTSTRAP",
+    );
+    expectCode(
+      () => buildKeycloakEnrollmentEvidenceSnapshot({
+        ...rows,
+        subjects: rows.subjects.map((subject) => ({
+          ...subject,
+          platformOperatorBootstrap: true,
+        })),
+      }),
+      "INVALID_OPERATOR_BOOTSTRAP",
     );
   });
 

@@ -3,6 +3,7 @@ import {
   canonicalJson,
   KeycloakRealmIssuerSchema,
   KeycloakSubjectSchema,
+  Sha256Schema,
 } from "@topomare/contracts";
 import { z } from "zod";
 
@@ -15,6 +16,7 @@ const sourceSubjectSchema = z
     enabled: z.boolean(),
     emailVerified: z.boolean(),
     localAccount: z.boolean(),
+    platformOperatorBootstrap: z.boolean(),
     requiredActions: z.array(z.string()),
     credentialTypes: z.array(z.string()),
   })
@@ -26,6 +28,7 @@ const sourceSnapshotSchema = z
     providerNamespace: z.string(),
     externalUserFederationPresent: z.boolean(),
     legacyIdentityProviderPresent: z.boolean(),
+    registrationAllowed: z.boolean(),
     subjects: z.array(sourceSubjectSchema),
   })
   .strict();
@@ -38,17 +41,20 @@ export interface KeycloakEnrollmentEvidenceReadAdapter {
 export interface KeycloakEnrollmentEvidenceSnapshotV1 {
   schemaVersion: 1;
   source: "KEYCLOAK";
+  captureEpochSha256: string;
   issuer: string;
   providerNamespace: string;
   authorityIsolation: {
     externalUserFederation: "ABSENT";
     legacyIdentityProviders: "ABSENT";
+    registrationAllowed: boolean;
   };
   subjects: Array<{
     subject: string;
     enabled: boolean;
     emailVerified: boolean;
     localAccount: true;
+    platformOperatorBootstrap: boolean;
     requiredActions: string[];
     credentialTypes: string[];
   }>;
@@ -73,6 +79,8 @@ export type KeycloakEnrollmentEvidenceErrorCode =
   | "INVALID_CREDENTIAL_TYPE"
   | "CREDENTIAL_TYPE_COLLISION"
   | "NONLOCAL_SUBJECT"
+  | "INVALID_OPERATOR_BOOTSTRAP"
+  | "INVALID_CAPTURE_EPOCH"
   | "EXTERNAL_FEDERATION_PRESENT"
   | "LEGACY_IDENTITY_PROVIDER_PRESENT";
 
@@ -89,7 +97,9 @@ export class KeycloakEnrollmentEvidenceError extends Error {
 
 export async function exportKeycloakEnrollmentEvidence(
   reader: KeycloakEnrollmentEvidenceReadAdapter,
+  options: { captureEpochSha256: string },
 ): Promise<KeycloakEnrollmentEvidenceArtifact> {
+  const captureEpochSha256 = exactCaptureEpochSha256(options?.captureEpochSha256);
   if (!reader || typeof reader.readFrozenEnrollmentEvidence !== "function") {
     throw new KeycloakEnrollmentEvidenceError(
       "SOURCE_READ_FAILED",
@@ -105,7 +115,9 @@ export async function exportKeycloakEnrollmentEvidence(
       "The frozen Keycloak enrollment evidence could not be read.",
     );
   }
-  const snapshot = buildKeycloakEnrollmentEvidenceSnapshot(source);
+  const snapshot = buildKeycloakEnrollmentEvidenceSnapshot(source, {
+    captureEpochSha256,
+  });
   const canonicalPayload = canonicalJson(snapshot);
   return {
     snapshot,
@@ -116,7 +128,9 @@ export async function exportKeycloakEnrollmentEvidence(
 
 export function buildKeycloakEnrollmentEvidenceSnapshot(
   sourceInput: unknown,
+  options: { captureEpochSha256: string },
 ): KeycloakEnrollmentEvidenceSnapshotV1 {
+  const captureEpochSha256 = exactCaptureEpochSha256(options?.captureEpochSha256);
   const parsed = sourceSnapshotSchema.safeParse(sourceInput);
   if (!parsed.success) {
     throw new KeycloakEnrollmentEvidenceError(
@@ -161,6 +175,7 @@ export function buildKeycloakEnrollmentEvidenceSnapshot(
       enabled: row.enabled,
       emailVerified: row.emailVerified,
       localAccount: true as const,
+      platformOperatorBootstrap: row.platformOperatorBootstrap,
       requiredActions: sortedUniqueFacts(
         row.requiredActions,
         "required action",
@@ -190,18 +205,37 @@ export function buildKeycloakEnrollmentEvidenceSnapshot(
       );
     }
   }
+  if (subjects.filter((subject) => subject.platformOperatorBootstrap).length !== 1) {
+    throw new KeycloakEnrollmentEvidenceError(
+      "INVALID_OPERATOR_BOOTSTRAP",
+      "Exactly one stable OIDC subject must carry the platform-operator bootstrap marker.",
+    );
+  }
 
   return {
     schemaVersion: 1,
     source: "KEYCLOAK",
+    captureEpochSha256,
     issuer,
     providerNamespace,
     authorityIsolation: {
       externalUserFederation: "ABSENT",
       legacyIdentityProviders: "ABSENT",
+      registrationAllowed: source.registrationAllowed,
     },
     subjects,
   };
+}
+
+function exactCaptureEpochSha256(value: unknown): string {
+  const parsed = Sha256Schema.safeParse(value);
+  if (!parsed.success) {
+    throw new KeycloakEnrollmentEvidenceError(
+      "INVALID_CAPTURE_EPOCH",
+      "An exact coordinated-freeze manifest SHA-256 digest is required.",
+    );
+  }
+  return parsed.data;
 }
 
 function exactIssuer(value: string): string {

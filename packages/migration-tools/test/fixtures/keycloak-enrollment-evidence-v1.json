@@ -2,11 +2,13 @@
   "snapshot": {
     "schemaVersion": 1,
     "source": "KEYCLOAK",
+    "captureEpochSha256": "9999999999999999999999999999999999999999999999999999999999999999",
     "issuer": "https://accounts.topomare.test/realms/topomare",
     "providerNamespace": "https://accounts.topomare.test/realms/topomare",
     "authorityIsolation": {
       "externalUserFederation": "ABSENT",
-      "legacyIdentityProviders": "ABSENT"
+      "legacyIdentityProviders": "ABSENT",
+      "registrationAllowed": false
     },
     "subjects": [
       {
@@ -14,6 +16,7 @@
         "enabled": true,
         "emailVerified": false,
         "localAccount": true,
+        "platformOperatorBootstrap": true,
         "requiredActions": [],
         "credentialTypes": [
           "otp"
@@ -24,6 +27,7 @@
         "enabled": false,
         "emailVerified": true,
         "localAccount": true,
+        "platformOperatorBootstrap": false,
         "requiredActions": [
           "UPDATE_PASSWORD",
           "VERIFY_EMAIL"
@@ -35,5 +39,5 @@
       }
     ]
   },
-  "sourceDigestSha256": "175fc7e3a229b510214b9c1a4b6c4a642610d3f5cbabdb7d0330fd4e2668116a"
+  "sourceDigestSha256": "3d50e10ff4ae7f96276ca33c4218da71546828470718d77f51c192a2e819b63a"
 }

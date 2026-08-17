@@ -46,7 +46,7 @@ integration("identity ledger migration and real PostgreSQL importer", () => {
       external_identities: string;
       web_sessions: string;
       ledger_grants: string;
-      migration_recorded: boolean;
+      migrations_recorded: boolean;
     }>(`
       SELECT
         current_database() AS database_name,
@@ -61,11 +61,14 @@ integration("identity ledger migration and real PostgreSQL importer", () => {
           FROM iam.role_grants
           WHERE source LIKE 'identity-ledger:%'
         ) AS ledger_grants,
-        EXISTS (
-          SELECT 1
+        2 = (
+          SELECT count(*)
           FROM platform.schema_migrations
-          WHERE version = '015_identity_ledger_application.sql'
-        ) AS migration_recorded
+          WHERE version IN (
+            '015_identity_ledger_application.sql',
+            '016_identity_ledger_composition_receipts.sql'
+          )
+        ) AS migrations_recorded
     `);
     expect(safety.rows[0]).toEqual({
       database_name: "topomare_identity_migration_test",
@@ -76,7 +79,7 @@ integration("identity ledger migration and real PostgreSQL importer", () => {
       external_identities: "0",
       web_sessions: "0",
       ledger_grants: "0",
-      migration_recorded: true,
+      migrations_recorded: true,
     });
 
     const ledgerInput = JSON.parse(
@@ -85,6 +88,13 @@ integration("identity ledger migration and real PostgreSQL importer", () => {
       issuer: string;
       providerNamespaces: { piwigo: string; wabp: string };
       evidenceDigests: { oidcEnrollment: string; piwigo: string; wabp: string };
+      operatorConsoleOwnerTopomareUserId: string;
+      composition: {
+        captureEpochSha256: string;
+        operatorMappingSha256: string;
+        reconciliationReportSha256: string;
+        joinToken: { algorithm: "HMAC-SHA-256"; domain: string };
+      };
       rows: Array<{ topomareUserId: string }>;
     };
     const signatureInput = JSON.parse(
@@ -106,6 +116,11 @@ integration("identity ledger migration and real PostgreSQL importer", () => {
         expectedProviderNamespaces: {
           piwigo: ledgerInput.providerNamespaces.piwigo,
           wabp: ledgerInput.providerNamespaces.wabp,
+        },
+        expectedComposition: {
+          operatorConsoleOwnerTopomareUserId:
+            ledgerInput.operatorConsoleOwnerTopomareUserId,
+          ...ledgerInput.composition,
         },
       },
     };
@@ -232,6 +247,26 @@ integration("identity ledger migration and real PostgreSQL importer", () => {
     }
   });
 
+  it("rejects unrelated effective authority on a mapped user", async () => {
+    const inserted = await pool.query<{ id: string }>(`
+      INSERT INTO iam.role_grants (principal_id, role_id, effect, source)
+      SELECT $1, roles.id, 'ALLOW', 'manual-preexisting-authority'
+      FROM iam.roles AS roles
+      WHERE roles.application_key = 'gallery' AND roles.key = 'contributor'
+      RETURNING id::text AS id
+    `, [userId]);
+    const grantId = inserted.rows[0]!.id;
+    try {
+      await expect(runIdentityLedgerImport({
+        pool,
+        ...rawInput,
+        mode: "dry-run",
+      })).rejects.toMatchObject({ code: "GRANT_CONFLICT" } satisfies Partial<IdentityLedgerImportError>);
+    } finally {
+      await pool.query("DELETE FROM iam.role_grants WHERE id = $1", [grantId]);
+    }
+  });
+
   it("rejects post-commit and wrong-namespace LEDGER projection forgery", async () => {
     for (const namespace of ["topomare-wabp-production", "forged-wabp-namespace"]) {
       await expect(pool.query(`
@@ -272,19 +307,51 @@ integration("identity ledger migration and real PostgreSQL importer", () => {
     }
   });
 
-  it("preserves the approved plan digest and signing-key fingerprint in the immutable receipt", async () => {
+  it("preserves the approved plan, key, and composition contract in the immutable receipt", async () => {
     const receipt = await pool.query<{
       plan_sha256: string;
       public_key_spki_sha256: string;
+      operator_console_owner_user_id: string;
+      capture_epoch_sha256: string;
+      operator_mapping_sha256: string;
+      reconciliation_report_sha256: string;
+      join_token_algorithm: string;
+      join_token_domain: string;
     }>(
-      `SELECT plan_sha256, public_key_spki_sha256
+      `SELECT
+         plan_sha256,
+         public_key_spki_sha256,
+         operator_console_owner_user_id::text,
+         capture_epoch_sha256,
+         operator_mapping_sha256,
+         reconciliation_report_sha256,
+         join_token_algorithm,
+         join_token_domain
        FROM iam.identity_migration_ledgers
        WHERE singleton_slot = 1`,
     );
-    expect(receipt.rows[0]?.plan_sha256).toBe(dryRunPlanSha256);
-    expect(receipt.rows[0]?.public_key_spki_sha256).toBe(
-      publicKeySpkiSha256(rawInput.publicKey),
-    );
+    expect(receipt.rows[0]).toEqual({
+      plan_sha256: dryRunPlanSha256,
+      public_key_spki_sha256: publicKeySpkiSha256(rawInput.publicKey),
+      operator_console_owner_user_id:
+        (rawInput.ledgerInput as {
+          operatorConsoleOwnerTopomareUserId: string;
+        }).operatorConsoleOwnerTopomareUserId,
+      capture_epoch_sha256:
+        (rawInput.ledgerInput as {
+          composition: { captureEpochSha256: string };
+        }).composition.captureEpochSha256,
+      operator_mapping_sha256:
+        (rawInput.ledgerInput as {
+          composition: { operatorMappingSha256: string };
+        }).composition.operatorMappingSha256,
+      reconciliation_report_sha256:
+        (rawInput.ledgerInput as {
+          composition: { reconciliationReportSha256: string };
+        }).composition.reconciliationReportSha256,
+      join_token_algorithm: "HMAC-SHA-256",
+      join_token_domain: "topomare.identity-migration.wabp-piwigo-join.v1",
+    });
   });
 
   it("rejects malformed post-cutover WABP subjects at the database boundary", async () => {

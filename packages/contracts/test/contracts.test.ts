@@ -379,6 +379,7 @@ describe("Drawpile browser handoff contract", () => {
 });
 
 describe("identity migration ledger", () => {
+  const captureEpochSha256 = "9".repeat(64);
   const waIdentityId = "cm4waidentity0001abcdefghij";
   const wabpScopeId = "cm4scope0001abcdefghijklmno";
   const oidcNamespace = "https://accounts.topomare.test/realms/topomare";
@@ -393,10 +394,20 @@ describe("identity migration ledger", () => {
       wabp: wabpNamespace,
     },
     generatedAt: "2026-08-16T10:00:00+00:00",
+    operatorConsoleOwnerTopomareUserId: userId,
     evidenceDigests: {
       oidcEnrollment: "c".repeat(64),
       piwigo: "d".repeat(64),
       wabp: "e".repeat(64),
+    },
+    composition: {
+      captureEpochSha256,
+      operatorMappingSha256: "f".repeat(64),
+      reconciliationReportSha256: "0".repeat(64),
+      joinToken: {
+        algorithm: "HMAC-SHA-256" as const,
+        domain: "topomare.identity-migration.wabp-piwigo-join.v1" as const,
+      },
     },
     rows: [
       {
@@ -423,7 +434,10 @@ describe("identity migration ledger", () => {
           piwigoProviderNamespace: piwigoNamespace,
           piwigoProviderSubject: 2,
         }],
-        grants: [{ applicationKey: "gallery", roleKey: "viewer" }],
+        grants: [
+          { applicationKey: "gallery", roleKey: "viewer" },
+          { applicationKey: "operator-console", roleKey: "platform-operator" },
+        ],
       },
     ],
   };
@@ -520,6 +534,10 @@ describe("identity migration ledger", () => {
         piwigo: piwigoNamespace,
         wabp: wabpNamespace,
       },
+      expectedComposition: {
+        operatorConsoleOwnerTopomareUserId: userId,
+        ...baseLedger.composition,
+      },
     })).toMatchObject({ expectedIssuer: oidcNamespace });
 
     expect(IdentityLedgerImportReportV1Schema.safeParse({
@@ -537,6 +555,10 @@ describe("identity migration ledger", () => {
       },
       evidenceDigests: baseLedger.evidenceDigests,
       providerNamespaces: { piwigo: piwigoNamespace, wabp: wabpNamespace },
+      composition: {
+        operatorConsoleOwnerTopomareUserId: userId,
+        ...baseLedger.composition,
+      },
       totals: {
         usersDesired: 1,
         usersCreate: 1,
@@ -547,7 +569,7 @@ describe("identity migration ledger", () => {
         piwigoLinksUnchanged: 0,
         wabpLinksCreate: 1,
         wabpLinksUnchanged: 0,
-        grantsCreate: 1,
+        grantsCreate: 2,
         grantsUnchanged: 0,
       },
     }).success).toBe(true);
@@ -617,6 +639,37 @@ describe("identity migration ledger", () => {
         piwigo: piwigoNamespace,
         wabp: wabpNamespace,
       },
+      expectedComposition: {
+        operatorConsoleOwnerTopomareUserId: userId,
+        ...baseLedger.composition,
+      },
+    }).success).toBe(false);
+  });
+
+  it("requires one active global console owner and one global gallery role per user", () => {
+    expect(IdentityMigrationLedgerV2Schema.safeParse({
+      ...baseLedger,
+      rows: [{
+        ...baseLedger.rows[0],
+        grants: [{ applicationKey: "gallery", roleKey: "viewer" }],
+      }],
+    }).success).toBe(false);
+    expect(IdentityMigrationLedgerV2Schema.safeParse({
+      ...baseLedger,
+      rows: [{
+        ...baseLedger.rows[0],
+        accountState: "SUSPENDED",
+      }],
+    }).success).toBe(false);
+    expect(IdentityMigrationLedgerV2Schema.safeParse({
+      ...baseLedger,
+      rows: [{
+        ...baseLedger.rows[0],
+        grants: [
+          ...baseLedger.rows[0].grants,
+          { applicationKey: "gallery", roleKey: "contributor" },
+        ],
+      }],
     }).success).toBe(false);
   });
 });

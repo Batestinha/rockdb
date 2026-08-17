@@ -9,6 +9,8 @@ import {
 
 export const IdentityProviderNamespaceSchema = NonEmptyIdentifierSchema;
 export const IdentityLedgerSigningKeyIdSchema = NonEmptyIdentifierSchema;
+export const WABP_PIWIGO_JOIN_TOKEN_DOMAIN =
+  "topomare.identity-migration.wabp-piwigo-join.v1" as const;
 const PiwigoProviderSubjectSchema = z
   .number()
   .int()
@@ -188,12 +190,26 @@ export const IdentityMigrationLedgerV2Schema = z
       })
       .strict(),
     generatedAt: IsoDateTimeSchema,
+    operatorConsoleOwnerTopomareUserId: UuidSchema,
     rows: z.array(IdentityMigrationLedgerRowSchema).min(1).max(100_000),
     evidenceDigests: z
       .object({
         oidcEnrollment: Sha256Schema,
         piwigo: Sha256Schema,
         wabp: Sha256Schema,
+      })
+      .strict(),
+    composition: z
+      .object({
+        captureEpochSha256: Sha256Schema,
+        operatorMappingSha256: Sha256Schema,
+        reconciliationReportSha256: Sha256Schema,
+        joinToken: z
+          .object({
+            algorithm: z.literal("HMAC-SHA-256"),
+            domain: z.literal(WABP_PIWIGO_JOIN_TOKEN_DOMAIN),
+          })
+          .strict(),
       })
       .strict(),
   })
@@ -203,6 +219,8 @@ export const IdentityMigrationLedgerV2Schema = z
     const oidcIdentities = new Set<string>();
     const piwigoIdentities = new Set<string>();
     const wabpIdentities = new Set<string>();
+    let operatorConsoleGrantCount = 0;
+    let operatorOwnerRowFound = false;
 
     if (ledger.providerNamespaces.oidc !== ledger.issuer) {
       context.addIssue({
@@ -213,6 +231,56 @@ export const IdentityMigrationLedgerV2Schema = z
     }
 
     ledger.rows.forEach((row, rowIndex) => {
+      const galleryGrants = row.grants.filter(
+        (grant) => grant.applicationKey === "gallery",
+      );
+      if (
+        galleryGrants.length !== 1 ||
+        !["viewer", "contributor", "admin"].includes(galleryGrants[0]?.roleKey ?? "") ||
+        galleryGrants[0]?.resourceType !== undefined ||
+        galleryGrants[0]?.resourceId !== undefined
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["rows", rowIndex, "grants"],
+          message: "each migrated user must have exactly one global gallery role",
+        });
+      }
+
+      const operatorGrants = row.grants.filter(
+        (grant) => grant.applicationKey === "operator-console",
+      );
+      operatorConsoleGrantCount += operatorGrants.length;
+      const isOperatorOwner = row.topomareUserId === ledger.operatorConsoleOwnerTopomareUserId;
+      if (isOperatorOwner) {
+        operatorOwnerRowFound = true;
+        if (row.accountState !== "ACTIVE") {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["rows", rowIndex, "accountState"],
+            message: "the operator-console owner must be active",
+          });
+        }
+        if (
+          operatorGrants.length !== 1 ||
+          operatorGrants[0]?.roleKey !== "platform-operator" ||
+          operatorGrants[0]?.resourceType !== undefined ||
+          operatorGrants[0]?.resourceId !== undefined
+        ) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["rows", rowIndex, "grants"],
+            message: "the operator-console owner must have the sole global platform-operator role",
+          });
+        }
+      } else if (operatorGrants.length !== 0) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["rows", rowIndex, "grants"],
+          message: "only the declared owner may receive an operator-console grant",
+        });
+      }
+
       if (row.oidcIdentity.providerNamespace !== ledger.providerNamespaces.oidc) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
@@ -285,6 +353,13 @@ export const IdentityMigrationLedgerV2Schema = z
         wabpIdentities.add(key);
       }
     });
+    if (!operatorOwnerRowFound || operatorConsoleGrantCount !== 1) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["operatorConsoleOwnerTopomareUserId"],
+        message: "the ledger must declare exactly one active operator-console owner",
+      });
+    }
   });
 
 export type IdentityMigrationLedgerV2 = z.infer<typeof IdentityMigrationLedgerV2Schema>;
@@ -306,6 +381,20 @@ export const IdentityLedgerImportExpectationsV1Schema = z
       .object({
         piwigo: IdentityProviderNamespaceSchema,
         wabp: IdentityProviderNamespaceSchema,
+      })
+      .strict(),
+    expectedComposition: z
+      .object({
+        operatorConsoleOwnerTopomareUserId: UuidSchema,
+        captureEpochSha256: Sha256Schema,
+        operatorMappingSha256: Sha256Schema,
+        reconciliationReportSha256: Sha256Schema,
+        joinToken: z
+          .object({
+            algorithm: z.literal("HMAC-SHA-256"),
+            domain: z.literal(WABP_PIWIGO_JOIN_TOKEN_DOMAIN),
+          })
+          .strict(),
       })
       .strict(),
   })
@@ -354,6 +443,20 @@ export const IdentityLedgerImportReportV1Schema = z
       .object({
         piwigo: IdentityProviderNamespaceSchema,
         wabp: IdentityProviderNamespaceSchema,
+      })
+      .strict(),
+    composition: z
+      .object({
+        operatorConsoleOwnerTopomareUserId: UuidSchema,
+        captureEpochSha256: Sha256Schema,
+        operatorMappingSha256: Sha256Schema,
+        reconciliationReportSha256: Sha256Schema,
+        joinToken: z
+          .object({
+            algorithm: z.literal("HMAC-SHA-256"),
+            domain: z.literal(WABP_PIWIGO_JOIN_TOKEN_DOMAIN),
+          })
+          .strict(),
       })
       .strict(),
     totals: IdentityLedgerImportTotalsV1Schema,

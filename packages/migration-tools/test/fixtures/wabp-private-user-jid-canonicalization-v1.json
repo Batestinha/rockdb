@@ -1,0 +1,62 @@
+{
+  "contract": "topomare.identity-migration.wabp-private-user-jid-canonicalization.v1",
+  "accepted": [
+    {
+      "input": "1234567@s.whatsapp.net",
+      "output": "1234567@c.us"
+    },
+    {
+      "input": "351962326736@s.whatsapp.net",
+      "output": "351962326736@c.us"
+    },
+    {
+      "input": "123456789012345@s.whatsapp.net",
+      "output": "123456789012345@c.us"
+    },
+    {
+      "input": "1234567@c.us",
+      "output": "1234567@c.us"
+    },
+    {
+      "input": "351962326736@c.us",
+      "output": "351962326736@c.us"
+    },
+    {
+      "input": "123456789012345@c.us",
+      "output": "123456789012345@c.us"
+    },
+    {
+      "input": "1@lid",
+      "output": "1@lid"
+    },
+    {
+      "input": "75570285142027@lid",
+      "output": "75570285142027@lid"
+    },
+    {
+      "input": "123456789012345678901234567890@lid",
+      "output": "123456789012345678901234567890@lid"
+    }
+  ],
+  "rejected": [
+    "",
+    "123456@s.whatsapp.net",
+    "1234567890123456@s.whatsapp.net",
+    "123456@c.us",
+    "1234567890123456@c.us",
+    "@lid",
+    "1234567890123456789012345678901@lid",
+    "+351962326736@s.whatsapp.net",
+    "351 962 326 736@s.whatsapp.net",
+    "351962326736:2@s.whatsapp.net",
+    "٣٥١٩٦٢٣٢٦٧٣٦@s.whatsapp.net",
+    "351962326736@S.WHATSAPP.NET",
+    "351962326736@C.US",
+    "75570285142027@LID",
+    "351962326736@g.us",
+    "351962326736@broadcast",
+    " 351962326736@c.us",
+    "351962326736@c.us ",
+    "351962326736@c.us\n"
+  ]
+}

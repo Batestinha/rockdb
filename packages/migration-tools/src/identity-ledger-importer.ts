@@ -89,6 +89,50 @@ export function verifyIdentityLedgerArtifact(input: {
   if (ledger.evidenceDigests.wabp !== expectations.expectedEvidenceDigests.wabp) {
     expectationError("WABP evidence digest", ledger.evidenceDigests.wabp);
   }
+  if (
+    ledger.operatorConsoleOwnerTopomareUserId !==
+    expectations.expectedComposition.operatorConsoleOwnerTopomareUserId
+  ) {
+    expectationError(
+      "operator-console owner",
+      ledger.operatorConsoleOwnerTopomareUserId,
+    );
+  }
+  if (
+    ledger.composition.captureEpochSha256 !==
+    expectations.expectedComposition.captureEpochSha256
+  ) {
+    expectationError(
+      "capture epoch digest",
+      ledger.composition.captureEpochSha256,
+    );
+  }
+  if (
+    ledger.composition.operatorMappingSha256 !==
+    expectations.expectedComposition.operatorMappingSha256
+  ) {
+    expectationError(
+      "operator mapping digest",
+      ledger.composition.operatorMappingSha256,
+    );
+  }
+  if (
+    ledger.composition.reconciliationReportSha256 !==
+    expectations.expectedComposition.reconciliationReportSha256
+  ) {
+    expectationError(
+      "reconciliation report digest",
+      ledger.composition.reconciliationReportSha256,
+    );
+  }
+  if (
+    ledger.composition.joinToken.algorithm !==
+      expectations.expectedComposition.joinToken.algorithm ||
+    ledger.composition.joinToken.domain !==
+      expectations.expectedComposition.joinToken.domain
+  ) {
+    expectationError("join-token contract", ledger.composition.joinToken.domain);
+  }
 
   return {
     ledger,
@@ -155,6 +199,12 @@ interface AppliedLedgerRow {
   wabp_evidence_sha256: string;
   piwigo_provider_namespace: string;
   wabp_provider_namespace: string;
+  operator_console_owner_user_id: string;
+  capture_epoch_sha256: string;
+  operator_mapping_sha256: string;
+  reconciliation_report_sha256: string;
+  join_token_algorithm: string;
+  join_token_domain: string;
   row_count: number;
   plan_sha256: string;
   applied_audit_event_id: string;
@@ -283,6 +333,7 @@ async function buildImportPlan(
   const oidcIdentities = await planOidcIdentities(client, artifact.ledger);
   const piwigoLinks = await planPiwigoLinks(client, artifact);
   const wabpLinks = await planWabpLinks(client, artifact);
+  await assertSoleOperatorConsoleAuthority(client, artifact, appliedLedger !== null);
   const grants = await planGrants(client, artifact.ledger, artifact.signature.contentSha256);
   if (!appliedLedger && grants.some((grant) => grant.action === "unchanged")) {
     throw new IdentityLedgerImportError(
@@ -290,11 +341,21 @@ async function buildImportPlan(
       "The deterministic identity-ledger grant source was pre-seeded before its receipt.",
     );
   }
+  await assertExactMappedAuthority(
+    client,
+    artifact.ledger,
+    grants,
+    appliedLedger !== null,
+  );
   const planSha256 = hashCanonical({
     schemaVersion: 1,
     ledgerContentSha256: artifact.signature.contentSha256,
     publicKeySpkiSha256: artifact.publicKeySpkiSha256,
     issuer: artifact.ledger.issuer,
+    operatorConsoleOwnerTopomareUserId:
+      artifact.ledger.operatorConsoleOwnerTopomareUserId,
+    captureEpochSha256: artifact.ledger.composition.captureEpochSha256,
+    composition: artifact.ledger.composition,
     providerNamespaces: artifact.ledger.providerNamespaces,
     users: users.map((user) => ({
       userId: user.userId,
@@ -341,6 +402,113 @@ async function buildImportPlan(
   };
 }
 
+async function assertExactMappedAuthority(
+  client: PoolClient,
+  ledger: IdentityMigrationLedgerV2,
+  plannedGrants: readonly PlannedGrant[],
+  replay: boolean,
+): Promise<void> {
+  interface AuthorityRow {
+    authority_kind: "ROLE" | "OVERRIDE";
+    user_id: string;
+    principal_id: string;
+    role_id: string | null;
+    resource_type: string | null;
+    resource_id: string | null;
+    effect: string;
+    source: string;
+  }
+  const userIds = ledger.rows.map((row) => row.topomareUserId);
+  const active = await client.query<AuthorityRow>(`
+    WITH desired_users(user_id) AS (
+      SELECT unnest($1::uuid[])
+    ), effective_principals(user_id, principal_id) AS (
+      SELECT desired_users.user_id, desired_users.user_id
+      FROM desired_users
+      UNION ALL
+      SELECT memberships.user_id, memberships.group_id
+      FROM iam.group_memberships AS memberships
+      JOIN desired_users ON desired_users.user_id = memberships.user_id
+    )
+    SELECT
+      'ROLE'::text AS authority_kind,
+      effective.user_id::text,
+      grants.principal_id::text,
+      grants.role_id::text,
+      grants.resource_type,
+      grants.resource_id,
+      grants.effect::text,
+      grants.source
+    FROM effective_principals AS effective
+    JOIN iam.role_grants AS grants ON grants.principal_id = effective.principal_id
+    WHERE grants.expires_at IS NULL OR grants.expires_at > clock_timestamp()
+    UNION ALL
+    SELECT
+      'OVERRIDE'::text AS authority_kind,
+      effective.user_id::text,
+      overrides.principal_id::text,
+      NULL::text AS role_id,
+      overrides.resource_type,
+      overrides.resource_id,
+      overrides.effect::text,
+      overrides.source
+    FROM effective_principals AS effective
+    JOIN iam.permission_overrides AS overrides
+      ON overrides.principal_id = effective.principal_id
+    WHERE overrides.expires_at IS NULL OR overrides.expires_at > clock_timestamp()
+    ORDER BY user_id, authority_kind, principal_id, role_id, source
+  `, [userIds]);
+
+  const expected = new Set(
+    plannedGrants.map((grant) => mappedAuthorityKey({
+      authority_kind: "ROLE",
+      user_id: grant.userId,
+      principal_id: grant.userId,
+      role_id: grant.roleId,
+      resource_type: grant.resourceType,
+      resource_id: grant.resourceId,
+      effect: "ALLOW",
+      source: grant.source,
+    })),
+  );
+  const actual = new Set(active.rows.map(mappedAuthorityKey));
+  if (
+    (!replay && actual.size !== 0) ||
+    (replay && (
+      actual.size !== active.rows.length ||
+      actual.size !== expected.size ||
+      [...actual].some((key) => !expected.has(key))
+    ))
+  ) {
+    throw new IdentityLedgerImportError(
+      "GRANT_CONFLICT",
+      "Existing effective central authority diverges from the signed identity ledger.",
+    );
+  }
+}
+
+function mappedAuthorityKey(authority: {
+  authority_kind: string;
+  user_id: string;
+  principal_id: string;
+  role_id: string | null;
+  resource_type: string | null;
+  resource_id: string | null;
+  effect: string;
+  source: string;
+}): string {
+  return [
+    authority.authority_kind,
+    authority.user_id,
+    authority.principal_id,
+    authority.role_id ?? "",
+    authority.resource_type ?? "",
+    authority.resource_id ?? "",
+    authority.effect,
+    authority.source,
+  ].join("\u0000");
+}
+
 async function loadAppliedLedger(client: PoolClient): Promise<AppliedLedgerRow | null> {
   const result = await client.query<AppliedLedgerRow>(`
     SELECT
@@ -357,6 +525,12 @@ async function loadAppliedLedger(client: PoolClient): Promise<AppliedLedgerRow |
       wabp_evidence_sha256,
       piwigo_provider_namespace,
       wabp_provider_namespace,
+      operator_console_owner_user_id::text AS operator_console_owner_user_id,
+      capture_epoch_sha256,
+      operator_mapping_sha256,
+      reconciliation_report_sha256,
+      join_token_algorithm,
+      join_token_domain,
       row_count,
       plan_sha256,
       applied_audit_event_id::text AS applied_audit_event_id
@@ -386,6 +560,13 @@ function assertAppliedLedgerMatches(
     wabp_evidence_sha256: artifact.ledger.evidenceDigests.wabp,
     piwigo_provider_namespace: artifact.expectations.expectedProviderNamespaces.piwigo,
     wabp_provider_namespace: artifact.expectations.expectedProviderNamespaces.wabp,
+    operator_console_owner_user_id: artifact.ledger.operatorConsoleOwnerTopomareUserId,
+    capture_epoch_sha256: artifact.ledger.composition.captureEpochSha256,
+    operator_mapping_sha256: artifact.ledger.composition.operatorMappingSha256,
+    reconciliation_report_sha256:
+      artifact.ledger.composition.reconciliationReportSha256,
+    join_token_algorithm: artifact.ledger.composition.joinToken.algorithm,
+    join_token_domain: artifact.ledger.composition.joinToken.domain,
     row_count: artifact.ledger.rows.length,
     plan_sha256: planSha256,
   };
@@ -401,6 +582,65 @@ function assertAppliedLedgerMatches(
         [existing.content_sha256],
       );
     }
+  }
+}
+
+async function assertSoleOperatorConsoleAuthority(
+  client: PoolClient,
+  artifact: VerifiedIdentityLedgerArtifact,
+  replay: boolean,
+): Promise<void> {
+  interface Row {
+    principal_id: string;
+    source: string;
+    resource_type: string | null;
+    resource_id: string | null;
+    authority_kind: "ROLE" | "OVERRIDE";
+  }
+  const active = await client.query<Row>(`
+    SELECT
+      grants.principal_id::text,
+      grants.source,
+      grants.resource_type,
+      grants.resource_id,
+      'ROLE'::text AS authority_kind
+    FROM iam.role_grants AS grants
+    JOIN iam.role_permissions AS role_permissions
+      ON role_permissions.role_id = grants.role_id
+    WHERE role_permissions.permission_key = 'operator_console.full'
+      AND grants.effect = 'ALLOW'
+      AND (grants.expires_at IS NULL OR grants.expires_at > clock_timestamp())
+    UNION ALL
+    SELECT
+      overrides.principal_id::text,
+      overrides.source,
+      overrides.resource_type,
+      overrides.resource_id,
+      'OVERRIDE'::text AS authority_kind
+    FROM iam.permission_overrides AS overrides
+    WHERE overrides.application_key = 'operator-console'
+      AND overrides.permission_key = 'operator_console.full'
+      AND overrides.effect = 'ALLOW'
+      AND (overrides.expires_at IS NULL OR overrides.expires_at > clock_timestamp())
+    ORDER BY principal_id, authority_kind, source
+  `);
+  const expectedSource = `identity-ledger:${artifact.signature.contentSha256}`;
+  const expected = active.rows.filter(
+    (row) =>
+      row.authority_kind === "ROLE" &&
+      row.principal_id === artifact.ledger.operatorConsoleOwnerTopomareUserId &&
+      row.source === expectedSource &&
+      row.resource_type === null &&
+      row.resource_id === null,
+  );
+  if (
+    (!replay && active.rows.length !== 0) ||
+    (replay && (active.rows.length !== 1 || expected.length !== 1))
+  ) {
+    throw new IdentityLedgerImportError(
+      "GRANT_CONFLICT",
+      "Existing central authority would violate the sole operator-console owner contract.",
+    );
   }
 }
 
@@ -833,6 +1073,11 @@ async function applyPlan(
       },
       evidenceDigests: artifact.ledger.evidenceDigests,
       providerNamespaces: artifact.expectations.expectedProviderNamespaces,
+      composition: {
+        operatorConsoleOwnerTopomareUserId:
+          artifact.ledger.operatorConsoleOwnerTopomareUserId,
+        ...artifact.ledger.composition,
+      },
       totals,
     }),
   ]);
@@ -857,10 +1102,19 @@ async function applyPlan(
       wabp_evidence_sha256,
       piwigo_provider_namespace,
       wabp_provider_namespace,
+      operator_console_owner_user_id,
+      capture_epoch_sha256,
+      operator_mapping_sha256,
+      reconciliation_report_sha256,
+      join_token_algorithm,
+      join_token_domain,
       row_count,
       plan_sha256,
       applied_audit_event_id
-    ) VALUES (1, 2, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::bigint)
+    ) VALUES (
+      1, 2, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+      $13::uuid, $14, $15, $16, $17, $18, $19, $20, $21::bigint
+    )
   `, [
     artifact.signature.contentSha256,
     artifact.signature.algorithm,
@@ -874,6 +1128,12 @@ async function applyPlan(
     artifact.ledger.evidenceDigests.wabp,
     artifact.expectations.expectedProviderNamespaces.piwigo,
     artifact.expectations.expectedProviderNamespaces.wabp,
+    artifact.ledger.operatorConsoleOwnerTopomareUserId,
+    artifact.ledger.composition.captureEpochSha256,
+    artifact.ledger.composition.operatorMappingSha256,
+    artifact.ledger.composition.reconciliationReportSha256,
+    artifact.ledger.composition.joinToken.algorithm,
+    artifact.ledger.composition.joinToken.domain,
     artifact.ledger.rows.length,
     plan.planSha256,
     auditEventId,
@@ -986,6 +1246,11 @@ function buildReport(
     },
     evidenceDigests: artifact.ledger.evidenceDigests,
     providerNamespaces: artifact.expectations.expectedProviderNamespaces,
+    composition: {
+      operatorConsoleOwnerTopomareUserId:
+        artifact.ledger.operatorConsoleOwnerTopomareUserId,
+      ...artifact.ledger.composition,
+    },
     totals: planTotals(plan),
     ...(auditEventId === undefined ? {} : { auditEventId }),
   });

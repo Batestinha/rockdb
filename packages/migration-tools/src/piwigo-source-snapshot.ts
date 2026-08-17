@@ -5,11 +5,16 @@ import { z } from "zod";
 export const PIWIGO_SOURCE_SNAPSHOT_VERSION = 1 as const;
 export const PIWIGO_WABP_JOIN_TOKEN_DOMAIN =
   "topomare.identity-migration.wabp-piwigo-join.v1" as const;
+export const PIWIGO_WABP_JOIN_TOKEN_ALGORITHM = "HMAC-SHA-256" as const;
+export const PIWIGO_COMMUNITY_EFFECTIVE_RIGHTS_CONTRACT =
+  "PIWIGO_COMMUNITY_16_F_EFFECTIVE_RIGHTS_V1" as const;
 export const PIWIGO_COLLISION_NORMALIZATION = "UNICODE_NFKC_TRIM_LOWER_V1" as const;
 export const PIWIGO_MEDIA_ID_SET_DIGEST_CONTRACT =
   "SHA256_DOMAIN_SEPARATED_CANONICAL_PIWIGO_IMAGE_ID_SET_V1" as const;
 
 const MAX_SOURCE_ROWS = 1_000_000;
+const COMMUNITY_PLUGIN_ID = "community";
+const COMMUNITY_PINNED_VERSION = "16.f";
 const PositiveSafeIntegerSchema = z.number().int().positive().safe();
 const NullableUtcSecondSchema = z
   .string()
@@ -276,13 +281,53 @@ const FinalizedWabpLinkEvidenceSchema = z
   })
   .strict();
 
+const WabpJoinTokenMetadataSchema = z
+  .object({
+    algorithm: z.literal(PIWIGO_WABP_JOIN_TOKEN_ALGORITHM),
+    domain: z.literal(PIWIGO_WABP_JOIN_TOKEN_DOMAIN),
+  })
+  .strict();
+
+const CommunityEffectiveRightsSchema = z
+  .object({
+    piwigoUserId: PositiveSafeIntegerSchema,
+    communityEnabled: z.boolean(),
+    hasEffectiveUpload: z.boolean(),
+    uploadWholeGallery: z.boolean(),
+    createWholeGallery: z.boolean(),
+    userAlbum: z.boolean(),
+    uploadCategoryIds: z.array(PositiveSafeIntegerSchema),
+    createCategoryIds: z.array(PositiveSafeIntegerSchema),
+    permissionIds: z.array(PositiveSafeIntegerSchema),
+  })
+  .strict()
+  .superRefine((rights, context) => {
+    if (
+      rights.hasEffectiveUpload !==
+      (rights.uploadWholeGallery ||
+        rights.userAlbum ||
+        rights.uploadCategoryIds.length > 0)
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["hasEffectiveUpload"],
+        message: "hasEffectiveUpload must exactly match the pinned effective upload facts",
+      });
+    }
+  });
+
 export const PiwigoSourceSnapshotV1Schema = z
   .object({
     schemaVersion: z.literal(PIWIGO_SOURCE_SNAPSHOT_VERSION),
     sourceSystem: z.literal("PIWIGO"),
+    captureEpochSha256: Sha256Schema,
     providerNamespace: NonEmptyIdentifierSchema,
     collisionNormalization: z.literal(PIWIGO_COLLISION_NORMALIZATION),
     mediaIdSetDigestContract: z.literal(PIWIGO_MEDIA_ID_SET_DIGEST_CONTRACT),
+    wabpJoinTokenMetadata: WabpJoinTokenMetadataSchema,
+    communityEffectiveRightsContract: z.literal(
+      PIWIGO_COMMUNITY_EFFECTIVE_RIGHTS_CONTRACT,
+    ),
     registrationPolicy: RegistrationPolicyRowSchema,
     pendingApprovalGroupId: PositiveSafeIntegerSchema.nullable(),
     humanAccounts: z.array(PiwigoAccountEvidenceSchema),
@@ -294,6 +339,7 @@ export const PiwigoSourceSnapshotV1Schema = z
     categories: z.array(CategoryRowSchema),
     communityConfiguration: CommunityConfigurationRowSchema,
     communityPermissions: z.array(CommunityPermissionEvidenceSchema),
+    effectiveCommunityRights: z.array(CommunityEffectiveRightsSchema),
     communityDeleteGrants: z.array(CommunityDeleteGrantRowSchema),
     mediaOwnershipEvidence: z.array(MediaOwnershipEvidenceSchema),
     categoryMediaOwnershipEvidence: z.array(CategoryMediaOwnershipEvidenceSchema),
@@ -371,6 +417,7 @@ export type PiwigoWabpJoinOptions =
     };
 
 export type PiwigoSourceSnapshotOptions = PiwigoWabpJoinOptions & {
+  captureEpochSha256: string;
   providerNamespace: string;
 };
 
@@ -452,6 +499,13 @@ export async function buildPiwigoSourceSnapshot(
   reader: PiwigoSourceSnapshotReader,
   options: PiwigoSourceSnapshotOptions,
 ): Promise<PiwigoSourceSnapshotArtifact> {
+  const captureEpochSha256 = Sha256Schema.safeParse(options.captureEpochSha256);
+  if (!captureEpochSha256.success) {
+    throw new PiwigoSourceSnapshotError(
+      "invalid_capture_epoch",
+      "an exact coordinated-freeze manifest SHA-256 digest is required",
+    );
+  }
   const providerNamespace = NonEmptyIdentifierSchema.safeParse(options.providerNamespace);
   if (!providerNamespace.success) {
     throw new PiwigoSourceSnapshotError(
@@ -506,6 +560,7 @@ export async function buildPiwigoSourceSnapshot(
       humanAccounts.push({ ...common, status: info.status });
     }
   }
+  const effectiveCommunityRights = buildEffectiveCommunityRights(source, infoByUser);
 
   const finalizedWabpLinks: PiwigoSourceSnapshotV1["finalizedWabpLinks"] = [];
   for (const link of source.finalizedWabpLinks) {
@@ -543,9 +598,15 @@ export async function buildPiwigoSourceSnapshot(
   const snapshot = PiwigoSourceSnapshotV1Schema.parse({
     schemaVersion: PIWIGO_SOURCE_SNAPSHOT_VERSION,
     sourceSystem: "PIWIGO",
+    captureEpochSha256: captureEpochSha256.data,
     providerNamespace: providerNamespace.data,
     collisionNormalization: PIWIGO_COLLISION_NORMALIZATION,
     mediaIdSetDigestContract: PIWIGO_MEDIA_ID_SET_DIGEST_CONTRACT,
+    wabpJoinTokenMetadata: {
+      algorithm: PIWIGO_WABP_JOIN_TOKEN_ALGORITHM,
+      domain: PIWIGO_WABP_JOIN_TOKEN_DOMAIN,
+    },
+    communityEffectiveRightsContract: PIWIGO_COMMUNITY_EFFECTIVE_RIGHTS_CONTRACT,
     registrationPolicy: source.registrationPolicy,
     pendingApprovalGroupId,
     humanAccounts: humanAccounts.sort((left, right) => left.piwigoUserId - right.piwigoUserId),
@@ -559,6 +620,7 @@ export async function buildPiwigoSourceSnapshot(
     categories: [...source.categories].sort((left, right) => left.id - right.id),
     communityConfiguration: source.communityConfiguration,
     communityPermissions,
+    effectiveCommunityRights,
     communityDeleteGrants: [...source.communityDeleteGrants].sort(
       compareCommunityDeleteGrant,
     ),
@@ -862,6 +924,171 @@ function communityQuotaEvidence(
   return sourceValue !== null && sourceValue > 0
     ? { sourceValue, mode: "LIMITED", limit: sourceValue }
     : { sourceValue, mode: "UNLIMITED", limit: null };
+}
+
+function buildEffectiveCommunityRights(
+  source: ValidatedSource,
+  infoByUser: ReadonlyMap<number, z.infer<typeof UserInfoRowSchema>>,
+): Array<z.infer<typeof CommunityEffectiveRightsSchema>> {
+  const communityPlugin = source.plugins.find((plugin) => plugin.id === COMMUNITY_PLUGIN_ID);
+  if (
+    communityPlugin?.state === "active" &&
+    communityPlugin.version !== COMMUNITY_PINNED_VERSION
+  ) {
+    throw inconsistentSource(
+      `the active Community plugin version is not ${COMMUNITY_PINNED_VERSION}`,
+    );
+  }
+  const pluginActive = communityPlugin?.state === "active";
+  const categories = [...source.categories].sort((left, right) => left.id - right.id);
+  const categoryIds = categories.map((category) => category.id);
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
+
+  const groupIdsByUser = new Map<number, Set<number>>();
+  for (const membership of source.userGroups) {
+    const groupIds = groupIdsByUser.get(membership.userId) ?? new Set<number>();
+    groupIds.add(membership.groupId);
+    groupIdsByUser.set(membership.userId, groupIds);
+  }
+  const directCategoryAccessByUser = new Map<number, Set<number>>();
+  for (const access of source.userCategoryAccess) {
+    const categoryAccess =
+      directCategoryAccessByUser.get(access.userId) ?? new Set<number>();
+    categoryAccess.add(access.categoryId);
+    directCategoryAccessByUser.set(access.userId, categoryAccess);
+  }
+  const categoryAccessByGroup = new Map<number, Set<number>>();
+  for (const access of source.groupCategoryAccess) {
+    const categoryAccess = categoryAccessByGroup.get(access.groupId) ?? new Set<number>();
+    categoryAccess.add(access.categoryId);
+    categoryAccessByGroup.set(access.groupId, categoryAccess);
+  }
+
+  const descendantsOf = (ancestorIds: ReadonlySet<number>): number[] =>
+    categories
+      .filter((category) =>
+        category.upperCategoryIds.some((categoryId) => ancestorIds.has(categoryId)),
+      )
+      .map((category) => category.id);
+
+  return [...source.users]
+    .sort((left, right) => left.id - right.id)
+    .flatMap((user) => {
+      const info = infoByUser.get(user.id)!;
+      if (info.status === "generic" || info.status === "guest") return [];
+
+      const disabled = {
+        piwigoUserId: user.id,
+        communityEnabled: false,
+        hasEffectiveUpload: false,
+        uploadWholeGallery: false,
+        createWholeGallery: false,
+        userAlbum: false,
+        uploadCategoryIds: [],
+        createCategoryIds: [],
+        permissionIds: [],
+      } satisfies z.infer<typeof CommunityEffectiveRightsSchema>;
+      if (!pluginActive) return [disabled];
+
+      const groupIds = groupIdsByUser.get(user.id) ?? new Set<number>();
+      const permissions = source.communityPermissions
+        .filter(
+          (permission) =>
+            permission.type === "any_visitor" ||
+            permission.type === "any_registered_user" ||
+            (permission.type === "user" && permission.userId === user.id) ||
+            (permission.type === "group" &&
+              permission.groupId !== null &&
+              groupIds.has(permission.groupId)),
+        )
+        .sort((left, right) => left.id - right.id);
+      const isAdministrator = info.status === "webmaster" || info.status === "admin";
+      let uploadWholeGallery = isAdministrator;
+      let createWholeGallery = isAdministrator;
+      const uploadCategoryIds = new Set<number>();
+      const recursiveUploadCategoryIds = new Set<number>();
+      const createCategoryIds = new Set<number>();
+
+      for (const permission of permissions) {
+        if (!permission.userAlbum) {
+          if (permission.categoryId === null) {
+            uploadWholeGallery = true;
+          } else {
+            uploadCategoryIds.add(permission.categoryId);
+            if (permission.recursive) {
+              recursiveUploadCategoryIds.add(permission.categoryId);
+            }
+          }
+        }
+        if (permission.createSubcategories) {
+          if (permission.categoryId === null) {
+            createWholeGallery = true;
+          } else {
+            createCategoryIds.add(permission.categoryId);
+          }
+        }
+      }
+
+      if (uploadWholeGallery) {
+        for (const categoryId of categoryIds) uploadCategoryIds.add(categoryId);
+      } else {
+        for (const categoryId of descendantsOf(recursiveUploadCategoryIds)) {
+          uploadCategoryIds.add(categoryId);
+        }
+      }
+      if (createWholeGallery) {
+        for (const categoryId of categoryIds) createCategoryIds.add(categoryId);
+      } else {
+        const expandedCreateCategoryIds = descendantsOf(createCategoryIds);
+        createCategoryIds.clear();
+        for (const categoryId of expandedCreateCategoryIds) createCategoryIds.add(categoryId);
+      }
+
+      const directCategoryAccess =
+        directCategoryAccessByUser.get(user.id) ?? new Set<number>();
+      const groupCategoryAccess = new Set<number>();
+      for (const groupId of groupIds) {
+        for (const categoryId of categoryAccessByGroup.get(groupId) ?? []) {
+          groupCategoryAccess.add(categoryId);
+        }
+      }
+      const categoryIsAllowed = (categoryId: number): boolean => {
+        if (isAdministrator) return true;
+        const category = categoryById.get(categoryId)!;
+        if (!category.visible) return false;
+        return (
+          category.status === "public" ||
+          directCategoryAccess.has(categoryId) ||
+          groupCategoryAccess.has(categoryId)
+        );
+      };
+      const effectiveUploadCategoryIds = [...uploadCategoryIds]
+        .filter(categoryIsAllowed)
+        .sort((left, right) => left - right);
+      const effectiveCreateCategoryIds = [...createCategoryIds]
+        .filter(categoryIsAllowed)
+        .sort((left, right) => left - right);
+      const userAlbum =
+        source.communityConfiguration.userAlbumsEnabled &&
+        permissions.some((permission) => permission.type !== "any_visitor");
+      const hasEffectiveUpload =
+        uploadWholeGallery || userAlbum || effectiveUploadCategoryIds.length > 0;
+
+      return [
+        {
+          piwigoUserId: user.id,
+          communityEnabled:
+            effectiveUploadCategoryIds.length > 0 || createWholeGallery || userAlbum,
+          hasEffectiveUpload,
+          uploadWholeGallery,
+          createWholeGallery,
+          userAlbum,
+          uploadCategoryIds: effectiveUploadCategoryIds,
+          createCategoryIds: effectiveCreateCategoryIds,
+          permissionIds: permissions.map((permission) => permission.id),
+        },
+      ];
+    });
 }
 
 function buildMediaOwnershipEvidence(source: ValidatedSource): {

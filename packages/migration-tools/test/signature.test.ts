@@ -17,6 +17,7 @@ const ledger = parseLedger({
     wabp: "topomare-wabp-production",
   },
   generatedAt: "2026-08-16T10:00:00+00:00",
+  operatorConsoleOwnerTopomareUserId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
   rows: [
     {
       topomareUserId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
@@ -33,13 +34,25 @@ const ledger = parseLedger({
       },
       wabpIdentities: [],
       wabpScopeLinks: [],
-      grants: [],
+      grants: [
+        { applicationKey: "gallery", roleKey: "viewer" },
+        { applicationKey: "operator-console", roleKey: "platform-operator" },
+      ],
     },
   ],
   evidenceDigests: {
     oidcEnrollment: "c".repeat(64),
     piwigo: "a".repeat(64),
     wabp: "b".repeat(64),
+  },
+  composition: {
+    captureEpochSha256: "9".repeat(64),
+    operatorMappingSha256: "d".repeat(64),
+    reconciliationReportSha256: "e".repeat(64),
+    joinToken: {
+      algorithm: "HMAC-SHA-256",
+      domain: "topomare.identity-migration.wabp-piwigo-join.v1",
+    },
   },
 });
 

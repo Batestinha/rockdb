@@ -126,6 +126,7 @@
     { "userId": 11, "createdOn": "2026-08-14T09:01:00Z", "passwordSetupOn": null }
   ],
   "plugins": [
+    { "id": "community", "state": "active", "version": "16.f" },
     { "id": "piwigo-wabp-integration", "state": "active", "version": "3.1.1" },
     { "id": "local_admin_approval", "state": "active", "version": "1.0.0" }
   ],

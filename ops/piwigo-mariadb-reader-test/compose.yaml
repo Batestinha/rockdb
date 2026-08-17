@@ -1,0 +1,20 @@
+services:
+  piwigo-mariadb-test:
+    image: ${TOPOMARE_PIWIGO_MARIADB_TEST_IMAGE:?set TOPOMARE_PIWIGO_MARIADB_TEST_IMAGE to a pinned digest}
+    pull_policy: never
+    environment:
+      MARIADB_DATABASE: piwigo_clone
+      MARIADB_ROOT_HOST: "%"
+      MARIADB_ROOT_PASSWORD: local-test-only-root
+    ports:
+      - "127.0.0.1::3306"
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ${TOPOMARE_PIWIGO_MARIADB_TEST_FIXTURE:?set TOPOMARE_PIWIGO_MARIADB_TEST_FIXTURE}:/docker-entrypoint-initdb.d/001-piwigo-source.sql:ro,Z
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh --connect --innodb_initialized"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    restart: "no"

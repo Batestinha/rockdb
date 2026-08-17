@@ -12,7 +12,10 @@
     }
   },
   "bin": {
-    "topomare-ledger": "./dist/cli.js"
+    "topomare-capture-epoch-manifest": "./dist/capture-epoch-manifest-cli.js",
+    "topomare-identity-ledger-compose": "./dist/identity-ledger-composer-cli.js",
+    "topomare-ledger": "./dist/cli.js",
+    "topomare-migration-export": "./dist/export-cli.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -22,6 +25,7 @@
   },
   "dependencies": {
     "@topomare/contracts": "0.1.0",
+    "mariadb": "^3.4.5",
     "pg": "^8.22.0",
     "zod": "^3.25.76"
   },

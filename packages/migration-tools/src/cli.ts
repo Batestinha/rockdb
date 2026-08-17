@@ -1,11 +1,37 @@
 #!/usr/bin/env node
-import { open, readFile, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Pool } from "pg";
-import { Sha256Schema } from "@topomare/contracts";
+import {
+  canonicalJson,
+  Sha256Schema,
+  type IdentityMigrationLedgerV2,
+} from "@topomare/contracts";
+import {
+  IdentityLedgerOperatorMappingV1Schema,
+  IdentityLedgerReconciliationReportV1Schema,
+} from "./identity-ledger-composer.js";
+import {
+  assertCaptureEpochBindings,
+  readCaptureEpochManifest,
+} from "./capture-epoch-manifest.js";
 import { runIdentityLedgerImport, verifyIdentityLedgerArtifact } from "./identity-ledger-importer.js";
+import {
+  preflightNewPrivateArtifactDestination,
+  readPrivateCanonicalArtifact,
+  writeNewPrivateArtifact,
+  type SecureArtifactReadResult,
+} from "./secure-artifact-writer.js";
 import { parseLedger, signLedger, verifyLedgerSignature } from "./signature.js";
+
+const MAXIMUM_LEDGER_BYTES = 256 * 1024 * 1024;
+const MAXIMUM_OPERATOR_MAPPING_BYTES = 256 * 1024 * 1024;
+const MAXIMUM_RECONCILIATION_REPORT_BYTES = 512 * 1024 * 1024;
+const MAXIMUM_SIGNATURE_BYTES = 64 * 1024;
+const MAXIMUM_KEY_BYTES = 64 * 1024;
+const MAXIMUM_EXPECTATIONS_BYTES = 1024 * 1024;
+const MAXIMUM_DATABASE_URL_BYTES = 16 * 1024;
 
 interface ClosablePool {
   connect: Pool["connect"];
@@ -34,10 +60,13 @@ export async function runIdentityLedgerCli(
     strict: true,
     options: {
       ledger: { type: "string" },
+      "capture-epoch-manifest": { type: "string" },
       "private-key": { type: "string" },
       "public-key": { type: "string" },
       signature: { type: "string" },
       "key-id": { type: "string" },
+      "operator-mapping": { type: "string" },
+      "reconciliation-report": { type: "string" },
       expectations: { type: "string" },
       report: { type: "string" },
       "identity-migration-database-url-file": { type: "string" },
@@ -68,10 +97,13 @@ export async function runIdentityLedgerCli(
 
 interface CliValues {
   ledger?: string;
+  "capture-epoch-manifest"?: string;
   "private-key"?: string;
   "public-key"?: string;
   signature?: string;
   "key-id"?: string;
+  "operator-mapping"?: string;
+  "reconciliation-report"?: string;
   expectations?: string;
   report?: string;
   "identity-migration-database-url-file"?: string;
@@ -88,16 +120,46 @@ async function runSign(
   const signaturePath = required(values.signature, "sign requires --signature");
   const privateKeyPath = required(values["private-key"], "sign requires --private-key");
   const keyId = required(values["key-id"], "sign requires --key-id");
-  const ledger = parseLedger(JSON.parse(await readFile(ledgerPath, "utf8")));
-  const privateKey = await readFile(privateKeyPath);
-  const detached = signLedger(ledger, privateKey, keyId);
-  const output = await open(signaturePath, "wx", 0o600);
-  try {
-    await output.writeFile(`${JSON.stringify(detached, null, 2)}\n`, "utf8");
-    await output.sync();
-  } finally {
-    await output.close();
-  }
+  const compositionPaths = requiredCompositionPaths(values, "sign");
+  const captureEpoch = await readCaptureEpochManifest(
+    required(
+      values["capture-epoch-manifest"],
+      "sign requires --capture-epoch-manifest",
+    ),
+  );
+  await preflightNewPrivateArtifactDestination(signaturePath);
+  const [ledgerArtifact, mappingArtifact, reconciliationArtifact, privateKey] =
+    await Promise.all([
+      readPrivateCanonicalArtifact({
+        path: ledgerPath,
+        maximumBytes: MAXIMUM_LEDGER_BYTES,
+      }),
+      readPrivateCanonicalArtifact({
+        path: compositionPaths.operatorMapping,
+        maximumBytes: MAXIMUM_OPERATOR_MAPPING_BYTES,
+      }),
+      readPrivateCanonicalArtifact({
+        path: compositionPaths.reconciliationReport,
+        maximumBytes: MAXIMUM_RECONCILIATION_REPORT_BYTES,
+      }),
+      readPrivateCanonicalArtifact({
+        path: privateKeyPath,
+        maximumBytes: MAXIMUM_KEY_BYTES,
+      }),
+    ]);
+  const ledger = verifyCompositionArtifacts({
+    ledgerArtifact,
+    mappingArtifact,
+    reconciliationArtifact,
+    captureEpochManifestSha256: captureEpoch.sha256,
+  });
+  const detached = signLedger(ledger, privateKey.canonicalPayload, keyId);
+  const canonicalSignature = canonicalJson(detached);
+  await writeNewPrivateArtifact({
+    path: signaturePath,
+    canonicalPayload: canonicalSignature,
+    expectedSha256: sha256(canonicalSignature),
+  });
   dependencies.writeStdout("identity ledger signature written securely\n");
 }
 
@@ -108,10 +170,40 @@ async function runVerify(
   const ledgerPath = required(values.ledger, "verify requires --ledger");
   const signaturePath = required(values.signature, "verify requires --signature");
   const publicKeyPath = required(values["public-key"], "verify requires --public-key");
-  const ledger = parseLedger(JSON.parse(await readFile(ledgerPath, "utf8")));
-  const publicKey = await readFile(publicKeyPath);
-  const signature = JSON.parse(await readFile(signaturePath, "utf8"));
-  verifyLedgerSignature(ledger, signature, publicKey);
+  const compositionPaths = requiredCompositionPaths(values, "verify");
+  const captureEpoch = await readCaptureEpochManifest(
+    required(
+      values["capture-epoch-manifest"],
+      "verify requires --capture-epoch-manifest",
+    ),
+  );
+  const [ledgerArtifact, mappingArtifact, reconciliationArtifact, publicKey, signature] =
+    await Promise.all([
+      readPrivateCanonicalArtifact({
+        path: ledgerPath,
+        maximumBytes: MAXIMUM_LEDGER_BYTES,
+      }),
+      readPrivateCanonicalArtifact({
+        path: compositionPaths.operatorMapping,
+        maximumBytes: MAXIMUM_OPERATOR_MAPPING_BYTES,
+      }),
+      readPrivateCanonicalArtifact({
+        path: compositionPaths.reconciliationReport,
+        maximumBytes: MAXIMUM_RECONCILIATION_REPORT_BYTES,
+      }),
+      readPrivateCanonicalArtifact({
+        path: publicKeyPath,
+        maximumBytes: MAXIMUM_KEY_BYTES,
+      }),
+      readPrivateJson(signaturePath, MAXIMUM_SIGNATURE_BYTES),
+    ]);
+  const ledger = verifyCompositionArtifacts({
+    ledgerArtifact,
+    mappingArtifact,
+    reconciliationArtifact,
+    captureEpochManifestSha256: captureEpoch.sha256,
+  });
+  verifyLedgerSignature(ledger, signature, publicKey.canonicalPayload);
   dependencies.writeStdout("identity ledger signature verified\n");
 }
 
@@ -136,17 +228,51 @@ async function runImport(
   const publicKeyPath = required(values["public-key"], "import requires --public-key");
   const expectationsPath = required(values.expectations, "import requires --expectations");
   const reportPath = required(values.report, "import requires --report");
+  const compositionPaths = requiredCompositionPaths(values, "import");
+  const captureEpoch = await readCaptureEpochManifest(
+    required(
+      values["capture-epoch-manifest"],
+      "import requires --capture-epoch-manifest",
+    ),
+  );
 
-  const [ledgerInput, signatureInput, publicKey, expectationsInput] = await Promise.all([
-    readJson(ledgerPath),
-    readJson(signaturePath),
-    readFile(publicKeyPath),
-    readJson(expectationsPath),
+  const [
+    ledgerArtifact,
+    mappingArtifact,
+    reconciliationArtifact,
+    signatureInput,
+    publicKey,
+    expectationsInput,
+  ] = await Promise.all([
+    readPrivateCanonicalArtifact({
+      path: ledgerPath,
+      maximumBytes: MAXIMUM_LEDGER_BYTES,
+    }),
+    readPrivateCanonicalArtifact({
+      path: compositionPaths.operatorMapping,
+      maximumBytes: MAXIMUM_OPERATOR_MAPPING_BYTES,
+    }),
+    readPrivateCanonicalArtifact({
+      path: compositionPaths.reconciliationReport,
+      maximumBytes: MAXIMUM_RECONCILIATION_REPORT_BYTES,
+    }),
+    readPrivateJson(signaturePath, MAXIMUM_SIGNATURE_BYTES),
+    readPrivateCanonicalArtifact({
+      path: publicKeyPath,
+      maximumBytes: MAXIMUM_KEY_BYTES,
+    }),
+    readPrivateJson(expectationsPath, MAXIMUM_EXPECTATIONS_BYTES),
   ]);
+  const ledgerInput = verifyCompositionArtifacts({
+    ledgerArtifact,
+    mappingArtifact,
+    reconciliationArtifact,
+    captureEpochManifestSha256: captureEpoch.sha256,
+  });
   verifyIdentityLedgerArtifact({
     ledgerInput,
     signatureInput,
-    publicKey,
+    publicKey: publicKey.canonicalPayload,
     expectationsInput,
   });
 
@@ -154,46 +280,42 @@ async function runImport(
     values["identity-migration-database-url-file"],
     dependencies.environment,
   );
-  const reportFile = await open(reportPath, "wx", 0o600);
-  let reportWritten = false;
+  await preflightNewPrivateArtifactDestination(reportPath);
+  const pool = dependencies.createPool(databaseUrl);
   try {
-    const pool = dependencies.createPool(databaseUrl);
-    try {
-      const report = values["dry-run"]
-        ? await runIdentityLedgerImport({
-            pool,
-            ledgerInput,
-            signatureInput,
-            publicKey,
-            expectationsInput,
-            mode: "dry-run",
-          })
-        : await runIdentityLedgerImport({
-            pool,
-            ledgerInput,
-            signatureInput,
-            publicKey,
-            expectationsInput,
-            mode: "apply",
-            expectedPlanSha256: expectedPlanSha256!,
-          });
-      await reportFile.writeFile(`${JSON.stringify(report, null, 2)}\n`, "utf8");
-      await reportFile.sync();
-      reportWritten = true;
-    } finally {
-      await pool.end();
-    }
+    const report = values["dry-run"]
+      ? await runIdentityLedgerImport({
+          pool,
+          ledgerInput,
+          signatureInput,
+          publicKey: publicKey.canonicalPayload,
+          expectationsInput,
+          mode: "dry-run",
+        })
+      : await runIdentityLedgerImport({
+          pool,
+          ledgerInput,
+          signatureInput,
+          publicKey: publicKey.canonicalPayload,
+          expectationsInput,
+          mode: "apply",
+          expectedPlanSha256: expectedPlanSha256!,
+        });
+    const canonicalReport = canonicalJson(report);
+    await writeNewPrivateArtifact({
+      path: reportPath,
+      canonicalPayload: canonicalReport,
+      expectedSha256: sha256(canonicalReport),
+    });
   } finally {
-    await reportFile.close();
-    if (!reportWritten) {
-      await unlink(reportPath).catch(() => undefined);
-    }
+    await pool.end();
   }
   dependencies.writeStdout("identity ledger import completed; report written securely\n");
 }
 
-async function readJson(path: string): Promise<unknown> {
-  return JSON.parse(await readFile(path, "utf8"));
+async function readPrivateJson(path: string, maximumBytes: number): Promise<unknown> {
+  const artifact = await readPrivateCanonicalArtifact({ path, maximumBytes });
+  return JSON.parse(artifact.canonicalPayload);
 }
 
 async function readDatabaseUrl(
@@ -206,7 +328,12 @@ async function readDatabaseUrl(
       "choose either TOPOMARE_IDENTITY_MIGRATION_DATABASE_URL or --identity-migration-database-url-file, not both",
     );
   }
-  const value = secretFile ? (await readFile(secretFile, "utf8")).trim() : environmentValue;
+  const value = secretFile
+    ? (await readPrivateCanonicalArtifact({
+        path: secretFile,
+        maximumBytes: MAXIMUM_DATABASE_URL_BYTES,
+      })).canonicalPayload.trim()
+    : environmentValue;
   if (!value) {
     throw new Error(
       "TOPOMARE_IDENTITY_MIGRATION_DATABASE_URL or --identity-migration-database-url-file is required",
@@ -217,6 +344,97 @@ async function readDatabaseUrl(
     throw new Error("database URL must use the PostgreSQL protocol");
   }
   return value;
+}
+
+function requiredCompositionPaths(
+  values: CliValues,
+  command: "sign" | "verify" | "import",
+): { operatorMapping: string; reconciliationReport: string } {
+  return {
+    operatorMapping: required(
+      values["operator-mapping"],
+      `${command} requires --operator-mapping`,
+    ),
+    reconciliationReport: required(
+      values["reconciliation-report"],
+      `${command} requires --reconciliation-report`,
+    ),
+  };
+}
+
+function verifyCompositionArtifacts(input: {
+  ledgerArtifact: SecureArtifactReadResult;
+  mappingArtifact: SecureArtifactReadResult;
+  reconciliationArtifact: SecureArtifactReadResult;
+  captureEpochManifestSha256: string;
+}): IdentityMigrationLedgerV2 {
+  const ledger = parseCanonicalJsonArtifact(
+    "identity ledger",
+    input.ledgerArtifact,
+    parseLedger,
+  );
+  const operatorMapping = parseCanonicalJsonArtifact(
+    "operator mapping",
+    input.mappingArtifact,
+    (value) => IdentityLedgerOperatorMappingV1Schema.parse(value),
+  );
+  const reconciliationReport = parseCanonicalJsonArtifact(
+    "reconciliation report",
+    input.reconciliationArtifact,
+    (value) => IdentityLedgerReconciliationReportV1Schema.parse(value),
+  );
+
+  assertCaptureEpochBindings(input.captureEpochManifestSha256, [
+    ledger.composition.captureEpochSha256,
+    operatorMapping.captureEpochSha256,
+    reconciliationReport.captureEpochSha256,
+  ]);
+
+  if (input.mappingArtifact.sha256 !== ledger.composition.operatorMappingSha256) {
+    throw new Error("operator mapping digest does not match ledger composition");
+  }
+  if (
+    input.reconciliationArtifact.sha256 !==
+    ledger.composition.reconciliationReportSha256
+  ) {
+    throw new Error("reconciliation report digest does not match ledger composition");
+  }
+  if (
+    reconciliationReport.operatorMappingSha256 !== input.mappingArtifact.sha256 ||
+    reconciliationReport.captureEpochSha256 !==
+      ledger.composition.captureEpochSha256 ||
+    reconciliationReport.generatedAt !== ledger.generatedAt ||
+    reconciliationReport.operatorConsoleOwnerTopomareUserId !==
+      ledger.operatorConsoleOwnerTopomareUserId ||
+    canonicalJson(reconciliationReport.evidenceDigests) !==
+      canonicalJson(ledger.evidenceDigests) ||
+    canonicalJson(reconciliationReport.joinToken) !==
+      canonicalJson(ledger.composition.joinToken) ||
+    reconciliationReport.ledgerRowsSha256 !== sha256(canonicalJson(ledger.rows)) ||
+    operatorMapping.captureEpochSha256 !== ledger.composition.captureEpochSha256 ||
+    operatorMapping.generatedAt !== ledger.generatedAt ||
+    operatorMapping.operatorConsoleOwnerTopomareUserId !==
+      ledger.operatorConsoleOwnerTopomareUserId
+  ) {
+    throw new Error("reviewed composition artifacts do not match the identity ledger");
+  }
+  return ledger;
+}
+
+function parseCanonicalJsonArtifact<Value>(
+  label: string,
+  artifact: SecureArtifactReadResult,
+  parse: (input: unknown) => Value,
+): Value {
+  const value = parse(JSON.parse(artifact.canonicalPayload));
+  if (canonicalJson(value) !== artifact.canonicalPayload) {
+    throw new Error(`${label} must use canonical JSON bytes`);
+  }
+  return value;
+}
+
+function sha256(payload: string): string {
+  return createHash("sha256").update(payload, "utf8").digest("hex");
 }
 
 function required(value: string | undefined, message: string): string {

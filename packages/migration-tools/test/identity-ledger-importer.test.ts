@@ -9,11 +9,13 @@ import { publicKeySpkiSha256, signLedger } from "../src/signature.js";
 
 const userId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
 const roleId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b";
+const operatorRoleId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c";
 const issuer = "https://accounts.topomare.test/realms/topomare";
 const piwigoNamespace = "topomare-piwigo-production";
 const wabpNamespace = "topomare-wabp-production";
 const wabpSubjectOne = "cm4waidentity0001abcdefghij";
 const wabpSubjectTwo = "cm4waidentity0002abcdefghij";
+const captureEpochSha256 = "9".repeat(64);
 
 const ledgerInput = {
   version: 2 as const,
@@ -24,6 +26,7 @@ const ledgerInput = {
     wabp: wabpNamespace,
   },
   generatedAt: "2026-08-16T10:00:00+00:00",
+  operatorConsoleOwnerTopomareUserId: userId,
   rows: [{
     topomareUserId: userId,
     displayName: "Test Climber",
@@ -42,12 +45,24 @@ const ledgerInput = {
       { providerNamespace: wabpNamespace, providerSubject: wabpSubjectOne },
     ],
     wabpScopeLinks: [],
-    grants: [{ applicationKey: "gallery", roleKey: "viewer" }],
+    grants: [
+      { applicationKey: "gallery", roleKey: "viewer" },
+      { applicationKey: "operator-console", roleKey: "platform-operator" },
+    ],
   }],
   evidenceDigests: {
     oidcEnrollment: "c".repeat(64),
     piwigo: "a".repeat(64),
     wabp: "b".repeat(64),
+  },
+  composition: {
+    captureEpochSha256,
+    operatorMappingSha256: "d".repeat(64),
+    reconciliationReportSha256: "e".repeat(64),
+    joinToken: {
+      algorithm: "HMAC-SHA-256" as const,
+      domain: "topomare.identity-migration.wabp-piwigo-join.v1" as const,
+    },
   },
 };
 
@@ -74,6 +89,10 @@ function artifact(): {
       piwigo: piwigoNamespace,
       wabp: wabpNamespace,
     },
+    expectedComposition: {
+      operatorConsoleOwnerTopomareUserId: userId,
+      ...ledgerInput.composition,
+    },
   };
   const raw = {
     ledgerInput,
@@ -91,6 +110,8 @@ interface FakeState {
   piwigo?: Array<Record<string, unknown>>;
   wabp?: Array<Record<string, unknown>>;
   grants?: Array<Record<string, unknown>>;
+  operatorAuthorities?: Array<Record<string, unknown>>;
+  effectiveAuthorities?: Array<Record<string, unknown>>;
   roles?: Array<Record<string, unknown>>;
 }
 
@@ -138,10 +159,21 @@ class FakeClient {
     if (sql.includes("FROM iam.wabp_identity_links")) {
       return { rows: (this.state.wabp ?? []) as Row[] };
     }
+    if (sql.includes("JOIN iam.role_permissions")) {
+      return { rows: (this.state.operatorAuthorities ?? []) as Row[] };
+    }
+    if (sql.includes("WITH desired_users(user_id)")) {
+      return { rows: (this.state.effectiveAuthorities ?? []) as Row[] };
+    }
     if (sql.includes("FROM iam.roles")) {
       return {
         rows: (this.state.roles ?? [
           { id: roleId, application_key: "gallery", key: "viewer" },
+          {
+            id: operatorRoleId,
+            application_key: "operator-console",
+            key: "platform-operator",
+          },
         ]) as Row[],
       };
     }
@@ -186,6 +218,13 @@ function exactState(
       wabp_evidence_sha256: ledgerInput.evidenceDigests.wabp,
       piwigo_provider_namespace: piwigoNamespace,
       wabp_provider_namespace: wabpNamespace,
+      operator_console_owner_user_id: userId,
+      capture_epoch_sha256: captureEpochSha256,
+      operator_mapping_sha256: ledgerInput.composition.operatorMappingSha256,
+      reconciliation_report_sha256:
+        ledgerInput.composition.reconciliationReportSha256,
+      join_token_algorithm: ledgerInput.composition.joinToken.algorithm,
+      join_token_domain: ledgerInput.composition.joinToken.domain,
       row_count: 1,
       plan_sha256: planSha256,
       applied_audit_event_id: "41",
@@ -216,15 +255,32 @@ function exactState(
       provenance: "LEDGER",
       ledger_content_sha256: verified.signature.contentSha256,
     })),
-    grants: [{
+    operatorAuthorities: [{
       principal_id: userId,
-      role_id: roleId,
+      source: batchSource,
+      resource_type: null,
+      resource_id: null,
+      authority_kind: "ROLE",
+    }],
+    effectiveAuthorities: [roleId, operatorRoleId].map((resolvedRoleId) => ({
+      authority_kind: "ROLE",
+      user_id: userId,
+      principal_id: userId,
+      role_id: resolvedRoleId,
+      resource_type: null,
+      resource_id: null,
+      effect: "ALLOW",
+      source: batchSource,
+    })),
+    grants: [roleId, operatorRoleId].map((resolvedRoleId) => ({
+      principal_id: userId,
+      role_id: resolvedRoleId,
       resource_type: null,
       resource_id: null,
       effect: "ALLOW",
       source: batchSource,
       expires_at: null,
-    }],
+    })),
   };
 }
 
@@ -307,7 +363,7 @@ describe("central identity-ledger importer", () => {
         oidcIdentitiesCreate: 1,
         piwigoLinksCreate: 1,
         wabpLinksCreate: 2,
-        grantsCreate: 1,
+        grantsCreate: 2,
       },
     });
     expect(client.calls[0]?.sql).toBe("BEGIN ISOLATION LEVEL SERIALIZABLE");
@@ -419,11 +475,18 @@ describe("central identity-ledger importer", () => {
       mode: "dry-run",
     });
     const changedRoleClient = new FakeClient({
-      roles: [{
-        id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
-        application_key: "gallery",
-        key: "viewer",
-      }],
+      roles: [
+        {
+          id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
+          application_key: "gallery",
+          key: "viewer",
+        },
+        {
+          id: operatorRoleId,
+          application_key: "operator-console",
+          key: "platform-operator",
+        },
+      ],
     });
     await expect(runIdentityLedgerImport({
       pool: fakePool(changedRoleClient),
@@ -537,6 +600,52 @@ describe("central identity-ledger importer", () => {
     })).rejects.toMatchObject({ code: "GRANT_CONFLICT" });
     expect(client.calls.at(-1)?.sql).toBe("ROLLBACK");
   });
+
+  it("rejects any pre-existing full-console authority before first apply", async () => {
+    const { raw } = artifact();
+    const client = new FakeClient({
+      operatorAuthorities: [{
+        principal_id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d99",
+        source: "manual-preseed",
+        resource_type: null,
+        resource_id: null,
+        authority_kind: "ROLE",
+      }],
+    });
+    await expect(runIdentityLedgerImport({
+      pool: fakePool(client),
+      ...raw,
+      mode: "dry-run",
+    })).rejects.toMatchObject({ code: "GRANT_CONFLICT" });
+    expect(client.calls.at(-1)?.sql).toBe("ROLLBACK");
+  });
+
+  it.each(["ROLE", "OVERRIDE"] as const)(
+    "rejects pre-existing mapped-user %s authority outside the signed ledger",
+    async (authorityKind) => {
+      const { raw } = artifact();
+      const client = new FakeClient({
+        effectiveAuthorities: [{
+          authority_kind: authorityKind,
+          user_id: userId,
+          principal_id: authorityKind === "ROLE"
+            ? "018fd3dd-7f55-7c33-b2c7-66c6f7f14d90"
+            : userId,
+          role_id: authorityKind === "ROLE" ? roleId : null,
+          resource_type: null,
+          resource_id: null,
+          effect: "ALLOW",
+          source: "preexisting-central-authority",
+        }],
+      });
+      await expect(runIdentityLedgerImport({
+        pool: fakePool(client),
+        ...raw,
+        mode: "dry-run",
+      })).rejects.toMatchObject({ code: "GRANT_CONFLICT" });
+      expect(client.calls.at(-1)?.sql).toBe("ROLLBACK");
+    },
+  );
 
   it.each([
     {
