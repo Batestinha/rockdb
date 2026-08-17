@@ -24,12 +24,14 @@ async function fixtureEnvironment() {
   const rockdevSecretFile = path.join(temporary, "rockdev-secret");
   const operatorConsoleSecretFile = path.join(temporary, "operator-console-secret");
   const wabpGalleryServiceSecretFile = path.join(temporary, "wabp-gallery-service-secret");
+  const piwigoGalleryCallbackSecretFile = path.join(temporary, "piwigo-gallery-callback-secret");
   await writeFile(hubSecretFile, `${"h".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(gallerySecretFile, `${"g".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(catalogSecretFile, `${"c".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(rockdevSecretFile, `${"r".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(operatorConsoleSecretFile, `${"o".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(wabpGalleryServiceSecretFile, `${"w".repeat(48)}\n`, { mode: 0o600 });
+  await writeFile(piwigoGalleryCallbackSecretFile, `${"p".repeat(48)}\n`, { mode: 0o600 });
   return {
     temporary,
     environment: {
@@ -53,7 +55,10 @@ async function fixtureEnvironment() {
       TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: "topomare-operator-console",
       TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: operatorConsoleSecretFile,
       TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: "topomare-wabp-gallery-service",
-      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: wabpGalleryServiceSecretFile
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: wabpGalleryServiceSecretFile,
+      TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: "topomare-piwigo-gallery-callback",
+      TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_SECRET_FILE: piwigoGalleryCallbackSecretFile,
+      TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE: "wabp-gallery-callback"
     }
   };
 }
@@ -72,6 +77,8 @@ test("tracked realm template is strict, secret-free, and IAM-authoritative", asy
   assert.equal(source.includes(templateTokens.rockdevClientSecret), true);
   assert.equal(source.includes(templateTokens.operatorConsoleClientSecret), true);
   assert.equal(source.includes(templateTokens.wabpGalleryServiceClientSecret), true);
+  assert.equal(source.includes(templateTokens.piwigoGalleryCallbackClientSecret), true);
+  assert.equal(source.includes(templateTokens.wabpGalleryCallbackAudience), true);
   assert.equal(source.includes("local-development-only"), false);
 });
 
@@ -102,6 +109,12 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   const wabpGalleryService = realm.clients.find(
     (client) => client.clientId === "topomare-wabp-gallery-service"
   );
+  const piwigoGalleryCallback = realm.clients.find(
+    (client) => client.clientId === "topomare-piwigo-gallery-callback"
+  );
+  const wabpGalleryCallbackResource = realm.clients.find(
+    (client) => client.clientId === "wabp-gallery-callback"
+  );
 
   assert.deepEqual(hub.redirectUris, ["http://hub.localhost:5173/api/v1/auth/callback"]);
   assert.deepEqual(hub.webOrigins, ["http://hub.localhost:5173"]);
@@ -130,12 +143,33 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   assert.deepEqual(wabpGalleryService.redirectUris, []);
   assert.deepEqual(wabpGalleryService.webOrigins, []);
   assert.deepEqual(wabpGalleryService.defaultClientScopes, ["topomare-api-audience"]);
+  assert.equal(piwigoGalleryCallback.secret, "p".repeat(48));
+  assert.equal(piwigoGalleryCallback.serviceAccountsEnabled, true);
+  assert.equal(piwigoGalleryCallback.standardFlowEnabled, false);
+  assert.deepEqual(piwigoGalleryCallback.redirectUris, []);
+  assert.deepEqual(piwigoGalleryCallback.webOrigins, []);
+  assert.deepEqual(piwigoGalleryCallback.defaultClientScopes, [
+    "wabp-gallery-callback-audience"
+  ]);
+  assert.equal(wabpGalleryCallbackResource.bearerOnly, true);
+  assert.equal(wabpGalleryCallbackResource.serviceAccountsEnabled, false);
+  assert.equal(Object.hasOwn(wabpGalleryCallbackResource, "secret"), false);
+  assert.deepEqual(wabpGalleryCallbackResource.redirectUris, []);
+  assert.deepEqual(wabpGalleryCallbackResource.webOrigins, []);
+  const callbackAudience = realm.clientScopes.find(
+    (scope) => scope.name === "wabp-gallery-callback-audience"
+  );
+  assert.equal(
+    callbackAudience.protocolMappers[0].config["included.client.audience"],
+    "wabp-gallery-callback"
+  );
 
   const output = path.join(temporary, "generated", "realm.json");
   await writeRealmConfiguration(output, realm);
   assert.equal((await stat(output)).mode & 0o777, 0o600);
   assert.equal((await readFile(output, "utf8")).includes(templateTokens.hubClientSecret), false);
   assert.equal((await readFile(output, "utf8")).includes(templateTokens.operatorConsoleClientSecret), false);
+  assert.equal((await readFile(output, "utf8")).includes(templateTokens.piwigoGalleryCallbackClientSecret), false);
 });
 
 test("unsafe origins, shared secrets, and weakened clients fail closed", async () => {
@@ -240,6 +274,40 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
     /service client secret must differ/
   );
 
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: "topomare-wabp-gallery-service"
+      },
+      templatePath
+    }),
+    /callback client ID must differ/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_SECRET_FILE:
+          environment.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE
+      },
+      templatePath
+    }),
+    /callback client secret must differ/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE: "topomare-api"
+      },
+      templatePath
+    }),
+    /must be wabp-gallery-callback/
+  );
+
   const realm = structuredClone(await readRealmTemplate(templatePath));
   realm.clients.find((client) => client.clientId === templateTokens.hubClientId).directAccessGrantsEnabled = true;
   assert.throws(() => validateRealmConfiguration(realm), /disable password\/direct grants/);
@@ -251,6 +319,24 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
   assert.throws(
     () => validateRealmConfiguration(weakenedServiceRealm),
     /disable browser authorization-code flow/
+  );
+
+  const leakedAudienceRealm = structuredClone(await readRealmTemplate(templatePath));
+  leakedAudienceRealm.clients.find(
+    (client) => client.clientId === templateTokens.piwigoGalleryCallbackClientId
+  ).defaultClientScopes = ["topomare-api-audience"];
+  assert.throws(
+    () => validateRealmConfiguration(leakedAudienceRealm),
+    /receive only its exact audience scope/
+  );
+
+  const callbackResourceLoginRealm = structuredClone(await readRealmTemplate(templatePath));
+  callbackResourceLoginRealm.clients.find(
+    (client) => client.clientId === templateTokens.wabpGalleryCallbackAudience
+  ).standardFlowEnabled = true;
+  assert.throws(
+    () => validateRealmConfiguration(callbackResourceLoginRealm),
+    /must expose no login or service-account grant/
   );
 
   const wildcardConsoleRealm = structuredClone(await readRealmTemplate(templatePath));

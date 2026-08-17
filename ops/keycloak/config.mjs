@@ -30,7 +30,10 @@ export const templateTokens = Object.freeze({
   operatorConsoleTailscaleOrigin: "__TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN__",
   operatorConsoleTailscaleRedirectUri: "__TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_REDIRECT_URI__",
   wabpGalleryServiceClientId: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_ID__",
-  wabpGalleryServiceClientSecret: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_SECRET__"
+  wabpGalleryServiceClientSecret: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_SECRET__",
+  piwigoGalleryCallbackClientId: "__TOPOMARE_PIWIGO_GALLERY_CALLBACK_CLIENT_ID__",
+  piwigoGalleryCallbackClientSecret: "__TOPOMARE_PIWIGO_GALLERY_CALLBACK_CLIENT_SECRET__",
+  wabpGalleryCallbackAudience: "__TOPOMARE_WABP_GALLERY_CALLBACK_AUDIENCE__"
 });
 
 const expectedTemplate = Object.freeze({
@@ -62,7 +65,10 @@ const expectedTemplate = Object.freeze({
   operatorConsoleTailscaleOrigin: templateTokens.operatorConsoleTailscaleOrigin,
   operatorConsoleTailscaleRedirectUri: templateTokens.operatorConsoleTailscaleRedirectUri,
   wabpGalleryServiceClientId: templateTokens.wabpGalleryServiceClientId,
-  wabpGalleryServiceClientSecret: templateTokens.wabpGalleryServiceClientSecret
+  wabpGalleryServiceClientSecret: templateTokens.wabpGalleryServiceClientSecret,
+  piwigoGalleryCallbackClientId: templateTokens.piwigoGalleryCallbackClientId,
+  piwigoGalleryCallbackClientSecret: templateTokens.piwigoGalleryCallbackClientSecret,
+  wabpGalleryCallbackAudience: templateTokens.wabpGalleryCallbackAudience
 });
 
 function invariant(condition, message) {
@@ -164,6 +170,18 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     environment,
     "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID"
   );
+  const piwigoGalleryCallbackClientId = requireString(
+    environment,
+    "TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID"
+  );
+  const wabpGalleryCallbackAudience = requireString(
+    environment,
+    "TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE"
+  );
+  invariant(
+    wabpGalleryCallbackAudience === "wabp-gallery-callback",
+    "TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE must be wabp-gallery-callback"
+  );
   const interactiveClientIds = [
     hubClientId,
     galleryClientId,
@@ -175,8 +193,16 @@ export async function renderRealmConfiguration({ environment, templatePath, work
   invariant(!interactiveClientIds.includes("topomare-api"), "interactive client IDs must differ from the API audience");
   invariant(
     wabpGalleryServiceClientId !== "topomare-api" &&
+      wabpGalleryServiceClientId !== wabpGalleryCallbackAudience &&
       !interactiveClientIds.includes(wabpGalleryServiceClientId),
-    "the WABP Gallery service client ID must differ from the API audience and interactive clients"
+    "the WABP Gallery service client ID must differ from resource audiences and interactive clients"
+  );
+  invariant(
+    piwigoGalleryCallbackClientId !== "topomare-api" &&
+      piwigoGalleryCallbackClientId !== wabpGalleryCallbackAudience &&
+      piwigoGalleryCallbackClientId !== wabpGalleryServiceClientId &&
+      !interactiveClientIds.includes(piwigoGalleryCallbackClientId),
+    "the Piwigo Gallery callback client ID must differ from audiences and all other clients"
   );
 
   const hubOrigin = validateOrigin(requireString(environment, "TOPOMARE_HUB_ORIGIN"), "TOPOMARE_HUB_ORIGIN");
@@ -236,6 +262,11 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE",
     workingDirectory
   );
+  const piwigoGalleryCallbackClientSecret = await readClientSecret(
+    requireString(environment, "TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_SECRET_FILE"),
+    "TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_SECRET_FILE",
+    workingDirectory
+  );
   const interactiveClientSecrets = [
     hubClientSecret,
     galleryClientSecret,
@@ -247,6 +278,11 @@ export async function renderRealmConfiguration({ environment, templatePath, work
   invariant(
     !interactiveClientSecrets.includes(wabpGalleryServiceClientSecret),
     "the WABP Gallery service client secret must differ from interactive client secrets"
+  );
+  invariant(
+    !interactiveClientSecrets.includes(piwigoGalleryCallbackClientSecret) &&
+      piwigoGalleryCallbackClientSecret !== wabpGalleryServiceClientSecret,
+    "the Piwigo Gallery callback client secret must differ from every other client secret"
   );
 
   const replacements = {
@@ -279,7 +315,10 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     [templateTokens.operatorConsoleTailscaleRedirectUri]:
       `${operatorConsoleTailscaleOrigin}/api/v1/auth/callback`,
     [templateTokens.wabpGalleryServiceClientId]: wabpGalleryServiceClientId,
-    [templateTokens.wabpGalleryServiceClientSecret]: wabpGalleryServiceClientSecret
+    [templateTokens.wabpGalleryServiceClientSecret]: wabpGalleryServiceClientSecret,
+    [templateTokens.piwigoGalleryCallbackClientId]: piwigoGalleryCallbackClientId,
+    [templateTokens.piwigoGalleryCallbackClientSecret]: piwigoGalleryCallbackClientSecret,
+    [templateTokens.wabpGalleryCallbackAudience]: wabpGalleryCallbackAudience
   };
 
   const realm = replaceTokens(await readRealmTemplate(templatePath), replacements);
@@ -313,7 +352,10 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     operatorConsoleTailscaleRedirectUri:
       `${operatorConsoleTailscaleOrigin}/api/v1/auth/callback`,
     wabpGalleryServiceClientId,
-    wabpGalleryServiceClientSecret
+    wabpGalleryServiceClientSecret,
+    piwigoGalleryCallbackClientId,
+    piwigoGalleryCallbackClientSecret,
+    wabpGalleryCallbackAudience
   };
   validateRealmConfiguration(realm, expected);
   return { realm, issuer };
@@ -347,8 +389,27 @@ function validateInteractiveClient(client, expected, label) {
   invariant(client.defaultClientScopes?.includes("topomare-api-audience"), `${label} client must include the API audience scope`);
 }
 
-function validateServiceAccountClient(client, expected) {
-  const label = "WABP Gallery service";
+function validateBearerAudienceClient(client, clientId, label) {
+  invariant(client !== undefined, `${label} audience client is missing`);
+  invariant(client.clientId === clientId, `${label} audience client ID is invalid`);
+  invariant(client.enabled === true, `${label} audience client must be enabled`);
+  invariant(client.protocol === "openid-connect", `${label} audience client must use OpenID Connect`);
+  invariant(client.bearerOnly === true && client.publicClient === false, `${label} must be bearer-only`);
+  invariant(
+    client.standardFlowEnabled === false &&
+      client.implicitFlowEnabled === false &&
+      client.directAccessGrantsEnabled === false &&
+      client.serviceAccountsEnabled === false,
+    `${label} audience client must expose no login or service-account grant`
+  );
+  invariant(client.authorizationServicesEnabled === false, `${label} audience client must not own authorization`);
+  invariant(client.fullScopeAllowed === false, `${label} audience client must not receive realm scopes`);
+  invariant(JSON.stringify(client.redirectUris) === "[]", `${label} audience client must have no redirects`);
+  invariant(JSON.stringify(client.webOrigins) === "[]", `${label} audience client must have no web origins`);
+  invariant(!Object.hasOwn(client, "secret"), `${label} audience client must have no client secret`);
+}
+
+function validateServiceAccountClient(client, expected, label) {
   invariant(client !== undefined, `${label} client is missing`);
   invariant(client.enabled === true, `${label} client must be enabled`);
   invariant(client.protocol === "openid-connect", `${label} client must use OpenID Connect`);
@@ -371,8 +432,8 @@ function validateServiceAccountClient(client, expected) {
     `${label} client must disable device and CIBA grants`
   );
   invariant(
-    JSON.stringify(client.defaultClientScopes) === JSON.stringify(["topomare-api-audience"]),
-    `${label} client must receive only the exact API audience scope`
+    JSON.stringify(client.defaultClientScopes) === JSON.stringify([expected.audienceScope]),
+    `${label} client must receive only its exact audience scope`
   );
   invariant(JSON.stringify(client.optionalClientScopes) === "[]", `${label} client must have no optional scopes`);
   invariant((client.protocolMappers ?? []).length === 0, `${label} client must have no direct protocol mappers`);
@@ -409,17 +470,19 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
   invariant(Array.isArray(realm.users) && realm.users.length === 0, "realm import must not contain users or credentials");
 
   const clients = realm.clients ?? [];
-  invariant(clients.length === 7, "realm must contain exactly the API, five interactive clients, and one WABP Gallery service client");
+  invariant(clients.length === 9, "realm must contain exactly two resource audiences, five interactive clients, and two isolated Gallery service clients");
   invariant(new Set(clients.map((client) => client.clientId)).size === clients.length, "OIDC client IDs must be unique");
   invariant(
-    clients.filter((client) => client.serviceAccountsEnabled === true).length === 1,
-    "realm must contain exactly one service-account client"
+    clients.filter((client) => client.serviceAccountsEnabled === true).length === 2,
+    "realm must contain exactly two isolated service-account clients"
   );
 
-  const apiClient = findClient(realm, "topomare-api");
-  invariant(apiClient?.bearerOnly === true, "topomare-api must be an audience-only bearer client");
-  invariant(apiClient.standardFlowEnabled === false && apiClient.directAccessGrantsEnabled === false, "topomare-api must not expose login grants");
-  invariant(apiClient.authorizationServicesEnabled === false, "Keycloak authorization services must remain disabled");
+  validateBearerAudienceClient(findClient(realm, "topomare-api"), "topomare-api", "Topomare API");
+  validateBearerAudienceClient(
+    findClient(realm, expected.wabpGalleryCallbackAudience),
+    expected.wabpGalleryCallbackAudience,
+    "WABP Gallery callback"
+  );
 
   validateInteractiveClient(findClient(realm, expected.hubClientId), {
     clientSecret: expected.hubClientSecret,
@@ -459,15 +522,49 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
     ]
   }, "operator console");
   validateServiceAccountClient(findClient(realm, expected.wabpGalleryServiceClientId), {
-    clientSecret: expected.wabpGalleryServiceClientSecret
-  });
+    clientSecret: expected.wabpGalleryServiceClientSecret,
+    audienceScope: "topomare-api-audience"
+  }, "WABP Gallery service");
+  validateServiceAccountClient(findClient(realm, expected.piwigoGalleryCallbackClientId), {
+    clientSecret: expected.piwigoGalleryCallbackClientSecret,
+    audienceScope: "wabp-gallery-callback-audience"
+  }, "Piwigo Gallery callback service");
 
   const audienceScope = realm.clientScopes?.find((scope) => scope.name === "topomare-api-audience");
+  invariant(realm.clientScopes?.length === 2, "realm must contain exactly the two resource audience scopes");
   invariant(audienceScope !== undefined, "topomare-api-audience client scope is missing");
   const audienceMapper = audienceScope.protocolMappers?.find((mapper) => mapper.protocolMapper === "oidc-audience-mapper");
   invariant(audienceMapper?.config?.["included.client.audience"] === "topomare-api", "audience mapper must target topomare-api");
   invariant(audienceMapper?.config?.["access.token.claim"] === "true", "API audience must be emitted in access tokens");
   invariant(audienceMapper?.config?.["id.token.claim"] === "false", "API audience must not be added to ID tokens");
+  invariant(
+    audienceMapper?.config?.["introspection.token.claim"] === "true",
+    "API audience must be emitted in token introspection",
+  );
+
+  const callbackAudienceScope = realm.clientScopes?.find(
+    (scope) => scope.name === "wabp-gallery-callback-audience"
+  );
+  invariant(callbackAudienceScope !== undefined, "wabp-gallery-callback-audience client scope is missing");
+  const callbackAudienceMapper = callbackAudienceScope.protocolMappers?.find(
+    (mapper) => mapper.protocolMapper === "oidc-audience-mapper"
+  );
+  invariant(
+    callbackAudienceMapper?.config?.["included.client.audience"] === expected.wabpGalleryCallbackAudience,
+    "callback audience mapper must target the exact WABP callback audience"
+  );
+  invariant(
+    callbackAudienceMapper?.config?.["access.token.claim"] === "true",
+    "WABP callback audience must be emitted in access tokens"
+  );
+  invariant(
+    callbackAudienceMapper?.config?.["id.token.claim"] === "false",
+    "WABP callback audience must not be added to ID tokens"
+  );
+  invariant(
+    callbackAudienceMapper?.config?.["introspection.token.claim"] === "true",
+    "WABP callback audience must be emitted in token introspection"
+  );
 
   return realm;
 }

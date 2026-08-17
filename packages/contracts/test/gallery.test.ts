@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   PIWIGO_ACTIVE_USERS_FILTER_MAX_IDS,
+  PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION,
+  PiwigoAlbumObservedCallbackReceiptV1Schema,
+  PiwigoAlbumObservedCallbackRequestV1Schema,
+  PiwigoAlbumUploadObservedPayloadV3Schema,
   PiwigoActiveUsersFilterRequestV1Schema,
   PiwigoActiveUsersFilterResponseV1Schema,
   PiwigoSessionProjectionV1Schema,
@@ -13,6 +17,73 @@ import {
 const userId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
 
 describe("Piwigo integration contracts", () => {
+  it("pins the exact durable Piwigo-to-WABP callback and receipt", () => {
+    const payload = {
+      eventId: `piwigo-image:${"a".repeat(64)}`,
+      scopeId: "scope-a",
+      albumId: 7,
+      albumName: "Coast",
+      siteLabel: "Topomare",
+      userDisplayName: "Uploader",
+      observedAt: "2026-08-17T12:00:00Z",
+      files: [{
+        imageId: 91,
+        filename: "boulder.jpg",
+        mimeType: "image/jpeg",
+        sha256: "b".repeat(64),
+      }],
+    };
+    expect(PiwigoAlbumUploadObservedPayloadV3Schema.parse(payload)).toEqual(payload);
+
+    const request = {
+      schemaVersion: 1,
+      eventId: payload.eventId,
+      action: PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION,
+      payloadVersion: 3,
+      payloadSha256: "c".repeat(64),
+      payloadJson: JSON.stringify(payload),
+    } as const;
+    const receipt = {
+      schemaVersion: 1,
+      eventId: payload.eventId,
+      payloadSha256: request.payloadSha256,
+      processed: true,
+    } as const;
+    expect(PiwigoAlbumObservedCallbackRequestV1Schema.parse(request)).toEqual(request);
+    expect(PiwigoAlbumObservedCallbackReceiptV1Schema.parse(receipt)).toEqual(receipt);
+
+    for (const invalid of [
+      { ...request, action: "wabp.piwigo.albumUploadObserved" },
+      { ...request, payloadVersion: 2 },
+      { ...request, payloadSha256: "C".repeat(64) },
+      { ...request, leaseToken: "must-stay-inside-piwigo" },
+      { ...request, botSecret: "legacy-secret" },
+      { ...request, whatsappJid: "351000000000@s.whatsapp.net" },
+    ]) {
+      expect(PiwigoAlbumObservedCallbackRequestV1Schema.safeParse(invalid).success).toBe(false);
+    }
+    expect(PiwigoAlbumObservedCallbackReceiptV1Schema.safeParse({
+      ...receipt,
+      processed: false,
+    }).success).toBe(false);
+    expect(PiwigoAlbumUploadObservedPayloadV3Schema.safeParse({
+      ...payload,
+      files: [...payload.files, payload.files[0]],
+    }).success).toBe(false);
+    expect(PiwigoAlbumUploadObservedPayloadV3Schema.safeParse({
+      ...payload,
+      observedAt: undefined,
+    }).success).toBe(false);
+    expect(PiwigoAlbumUploadObservedPayloadV3Schema.safeParse({
+      ...payload,
+      observedAt: "2026-02-30T12:00:00Z",
+    }).success).toBe(false);
+    expect(PiwigoAlbumUploadObservedPayloadV3Schema.safeParse({
+      ...payload,
+      observedAt: "2026-08-17T12:00:00.000Z",
+    }).success).toBe(false);
+  });
+
   it("accepts only the exact successful browser projection", () => {
     const projection = {
       schemaVersion: 1,

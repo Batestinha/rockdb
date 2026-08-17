@@ -174,6 +174,29 @@
           }
         }
       ]
+    },
+    {
+      "name": "wabp-gallery-callback-audience",
+      "description": "Adds only the dedicated WABP Gallery callback resource audience.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "display.on.consent.screen": "false",
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "wabp-gallery-callback-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "__TOPOMARE_WABP_GALLERY_CALLBACK_AUDIENCE__",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "clients": [
@@ -181,6 +204,23 @@
       "clientId": "topomare-api",
       "name": "Topomare API",
       "description": "Audience-only resource server. It has no interactive or direct grant flow.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "authorizationServicesEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": []
+    },
+    {
+      "clientId": "__TOPOMARE_WABP_GALLERY_CALLBACK_AUDIENCE__",
+      "name": "WABP Gallery callback resource",
+      "description": "Audience-only resource server for durable Piwigo callback delivery.",
       "enabled": true,
       "protocol": "openid-connect",
       "bearerOnly": true,
@@ -411,6 +451,34 @@
       },
       "defaultClientScopes": [
         "topomare-api-audience"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "__TOPOMARE_PIWIGO_GALLERY_CALLBACK_CLIENT_ID__",
+      "name": "Piwigo Gallery callback service",
+      "description": "Dedicated client-credentials principal for durable Piwigo album-observed callbacks into WABP.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__TOPOMARE_PIWIGO_GALLERY_CALLBACK_CLIENT_SECRET__",
+      "bearerOnly": false,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "wabp-gallery-callback-audience"
       ],
       "optionalClientScopes": []
     }

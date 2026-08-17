@@ -1,5 +1,78 @@
 import { z } from "zod";
-import { NonEmptyIdentifierSchema, UuidSchema } from "./common.js";
+import { NonEmptyIdentifierSchema, Sha256Schema, UuidSchema } from "./common.js";
+
+export const PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION = "piwigo.albumUploadObserved";
+
+const PiwigoAlbumObservedEventIdSchema = z
+  .string()
+  .regex(/^piwigo-image:[a-f0-9]{64}$/u, "invalid Piwigo album-observed event ID");
+const CallbackTextSchema = (maximum: number) =>
+  z
+    .string()
+    .min(1)
+    .max(maximum)
+    .refine((value) => value === value.trim(), "callback text must not have surrounding whitespace")
+    .refine((value) => !/[\u0000-\u001f\u007f]/u.test(value), "callback text contains control characters");
+const PiwigoObservedAtSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u, "expected exact UTC-second timestamp")
+  .refine(
+    (value) => new Date(value).toISOString() === value.replace(/Z$/u, ".000Z"),
+    "invalid UTC timestamp",
+  );
+
+export const PiwigoAlbumUploadObservedPayloadV3Schema = z
+  .object({
+    eventId: PiwigoAlbumObservedEventIdSchema,
+    scopeId: NonEmptyIdentifierSchema.max(191),
+    albumId: z.number().int().positive().safe(),
+    albumName: CallbackTextSchema(200),
+    siteLabel: CallbackTextSchema(120),
+    userDisplayName: CallbackTextSchema(120),
+    observedAt: PiwigoObservedAtSchema,
+    files: z
+      .array(
+        z
+          .object({
+            imageId: z.number().int().positive().safe(),
+            filename: CallbackTextSchema(255),
+            mimeType: CallbackTextSchema(120),
+            sha256: Sha256Schema,
+          })
+          .strict(),
+      )
+      .length(1),
+  })
+  .strict();
+export type PiwigoAlbumUploadObservedPayloadV3 = z.infer<
+  typeof PiwigoAlbumUploadObservedPayloadV3Schema
+>;
+
+export const PiwigoAlbumObservedCallbackRequestV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    eventId: PiwigoAlbumObservedEventIdSchema,
+    action: z.literal(PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION),
+    payloadVersion: z.literal(3),
+    payloadSha256: Sha256Schema,
+    payloadJson: z.string().min(2).max(65_536),
+  })
+  .strict();
+export type PiwigoAlbumObservedCallbackRequestV1 = z.infer<
+  typeof PiwigoAlbumObservedCallbackRequestV1Schema
+>;
+
+export const PiwigoAlbumObservedCallbackReceiptV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    eventId: PiwigoAlbumObservedEventIdSchema,
+    payloadSha256: Sha256Schema,
+    processed: z.literal(true),
+  })
+  .strict();
+export type PiwigoAlbumObservedCallbackReceiptV1 = z.infer<
+  typeof PiwigoAlbumObservedCallbackReceiptV1Schema
+>;
 
 export const GalleryPermissionSchema = z.enum([
   "gallery.view",

@@ -2,10 +2,9 @@
 
 This directory provides a disposable Keycloak 26.7 development realm for the
 Topomare hub, gallery, catalog, Rockdev, and the single-owner WABP operator
-console, plus the one WABP Gallery service principal. It consumes the same OIDC
-origins, client IDs, audience, secret-file
-paths, image reference, and bootstrap-admin variables as the repository
-environment contract.
+console, plus two direction-specific Gallery service principals. It consumes
+the same OIDC origins, client IDs, audiences, secret-file paths, image reference,
+and bootstrap-admin variables as the repository environment contract.
 
 It is not a production deployment manifest. The local launcher accepts only a
 loopback HTTP issuer, derives its bind port from that issuer, and uses an
@@ -34,10 +33,11 @@ paths are present in the realm template.
 
 ## Local use
 
-Create the six client-secret files referenced by `.env`, with distinct random
-values of at least 32 characters: five interactive BFF secrets and the separate
-WABP Gallery service secret. Keep them under the ignored `tmp/` directory for
-local development. Then run from the repository root:
+Create the seven client-secret files referenced by `.env`, with distinct random
+values of at least 32 characters: five interactive BFF secrets, the WABP-to-
+Piwigo authorization client, and the separate Piwigo-to-WABP callback client.
+Keep them under the ignored `tmp/` directory for local development. Then run
+from the repository root:
 
 ```sh
 node --env-file=.env ops/keycloak/run-local.mjs up --detach
@@ -64,12 +64,14 @@ callbacks:
 
 There are no wildcard callbacks, implicit grants, or password/direct grants.
 All five authorization-code clients require S256 PKCE, disable service accounts,
-and emit the `topomare-api` access-token audience. A separate sixth confidential
-client is the sole service-account client: it has no browser flow, redirect URI,
-web origin, or optional scope, and its client-credentials tokens receive only
-the `topomare-api` audience scope. The API additionally requires its exact
-configured `azp`/`client_id`; an interactive access token cannot enter that
-boundary.
+and emit the `topomare-api` access-token audience. Two direction-specific
+confidential service clients have no browser flow, redirect URI, web origin, or
+optional scope. WABP's Piwigo authorization client receives only the
+`topomare-api` audience. Piwigo's durable callback client receives only the
+`wabp-gallery-callback` audience. Their client IDs and secrets must differ from
+each other and every interactive client. Each receiving service additionally
+requires its exact configured `azp`/`client_id`; neither an interactive token nor
+one direction's token can enter the other boundary.
 
 Stop the disposable realm with:
 
@@ -103,8 +105,8 @@ image, contact Keycloak, or require a live database:
 ./ops/keycloak/validate.sh
 ```
 
-It checks the secret-free template, exact callback policy, the single isolated
-service-account client, confidential-flow settings, API audience mapper,
-WebAuthn/passkey requirements, empty user list, and the IAM authorization
-boundary. The renderer tests use temporary secret files and verify that the
-generated import is mode `0600`.
+It checks the secret-free template, exact callback policy, both isolated
+service-account clients, their non-overlapping audience mappers,
+confidential-flow settings, WebAuthn/passkey requirements, empty user list, and
+the IAM authorization boundary. The renderer tests use temporary secret files
+and verify that the generated import is mode `0600`.
