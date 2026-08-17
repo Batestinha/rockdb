@@ -33,6 +33,10 @@ import {
   type DrawpileExternalAuthService,
 } from "./drawpile-auth-service.js";
 import {
+  GalleryIntegrationError,
+  GalleryIntegrationService,
+} from "./gallery-integration-service.js";
+import {
   RockdevPhotoPolicyError,
   RockdevPhotoService,
 } from "./rockdev/photo-service.js";
@@ -74,7 +78,16 @@ export function createServer(input: {
   sessionIdleSeconds?: number;
   sessionAbsoluteSeconds?: number;
   drawpileExternalAuth?: DrawpileExternalAuthService;
+  piwigoProviderNamespace?: string;
 }) {
+  const galleryApplication = input.webApplications?.find(
+    (application) => application.applicationKey === "gallery",
+  );
+  if ((galleryApplication === undefined) !== (input.piwigoProviderNamespace === undefined)) {
+    throw new Error(
+      "Gallery browser authentication and the Piwigo provider namespace must be configured together",
+    );
+  }
   if (input.drawpileExternalAuth && input.webApplications) {
     const rockdevApplication = input.webApplications.find(
       (application) => application.applicationKey === "rockdev",
@@ -102,6 +115,9 @@ export function createServer(input: {
       : undefined;
   const requirePrincipal = createRequirePrincipal(input.pool, input.identityVerifier, webAuth);
   const access = new AccessService(input.pool);
+  const gallery = input.piwigoProviderNamespace
+    ? new GalleryIntegrationService(input.pool, access, input.piwigoProviderNamespace)
+    : undefined;
   const proposals = new CatalogProposalService(input.pool);
   const publications = new CatalogPublicationService(input.pool);
   const catalogRead = new CatalogReadService(input.pool);
@@ -156,6 +172,23 @@ export function createServer(input: {
       application.origin !== input.drawpileExternalAuth?.publicContract().origin
     ) {
       return reply.code(403).send({ error: "rockdev_session_required" });
+    }
+  };
+
+  const requireGalleryWebSession = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    const principal = requireResolvedPrincipal(request);
+    if (!isWebSessionPrincipal(principal)) {
+      return reply.code(403).send({ error: "browser_session_required" });
+    }
+    const application = webAuth?.applicationForHost(request.headers.host);
+    if (
+      principal.applicationKey !== "gallery" ||
+      application?.applicationKey !== "gallery"
+    ) {
+      return reply.code(403).send({ error: "gallery_session_required" });
     }
   };
 
@@ -294,6 +327,36 @@ export function createServer(input: {
     };
     },
   );
+
+  if (gallery) {
+    server.get(
+      "/v1/integrations/piwigo/session-projection",
+      {
+        preHandler: [
+          setNoStore,
+          requirePrincipal,
+          requireWebSession,
+          requireGalleryWebSession,
+        ],
+      },
+      async (request, reply) => {
+        const principal = requireResolvedPrincipal(request);
+        try {
+          return await gallery.projectBrowserSession(principal.userId);
+        } catch (error) {
+          if (!(error instanceof GalleryIntegrationError)) throw error;
+          if (error.code === "account_inactive" || error.code === "access_denied") {
+            return reply.code(403).send({
+              error: "gallery_access_denied",
+              ...(error.permission ? { requiredPermission: error.permission } : {}),
+              ...(error.accessReason ? { reason: error.accessReason } : {}),
+            });
+          }
+          return reply.code(409).send({ error: "piwigo_projection_unavailable" });
+        }
+      },
+    );
+  }
 
   server.post(
     "/v1/auth/logout",

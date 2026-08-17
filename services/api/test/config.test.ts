@@ -12,6 +12,10 @@ const baseEnvironment = {
   TOPOMARE_HUB_ORIGIN: "https://topomare.test",
   TOPOMARE_HUB_OIDC_CLIENT_ID: "topomare-hub",
   TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
+  TOPOMARE_GALLERY_ORIGIN: "https://gallery.test.invalid",
+  TOPOMARE_GALLERY_OIDC_CLIENT_ID: "topomare-gallery",
+  TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
+  TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: "piwigo-production",
   TOPOMARE_CATALOG_ORIGIN: "https://catalog.test.invalid",
   TOPOMARE_CATALOG_OIDC_CLIENT_ID: "topomare-catalog",
   TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
@@ -62,6 +66,12 @@ describe("API configuration", () => {
     await expect(
       loadConfig({
         ...baseEnvironment,
+        TOPOMARE_GALLERY_ORIGIN: "https://catalog.test.invalid",
+      }),
+    ).rejects.toThrow(/distinct cookie hostnames/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
         TOPOMARE_ROCKDEV_ORIGIN: "https://catalog.test.invalid:8443",
       }),
     ).rejects.toThrow(/distinct cookie hostnames/u);
@@ -76,9 +86,10 @@ describe("API configuration", () => {
     ).rejects.toThrow(/complete set/u);
   });
 
-  it("loads three isolated browser clients and the complete Drawpile signer set", async () => {
+  it("loads four isolated browser clients and the complete Drawpile signer set", async () => {
     const directory = await mkdtemp(join(tmpdir(), "topomare-api-config-"));
     const hubSecretFile = join(directory, "hub-secret");
+    const gallerySecretFile = join(directory, "gallery-secret");
     const catalogSecretFile = join(directory, "catalog-secret");
     const rockdevSecretFile = join(directory, "rockdev-secret");
     const drawpileKeyFile = join(directory, "drawpile-private.pem");
@@ -89,6 +100,7 @@ describe("API configuration", () => {
     try {
       await Promise.all([
         writeFile(hubSecretFile, "hub-secret"),
+        writeFile(gallerySecretFile, "gallery-secret"),
         writeFile(catalogSecretFile, "catalog-secret"),
         writeFile(rockdevSecretFile, "rockdev-secret"),
         writeFile(drawpileKeyFile, privateKey),
@@ -96,6 +108,7 @@ describe("API configuration", () => {
       const config = await loadConfig({
         ...baseEnvironment,
         TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: hubSecretFile,
+        TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: gallerySecretFile,
         TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile,
         TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile,
         TOPOMARE_DRAWPILE_EXTAUTH_GROUP: "topomare-rockdev",
@@ -105,6 +118,7 @@ describe("API configuration", () => {
 
       expect(config.webApplications.map((application) => application.applicationKey)).toEqual([
         "hub",
+        "gallery",
         "catalog",
         "rockdev",
       ]);
@@ -113,6 +127,7 @@ describe("API configuration", () => {
         keyId: "drawpile-test-1",
         privateKey: privateKey.trim(),
       });
+      expect(config.piwigoProviderNamespace).toBe("piwigo-production");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

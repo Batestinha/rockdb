@@ -7,6 +7,11 @@ export const templateTokens = Object.freeze({
   hubOrigin: "__TOPOMARE_HUB_ORIGIN__",
   hubBaseUrl: "__TOPOMARE_HUB_BASE_URL__",
   hubRedirectUri: "__TOPOMARE_HUB_REDIRECT_URI__",
+  galleryClientId: "__TOPOMARE_GALLERY_CLIENT_ID__",
+  galleryClientSecret: "__TOPOMARE_GALLERY_CLIENT_SECRET__",
+  galleryOrigin: "__TOPOMARE_GALLERY_ORIGIN__",
+  galleryBaseUrl: "__TOPOMARE_GALLERY_BASE_URL__",
+  galleryRedirectUri: "__TOPOMARE_GALLERY_REDIRECT_URI__",
   catalogClientId: "__TOPOMARE_CATALOG_CLIENT_ID__",
   catalogClientSecret: "__TOPOMARE_CATALOG_CLIENT_SECRET__",
   catalogOrigin: "__TOPOMARE_CATALOG_ORIGIN__",
@@ -25,6 +30,11 @@ const expectedTemplate = Object.freeze({
   hubOrigin: templateTokens.hubOrigin,
   hubBaseUrl: templateTokens.hubBaseUrl,
   hubRedirectUri: templateTokens.hubRedirectUri,
+  galleryClientId: templateTokens.galleryClientId,
+  galleryClientSecret: templateTokens.galleryClientSecret,
+  galleryOrigin: templateTokens.galleryOrigin,
+  galleryBaseUrl: templateTokens.galleryBaseUrl,
+  galleryRedirectUri: templateTokens.galleryRedirectUri,
   catalogClientId: templateTokens.catalogClientId,
   catalogClientSecret: templateTokens.catalogClientSecret,
   catalogOrigin: templateTokens.catalogOrigin,
@@ -110,22 +120,29 @@ export async function renderRealmConfiguration({ environment, templatePath, work
   invariant(requireString(environment, "TOPOMARE_OIDC_AUDIENCE") === "topomare-api", "TOPOMARE_OIDC_AUDIENCE must be topomare-api");
 
   const hubClientId = requireString(environment, "TOPOMARE_HUB_OIDC_CLIENT_ID");
+  const galleryClientId = requireString(environment, "TOPOMARE_GALLERY_OIDC_CLIENT_ID");
   const catalogClientId = requireString(environment, "TOPOMARE_CATALOG_OIDC_CLIENT_ID");
   const rockdevClientId = requireString(environment, "TOPOMARE_ROCKDEV_OIDC_CLIENT_ID");
-  const interactiveClientIds = [hubClientId, catalogClientId, rockdevClientId];
+  const interactiveClientIds = [hubClientId, galleryClientId, catalogClientId, rockdevClientId];
   invariant(new Set(interactiveClientIds).size === interactiveClientIds.length, "interactive OIDC client IDs must differ");
   invariant(!interactiveClientIds.includes("topomare-api"), "interactive client IDs must differ from the API audience");
 
   const hubOrigin = validateOrigin(requireString(environment, "TOPOMARE_HUB_ORIGIN"), "TOPOMARE_HUB_ORIGIN");
+  const galleryOrigin = validateOrigin(requireString(environment, "TOPOMARE_GALLERY_ORIGIN"), "TOPOMARE_GALLERY_ORIGIN");
   const catalogOrigin = validateOrigin(requireString(environment, "TOPOMARE_CATALOG_ORIGIN"), "TOPOMARE_CATALOG_ORIGIN");
   const rockdevOrigin = validateOrigin(requireString(environment, "TOPOMARE_ROCKDEV_ORIGIN"), "TOPOMARE_ROCKDEV_ORIGIN");
-  const interactiveOrigins = [hubOrigin, catalogOrigin, rockdevOrigin];
+  const interactiveOrigins = [hubOrigin, galleryOrigin, catalogOrigin, rockdevOrigin];
   invariant(new Set(interactiveOrigins).size === interactiveOrigins.length, "interactive origins must differ");
   invariant(new Set(interactiveOrigins.map((origin) => new URL(origin).hostname)).size === interactiveOrigins.length, "interactive origins must use distinct hostnames for cookie isolation");
 
   const hubClientSecret = await readClientSecret(
     requireString(environment, "TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE"),
     "TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE",
+    workingDirectory
+  );
+  const galleryClientSecret = await readClientSecret(
+    requireString(environment, "TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE"),
+    "TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE",
     workingDirectory
   );
   const catalogClientSecret = await readClientSecret(
@@ -138,7 +155,7 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     "TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE",
     workingDirectory
   );
-  const interactiveClientSecrets = [hubClientSecret, catalogClientSecret, rockdevClientSecret];
+  const interactiveClientSecrets = [hubClientSecret, galleryClientSecret, catalogClientSecret, rockdevClientSecret];
   invariant(new Set(interactiveClientSecrets).size === interactiveClientSecrets.length, "interactive OIDC client secrets must differ");
 
   const replacements = {
@@ -147,6 +164,11 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     [templateTokens.hubOrigin]: hubOrigin,
     [templateTokens.hubBaseUrl]: `${hubOrigin}/`,
     [templateTokens.hubRedirectUri]: `${hubOrigin}/api/v1/auth/callback`,
+    [templateTokens.galleryClientId]: galleryClientId,
+    [templateTokens.galleryClientSecret]: galleryClientSecret,
+    [templateTokens.galleryOrigin]: galleryOrigin,
+    [templateTokens.galleryBaseUrl]: `${galleryOrigin}/`,
+    [templateTokens.galleryRedirectUri]: `${galleryOrigin}/api/v1/auth/callback`,
     [templateTokens.catalogClientId]: catalogClientId,
     [templateTokens.catalogClientSecret]: catalogClientSecret,
     [templateTokens.catalogOrigin]: catalogOrigin,
@@ -166,6 +188,11 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     hubOrigin,
     hubBaseUrl: `${hubOrigin}/`,
     hubRedirectUri: `${hubOrigin}/api/v1/auth/callback`,
+    galleryClientId,
+    galleryClientSecret,
+    galleryOrigin,
+    galleryBaseUrl: `${galleryOrigin}/`,
+    galleryRedirectUri: `${galleryOrigin}/api/v1/auth/callback`,
     catalogClientId,
     catalogClientSecret,
     catalogOrigin,
@@ -237,7 +264,7 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
   invariant(Array.isArray(realm.users) && realm.users.length === 0, "realm import must not contain users or credentials");
 
   const clients = realm.clients ?? [];
-  invariant(clients.length === 4, "realm must contain exactly the API, hub, catalog, and Rockdev clients");
+  invariant(clients.length === 5, "realm must contain exactly the API, hub, gallery, catalog, and Rockdev clients");
   invariant(new Set(clients.map((client) => client.clientId)).size === clients.length, "OIDC client IDs must be unique");
 
   const apiClient = findClient(realm, "topomare-api");
@@ -251,6 +278,12 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
     baseUrl: expected.hubBaseUrl,
     redirectUri: expected.hubRedirectUri
   }, "hub");
+  validateInteractiveClient(findClient(realm, expected.galleryClientId), {
+    clientSecret: expected.galleryClientSecret,
+    origin: expected.galleryOrigin,
+    baseUrl: expected.galleryBaseUrl,
+    redirectUri: expected.galleryRedirectUri
+  }, "gallery");
   validateInteractiveClient(findClient(realm, expected.catalogClientId), {
     clientSecret: expected.catalogClientSecret,
     origin: expected.catalogOrigin,

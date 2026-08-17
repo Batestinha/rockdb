@@ -19,9 +19,11 @@ const composePath = path.resolve(directory, "../compose.yaml");
 async function fixtureEnvironment() {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "topomare-keycloak-test-"));
   const hubSecretFile = path.join(temporary, "hub-secret");
+  const gallerySecretFile = path.join(temporary, "gallery-secret");
   const catalogSecretFile = path.join(temporary, "catalog-secret");
   const rockdevSecretFile = path.join(temporary, "rockdev-secret");
   await writeFile(hubSecretFile, `${"h".repeat(48)}\n`, { mode: 0o600 });
+  await writeFile(gallerySecretFile, `${"g".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(catalogSecretFile, `${"c".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(rockdevSecretFile, `${"r".repeat(48)}\n`, { mode: 0o600 });
   return {
@@ -30,10 +32,13 @@ async function fixtureEnvironment() {
       TOPOMARE_OIDC_ISSUER: "http://127.0.0.1:58080/realms/topomare",
       TOPOMARE_OIDC_AUDIENCE: "topomare-api",
       TOPOMARE_HUB_ORIGIN: "http://hub.localhost:5173",
+      TOPOMARE_GALLERY_ORIGIN: "http://gallery.localhost:5176",
       TOPOMARE_CATALOG_ORIGIN: "http://catalog.localhost:5174",
       TOPOMARE_ROCKDEV_ORIGIN: "http://rockdev.localhost:5175",
       TOPOMARE_HUB_OIDC_CLIENT_ID: "topomare-hub",
       TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: hubSecretFile,
+      TOPOMARE_GALLERY_OIDC_CLIENT_ID: "topomare-gallery",
+      TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: gallerySecretFile,
       TOPOMARE_CATALOG_OIDC_CLIENT_ID: "topomare-catalog",
       TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile,
       TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: "topomare-rockdev",
@@ -51,6 +56,7 @@ test("tracked realm template is strict, secret-free, and IAM-authoritative", asy
   assert.equal(realm.roles.realm[0].name, "platform-operator-bootstrap");
   assert.equal(realm.clients.some((client) => client.authorizationServicesEnabled === true), false);
   assert.equal(source.includes(templateTokens.hubClientSecret), true);
+  assert.equal(source.includes(templateTokens.galleryClientSecret), true);
   assert.equal(source.includes(templateTokens.catalogClientSecret), true);
   assert.equal(source.includes(templateTokens.rockdevClientSecret), true);
   assert.equal(source.includes("local-development-only"), false);
@@ -74,16 +80,20 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   const { temporary, environment } = await fixtureEnvironment();
   const { realm } = await renderRealmConfiguration({ environment, templatePath });
   const hub = realm.clients.find((client) => client.clientId === "topomare-hub");
+  const gallery = realm.clients.find((client) => client.clientId === "topomare-gallery");
   const catalog = realm.clients.find((client) => client.clientId === "topomare-catalog");
   const rockdev = realm.clients.find((client) => client.clientId === "topomare-rockdev");
 
   assert.deepEqual(hub.redirectUris, ["http://hub.localhost:5173/api/v1/auth/callback"]);
   assert.deepEqual(hub.webOrigins, ["http://hub.localhost:5173"]);
+  assert.deepEqual(gallery.redirectUris, ["http://gallery.localhost:5176/api/v1/auth/callback"]);
+  assert.deepEqual(gallery.webOrigins, ["http://gallery.localhost:5176"]);
   assert.deepEqual(catalog.redirectUris, ["http://catalog.localhost:5174/api/v1/auth/callback"]);
   assert.deepEqual(catalog.webOrigins, ["http://catalog.localhost:5174"]);
   assert.deepEqual(rockdev.redirectUris, ["http://rockdev.localhost:5175/api/v1/auth/callback"]);
   assert.deepEqual(rockdev.webOrigins, ["http://rockdev.localhost:5175"]);
   assert.equal(hub.secret, "h".repeat(48));
+  assert.equal(gallery.secret, "g".repeat(48));
   assert.equal(catalog.secret, "c".repeat(48));
   assert.equal(rockdev.secret, "r".repeat(48));
 

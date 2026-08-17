@@ -232,6 +232,44 @@
       "optionalClientScopes": []
     },
     {
+      "clientId": "__TOPOMARE_GALLERY_CLIENT_ID__",
+      "name": "Topomare Gallery",
+      "description": "Confidential authorization-code client for the Piwigo gallery BFF integration.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__TOPOMARE_GALLERY_CLIENT_SECRET__",
+      "bearerOnly": false,
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "authorizationServicesEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "rootUrl": "__TOPOMARE_GALLERY_ORIGIN__",
+      "baseUrl": "__TOPOMARE_GALLERY_BASE_URL__",
+      "redirectUris": [
+        "__TOPOMARE_GALLERY_REDIRECT_URI__"
+      ],
+      "webOrigins": [
+        "__TOPOMARE_GALLERY_ORIGIN__"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "web-origins",
+        "topomare-api-audience"
+      ],
+      "optionalClientScopes": []
+    },
+    {
       "clientId": "__TOPOMARE_CATALOG_CLIENT_ID__",
       "name": "Topomare Catalog",
       "description": "Confidential authorization-code client for the catalog BFF.",

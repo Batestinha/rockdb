@@ -40,8 +40,8 @@ for local development. Then run from the repository root:
 node --env-file=.env ops/keycloak/run-local.mjs up --detach
 ```
 
-Use distinct hostnames such as `hub.localhost`, `catalog.localhost`, and
-`rockdev.localhost` in the three local origins. Different ports on one hostname are rejected because
+Use distinct hostnames such as `hub.localhost`, `gallery.localhost`,
+`catalog.localhost`, and `rockdev.localhost` in the four local origins. Different ports on one hostname are rejected because
 host-only session cookies do not isolate by port.
 
 The launcher renders a mode-`0600` import at
@@ -50,11 +50,12 @@ The launcher renders a mode-`0600` import at
 callbacks:
 
 - `${TOPOMARE_HUB_ORIGIN}/api/v1/auth/callback`
+- `${TOPOMARE_GALLERY_ORIGIN}/api/v1/auth/callback`
 - `${TOPOMARE_CATALOG_ORIGIN}/api/v1/auth/callback`
 - `${TOPOMARE_ROCKDEV_ORIGIN}/api/v1/auth/callback`
 
 There are no wildcard callbacks, implicit grants, password/direct grants, or
-service accounts. Both authorization-code clients require S256 PKCE and emit
+service accounts. All four authorization-code clients require S256 PKCE and emit
 the `topomare-api` access-token audience.
 
 Stop the disposable realm with:

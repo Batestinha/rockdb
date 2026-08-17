@@ -34,6 +34,7 @@ const server = createServer({
   webApplications: config.webApplications,
   sessionIdleSeconds: config.sessionIdleSeconds,
   sessionAbsoluteSeconds: config.sessionAbsoluteSeconds,
+  piwigoProviderNamespace: config.piwigoProviderNamespace,
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
 });
 

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
-import { DrawpileGroupSchema, DrawpileKeyIdSchema } from "@topomare/contracts";
+import {
+  DrawpileGroupSchema,
+  DrawpileKeyIdSchema,
+  NonEmptyIdentifierSchema,
+} from "@topomare/contracts";
 
 function isLoopbackDevelopmentUrl(url: URL): boolean {
   const hostname = url.hostname.toLowerCase();
@@ -60,6 +64,10 @@ const ConfigSchema = z
     TOPOMARE_HUB_ORIGIN: HttpOriginSchema,
     TOPOMARE_HUB_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    TOPOMARE_GALLERY_ORIGIN: HttpOriginSchema,
+    TOPOMARE_GALLERY_OIDC_CLIENT_ID: z.string().min(1),
+    TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
     TOPOMARE_CATALOG_ORIGIN: HttpOriginSchema,
     TOPOMARE_CATALOG_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
@@ -86,6 +94,7 @@ export interface ApiConfig {
   oidcIssuer: string;
   oidcAudience: string;
   webApplications: WebApplicationConfig[];
+  piwigoProviderNamespace: string;
   drawpileExternalAuth?: {
     group: string;
     keyId: string;
@@ -96,7 +105,7 @@ export interface ApiConfig {
 }
 
 export interface WebApplicationConfig {
-  applicationKey: "hub" | "catalog" | "rockdev";
+  applicationKey: "hub" | "gallery" | "catalog" | "rockdev";
   origin: string;
   oidcClientId: string;
   oidcClientSecret: string;
@@ -120,6 +129,11 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     TOPOMARE_HUB_ORIGIN: environment.TOPOMARE_HUB_ORIGIN,
     TOPOMARE_HUB_OIDC_CLIENT_ID: environment.TOPOMARE_HUB_OIDC_CLIENT_ID,
     TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE,
+    TOPOMARE_GALLERY_ORIGIN: environment.TOPOMARE_GALLERY_ORIGIN,
+    TOPOMARE_GALLERY_OIDC_CLIENT_ID: environment.TOPOMARE_GALLERY_OIDC_CLIENT_ID,
+    TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE:
+      environment.TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE,
+    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: environment.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE,
     TOPOMARE_CATALOG_ORIGIN: environment.TOPOMARE_CATALOG_ORIGIN,
     TOPOMARE_CATALOG_OIDC_CLIENT_ID: environment.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
     TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE,
@@ -138,9 +152,10 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     throw new Error("TOPOMARE_SESSION_IDLE_SECONDS cannot exceed the absolute session lifetime");
   }
   const hubOrigin = new URL(parsed.TOPOMARE_HUB_ORIGIN).origin;
+  const galleryOrigin = new URL(parsed.TOPOMARE_GALLERY_ORIGIN).origin;
   const catalogOrigin = new URL(parsed.TOPOMARE_CATALOG_ORIGIN).origin;
   const rockdevOrigin = new URL(parsed.TOPOMARE_ROCKDEV_ORIGIN).origin;
-  const applicationOrigins = [hubOrigin, catalogOrigin, rockdevOrigin];
+  const applicationOrigins = [hubOrigin, galleryOrigin, catalogOrigin, rockdevOrigin];
   if (
     new Set(applicationOrigins.map((origin) => new URL(origin).hostname)).size !==
     applicationOrigins.length
@@ -149,6 +164,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   }
   const applicationClientIds = [
     parsed.TOPOMARE_HUB_OIDC_CLIENT_ID,
+    parsed.TOPOMARE_GALLERY_OIDC_CLIENT_ID,
     parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
     parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
   ];
@@ -174,12 +190,21 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     httpPort: parsed.TOPOMARE_HTTP_PORT,
     oidcIssuer: parsed.TOPOMARE_OIDC_ISSUER.replace(/\/$/u, ""),
     oidcAudience: parsed.TOPOMARE_OIDC_AUDIENCE,
+    piwigoProviderNamespace: parsed.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE,
     webApplications: [
       {
         applicationKey: "hub",
         origin: hubOrigin,
         oidcClientId: parsed.TOPOMARE_HUB_OIDC_CLIENT_ID,
         oidcClientSecret: await readSecret(parsed.TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE),
+      },
+      {
+        applicationKey: "gallery",
+        origin: galleryOrigin,
+        oidcClientId: parsed.TOPOMARE_GALLERY_OIDC_CLIENT_ID,
+        oidcClientSecret: await readSecret(
+          parsed.TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE,
+        ),
       },
       {
         applicationKey: "catalog",
