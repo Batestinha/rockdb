@@ -22,10 +22,12 @@ async function fixtureEnvironment() {
   const gallerySecretFile = path.join(temporary, "gallery-secret");
   const catalogSecretFile = path.join(temporary, "catalog-secret");
   const rockdevSecretFile = path.join(temporary, "rockdev-secret");
+  const wabpGalleryServiceSecretFile = path.join(temporary, "wabp-gallery-service-secret");
   await writeFile(hubSecretFile, `${"h".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(gallerySecretFile, `${"g".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(catalogSecretFile, `${"c".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(rockdevSecretFile, `${"r".repeat(48)}\n`, { mode: 0o600 });
+  await writeFile(wabpGalleryServiceSecretFile, `${"w".repeat(48)}\n`, { mode: 0o600 });
   return {
     temporary,
     environment: {
@@ -42,7 +44,9 @@ async function fixtureEnvironment() {
       TOPOMARE_CATALOG_OIDC_CLIENT_ID: "topomare-catalog",
       TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile,
       TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: "topomare-rockdev",
-      TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile
+      TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile,
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: "topomare-wabp-gallery-service",
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: wabpGalleryServiceSecretFile
     }
   };
 }
@@ -59,6 +63,7 @@ test("tracked realm template is strict, secret-free, and IAM-authoritative", asy
   assert.equal(source.includes(templateTokens.galleryClientSecret), true);
   assert.equal(source.includes(templateTokens.catalogClientSecret), true);
   assert.equal(source.includes(templateTokens.rockdevClientSecret), true);
+  assert.equal(source.includes(templateTokens.wabpGalleryServiceClientSecret), true);
   assert.equal(source.includes("local-development-only"), false);
 });
 
@@ -83,6 +88,9 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   const gallery = realm.clients.find((client) => client.clientId === "topomare-gallery");
   const catalog = realm.clients.find((client) => client.clientId === "topomare-catalog");
   const rockdev = realm.clients.find((client) => client.clientId === "topomare-rockdev");
+  const wabpGalleryService = realm.clients.find(
+    (client) => client.clientId === "topomare-wabp-gallery-service"
+  );
 
   assert.deepEqual(hub.redirectUris, ["http://hub.localhost:5173/api/v1/auth/callback"]);
   assert.deepEqual(hub.webOrigins, ["http://hub.localhost:5173"]);
@@ -96,6 +104,12 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   assert.equal(gallery.secret, "g".repeat(48));
   assert.equal(catalog.secret, "c".repeat(48));
   assert.equal(rockdev.secret, "r".repeat(48));
+  assert.equal(wabpGalleryService.secret, "w".repeat(48));
+  assert.equal(wabpGalleryService.serviceAccountsEnabled, true);
+  assert.equal(wabpGalleryService.standardFlowEnabled, false);
+  assert.deepEqual(wabpGalleryService.redirectUris, []);
+  assert.deepEqual(wabpGalleryService.webOrigins, []);
+  assert.deepEqual(wabpGalleryService.defaultClientScopes, ["topomare-api-audience"]);
 
   const output = path.join(temporary, "generated", "realm.json");
   await writeRealmConfiguration(output, realm);
@@ -136,7 +150,43 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
     /secrets must differ/
   );
 
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: "topomare-gallery"
+      },
+      templatePath
+    }),
+    /service client ID must differ/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE:
+          environment.TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE
+      },
+      templatePath
+    }),
+    /service client secret must differ/
+  );
+
   const realm = structuredClone(await readRealmTemplate(templatePath));
   realm.clients.find((client) => client.clientId === templateTokens.hubClientId).directAccessGrantsEnabled = true;
   assert.throws(() => validateRealmConfiguration(realm), /disable password\/direct grants/);
+
+  const weakenedServiceRealm = structuredClone(await readRealmTemplate(templatePath));
+  weakenedServiceRealm.clients.find(
+    (client) => client.clientId === templateTokens.wabpGalleryServiceClientId
+  ).standardFlowEnabled = true;
+  assert.throws(
+    () => validateRealmConfiguration(weakenedServiceRealm),
+    /disable browser authorization-code flow/
+  );
+
+  const wrongAlgorithmRealm = structuredClone(await readRealmTemplate(templatePath));
+  wrongAlgorithmRealm.defaultSignatureAlgorithm = "ES256";
+  assert.throws(() => validateRealmConfiguration(wrongAlgorithmRealm), /must use RS256/);
 });

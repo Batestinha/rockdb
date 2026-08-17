@@ -1,9 +1,10 @@
 # Keycloak development realm
 
 This directory provides a disposable Keycloak 26.7 development realm for the
-Topomare hub, catalog, and Rockdev. It consumes the same OIDC origins, client IDs,
-audience, secret-file paths, image reference, and bootstrap-admin variables as
-the repository environment contract.
+Topomare hub, gallery, catalog, and Rockdev, plus the one WABP Gallery service
+principal. It consumes the same OIDC origins, client IDs, audience, secret-file
+paths, image reference, and bootstrap-admin variables as the repository
+environment contract.
 
 It is not a production deployment manifest. The local launcher accepts only a
 loopback HTTP issuer, derives its bind port from that issuer, and uses an
@@ -32,9 +33,10 @@ paths are present in the realm template.
 
 ## Local use
 
-Create the three client-secret files referenced by `.env`, with distinct random
-values of at least 32 characters. Keep them under the ignored `tmp/` directory
-for local development. Then run from the repository root:
+Create the five client-secret files referenced by `.env`, with distinct random
+values of at least 32 characters: four interactive BFF secrets and the separate
+WABP Gallery service secret. Keep them under the ignored `tmp/` directory for
+local development. Then run from the repository root:
 
 ```sh
 node --env-file=.env ops/keycloak/run-local.mjs up --detach
@@ -54,9 +56,13 @@ callbacks:
 - `${TOPOMARE_CATALOG_ORIGIN}/api/v1/auth/callback`
 - `${TOPOMARE_ROCKDEV_ORIGIN}/api/v1/auth/callback`
 
-There are no wildcard callbacks, implicit grants, password/direct grants, or
-service accounts. All four authorization-code clients require S256 PKCE and emit
-the `topomare-api` access-token audience.
+There are no wildcard callbacks, implicit grants, or password/direct grants.
+All four authorization-code clients require S256 PKCE, disable service accounts,
+and emit the `topomare-api` access-token audience. The fifth confidential client
+is the sole service-account client: it has no browser flow, redirect URI, web
+origin, or optional scope, and its client-credentials tokens receive only the
+`topomare-api` audience scope. The API additionally requires its exact configured
+`azp`/`client_id`; an interactive access token cannot enter that boundary.
 
 Stop the disposable realm with:
 
@@ -90,7 +96,8 @@ image, contact Keycloak, or require a live database:
 ./ops/keycloak/validate.sh
 ```
 
-It checks the secret-free template, exact callback policy, confidential-flow
-settings, API audience mapper, WebAuthn/passkey requirements, empty user list,
-and the IAM authorization boundary. The renderer tests use temporary secret
-files and verify that the generated import is mode `0600`.
+It checks the secret-free template, exact callback policy, the single isolated
+service-account client, confidential-flow settings, API audience mapper,
+WebAuthn/passkey requirements, empty user list, and the IAM authorization
+boundary. The renderer tests use temporary secret files and verify that the
+generated import is mode `0600`.

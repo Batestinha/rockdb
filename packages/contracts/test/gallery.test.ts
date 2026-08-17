@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   PiwigoSessionProjectionV1Schema,
+  PiwigoServiceOperationAuthorizationRequestV1Schema,
+  PiwigoServiceOperationAuthorizationResponseV1Schema,
   PiwigoSubjectAuthorizationRequestV1Schema,
   PiwigoSubjectAuthorizationResponseV1Schema,
 } from "../src/gallery.js";
@@ -69,6 +71,10 @@ describe("Piwigo integration contracts", () => {
         ...request,
         scopeId: "group-from-an-untrusted-payload",
       },
+      { ...request, whatsappJid: "351000000000@s.whatsapp.net" },
+      { ...request, phone: "+351000000000" },
+      { ...request, username: "legacy-gallery-user" },
+      { ...request, piwigoUserId: 42 },
     ]) {
       expect(PiwigoSubjectAuthorizationRequestV1Schema.safeParse(invalid).success).toBe(false);
     }
@@ -99,5 +105,35 @@ describe("Piwigo integration contracts", () => {
       ...response,
       whatsappJid: "must-not-be-an-identity-input",
     }).success).toBe(false);
+  });
+
+  it("authorizes only the three exact userless WABP Gallery operations", () => {
+    for (const operation of [
+      "INTEGRATION_STATUS",
+      "ACCEPTED_MEDIA_TYPES",
+      "DOWNLOAD_ANNOUNCEMENT_MEDIA",
+    ] as const) {
+      const request = { schemaVersion: 1, operation } as const;
+      const response = { ...request, authorized: true } as const;
+      expect(PiwigoServiceOperationAuthorizationRequestV1Schema.parse(request)).toEqual(request);
+      expect(PiwigoServiceOperationAuthorizationResponseV1Schema.parse(response)).toEqual(response);
+    }
+
+    for (const invalid of [
+      { schemaVersion: 1, operation: "DOWNLOAD_FOR_BOT" },
+      { schemaVersion: 1, operation: "INTEGRATION_STATUS", topomareUserId: userId },
+      { schemaVersion: 1 },
+    ]) {
+      expect(
+        PiwigoServiceOperationAuthorizationRequestV1Schema.safeParse(invalid).success,
+      ).toBe(false);
+    }
+    expect(
+      PiwigoServiceOperationAuthorizationResponseV1Schema.safeParse({
+        schemaVersion: 1,
+        operation: "INTEGRATION_STATUS",
+        authorized: false,
+      }).success,
+    ).toBe(false);
   });
 });

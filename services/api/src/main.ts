@@ -1,4 +1,4 @@
-import { OidcIdentityVerifier } from "./auth.js";
+import { OidcIdentityVerifier, OidcServiceIdentityVerifier } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { createDatabasePool } from "./database.js";
 import {
@@ -10,6 +10,10 @@ import { createServer } from "./server.js";
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
 const identityVerifier = new OidcIdentityVerifier(config.oidcIssuer, config.oidcAudience);
+const galleryServiceIdentityVerifier = new OidcServiceIdentityVerifier(
+  config.oidcIssuer,
+  config.wabpGalleryService.oidcClientId,
+);
 const rockdevApplication = config.webApplications.find(
   (application) => application.applicationKey === "rockdev",
 );
@@ -35,6 +39,8 @@ const server = createServer({
   sessionIdleSeconds: config.sessionIdleSeconds,
   sessionAbsoluteSeconds: config.sessionAbsoluteSeconds,
   piwigoProviderNamespace: config.piwigoProviderNamespace,
+  wabpProviderNamespace: config.wabpGalleryService.providerNamespace,
+  galleryServiceIdentityVerifier,
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
 });
 

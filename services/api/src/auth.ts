@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { DatabasePool } from "./database.js";
 import type { WebAuthService, WebSessionPrincipal } from "./web-auth-service.js";
 
@@ -10,6 +10,15 @@ export interface VerifiedOidcIdentity {
 
 export interface IdentityVerifier {
   verify(token: string): Promise<VerifiedOidcIdentity>;
+}
+
+export interface VerifiedServiceIdentity {
+  issuer: string;
+  clientId: string;
+}
+
+export interface ServiceIdentityVerifier {
+  verify(token: string): Promise<VerifiedServiceIdentity>;
 }
 
 export interface TopomarePrincipal {
@@ -49,6 +58,73 @@ export class OidcIdentityVerifier implements IdentityVerifier {
     }
 
     return { issuer: verified.payload.iss, subject: verified.payload.sub };
+  }
+}
+
+const TOPOMARE_API_AUDIENCE = "topomare-api";
+
+export class OidcServiceIdentityVerifier implements ServiceIdentityVerifier {
+  readonly #issuer: string;
+  readonly #clientId: string;
+  readonly #jwks: JWTVerifyGetKey;
+
+  constructor(issuer: string, clientId: string, jwks?: JWTVerifyGetKey) {
+    const canonicalIssuer = new URL(issuer).href.replace(/\/$/u, "");
+    if (issuer !== canonicalIssuer) {
+      throw new Error("service identity issuer must use its canonical URL form");
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u.test(clientId)) {
+      throw new Error("service identity client ID is invalid");
+    }
+    this.#issuer = canonicalIssuer;
+    this.#clientId = clientId;
+    this.#jwks =
+      jwks ?? createRemoteJWKSet(new URL(`${this.#issuer}/protocol/openid-connect/certs`));
+  }
+
+  async verify(token: string): Promise<VerifiedServiceIdentity> {
+    const verified = await jwtVerify(token, this.#jwks, {
+      issuer: this.#issuer,
+      audience: TOPOMARE_API_AUDIENCE,
+      algorithms: ["RS256"],
+      requiredClaims: ["iss", "sub", "aud", "iat", "exp"],
+    });
+
+    const { payload } = verified;
+    if (payload.iss !== this.#issuer || typeof payload.sub !== "string" || payload.sub.length === 0) {
+      throw new Error("service token lacks its exact issuer or subject");
+    }
+    if (
+      payload.aud !== TOPOMARE_API_AUDIENCE &&
+      !(
+        Array.isArray(payload.aud) &&
+        payload.aud.length === 1 &&
+        payload.aud[0] === TOPOMARE_API_AUDIENCE
+      )
+    ) {
+      throw new Error("service token audience is not exactly the Topomare API");
+    }
+
+    const azp = payload.azp;
+    const clientId = payload.client_id;
+    if (azp !== undefined && (typeof azp !== "string" || azp.length === 0)) {
+      throw new Error("service token azp claim is invalid");
+    }
+    if (clientId !== undefined && (typeof clientId !== "string" || clientId.length === 0)) {
+      throw new Error("service token client_id claim is invalid");
+    }
+    if (azp === undefined && clientId === undefined) {
+      throw new Error("service token lacks an authorized party");
+    }
+    if (azp !== undefined && clientId !== undefined && azp !== clientId) {
+      throw new Error("service token has ambiguous authorized parties");
+    }
+    const authorizedParty = azp ?? clientId;
+    if (authorizedParty !== this.#clientId) {
+      throw new Error("service token was issued to the wrong authorized party");
+    }
+
+    return { issuer: payload.iss, clientId: authorizedParty };
   }
 }
 
@@ -125,6 +201,25 @@ export function createRequirePrincipal(
       oidcSubject: identity.subject,
       authenticationMethod: "BEARER",
     };
+  };
+}
+
+export function createRequireServiceIdentity(verifier: ServiceIdentityVerifier) {
+  return async function requireServiceIdentity(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<void> {
+    const token = bearerToken(request);
+    if (!token) {
+      await reply.code(401).send({ error: "service_authentication_required" });
+      return;
+    }
+
+    try {
+      await verifier.verify(token);
+    } catch {
+      await reply.code(401).send({ error: "invalid_service_token" });
+    }
   };
 }
 

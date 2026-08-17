@@ -45,6 +45,34 @@ export type PiwigoSubjectAuthorizationResponseV1 = z.infer<
   typeof PiwigoSubjectAuthorizationResponseV1Schema
 >;
 
+export const PiwigoServiceOperationSchema = z.enum([
+  "INTEGRATION_STATUS",
+  "ACCEPTED_MEDIA_TYPES",
+  "DOWNLOAD_ANNOUNCEMENT_MEDIA",
+]);
+export type PiwigoServiceOperation = z.infer<typeof PiwigoServiceOperationSchema>;
+
+export const PiwigoServiceOperationAuthorizationRequestV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    operation: PiwigoServiceOperationSchema,
+  })
+  .strict();
+export type PiwigoServiceOperationAuthorizationRequestV1 = z.infer<
+  typeof PiwigoServiceOperationAuthorizationRequestV1Schema
+>;
+
+export const PiwigoServiceOperationAuthorizationResponseV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    operation: PiwigoServiceOperationSchema,
+    authorized: z.literal(true),
+  })
+  .strict();
+export type PiwigoServiceOperationAuthorizationResponseV1 = z.infer<
+  typeof PiwigoServiceOperationAuthorizationResponseV1Schema
+>;
+
 export const PiwigoSessionProjectionV1Schema = z
   .object({
     schemaVersion: z.literal(1),

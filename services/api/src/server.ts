@@ -4,14 +4,18 @@ import {
   CatalogReadEntityKindSchema,
   CatalogSearchSortSchema,
   CatalogSortDirectionSchema,
+  PiwigoServiceOperationAuthorizationRequestV1Schema,
+  PiwigoServiceOperationAuthorizationResponseV1Schema,
+  PiwigoSubjectAuthorizationRequestV1Schema,
   UuidSchema,
 } from "@topomare/contracts";
 import cookie from "@fastify/cookie";
 import Fastify from "fastify";
 import { z } from "zod";
-import type { IdentityVerifier } from "./auth.js";
+import type { IdentityVerifier, ServiceIdentityVerifier } from "./auth.js";
 import {
   createRequirePrincipal,
+  createRequireServiceIdentity,
   isWebSessionPrincipal,
   requireResolvedPrincipal,
 } from "./auth.js";
@@ -36,6 +40,10 @@ import {
   GalleryIntegrationError,
   GalleryIntegrationService,
 } from "./gallery-integration-service.js";
+import {
+  PiwigoSubjectAuthorizationError,
+  PiwigoSubjectAuthorizationService,
+} from "./piwigo-subject-authorization-service.js";
 import {
   RockdevPhotoPolicyError,
   RockdevPhotoService,
@@ -79,13 +87,38 @@ export function createServer(input: {
   sessionAbsoluteSeconds?: number;
   drawpileExternalAuth?: DrawpileExternalAuthService;
   piwigoProviderNamespace?: string;
+  wabpProviderNamespace?: string;
+  galleryServiceIdentityVerifier?: ServiceIdentityVerifier;
 }) {
   const galleryApplication = input.webApplications?.find(
     (application) => application.applicationKey === "gallery",
   );
-  if ((galleryApplication === undefined) !== (input.piwigoProviderNamespace === undefined)) {
+  const serviceAuthorizationConfigured =
+    input.galleryServiceIdentityVerifier !== undefined &&
+    input.wabpProviderNamespace !== undefined;
+  if (
+    (input.galleryServiceIdentityVerifier === undefined) !==
+    (input.wabpProviderNamespace === undefined)
+  ) {
     throw new Error(
-      "Gallery browser authentication and the Piwigo provider namespace must be configured together",
+      "WABP Gallery service authentication and its provider namespace must be configured together",
+    );
+  }
+  if (
+    input.piwigoProviderNamespace === undefined &&
+    (galleryApplication !== undefined || serviceAuthorizationConfigured)
+  ) {
+    throw new Error(
+      "Gallery integrations require the configured Piwigo provider namespace",
+    );
+  }
+  if (
+    input.piwigoProviderNamespace !== undefined &&
+    galleryApplication === undefined &&
+    !serviceAuthorizationConfigured
+  ) {
+    throw new Error(
+      "The Piwigo provider namespace requires a Gallery browser or service integration",
     );
   }
   if (input.drawpileExternalAuth && input.webApplications) {
@@ -114,10 +147,22 @@ export function createServer(input: {
         )
       : undefined;
   const requirePrincipal = createRequirePrincipal(input.pool, input.identityVerifier, webAuth);
+  const requireGalleryServiceIdentity = input.galleryServiceIdentityVerifier
+    ? createRequireServiceIdentity(input.galleryServiceIdentityVerifier)
+    : undefined;
   const access = new AccessService(input.pool);
-  const gallery = input.piwigoProviderNamespace
+  const gallery = galleryApplication && input.piwigoProviderNamespace
     ? new GalleryIntegrationService(input.pool, access, input.piwigoProviderNamespace)
     : undefined;
+  const piwigoSubjectAuthorization =
+    input.galleryServiceIdentityVerifier !== undefined &&
+    input.wabpProviderNamespace !== undefined &&
+    input.piwigoProviderNamespace !== undefined
+      ? new PiwigoSubjectAuthorizationService(input.pool, access, {
+          wabpProviderNamespace: input.wabpProviderNamespace,
+          piwigoProviderNamespace: input.piwigoProviderNamespace,
+        })
+      : undefined;
   const proposals = new CatalogProposalService(input.pool);
   const publications = new CatalogPublicationService(input.pool);
   const catalogRead = new CatalogReadService(input.pool);
@@ -353,6 +398,59 @@ export function createServer(input: {
             });
           }
           return reply.code(409).send({ error: "piwigo_projection_unavailable" });
+        }
+      },
+    );
+  }
+
+  if (piwigoSubjectAuthorization && requireGalleryServiceIdentity) {
+    server.post(
+      "/v1/integrations/piwigo/authorize-service-operation",
+      { preHandler: [setNoStore, requireGalleryServiceIdentity] },
+      async (request, reply) => {
+        const parsed = PiwigoServiceOperationAuthorizationRequestV1Schema.safeParse(
+          request.body,
+        );
+        if (!parsed.success) {
+          return reply.code(400).send({
+            error: "invalid_gallery_service_operation_authorization_request",
+            issues: parsed.error.issues,
+          });
+        }
+        return PiwigoServiceOperationAuthorizationResponseV1Schema.parse({
+          schemaVersion: 1,
+          operation: parsed.data.operation,
+          authorized: true,
+        });
+      },
+    );
+
+    server.post(
+      "/v1/integrations/piwigo/authorize-subject",
+      { preHandler: [setNoStore, requireGalleryServiceIdentity] },
+      async (request, reply) => {
+        const parsed = PiwigoSubjectAuthorizationRequestV1Schema.safeParse(request.body);
+        if (!parsed.success) {
+          return reply.code(400).send({
+            error: "invalid_gallery_subject_authorization_request",
+            issues: parsed.error.issues,
+          });
+        }
+        try {
+          return await piwigoSubjectAuthorization.authorize(parsed.data);
+        } catch (error) {
+          if (error instanceof PiwigoSubjectAuthorizationError) {
+            if (
+              error.code === "projection_missing" ||
+              error.code === "projection_ambiguous" ||
+              error.code === "projection_invalid"
+            ) {
+              return reply.code(409).send({ error: "piwigo_projection_unavailable" });
+            }
+            return reply.code(403).send({ error: "gallery_subject_authorization_denied" });
+          }
+          request.log.error({ err: error }, "WABP Gallery subject authorization failed closed");
+          return reply.code(503).send({ error: "gallery_subject_authorization_unavailable" });
         }
       },
     );

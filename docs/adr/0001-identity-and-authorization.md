@@ -13,6 +13,14 @@ Applications validate audience-bound OIDC credentials and resolve effective
 grants using the Topomare subject. Service-to-service operations use dedicated
 OIDC clients and never impersonate a person implicitly.
 
+WABP's Gallery integration uses one confidential client-credentials principal.
+Its token must have the canonical issuer, the sole `topomare-api` audience,
+RS256, and the exact configured `azp`/`client_id`. User-scoped Piwigo calls also
+bind an immutable namespaced WABP identity to the supplied opaque Topomare user,
+then evaluate `app.launch` and the requested Gallery grant. The three userless
+status/media-metadata/announcement-download operations use a separate exact
+operation enum; they never invent or impersonate a dummy user.
+
 ## Consequences
 
 - Replacing the credential provider does not change catalog authorship IDs.

@@ -361,7 +361,7 @@ describe("Piwigo browser session projection", () => {
       pool,
       identityVerifier: { verify: async () => Promise.reject(new Error("unused")) },
       piwigoProviderNamespace: providerNamespace,
-    })).toThrow(/configured together/u);
+    })).toThrow(/requires a Gallery browser or service integration/u);
 
     const server = createServer({
       pool,

@@ -21,7 +21,9 @@ export const templateTokens = Object.freeze({
   rockdevClientSecret: "__TOPOMARE_ROCKDEV_CLIENT_SECRET__",
   rockdevOrigin: "__TOPOMARE_ROCKDEV_ORIGIN__",
   rockdevBaseUrl: "__TOPOMARE_ROCKDEV_BASE_URL__",
-  rockdevRedirectUri: "__TOPOMARE_ROCKDEV_REDIRECT_URI__"
+  rockdevRedirectUri: "__TOPOMARE_ROCKDEV_REDIRECT_URI__",
+  wabpGalleryServiceClientId: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_ID__",
+  wabpGalleryServiceClientSecret: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_SECRET__"
 });
 
 const expectedTemplate = Object.freeze({
@@ -44,7 +46,9 @@ const expectedTemplate = Object.freeze({
   rockdevClientSecret: templateTokens.rockdevClientSecret,
   rockdevOrigin: templateTokens.rockdevOrigin,
   rockdevBaseUrl: templateTokens.rockdevBaseUrl,
-  rockdevRedirectUri: templateTokens.rockdevRedirectUri
+  rockdevRedirectUri: templateTokens.rockdevRedirectUri,
+  wabpGalleryServiceClientId: templateTokens.wabpGalleryServiceClientId,
+  wabpGalleryServiceClientSecret: templateTokens.wabpGalleryServiceClientSecret
 });
 
 function invariant(condition, message) {
@@ -123,9 +127,18 @@ export async function renderRealmConfiguration({ environment, templatePath, work
   const galleryClientId = requireString(environment, "TOPOMARE_GALLERY_OIDC_CLIENT_ID");
   const catalogClientId = requireString(environment, "TOPOMARE_CATALOG_OIDC_CLIENT_ID");
   const rockdevClientId = requireString(environment, "TOPOMARE_ROCKDEV_OIDC_CLIENT_ID");
+  const wabpGalleryServiceClientId = requireString(
+    environment,
+    "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID"
+  );
   const interactiveClientIds = [hubClientId, galleryClientId, catalogClientId, rockdevClientId];
   invariant(new Set(interactiveClientIds).size === interactiveClientIds.length, "interactive OIDC client IDs must differ");
   invariant(!interactiveClientIds.includes("topomare-api"), "interactive client IDs must differ from the API audience");
+  invariant(
+    wabpGalleryServiceClientId !== "topomare-api" &&
+      !interactiveClientIds.includes(wabpGalleryServiceClientId),
+    "the WABP Gallery service client ID must differ from the API audience and interactive clients"
+  );
 
   const hubOrigin = validateOrigin(requireString(environment, "TOPOMARE_HUB_ORIGIN"), "TOPOMARE_HUB_ORIGIN");
   const galleryOrigin = validateOrigin(requireString(environment, "TOPOMARE_GALLERY_ORIGIN"), "TOPOMARE_GALLERY_ORIGIN");
@@ -155,8 +168,17 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     "TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE",
     workingDirectory
   );
+  const wabpGalleryServiceClientSecret = await readClientSecret(
+    requireString(environment, "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE"),
+    "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE",
+    workingDirectory
+  );
   const interactiveClientSecrets = [hubClientSecret, galleryClientSecret, catalogClientSecret, rockdevClientSecret];
   invariant(new Set(interactiveClientSecrets).size === interactiveClientSecrets.length, "interactive OIDC client secrets must differ");
+  invariant(
+    !interactiveClientSecrets.includes(wabpGalleryServiceClientSecret),
+    "the WABP Gallery service client secret must differ from interactive client secrets"
+  );
 
   const replacements = {
     [templateTokens.hubClientId]: hubClientId,
@@ -178,7 +200,9 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     [templateTokens.rockdevClientSecret]: rockdevClientSecret,
     [templateTokens.rockdevOrigin]: rockdevOrigin,
     [templateTokens.rockdevBaseUrl]: `${rockdevOrigin}/`,
-    [templateTokens.rockdevRedirectUri]: `${rockdevOrigin}/api/v1/auth/callback`
+    [templateTokens.rockdevRedirectUri]: `${rockdevOrigin}/api/v1/auth/callback`,
+    [templateTokens.wabpGalleryServiceClientId]: wabpGalleryServiceClientId,
+    [templateTokens.wabpGalleryServiceClientSecret]: wabpGalleryServiceClientSecret
   };
 
   const realm = replaceTokens(await readRealmTemplate(templatePath), replacements);
@@ -202,7 +226,9 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     rockdevClientSecret,
     rockdevOrigin,
     rockdevBaseUrl: `${rockdevOrigin}/`,
-    rockdevRedirectUri: `${rockdevOrigin}/api/v1/auth/callback`
+    rockdevRedirectUri: `${rockdevOrigin}/api/v1/auth/callback`,
+    wabpGalleryServiceClientId,
+    wabpGalleryServiceClientSecret
   };
   validateRealmConfiguration(realm, expected);
   return { realm, issuer };
@@ -234,6 +260,37 @@ function validateInteractiveClient(client, expected, label) {
   invariant(client.defaultClientScopes?.includes("topomare-api-audience"), `${label} client must include the API audience scope`);
 }
 
+function validateServiceAccountClient(client, expected) {
+  const label = "WABP Gallery service";
+  invariant(client !== undefined, `${label} client is missing`);
+  invariant(client.enabled === true, `${label} client must be enabled`);
+  invariant(client.protocol === "openid-connect", `${label} client must use OpenID Connect`);
+  invariant(client.clientAuthenticatorType === "client-secret", `${label} client must use client-secret authentication`);
+  invariant(client.secret === expected.clientSecret, `${label} client secret is not the expected secret or template token`);
+  invariant(client.bearerOnly === false && client.publicClient === false, `${label} client must be confidential`);
+  invariant(client.standardFlowEnabled === false, `${label} client must disable browser authorization-code flow`);
+  invariant(client.implicitFlowEnabled === false, `${label} client must disable implicit flow`);
+  invariant(client.directAccessGrantsEnabled === false, `${label} client must disable password/direct grants`);
+  invariant(client.serviceAccountsEnabled === true, `${label} client must enable client credentials`);
+  invariant(client.authorizationServicesEnabled === false, `${label} client must not own application authorization`);
+  invariant(client.fullScopeAllowed === false, `${label} client must not receive unconstrained realm scopes`);
+  invariant(client.frontchannelLogout === false, `${label} client must disable browser logout`);
+  invariant(JSON.stringify(client.redirectUris) === "[]", `${label} client must have no redirect URIs`);
+  invariant(JSON.stringify(client.webOrigins) === "[]", `${label} client must have no web origins`);
+  invariant(!Object.hasOwn(client, "rootUrl") && !Object.hasOwn(client, "baseUrl"), `${label} client must have no browser URLs`);
+  invariant(
+    client.attributes?.["oauth2.device.authorization.grant.enabled"] === "false" &&
+      client.attributes?.["oidc.ciba.grant.enabled"] === "false",
+    `${label} client must disable device and CIBA grants`
+  );
+  invariant(
+    JSON.stringify(client.defaultClientScopes) === JSON.stringify(["topomare-api-audience"]),
+    `${label} client must receive only the exact API audience scope`
+  );
+  invariant(JSON.stringify(client.optionalClientScopes) === "[]", `${label} client must have no optional scopes`);
+  invariant((client.protocolMappers ?? []).length === 0, `${label} client must have no direct protocol mappers`);
+}
+
 export function validateRealmConfiguration(realm, expected = expectedTemplate) {
   invariant(realm !== null && typeof realm === "object" && !Array.isArray(realm), "realm must be a JSON object");
   invariant(realm.realm === "topomare", "realm name must be topomare");
@@ -242,6 +299,7 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
   invariant(realm.registrationAllowed === false, "unmediated Keycloak self-registration must remain disabled");
   invariant(realm.loginWithEmailAllowed === false, "email must not act as the cross-service login identifier");
   invariant(realm.bruteForceProtected === true, "brute-force protection must be enabled");
+  invariant(realm.defaultSignatureAlgorithm === "RS256", "realm access tokens must use RS256");
 
   invariant(realm.webAuthnPolicyUserVerificationRequirement === "preferred", "second-factor WebAuthn must prefer user verification");
   invariant(realm.webAuthnPolicyResidentKey === "preferred", "WebAuthn discoverable credentials must be preferred");
@@ -264,8 +322,12 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
   invariant(Array.isArray(realm.users) && realm.users.length === 0, "realm import must not contain users or credentials");
 
   const clients = realm.clients ?? [];
-  invariant(clients.length === 5, "realm must contain exactly the API, hub, gallery, catalog, and Rockdev clients");
+  invariant(clients.length === 6, "realm must contain exactly the API, four interactive clients, and one WABP Gallery service client");
   invariant(new Set(clients.map((client) => client.clientId)).size === clients.length, "OIDC client IDs must be unique");
+  invariant(
+    clients.filter((client) => client.serviceAccountsEnabled === true).length === 1,
+    "realm must contain exactly one service-account client"
+  );
 
   const apiClient = findClient(realm, "topomare-api");
   invariant(apiClient?.bearerOnly === true, "topomare-api must be an audience-only bearer client");
@@ -296,6 +358,9 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
     baseUrl: expected.rockdevBaseUrl,
     redirectUri: expected.rockdevRedirectUri
   }, "Rockdev");
+  validateServiceAccountClient(findClient(realm, expected.wabpGalleryServiceClientId), {
+    clientSecret: expected.wabpGalleryServiceClientSecret
+  });
 
   const audienceScope = realm.clientScopes?.find((scope) => scope.name === "topomare-api-audience");
   invariant(audienceScope !== undefined, "topomare-api-audience client scope is missing");

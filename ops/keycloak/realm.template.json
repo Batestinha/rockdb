@@ -20,6 +20,7 @@
   "maxDeltaTimeSeconds": 43200,
   "failureFactor": 5,
   "passwordPolicy": "length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1)",
+  "defaultSignatureAlgorithm": "RS256",
   "webAuthnPolicyRpEntityName": "Topomare",
   "webAuthnPolicySignatureAlgorithms": [
     "ES256",
@@ -341,6 +342,34 @@
         "profile",
         "roles",
         "web-origins",
+        "topomare-api-audience"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_ID__",
+      "name": "WABP Gallery service",
+      "description": "Single client-credentials principal for WABP calls into the Piwigo integration boundary.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_SECRET__",
+      "bearerOnly": false,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
         "topomare-api-audience"
       ],
       "optionalClientScopes": []

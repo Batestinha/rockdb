@@ -16,6 +16,8 @@ const baseEnvironment = {
   TOPOMARE_GALLERY_OIDC_CLIENT_ID: "topomare-gallery",
   TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
   TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: "piwigo-production",
+  TOPOMARE_WABP_PROVIDER_NAMESPACE: "wabp-production",
+  TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: "topomare-wabp-gallery-service",
   TOPOMARE_CATALOG_ORIGIN: "https://catalog.test.invalid",
   TOPOMARE_CATALOG_OIDC_CLIENT_ID: "topomare-catalog",
   TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
@@ -69,6 +71,18 @@ describe("API configuration", () => {
         TOPOMARE_GALLERY_ORIGIN: "https://catalog.test.invalid",
       }),
     ).rejects.toThrow(/distinct cookie hostnames/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: "topomare-gallery",
+      }),
+    ).rejects.toThrow(/distinct from browser clients/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: "topomare-api",
+      }),
+    ).rejects.toThrow(/distinct from browser clients/u);
     await expect(
       loadConfig({
         ...baseEnvironment,
@@ -128,6 +142,10 @@ describe("API configuration", () => {
         privateKey: privateKey.trim(),
       });
       expect(config.piwigoProviderNamespace).toBe("piwigo-production");
+      expect(config.wabpGalleryService).toEqual({
+        providerNamespace: "wabp-production",
+        oidcClientId: "topomare-wabp-gallery-service",
+      });
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

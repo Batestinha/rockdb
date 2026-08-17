@@ -60,7 +60,7 @@ const ConfigSchema = z
     TOPOMARE_HTTP_HOST: z.string().min(1).default("127.0.0.1"),
     TOPOMARE_HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3200),
     TOPOMARE_OIDC_ISSUER: OidcIssuerSchema,
-    TOPOMARE_OIDC_AUDIENCE: z.string().min(1),
+    TOPOMARE_OIDC_AUDIENCE: z.literal("topomare-api"),
     TOPOMARE_HUB_ORIGIN: HttpOriginSchema,
     TOPOMARE_HUB_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
@@ -68,6 +68,8 @@ const ConfigSchema = z
     TOPOMARE_GALLERY_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
+    TOPOMARE_WABP_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
     TOPOMARE_CATALOG_ORIGIN: HttpOriginSchema,
     TOPOMARE_CATALOG_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
@@ -95,6 +97,10 @@ export interface ApiConfig {
   oidcAudience: string;
   webApplications: WebApplicationConfig[];
   piwigoProviderNamespace: string;
+  wabpGalleryService: {
+    providerNamespace: string;
+    oidcClientId: string;
+  };
   drawpileExternalAuth?: {
     group: string;
     keyId: string;
@@ -134,6 +140,9 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE:
       environment.TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE,
     TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: environment.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE,
+    TOPOMARE_WABP_PROVIDER_NAMESPACE: environment.TOPOMARE_WABP_PROVIDER_NAMESPACE,
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID:
+      environment.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID,
     TOPOMARE_CATALOG_ORIGIN: environment.TOPOMARE_CATALOG_ORIGIN,
     TOPOMARE_CATALOG_OIDC_CLIENT_ID: environment.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
     TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE,
@@ -171,6 +180,14 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   if (new Set(applicationClientIds).size !== applicationClientIds.length) {
     throw new Error("Topomare web applications must use distinct OIDC client IDs");
   }
+  if (
+    parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID === parsed.TOPOMARE_OIDC_AUDIENCE ||
+    applicationClientIds.includes(parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID)
+  ) {
+    throw new Error(
+      "The WABP Gallery service must use an OIDC client ID distinct from browser clients and the API audience",
+    );
+  }
   const drawpileConfiguration = [
     parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
     parsed.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
@@ -188,9 +205,13 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     databaseUrl: parsed.TOPOMARE_DATABASE_URL,
     httpHost: parsed.TOPOMARE_HTTP_HOST,
     httpPort: parsed.TOPOMARE_HTTP_PORT,
-    oidcIssuer: parsed.TOPOMARE_OIDC_ISSUER.replace(/\/$/u, ""),
+    oidcIssuer: new URL(parsed.TOPOMARE_OIDC_ISSUER).href.replace(/\/$/u, ""),
     oidcAudience: parsed.TOPOMARE_OIDC_AUDIENCE,
     piwigoProviderNamespace: parsed.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE,
+    wabpGalleryService: {
+      providerNamespace: parsed.TOPOMARE_WABP_PROVIDER_NAMESPACE,
+      oidcClientId: parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID,
+    },
     webApplications: [
       {
         applicationKey: "hub",
