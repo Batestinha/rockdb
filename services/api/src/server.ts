@@ -1,6 +1,10 @@
 import {
   CatalogPlaceKindSchema,
+  CatalogProposalDispositionRequestSchema,
   CatalogProposalEnvelopeV1Schema,
+  CatalogProposalReviewSortSchema,
+  CatalogProposalSourceSchema,
+  CatalogProposalStateSchema,
   CatalogReadEntityKindSchema,
   CatalogSearchSortSchema,
   CatalogSortDirectionSchema,
@@ -37,6 +41,10 @@ import {
   CatalogProposalService,
   ProposalConflictError,
 } from "./catalog-proposal-service.js";
+import {
+  CatalogProposalReviewError,
+  CatalogProposalReviewService,
+} from "./catalog-proposal-review-service.js";
 import {
   CatalogPublicationBodySchema,
   CatalogPublicationError,
@@ -99,6 +107,18 @@ const CatalogTreeQuerySchema = z
   .strict();
 
 const CatalogProposalParamsSchema = z.object({ proposalId: UuidSchema }).strict();
+const CatalogProposalReviewQuerySchema = z
+  .object({
+    q: z.string().trim().max(240).default(""),
+    sourceSystem: CatalogProposalSourceSchema.optional(),
+    state: CatalogProposalStateSchema.optional(),
+    entityKind: z.enum(["PLACE", "PROBLEM", "TOPO"]).optional(),
+    sort: CatalogProposalReviewSortSchema.default("SUBMITTED"),
+    direction: CatalogSortDirectionSchema.default("DESC"),
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    offset: z.coerce.number().int().min(0).max(100_000).default(0),
+  })
+  .strict();
 const RockdevPhotoParamsSchema = z.object({ photoId: UuidSchema }).strict();
 const RockdevSiteParamsSchema = z.object({ siteId: UuidSchema }).strict();
 const RockdevBoulderParamsSchema = z.object({ boulderId: UuidSchema }).strict();
@@ -252,6 +272,7 @@ export function createServer(input: {
         )
       : undefined;
   const proposals = new CatalogProposalService(input.pool);
+  const proposalReviews = new CatalogProposalReviewService(input.pool);
   const publications = new CatalogPublicationService(input.pool);
   const catalogRead = new CatalogReadService(input.pool);
   const rockdevPhotos = new RockdevPhotoService(
@@ -327,6 +348,23 @@ export function createServer(input: {
       application?.applicationKey !== "gallery"
     ) {
       return reply.code(403).send({ error: "gallery_session_required" });
+    }
+  };
+
+  const requireCatalogWebSession = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    const principal = requireResolvedPrincipal(request);
+    if (!isWebSessionPrincipal(principal)) {
+      return reply.code(403).send({ error: "browser_session_required" });
+    }
+    const application = webAuth?.applicationForHost(request.headers.host);
+    if (
+      principal.applicationKey !== "catalog" ||
+      application?.applicationKey !== "catalog"
+    ) {
+      return reply.code(403).send({ error: "catalog_session_required" });
     }
   };
 
@@ -734,6 +772,111 @@ export function createServer(input: {
       }),
     };
   });
+
+  server.get(
+    "/v1/catalog/review/proposals",
+    {
+      preHandler: [
+        setNoStore,
+        requirePrincipal,
+        requireWebSession,
+        requireCatalogWebSession,
+        requireApplicationLaunch,
+      ],
+    },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const parsed = CatalogProposalReviewQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "invalid_review_query", issues: parsed.error.issues });
+      }
+      return proposalReviews.list(principal.userId, {
+        query: parsed.data.q,
+        ...(parsed.data.sourceSystem ? { sourceSystem: parsed.data.sourceSystem } : {}),
+        ...(parsed.data.state ? { state: parsed.data.state } : {}),
+        ...(parsed.data.entityKind ? { entityKind: parsed.data.entityKind } : {}),
+        sort: parsed.data.sort,
+        direction: parsed.data.direction,
+        limit: parsed.data.limit,
+        offset: parsed.data.offset,
+      });
+    },
+  );
+
+  server.get(
+    "/v1/catalog/review/proposals/:proposalId",
+    {
+      preHandler: [
+        setNoStore,
+        requirePrincipal,
+        requireWebSession,
+        requireCatalogWebSession,
+        requireApplicationLaunch,
+      ],
+    },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = CatalogProposalParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: "invalid_proposal_id", issues: params.error.issues });
+      }
+      try {
+        return await proposalReviews.detail(principal.userId, params.data.proposalId);
+      } catch (error) {
+        if (!(error instanceof CatalogProposalReviewError)) throw error;
+        const statusCode = error.code === "permission_denied"
+          ? 403
+          : error.code === "proposal_not_found"
+            ? 404
+            : 409;
+        return reply.code(statusCode).send({ error: error.code, message: error.message });
+      }
+    },
+  );
+
+  server.post(
+    "/v1/catalog/review/proposals/:proposalId/decision",
+    {
+      preHandler: [
+        setNoStore,
+        requirePrincipal,
+        requireWebSession,
+        requireCatalogWebSession,
+        requireApplicationLaunch,
+        requireCsrf,
+      ],
+    },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = CatalogProposalParamsSchema.safeParse(request.params);
+      const body = CatalogProposalDispositionRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_review_decision",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        const result = await proposalReviews.decide(
+          principal.userId,
+          params.data.proposalId,
+          body.data,
+        );
+        return reply.code(result.created ? 201 : 200).send(result);
+      } catch (error) {
+        if (!(error instanceof CatalogProposalReviewError)) throw error;
+        const statusCode = error.code === "permission_denied"
+          ? 403
+          : error.code === "proposal_not_found"
+            ? 404
+            : 409;
+        return reply.code(statusCode).send({ error: error.code, message: error.message });
+      }
+    },
+  );
 
   server.post("/v1/catalog/proposals", { preHandler: [requirePrincipal, requireCsrf] }, async (request, reply) => {
     const principal = requireResolvedPrincipal(request);

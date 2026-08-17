@@ -1,0 +1,798 @@
+import type {
+  CatalogProposalEnvelopeV1,
+  CatalogProposalReferencedEntity,
+  CatalogProposalReviewDetail,
+  CatalogProposalReviewSort,
+  CatalogProposalSource,
+  CatalogProposalState,
+  CatalogPublicationBody,
+  CatalogSearchResult,
+  CatalogSortDirection,
+} from "@topomare/contracts";
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  Empty,
+  Input,
+  List,
+  Pagination,
+  Popconfirm,
+  Radio,
+  Segmented,
+  Select,
+  Skeleton,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
+import type { TableColumnsType } from "antd";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  CircleDot,
+  FileCheck2,
+  FileText,
+  Image,
+  MapPin,
+  MessageSquareWarning,
+  Search,
+  XCircle,
+} from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  decideProposal,
+  loadProposalReviewDetail,
+  loadProposalReviewPage,
+  publishProposal,
+  searchCatalogMergeTargets,
+} from "./proposal-review-api.js";
+
+type ProposalChange = CatalogProposalEnvelopeV1["changes"][number];
+type ReviewOutcome = "ACCEPT" | "REQUEST_CHANGES" | "REJECT";
+type DraftDecision =
+  | { action: "CREATE" }
+  | { action: "UPDATE"; targetEntityId: string; expectedVersion: number }
+  | { action: "MERGE"; targetEntityId?: string; expectedVersion?: number };
+
+const sourceLabels: Record<CatalogProposalSource, string> = {
+  CLIMBING_INGEST: "Climbing ingest",
+  ROCKDEV: "Rockdev",
+};
+
+const stateLabels: Record<CatalogProposalState, string> = {
+  SUBMITTED: "Submitted",
+  IN_REVIEW: "In review",
+  CHANGES_REQUESTED: "Changes requested",
+  ACCEPTED: "Published",
+  REJECTED: "Rejected",
+  WITHDRAWN: "Withdrawn",
+};
+
+const stateColors: Record<CatalogProposalState, string> = {
+  SUBMITTED: "blue",
+  IN_REVIEW: "gold",
+  CHANGES_REQUESTED: "orange",
+  ACCEPTED: "green",
+  REJECTED: "red",
+  WITHDRAWN: "default",
+};
+
+function readableDate(value: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
+}
+
+function shortDigest(value: string): string {
+  return `${value.slice(0, 12)}…${value.slice(-8)}`;
+}
+
+function sourceReference(reference: { kind: "SOURCE"; localRef: string } | {
+  kind: "CATALOG";
+  catalogEntityId: string;
+}): string {
+  return reference.kind === "SOURCE"
+    ? `Proposal item ${reference.localRef}`
+    : `Catalog entity ${reference.catalogEntityId}`;
+}
+
+function changeTitle(change: ProposalChange): string {
+  if (change.entityKind === "TOPO") return `Topo ${change.localRef}`;
+  return change.name;
+}
+
+function changeIcon(change: ProposalChange): ReactNode {
+  if (change.entityKind === "PLACE") return <MapPin size={18} />;
+  if (change.entityKind === "PROBLEM") return <CircleDot size={18} />;
+  return <Image size={18} />;
+}
+
+function referencedEntityLabel(entity: CatalogProposalReferencedEntity | undefined): string {
+  if (!entity) return "Referenced entity is not currently available";
+  return `${entity.name ?? entity.entityKind} · version ${entity.currentVersion}`;
+}
+
+function ChangeMetadata({
+  change,
+  referencedEntities,
+}: {
+  change: ProposalChange;
+  referencedEntities: Map<string, CatalogProposalReferencedEntity>;
+}) {
+  const target = change.targetCatalogEntityId
+    ? referencedEntities.get(change.targetCatalogEntityId)
+    : undefined;
+  if (change.entityKind === "PLACE") {
+    return (
+      <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+        <Descriptions.Item label="Type">{change.placeKind}</Descriptions.Item>
+        <Descriptions.Item label="Visibility">{change.visibility}</Descriptions.Item>
+        <Descriptions.Item label="Local reference">
+          <Typography.Text code copyable>{change.localRef}</Typography.Text>
+        </Descriptions.Item>
+        <Descriptions.Item label="Aliases">
+          {change.aliases.length > 0 ? change.aliases.join(", ") : "None"}
+        </Descriptions.Item>
+        <Descriptions.Item label="Parent">
+          {change.parent ? sourceReference(change.parent) : "Top level"}
+        </Descriptions.Item>
+        <Descriptions.Item label="Coordinates">
+          {change.location
+            ? `${change.location.coordinates[1].toFixed(6)}, ${change.location.coordinates[0].toFixed(6)}`
+            : "Not supplied"}
+        </Descriptions.Item>
+        {change.targetCatalogEntityId ? (
+          <Descriptions.Item label="Observed Catalog target" span={2}>
+            {referencedEntityLabel(target)} · expected version {change.baseCatalogVersion}
+          </Descriptions.Item>
+        ) : null}
+      </Descriptions>
+    );
+  }
+  if (change.entityKind === "PROBLEM") {
+    return (
+      <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+        <Descriptions.Item label="Boulder">{sourceReference(change.boulder)}</Descriptions.Item>
+        <Descriptions.Item label="Visibility">{change.visibility}</Descriptions.Item>
+        <Descriptions.Item label="Grade">
+          {[change.gradeSystem, change.gradeValue].filter(Boolean).join(" ") || "Not supplied"}
+        </Descriptions.Item>
+        <Descriptions.Item label="Local reference">
+          <Typography.Text code copyable>{change.localRef}</Typography.Text>
+        </Descriptions.Item>
+        <Descriptions.Item label="Description" span={2}>
+          {change.description || "Not supplied"}
+        </Descriptions.Item>
+        {change.targetCatalogEntityId ? (
+          <Descriptions.Item label="Observed Catalog target" span={2}>
+            {referencedEntityLabel(target)} · expected version {change.baseCatalogVersion}
+          </Descriptions.Item>
+        ) : null}
+      </Descriptions>
+    );
+  }
+  return (
+    <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+      <Descriptions.Item label="Photo blob">
+        <Typography.Text code copyable={{ text: change.photoBlobSha256 }}>
+          {shortDigest(change.photoBlobSha256)}
+        </Typography.Text>
+      </Descriptions.Item>
+      <Descriptions.Item label="Background pixels">
+        <Typography.Text code copyable={{ text: change.backgroundPixelSha256 }}>
+          {shortDigest(change.backgroundPixelSha256)}
+        </Typography.Text>
+      </Descriptions.Item>
+      <Descriptions.Item label="Export bundle">
+        <Typography.Text code copyable={{ text: change.exportBundleSha256 }}>
+          {shortDigest(change.exportBundleSha256)}
+        </Typography.Text>
+      </Descriptions.Item>
+      <Descriptions.Item label="Drawing document">
+        <Typography.Text code copyable>{change.drawingDocumentId}</Typography.Text>
+      </Descriptions.Item>
+      <Descriptions.Item label="Lines" span={2}>
+        {change.lines.map((line) => `${line.label} (${sourceReference(line.problem)})`).join("; ")}
+      </Descriptions.Item>
+      {change.targetCatalogEntityId ? (
+        <Descriptions.Item label="Observed Catalog target" span={2}>
+          {referencedEntityLabel(target)} · expected version {change.baseCatalogVersion}
+        </Descriptions.Item>
+      ) : null}
+    </Descriptions>
+  );
+}
+
+function ReviewQueue({ onSelect }: { onSelect: (proposalId: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [sourceSystem, setSourceSystem] = useState<CatalogProposalSource>();
+  const [state, setState] = useState<CatalogProposalState>();
+  const [entityKind, setEntityKind] = useState<"PLACE" | "PROBLEM" | "TOPO">();
+  const [sort, setSort] = useState<CatalogProposalReviewSort>("SUBMITTED");
+  const [direction, setDirection] = useState<CatalogSortDirection>("DESC");
+  const [limit, setLimit] = useState(25);
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<Awaited<ReturnType<typeof loadProposalReviewPage>>>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError(undefined);
+      void loadProposalReviewPage({
+        query,
+        ...(sourceSystem ? { sourceSystem } : {}),
+        ...(state ? { state } : {}),
+        ...(entityKind ? { entityKind } : {}),
+        sort,
+        direction,
+        limit,
+        offset,
+        signal: controller.signal,
+      })
+        .then(setPage)
+        .catch((caught) => {
+          if (!controller.signal.aborted) {
+            setError(caught instanceof Error ? caught.message : "Review queue failed");
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [direction, entityKind, limit, offset, query, sort, sourceSystem, state]);
+
+  return (
+    <>
+      <div className="catalog-review-intro">
+        <div>
+          <Typography.Title level={3}>Publication proposals</Typography.Title>
+          <Typography.Paragraph type="secondary">
+            Review immutable evidence from climbing ingest and Rockdev. Nothing is published until
+            a Catalog curator makes an explicit decision.
+          </Typography.Paragraph>
+        </div>
+        <Tag color="purple" icon={<FileCheck2 size={14} />}>Catalog-owned publication</Tag>
+      </div>
+      <Input
+        size="large"
+        allowClear
+        prefix={<Search size={18} />}
+        value={query}
+        placeholder="Search names, source records, local references, or evidence"
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setOffset(0);
+        }}
+      />
+      <div className="catalog-review-filters">
+        <Select<CatalogProposalSource>
+          allowClear
+          aria-label="Proposal source"
+          placeholder="All sources"
+          value={sourceSystem ?? null}
+          onChange={(value) => { setSourceSystem(value); setOffset(0); }}
+          options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))}
+        />
+        <Select<CatalogProposalState>
+          allowClear
+          aria-label="Proposal state"
+          placeholder="All states"
+          value={state ?? null}
+          onChange={(value) => { setState(value); setOffset(0); }}
+          options={Object.entries(stateLabels).map(([value, label]) => ({ value, label }))}
+        />
+        <Select
+          allowClear
+          aria-label="Proposed content type"
+          placeholder="All content types"
+          value={entityKind}
+          onChange={(value) => { setEntityKind(value); setOffset(0); }}
+          options={[
+            { value: "PLACE", label: "Places" },
+            { value: "PROBLEM", label: "Problems" },
+            { value: "TOPO", label: "Topos" },
+          ]}
+        />
+        <Select<CatalogProposalReviewSort>
+          aria-label="Sort proposals"
+          value={sort}
+          onChange={(value) => { setSort(value); setOffset(0); }}
+          options={[
+            { value: "SUBMITTED", label: "Submitted" },
+            { value: "UPDATED", label: "Last decision" },
+            { value: "SOURCE", label: "Source" },
+            { value: "STATE", label: "State" },
+          ]}
+        />
+        <Select<CatalogSortDirection>
+          aria-label="Proposal sort direction"
+          value={direction}
+          onChange={(value) => { setDirection(value); setOffset(0); }}
+          options={[
+            { value: "DESC", label: "Descending" },
+            { value: "ASC", label: "Ascending" },
+          ]}
+        />
+      </div>
+      <div className="catalog-result-summary">
+        <Typography.Text type="secondary">
+          {page ? `${page.total.toLocaleString()} proposals you may review` : "Loading queue…"}
+        </Typography.Text>
+      </div>
+      {error ? <Alert showIcon type="error" message="Could not load proposals" description={error} /> : null}
+      <List
+        loading={loading}
+        dataSource={page?.proposals ?? []}
+        locale={{
+          emptyText: loading
+            ? "Loading proposals…"
+            : <Empty description="No proposals match your access and filters." />,
+        }}
+        renderItem={(proposal) => (
+          <List.Item
+            className="catalog-review-row"
+            actions={[
+              <Button key="review" type="primary" ghost onClick={() => onSelect(proposal.id)}>
+                Review
+              </Button>,
+            ]}
+          >
+            <List.Item.Meta
+              avatar={proposal.changes.topos > 0 ? <Image size={22} /> : <FileText size={22} />}
+              title={(
+                <Space wrap>
+                  <Typography.Text strong>{proposal.title}</Typography.Text>
+                  <Tag color={stateColors[proposal.state]}>{stateLabels[proposal.state]}</Tag>
+                  <Tag>{sourceLabels[proposal.sourceSystem]}</Tag>
+                </Space>
+              )}
+              description={(
+                <Space direction="vertical" size={3}>
+                  <Typography.Text type="secondary">
+                    {proposal.sourceRecordId} · {proposal.sourceVersion}
+                  </Typography.Text>
+                  <Typography.Text type="secondary">
+                    {proposal.changes.total} changes ({proposal.changes.places} places, {proposal.changes.problems} problems, {proposal.changes.topos} topos) · {proposal.evidenceCount} evidence records
+                  </Typography.Text>
+                  <Typography.Text type="secondary">
+                    Submitted {readableDate(proposal.submittedAt)} by {proposal.submittedBy.displayName}
+                  </Typography.Text>
+                </Space>
+              )}
+            />
+          </List.Item>
+        )}
+      />
+      {page && page.total > 0 ? (
+        <Pagination
+          className="catalog-pagination"
+          current={Math.floor(offset / limit) + 1}
+          pageSize={limit}
+          total={page.total}
+          showSizeChanger
+          pageSizeOptions={[10, 25, 50, 100]}
+          showTotal={(total, range) => `${range[0]}–${range[1]} of ${total}`}
+          onChange={(nextPage, nextLimit) => {
+            setLimit(nextLimit);
+            setOffset((nextPage - 1) * nextLimit);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: () => void }) {
+  const [detail, setDetail] = useState<CatalogProposalReviewDetail>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string>();
+  const [outcome, setOutcome] = useState<ReviewOutcome>("ACCEPT");
+  const [reason, setReason] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, DraftDecision>>({});
+  const [mergeTargets, setMergeTargets] = useState<Record<string, CatalogSearchResult[]>>({});
+  const [mergeLoading, setMergeLoading] = useState<string>();
+  const [submitting, setSubmitting] = useState(false);
+  const [mutationId, setMutationId] = useState(() => crypto.randomUUID());
+
+  const load = () => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(undefined);
+    void loadProposalReviewDetail(proposalId, controller.signal)
+      .then((nextDetail) => {
+        setDetail(nextDetail);
+        setDrafts(Object.fromEntries(nextDetail.envelope.changes.map((change) => [
+          change.localRef,
+          change.targetCatalogEntityId && change.baseCatalogVersion
+            ? {
+                action: "UPDATE" as const,
+                targetEntityId: change.targetCatalogEntityId,
+                expectedVersion: change.baseCatalogVersion,
+              }
+            : { action: "CREATE" as const },
+        ])));
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) {
+          setError(caught instanceof Error ? caught.message : "Proposal failed");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return controller;
+  };
+
+  useEffect(() => {
+    const controller = load();
+    return () => controller.abort();
+  }, [proposalId]);
+
+  const referencedEntities = useMemo(
+    () => new Map(detail?.referencedCatalogEntities.map((entity) => [entity.id, entity]) ?? []),
+    [detail],
+  );
+  const containsTopo = detail?.envelope.changes.some((change) => change.entityKind === "TOPO") ?? false;
+  const actionable = detail?.proposal.state === "SUBMITTED" || detail?.proposal.state === "IN_REVIEW";
+
+  const searchTargets = async (change: ProposalChange, query: string) => {
+    if (change.entityKind === "TOPO" || query.trim().length < 2) return;
+    setMergeLoading(change.localRef);
+    try {
+      const page = await searchCatalogMergeTargets({ query, entityKind: change.entityKind });
+      setMergeTargets((current) => ({ ...current, [change.localRef]: page.results }));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Catalog target search failed");
+    } finally {
+      setMergeLoading(undefined);
+    }
+  };
+
+  const submit = async () => {
+    if (!detail || reason.trim() === "") return;
+    setSubmitting(true);
+    setError(undefined);
+    try {
+      if (outcome === "ACCEPT") {
+        if (containsTopo) throw new Error("Topo media must pass the Catalog media-import checkpoint first.");
+        const decisions: CatalogPublicationBody["decisions"] = detail.envelope.changes.map((change) => {
+          const draft = drafts[change.localRef];
+          if (!draft) throw new Error(`Missing decision for ${change.localRef}`);
+          if (draft.action === "CREATE") return { localRef: change.localRef, action: "CREATE" };
+          if (!draft.targetEntityId || !draft.expectedVersion) {
+            throw new Error(`Choose an existing Catalog target for ${change.localRef}`);
+          }
+          return {
+            localRef: change.localRef,
+            action: draft.action,
+            targetEntityId: draft.targetEntityId,
+            expectedVersion: draft.expectedVersion,
+          };
+        });
+        await publishProposal(proposalId, { reason: reason.trim(), decisions });
+      } else {
+        await decideProposal(proposalId, {
+          decision: outcome,
+          reason: reason.trim(),
+          idempotencyKey: mutationId,
+        });
+      }
+      setReason("");
+      setMutationId(crypto.randomUUID());
+      const controller = load();
+      window.setTimeout(() => controller.abort(), 30_000);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Catalog decision failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading && !detail) return <Skeleton active paragraph={{ rows: 12 }} />;
+  if (!detail) {
+    return (
+      <>
+        <Button icon={<ArrowLeft size={16} />} onClick={onBack}>Back to proposals</Button>
+        <Alert
+          className="catalog-review-alert"
+          type="error"
+          showIcon
+          message="Could not load this proposal"
+          description={error}
+        />
+      </>
+    );
+  }
+
+  const changeColumns: TableColumnsType<ProposalChange> = [
+    {
+      title: "Proposed change",
+      key: "change",
+      render: (_, change) => (
+        <Space direction="vertical" size={8} className="catalog-review-change">
+          <Space>{changeIcon(change)}<Typography.Text strong>{changeTitle(change)}</Typography.Text><Tag>{change.entityKind}</Tag></Space>
+          <ChangeMetadata change={change} referencedEntities={referencedEntities} />
+        </Space>
+      ),
+    },
+    {
+      title: "Publication action",
+      key: "decision",
+      width: 310,
+      render: (_, change) => {
+        if (change.entityKind === "TOPO") {
+          return <Tag color="orange">Media import checkpoint required</Tag>;
+        }
+        const draft = drafts[change.localRef];
+        if (change.targetCatalogEntityId && change.baseCatalogVersion) {
+          const target = referencedEntities.get(change.targetCatalogEntityId);
+          return (
+            <Space direction="vertical" size={4}>
+              <Tag color="blue">Update observed target</Tag>
+              <Typography.Text>{referencedEntityLabel(target)}</Typography.Text>
+              {target && target.currentVersion !== change.baseCatalogVersion ? (
+                <Typography.Text type="danger">
+                  Target advanced from version {change.baseCatalogVersion}; refresh the source proposal.
+                </Typography.Text>
+              ) : null}
+            </Space>
+          );
+        }
+        return (
+          <Space direction="vertical" size={8} className="catalog-review-decision-cell">
+            <Segmented<"CREATE" | "MERGE">
+              value={draft?.action === "MERGE" ? "MERGE" : "CREATE"}
+              options={[
+                { value: "CREATE", label: "Create new" },
+                { value: "MERGE", label: "Merge existing" },
+              ]}
+              onChange={(action) => setDrafts((current) => ({
+                ...current,
+                [change.localRef]: action === "CREATE" ? { action } : { action },
+              }))}
+            />
+            {draft?.action === "MERGE" ? (
+              <Select<string>
+                showSearch
+                filterOption={false}
+                aria-label={`Catalog merge target for ${changeTitle(change)}`}
+                placeholder="Type at least 2 characters"
+                loading={mergeLoading === change.localRef}
+                value={draft.targetEntityId ?? null}
+                onSearch={(value) => void searchTargets(change, value)}
+                onChange={(targetEntityId) => {
+                  const selected = mergeTargets[change.localRef]?.find((item) => item.id === targetEntityId);
+                  setDrafts((current) => ({
+                    ...current,
+                    [change.localRef]: selected
+                      ? {
+                          action: "MERGE",
+                          targetEntityId,
+                          expectedVersion: selected.version,
+                        }
+                      : { action: "MERGE" },
+                  }));
+                }}
+                options={(mergeTargets[change.localRef] ?? []).map((candidate) => ({
+                  value: candidate.id,
+                  label: `${candidate.name} · ${candidate.entityKind}${candidate.placeKind ? `/${candidate.placeKind}` : ""} · v${candidate.version}`,
+                }))}
+              />
+            ) : null}
+          </Space>
+        );
+      },
+    },
+  ];
+
+  return (
+    <>
+      <div className="catalog-review-detail-heading">
+        <Button icon={<ArrowLeft size={16} />} onClick={onBack}>Back to proposals</Button>
+        <Tag color={stateColors[detail.proposal.state]}>{stateLabels[detail.proposal.state]}</Tag>
+      </div>
+      <Typography.Title level={3}>{detail.proposal.title}</Typography.Title>
+      <Descriptions bordered size="small" column={{ xs: 1, md: 2 }}>
+        <Descriptions.Item label="Source">{sourceLabels[detail.proposal.sourceSystem]}</Descriptions.Item>
+        <Descriptions.Item label="State">{stateLabels[detail.proposal.state]}</Descriptions.Item>
+        <Descriptions.Item label="Source record">
+          <Typography.Text code copyable>{detail.proposal.sourceRecordId}</Typography.Text>
+        </Descriptions.Item>
+        <Descriptions.Item label="Source version">
+          <Typography.Text code copyable>{detail.proposal.sourceVersion}</Typography.Text>
+        </Descriptions.Item>
+        <Descriptions.Item label="Submitted by">{detail.proposal.submittedBy.displayName}</Descriptions.Item>
+        <Descriptions.Item label="Submitted">{readableDate(detail.proposal.submittedAt)}</Descriptions.Item>
+        <Descriptions.Item label="Immutable payload digest" span={2}>
+          <Typography.Text code copyable={{ text: detail.proposal.payloadSha256 }}>
+            {detail.proposal.payloadSha256}
+          </Typography.Text>
+        </Descriptions.Item>
+      </Descriptions>
+
+      <Card className="catalog-review-section" title={<Space><FileText size={18} /> Evidence</Space>}>
+        <List
+          dataSource={detail.envelope.provenance}
+          renderItem={(evidence) => (
+            <List.Item>
+              <List.Item.Meta
+                title={<Space><Tag>{evidence.kind}</Tag><Typography.Text code copyable>{evidence.reference}</Typography.Text></Space>}
+                description={(
+                  <Space direction="vertical" size={2}>
+                    {evidence.citation ? <Typography.Text>{evidence.citation}</Typography.Text> : null}
+                    {evidence.observedAt ? (
+                      <Typography.Text type="secondary">Observed {readableDate(evidence.observedAt)}</Typography.Text>
+                    ) : null}
+                  </Space>
+                )}
+              />
+            </List.Item>
+          )}
+        />
+      </Card>
+
+      <Card className="catalog-review-section" title={`Proposed changes (${detail.envelope.changes.length})`}>
+        {containsTopo ? (
+          <Alert
+            className="catalog-review-alert"
+            type="warning"
+            showIcon
+            message="Topo publication is not available yet"
+            description="The immutable drawing export is preserved, but Catalog cannot publish it until protected media has been imported and verified. Request changes or reject remains available."
+          />
+        ) : null}
+        <Table
+          rowKey="localRef"
+          columns={changeColumns}
+          dataSource={detail.envelope.changes}
+          pagination={{ pageSize: 20, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100] }}
+          scroll={{ x: 900 }}
+        />
+      </Card>
+
+      {detail.decisions.length > 0 ? (
+        <Card className="catalog-review-section" title="Decision history">
+          <List
+            dataSource={detail.decisions}
+            renderItem={(decision) => (
+              <List.Item>
+                <List.Item.Meta
+                  title={(
+                    <Space wrap>
+                      <Tag>{decision.decision}</Tag>
+                      <Typography.Text>{decision.localRef ?? "Whole proposal"}</Typography.Text>
+                      {decision.catalogVersion ? <Tag color="green">Catalog v{decision.catalogVersion}</Tag> : null}
+                    </Space>
+                  )}
+                  description={(
+                    <Space direction="vertical" size={2}>
+                      <Typography.Text>{decision.reason}</Typography.Text>
+                      <Typography.Text type="secondary">
+                        {decision.decidedBy.displayName} · {readableDate(decision.decidedAt)}
+                      </Typography.Text>
+                    </Space>
+                  )}
+                />
+              </List.Item>
+            )}
+          />
+        </Card>
+      ) : null}
+
+      {detail.publication ? (
+        <Card
+          className="catalog-review-section"
+          title={<Space><CheckCircle2 size={18} /> Catalog publication result</Space>}
+        >
+          <Alert
+            type="success"
+            showIcon
+            message={`Published ${detail.publication.entities.length} canonical entities`}
+            description={`By ${detail.publication.publishedBy.displayName} on ${readableDate(detail.publication.publishedAt)}`}
+          />
+          <Table
+            className="catalog-review-result-table"
+            rowKey="localRef"
+            pagination={false}
+            dataSource={detail.publication.entities}
+            columns={[
+              { title: "Proposal item", dataIndex: "localRef" },
+              {
+                title: "Catalog entity",
+                dataIndex: "entityId",
+                render: (value: string) => <Typography.Text code copyable>{value}</Typography.Text>,
+              },
+              { title: "Version", dataIndex: "version" },
+            ]}
+          />
+        </Card>
+      ) : null}
+
+      {actionable ? (
+        <Card className="catalog-review-section catalog-review-decision" title="Curator decision">
+          <Radio.Group
+            value={outcome}
+            onChange={(event) => setOutcome(event.target.value as ReviewOutcome)}
+          >
+            <Space direction="vertical">
+              <Radio value="ACCEPT" disabled={containsTopo}>
+                <Space><CheckCircle2 size={16} /> Publish reviewed changes to Catalog</Space>
+              </Radio>
+              <Radio value="REQUEST_CHANGES">
+                <Space><MessageSquareWarning size={16} /> Request source changes</Space>
+              </Radio>
+              <Radio value="REJECT">
+                <Space><XCircle size={16} /> Reject proposal</Space>
+              </Radio>
+            </Space>
+          </Radio.Group>
+          <Input.TextArea
+            aria-label="Curator decision reason"
+            rows={4}
+            maxLength={10_000}
+            showCount
+            value={reason}
+            placeholder="Record the evidence-based reason for this decision"
+            onChange={(event) => setReason(event.target.value)}
+          />
+          {error ? <Alert showIcon type="error" message="Decision failed" description={error} /> : null}
+          <Popconfirm
+            title={outcome === "ACCEPT" ? "Publish to the canonical Catalog?" : "Record this proposal decision?"}
+            description="This action is audited and the decision evidence is immutable."
+            okText={outcome === "ACCEPT" ? "Publish" : "Record decision"}
+            disabled={reason.trim() === "" || (outcome === "ACCEPT" && containsTopo)}
+            onConfirm={() => void submit()}
+          >
+            <Button
+              type={outcome === "REJECT" ? "default" : "primary"}
+              danger={outcome === "REJECT"}
+              loading={submitting}
+              disabled={reason.trim() === "" || (outcome === "ACCEPT" && containsTopo)}
+              icon={outcome === "ACCEPT"
+                ? <CheckCircle2 size={16} />
+                : outcome === "REQUEST_CHANGES"
+                  ? <MessageSquareWarning size={16} />
+                  : <XCircle size={16} />}
+            >
+              {outcome === "ACCEPT" ? "Publish to Catalog" : outcome === "REQUEST_CHANGES" ? "Request changes" : "Reject proposal"}
+            </Button>
+          </Popconfirm>
+        </Card>
+      ) : null}
+      {!actionable && !detail.publication ? (
+        <Alert
+          className="catalog-review-section"
+          type={detail.proposal.state === "REJECTED" ? "error" : "warning"}
+          showIcon
+          message={`Proposal ${stateLabels[detail.proposal.state].toLowerCase()}`}
+          description="The immutable decision history above is the authoritative result."
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function ProposalReview({
+  proposalId,
+  onSelect,
+  onBack,
+}: {
+  proposalId?: string;
+  onSelect: (proposalId: string) => void;
+  onBack: () => void;
+}) {
+  return proposalId
+    ? <ProposalDetail proposalId={proposalId} onBack={onBack} />
+    : <ReviewQueue onSelect={onSelect} />;
+}

@@ -1,85 +1,23 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
+  CatalogPublicationBodySchema,
+  CatalogPublicationRequestSchema,
+  CatalogPublicationResponseSchema,
   CatalogProposalEnvelopeV1Schema,
   UuidSchema,
+  type CatalogPublicationRequest,
+  type CatalogPublicationResponse,
   type CatalogProposalEnvelopeV1,
 } from "@topomare/contracts";
 import type { PoolClient } from "pg";
-import { z } from "zod";
 import type { DatabasePool } from "./database.js";
 
-const PublicationEntityDecisionSchema = z.discriminatedUnion("action", [
-  z.object({ localRef: z.string().min(1).max(255), action: z.literal("CREATE") }).strict(),
-  z
-    .object({
-      localRef: z.string().min(1).max(255),
-      action: z.enum(["UPDATE", "MERGE"]),
-      targetEntityId: UuidSchema,
-      expectedVersion: z.number().int().positive(),
-    })
-    .strict(),
-]);
+export { CatalogPublicationBodySchema, CatalogPublicationRequestSchema };
+export type { CatalogPublicationRequest };
+export type CatalogPublicationResult = CatalogPublicationResponse;
 
-const CatalogPublicationBodyFields = {
-  reason: z.string().trim().min(1).max(10_000),
-  decisions: z.array(PublicationEntityDecisionSchema).min(1).max(1_000),
-} as const;
-
-function requireUniqueDecisionRefs(
-  request: { decisions: Array<{ localRef: string }> },
-  context: z.RefinementCtx,
-): void {
-  const localRefs = new Set<string>();
-  request.decisions.forEach((decision, index) => {
-    if (localRefs.has(decision.localRef)) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["decisions", index, "localRef"],
-        message: "each proposal localRef must have exactly one publication decision",
-      });
-    }
-    localRefs.add(decision.localRef);
-  });
-}
-
-export const CatalogPublicationBodySchema = z
-  .object(CatalogPublicationBodyFields)
-  .strict()
-  .superRefine(requireUniqueDecisionRefs);
-
-export const CatalogPublicationRequestSchema = z
-  .object({
-    proposalId: UuidSchema,
-    ...CatalogPublicationBodyFields,
-  })
-  .strict()
-  .superRefine(requireUniqueDecisionRefs);
-export type CatalogPublicationRequest = z.infer<typeof CatalogPublicationRequestSchema>;
-
-export interface CatalogPublicationResult {
-  proposalId: string;
-  created: boolean;
-  entities: Array<{ localRef: string; entityId: string; version: number }>;
-}
-
-const PublicationReceiptResultSchema = z
-  .object({
-    proposalId: UuidSchema,
-    entities: z
-      .array(
-        z
-          .object({
-            localRef: z.string().min(1).max(255),
-            entityId: UuidSchema,
-            version: z.number().int().positive(),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(1_000),
-  })
-  .strict();
+const PublicationReceiptResultSchema = CatalogPublicationResponseSchema.omit({ created: true });
 
 export class CatalogPublicationError extends Error {
   constructor(readonly code: string, message: string) {

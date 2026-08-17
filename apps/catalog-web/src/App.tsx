@@ -27,14 +27,16 @@ import {
   ArrowDownAZ,
   ArrowUpAZ,
   CircleDot,
+  FileCheck2,
   ListTree,
   MapPin,
   Mountain,
   Search,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { ProposalReview } from "./ProposalReview.js";
 
-type View = "Browse" | "Search";
+type View = "Browse" | "Search" | "Review";
 type TreeSort = "NAME" | "KIND" | "UPDATED";
 
 interface SearchScope {
@@ -373,12 +375,47 @@ function SearchView({ scope, onClearScope }: {
 }
 
 function Catalog({ userName }: { userName: string }) {
-  const [view, setView] = useState<View>("Browse");
+  const proposalIdFromLocation = () => {
+    const match = window.location.pathname.match(
+      /^\/review\/proposals\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/?$/iu,
+    );
+    return match?.[1];
+  };
+  const [view, setView] = useState<View>(() =>
+    window.location.pathname.startsWith("/review/proposals") ? "Review" : "Browse",
+  );
+  const [reviewProposalId, setReviewProposalId] = useState<string | undefined>(proposalIdFromLocation);
   const [scope, setScope] = useState<SearchScope>();
   const viewOptions = useMemo(() => [
     { value: "Browse" as const, label: "Browse", icon: <ListTree size={16} /> },
     { value: "Search" as const, label: "Search", icon: <Search size={16} /> },
+    { value: "Review" as const, label: "Review proposals", icon: <FileCheck2 size={16} /> },
   ], []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (window.location.pathname.startsWith("/review/proposals")) {
+        setView("Review");
+        setReviewProposalId(proposalIdFromLocation());
+      } else {
+        setReviewProposalId(undefined);
+        setView("Browse");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const selectView = (nextView: View) => {
+    setView(nextView);
+    if (nextView === "Review") {
+      setReviewProposalId(undefined);
+      window.history.pushState({}, "", "/review/proposals");
+    } else if (window.location.pathname.startsWith("/review/proposals")) {
+      setReviewProposalId(undefined);
+      window.history.pushState({}, "", "/");
+    }
+  };
   return (
     <AppShell title="Climbing Catalog" subtitle="Canonical Topo Maré climbing information" userName={userName}>
       <div className="catalog-heading">
@@ -388,7 +425,7 @@ function Catalog({ userName }: { userName: string }) {
             Browse the hierarchy or search published areas, boulders, problems and topos.
           </Typography.Paragraph>
         </div>
-        <Segmented<View> value={view} onChange={setView} options={viewOptions} />
+        <Segmented<View> value={view} onChange={selectView} options={viewOptions} />
       </div>
       <section className="catalog-panel">
         {view === "Browse" ? (
@@ -396,10 +433,22 @@ function Catalog({ userName }: { userName: string }) {
             setScope(nextScope);
             setView("Search");
           }} />
-        ) : (
+        ) : view === "Search" ? (
           <SearchView
             {...(scope ? { scope } : {})}
             onClearScope={() => setScope(undefined)}
+          />
+        ) : (
+          <ProposalReview
+            {...(reviewProposalId ? { proposalId: reviewProposalId } : {})}
+            onSelect={(proposalId) => {
+              setReviewProposalId(proposalId);
+              window.history.pushState({}, "", `/review/proposals/${proposalId}`);
+            }}
+            onBack={() => {
+              setReviewProposalId(undefined);
+              window.history.pushState({}, "", "/review/proposals");
+            }}
           />
         )}
       </section>

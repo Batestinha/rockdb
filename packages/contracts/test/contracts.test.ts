@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   CatalogProposalEnvelopeV1Schema,
+  CatalogProposalDispositionRequestSchema,
+  CatalogProposalReviewDetailSchema,
+  CatalogPublicationBodySchema,
   CatalogSearchPageSchema,
   CatalogTreeNodeSchema,
   DrawpileAuthenticateMessageSchema,
@@ -81,6 +84,77 @@ describe("catalog proposal contract", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+
+  it("models typed curator review evidence without a raw editing surface", () => {
+    const proposalId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d30";
+    const payloadSha256 = "a".repeat(64);
+    const detail = CatalogProposalReviewDetailSchema.parse({
+      proposal: {
+        id: proposalId,
+        sourceSystem: "CLIMBING_INGEST",
+        sourceRecordId: "candidate:ridge-one",
+        sourceVersion: "review:3",
+        state: "SUBMITTED",
+        title: "Ridge One",
+        payloadSha256,
+        submittedBy: { userId, displayName: "Ingest reviewer" },
+        submittedAt: "2026-08-17T10:00:00.000Z",
+        updatedAt: "2026-08-17T10:00:00.000Z",
+        changes: { total: 1, places: 1, problems: 0, topos: 0 },
+        evidenceCount: 1,
+      },
+      envelope: {
+        schemaVersion: 1,
+        sourceSystem: "CLIMBING_INGEST",
+        sourceRecordId: "candidate:ridge-one",
+        sourceVersion: "review:3",
+        idempotencyKey: "ingest:candidate:ridge-one:review:3",
+        submittedByUserId: userId,
+        changes: [{
+          entityKind: "PLACE",
+          localRef: "ridge-one",
+          placeKind: "BOULDER",
+          name: "Ridge One",
+          aliases: [],
+          visibility: "MEMBERS",
+        }],
+        provenance: [{
+          kind: "SOURCE_DOCUMENT",
+          reference: "document:ridge-guide:page:12",
+          citation: "Ridge guide, page 12",
+        }],
+      },
+      referencedCatalogEntities: [],
+      decisions: [],
+    });
+    expect(detail.envelope.provenance[0]).toMatchObject({ kind: "SOURCE_DOCUMENT" });
+  });
+
+  it("requires one typed publication action per local reference and strict dispositions", () => {
+    expect(
+      CatalogPublicationBodySchema.safeParse({
+        reason: "Reviewed",
+        decisions: [
+          { localRef: "ridge-one", action: "CREATE" },
+          { localRef: "ridge-one", action: "CREATE" },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      CatalogProposalDispositionRequestSchema.parse({
+        decision: "REQUEST_CHANGES",
+        reason: "Cite the source page for the proposed grade.",
+        idempotencyKey: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31",
+      }).decision,
+    ).toBe("REQUEST_CHANGES");
+    expect(
+      CatalogProposalDispositionRequestSchema.safeParse({
+        decision: "ACCEPT",
+        reason: "Would bypass publication decisions",
+        idempotencyKey: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31",
+      }).success,
+    ).toBe(false);
   });
 });
 
