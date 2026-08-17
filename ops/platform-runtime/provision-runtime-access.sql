@@ -42,6 +42,9 @@ GRANT SELECT ON ALL TABLES IN SCHEMA catalog, rockdev, audit TO topomare_runtime
 GRANT INSERT ON
   catalog.entities,
   catalog.entity_versions,
+  catalog.media_assets,
+  catalog.media_import_asset_verifications,
+  catalog.media_import_receipts,
   catalog.outbox,
   catalog.places,
   catalog.problems,
@@ -49,8 +52,12 @@ GRANT INSERT ON
   catalog.proposal_entity_links,
   catalog.publication_proposals,
   catalog.publication_receipts,
+  catalog.rockdev_topo_line_evidence,
+  catalog.rockdev_topo_media_checkpoints,
   catalog.source_observations,
   catalog.source_references,
+  catalog.topo_lines,
+  catalog.topos,
   rockdev.accepted_events,
   rockdev.areas,
   rockdev.boulder_actions,
@@ -81,6 +88,7 @@ GRANT UPDATE ON
   catalog.places,
   catalog.problems,
   catalog.publication_proposals,
+  catalog.topos,
   rockdev.areas,
   rockdev.boulders,
   rockdev.development_sites,
@@ -90,6 +98,9 @@ GRANT UPDATE ON
   rockdev.photo_submissions,
   rockdev.photo_upload_intents,
   rockdev.protected_photos
+TO topomare_runtime;
+GRANT DELETE ON
+  catalog.topo_lines
 TO topomare_runtime;
 GRANT USAGE, SELECT ON SEQUENCE
   audit.events_id_seq,
@@ -104,7 +115,15 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA iam, catalog, rockdev, audit, platform FRO
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA iam, catalog, rockdev, audit, platform
   FROM topomare_runtime;
 GRANT EXECUTE ON FUNCTION
+  catalog.canonical_json(jsonb),
+  catalog.canonical_json_sha256(jsonb),
+  catalog.deterministic_uuid_v5(text, text),
+  catalog.length_prefixed_utf8(text),
+  catalog.lock_rockdev_media_import_source(uuid),
+  catalog.rockdev_topo_line_evidence_sha256(uuid),
   iam.has_effective_global_permission(uuid, text, text),
+  rockdev.export_bundle_has_exact_line_mapping(uuid),
+  rockdev.export_bundle_is_promotion_usable(uuid),
   rockdev.media_blob_is_purgeable(uuid),
   rockdev.schedule_media_blob_purge(uuid, uuid, text, interval),
   rockdev.start_topo(uuid, uuid, text)

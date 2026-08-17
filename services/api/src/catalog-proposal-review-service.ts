@@ -11,6 +11,7 @@ import {
   CatalogProposalReviewDetailSchema,
   CatalogProposalReviewPageSchema,
   CatalogProposalReviewSummarySchema,
+  CatalogRockdevMediaImportResultV1Schema,
   UuidSchema,
   type CatalogProposalDispositionRequest,
   type CatalogProposalDispositionResponse,
@@ -94,6 +95,15 @@ interface ReceiptRow {
   published_at: Date | string;
 }
 
+interface MediaImportReceiptRow {
+  request_sha256: string;
+  result: unknown;
+  result_sha256: string;
+  computed_result_sha256: string;
+  imported_by: string;
+  imported_at: Date | string;
+}
+
 const DecisionDetailSchema = z.object({
   localRef: z.string().min(1).max(255).optional(),
   requestSha256: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
@@ -117,6 +127,11 @@ const ReceiptResultSchema = z
       .max(1_000),
   })
   .strict();
+
+const MediaImportStoredResultSchema = CatalogRockdevMediaImportResultV1Schema.omit({
+  resultSha256: true,
+  created: true,
+});
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -514,11 +529,47 @@ export class CatalogProposalReviewService {
       });
     }
 
+    const mediaImportReceipt = (
+      await this.pool.query<MediaImportReceiptRow>(
+        `
+          SELECT request_sha256, result, result_sha256,
+                 catalog.canonical_json_sha256(result) AS computed_result_sha256,
+                 imported_by, imported_at
+          FROM catalog.media_import_receipts
+          WHERE proposal_id = $1
+        `,
+        [proposalId],
+      )
+    ).rows[0];
+    let mediaImport;
+    if (mediaImportReceipt) {
+      const parsed = MediaImportStoredResultSchema.safeParse(mediaImportReceipt.result);
+      if (
+        !parsed.success ||
+        parsed.data.proposalId !== proposalId ||
+        parsed.data.requestSha256 !== mediaImportReceipt.request_sha256 ||
+        parsed.data.importedByUserId !== mediaImportReceipt.imported_by ||
+        parsed.data.importedAt !== iso(mediaImportReceipt.imported_at) ||
+        mediaImportReceipt.computed_result_sha256 !== mediaImportReceipt.result_sha256
+      ) {
+        throw new CatalogProposalReviewError(
+          "media_import_receipt_invalid",
+          "catalog media import receipt failed integrity validation",
+        );
+      }
+      mediaImport = CatalogRockdevMediaImportResultV1Schema.parse({
+        ...parsed.data,
+        resultSha256: mediaImportReceipt.result_sha256,
+        created: false,
+      });
+    }
+
     return CatalogProposalReviewDetailSchema.parse({
       proposal,
       envelope,
       referencedCatalogEntities,
       decisions,
+      ...(mediaImport ? { mediaImport } : {}),
       ...(publication ? { publication } : {}),
     });
   }

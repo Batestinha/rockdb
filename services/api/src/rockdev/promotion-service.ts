@@ -439,6 +439,7 @@ export function derivePromotionSnapshot(input: {
       exportBundleSha256: selected.bundle_sha256,
       drawingDocumentId: drawing.id,
       drawingExportBundleId: selected.id,
+      visibility,
       lines: drawingLines.map((line) => ({
         problem: { kind: "SOURCE", localRef: `line:${line.id}:problem` },
         layerId: line.semantic_layer_id,

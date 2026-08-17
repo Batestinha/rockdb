@@ -2,6 +2,7 @@ import {
   CatalogProposalDispositionResponseSchema,
   CatalogProposalReviewDetailSchema,
   CatalogProposalReviewPageSchema,
+  CatalogRockdevMediaImportResultV1Schema,
   CatalogPublicationResponseSchema,
   CatalogSearchPageSchema,
   type CatalogProposalDispositionRequest,
@@ -9,6 +10,7 @@ import {
   type CatalogProposalSource,
   type CatalogProposalState,
   type CatalogPublicationBody,
+  type CatalogRockdevMediaImportRequestV1,
   type CatalogSortDirection,
 } from "@topomare/contracts";
 import { apiRequest } from "@topomare/web-ui";
@@ -93,6 +95,22 @@ export async function publishProposal(proposalId: string, request: CatalogPublic
   );
   if (!response.ok) throw await responseError(response);
   return CatalogPublicationResponseSchema.parse(await response.json());
+}
+
+export async function importRockdevProposalMedia(
+  proposalId: string,
+  request: CatalogRockdevMediaImportRequestV1,
+) {
+  const response = await apiRequest(
+    `/v1/catalog/review/proposals/${encodeURIComponent(proposalId)}/media-import`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    },
+  );
+  if (!response.ok) throw await responseError(response);
+  return CatalogRockdevMediaImportResultV1Schema.parse(await response.json());
 }
 
 export async function searchCatalogMergeTargets(input: {

@@ -3,7 +3,10 @@ import {
   CatalogProposalEnvelopeV1Schema,
   CatalogProposalDispositionRequestSchema,
   CatalogProposalReviewDetailSchema,
+  CatalogMediaCopyReceiptV1Schema,
+  CatalogMediaCopyRequestV1Schema,
   CatalogPublicationBodySchema,
+  CatalogRockdevMediaImportRequestV1Schema,
   CatalogSearchPageSchema,
   CatalogTreeNodeSchema,
   DrawpileAuthenticateMessageSchema,
@@ -84,6 +87,134 @@ describe("catalog proposal contract", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+
+  it("requires explicit topo visibility and exact per-topo media rights", () => {
+    const topo = {
+      entityKind: "TOPO" as const,
+      localRef: "drawing:018fd3dd-7f55-7c33-b2c7-66c6f7f14d31:topo",
+      photoBlobSha256: "1".repeat(64),
+      backgroundPixelSha256: "2".repeat(64),
+      exportBundleSha256: "3".repeat(64),
+      drawingDocumentId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31",
+      drawingExportBundleId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d32",
+      visibility: "MEMBERS" as const,
+      lines: [{
+        problem: { kind: "SOURCE" as const, localRef: "line:one:problem" },
+        layerId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d33",
+        label: "Orange arete",
+      }],
+    };
+    const envelope = {
+      schemaVersion: 1 as const,
+      sourceSystem: "ROCKDEV" as const,
+      sourceRecordId: "site:one",
+      sourceVersion: "aggregate:1",
+      idempotencyKey: "rockdev-promotion:one",
+      submittedByUserId: userId,
+      changes: [topo],
+      provenance: [{ kind: "DRAWING_EXPORT" as const, reference: "export:one" }],
+    };
+    expect(CatalogProposalEnvelopeV1Schema.safeParse(envelope).success).toBe(true);
+    expect(
+      CatalogProposalEnvelopeV1Schema.safeParse({
+        ...envelope,
+        changes: [{ ...topo, visibility: undefined }],
+      }).success,
+    ).toBe(false);
+    expect(
+      CatalogProposalEnvelopeV1Schema.safeParse({
+        ...envelope,
+        changes: [{ ...topo, lines: [topo.lines[0], topo.lines[0]] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      CatalogProposalEnvelopeV1Schema.safeParse({
+        ...envelope,
+        changes: [{
+          ...topo,
+          lines: [
+            topo.lines[0],
+            { ...topo.lines[0], layerId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d39" },
+          ],
+        }],
+      }).success,
+    ).toBe(false);
+
+    const rights = {
+      schemaVersion: 1 as const,
+      idempotencyKey: "media-import:one",
+      topos: [{
+        localRef: topo.localRef,
+        photoRightsStatement: "Contributor granted publication rights.",
+        exportRightsStatement: "Catalog may publish the reviewed topo rendering.",
+      }],
+    };
+    expect(CatalogRockdevMediaImportRequestV1Schema.safeParse(rights).success).toBe(true);
+    expect(
+      CatalogRockdevMediaImportRequestV1Schema.safeParse({
+        ...rights,
+        topos: [...rights.topos, rights.topos[0]],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("binds media copy receipts to exact content-addressed Catalog keys", () => {
+    const request = CatalogMediaCopyRequestV1Schema.parse({
+      schemaVersion: 1,
+      requestId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d34",
+      proposalId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d35",
+      topoLocalRef: "drawing:one:topo",
+      source: {
+        kind: "ROCKDEV_PHOTO",
+        protectedPhotoId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d36",
+        blobId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d37",
+        objectKey: `sha256/${"a".repeat(2)}/${"a".repeat(64)}`,
+        sha256: "a".repeat(64),
+        byteSize: 100,
+        mimeType: "image/jpeg",
+        width: 10,
+        height: 20,
+        canonicalPixelSha256: "b".repeat(64),
+        pixelDecoderSha256: "c".repeat(64),
+      },
+    });
+    expect(request.source.kind).toBe("ROCKDEV_PHOTO");
+    expect(
+      CatalogMediaCopyRequestV1Schema.safeParse({
+        ...request,
+        source: { ...request.source, objectKey: `${request.source.objectKey}/` },
+      }).success,
+    ).toBe(false);
+    expect(
+      CatalogMediaCopyRequestV1Schema.safeParse({
+        ...request,
+        source: { ...request.source, objectKey: "exports//topo.png" },
+      }).success,
+    ).toBe(false);
+    const receipt = {
+      schemaVersion: 1 as const,
+      requestId: request.requestId,
+      requestSha256: "d".repeat(64),
+      catalogObjectKey: `catalog/sha256/aa/${"a".repeat(64)}`,
+      sha256: "a".repeat(64),
+      byteSize: 100,
+      mimeType: "image/jpeg" as const,
+      width: 10,
+      height: 20,
+      canonicalPixelSha256: "b".repeat(64),
+      pixelDecoderSha256: "c".repeat(64),
+      verifierId: "catalog-store-v1",
+      verifiedAt: "2026-08-17T12:00:00.000Z",
+      receiptSha256: "e".repeat(64),
+    };
+    expect(CatalogMediaCopyReceiptV1Schema.safeParse(receipt).success).toBe(true);
+    expect(
+      CatalogMediaCopyReceiptV1Schema.safeParse({
+        ...receipt,
+        catalogObjectKey: `catalog/sha256/ff/${"a".repeat(64)}`,
+      }).success,
+    ).toBe(false);
   });
 
   it("models typed curator review evidence without a raw editing surface", () => {

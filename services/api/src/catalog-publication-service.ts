@@ -28,6 +28,7 @@ export class CatalogPublicationError extends Error {
 type ProposalChange = CatalogProposalEnvelopeV1["changes"][number];
 type PlaceChange = Extract<ProposalChange, { entityKind: "PLACE" }>;
 type ProblemChange = Extract<ProposalChange, { entityKind: "PROBLEM" }>;
+type TopoChange = Extract<ProposalChange, { entityKind: "TOPO" }>;
 type PublicationDecision = CatalogPublicationRequest["decisions"][number];
 
 interface PublishedEntity {
@@ -45,6 +46,18 @@ interface ProposalRow {
   submitted_by: string;
   payload: unknown;
   payload_sha256: string;
+}
+
+interface TopoCheckpointRow {
+  id: string;
+  topo_local_ref: string;
+  photo_asset_id: string;
+  export_asset_id: string;
+  photo_blob_sha256: string;
+  background_pixel_sha256: string;
+  drawing_document_id: string;
+  drawing_export_bundle_id: string;
+  export_bundle_sha256: string;
 }
 
 function sha256(value: string): string {
@@ -172,12 +185,14 @@ export class CatalogPublicationService {
         );
       }
 
-      if (envelope.changes.some((change) => change.entityKind === "TOPO")) {
-        throw new CatalogPublicationError(
-          "topo_media_not_imported",
-          "topo publication requires the catalog media-import checkpoint",
-        );
-      }
+      const topoChanges = envelope.changes.filter(
+        (change): change is TopoChange => change.entityKind === "TOPO",
+      );
+      const topoCheckpoints = await this.loadTopoCheckpoints(
+        client,
+        request.proposalId,
+        topoChanges,
+      );
 
       const changes = new Map<string, ProposalChange>();
       for (const change of envelope.changes) {
@@ -254,7 +269,6 @@ export class CatalogPublicationService {
         return leftKey.localeCompare(rightKey);
       });
       for (const change of preparationOrder) {
-        if (change.entityKind === "TOPO") continue;
         published.set(
           change.localRef,
           await this.prepareEntity(
@@ -405,6 +419,92 @@ export class CatalogPublicationService {
         published.set(change.localRef, entity);
       }
 
+      for (const change of topoChanges) {
+        const checkpoint = topoCheckpoints.get(change.localRef)!;
+        const entity = published.get(change.localRef)!;
+        if (entity.version === 1) {
+          await client.query(
+            `
+              INSERT INTO catalog.topos (
+                entity_id, photo_asset_id, export_asset_id,
+                background_sha256, drawing_document_id, media_checkpoint_id
+              ) VALUES ($1, $2, $3, $4, $5, $6)
+            `,
+            [
+              entity.entityId,
+              checkpoint.photo_asset_id,
+              checkpoint.export_asset_id,
+              checkpoint.background_pixel_sha256,
+              checkpoint.drawing_document_id,
+              checkpoint.id,
+            ],
+          );
+        } else {
+          const updated = await client.query(
+            `
+              UPDATE catalog.topos
+              SET photo_asset_id = $2,
+                  export_asset_id = $3,
+                  background_sha256 = $4,
+                  drawing_document_id = $5,
+                  media_checkpoint_id = $6
+              WHERE entity_id = $1
+            `,
+            [
+              entity.entityId,
+              checkpoint.photo_asset_id,
+              checkpoint.export_asset_id,
+              checkpoint.background_pixel_sha256,
+              checkpoint.drawing_document_id,
+              checkpoint.id,
+            ],
+          );
+          if (updated.rowCount !== 1) {
+            throw new CatalogPublicationError("catalog_shape_missing", "catalog topo row is missing");
+          }
+          await client.query("DELETE FROM catalog.topo_lines WHERE topo_entity_id = $1", [
+            entity.entityId,
+          ]);
+        }
+
+        const resolvedProblems: Record<string, string> = {};
+        for (const [sortOrder, line] of change.lines.entries()) {
+          const problemId = await this.resolveProblemReference(client, line.problem, published);
+          resolvedProblems[line.layerId] = problemId;
+          await client.query(
+            `
+              INSERT INTO catalog.topo_lines (
+                topo_entity_id, problem_entity_id, layer_id, label, sort_order
+              ) VALUES ($1, $2, $3, $4, $5)
+            `,
+            [entity.entityId, problemId, line.layerId, line.label, sortOrder],
+          );
+        }
+        await this.recordPublication(
+          client,
+          request.proposalId,
+          envelope,
+          change,
+          decisions.get(change.localRef)!,
+          entity,
+          curatorId,
+          request.reason,
+          requestSha256,
+          {
+            mediaCheckpointId: checkpoint.id,
+            photoAssetId: checkpoint.photo_asset_id,
+            exportAssetId: checkpoint.export_asset_id,
+            ...Object.fromEntries(
+              Object.entries(resolvedProblems).map(([layerId, problemId]) => [
+                `problem:${layerId}`,
+                problemId,
+              ]),
+            ),
+          },
+        );
+        published.set(change.localRef, entity);
+      }
+
       const resultEntities = [...published.entries()]
         .map(([localRef, entity]) => ({
           localRef,
@@ -455,7 +555,7 @@ export class CatalogPublicationService {
   private async prepareEntity(
     client: PoolClient,
     envelope: CatalogProposalEnvelopeV1,
-    change: PlaceChange | ProblemChange,
+    change: PlaceChange | ProblemChange | TopoChange,
     decision: PublicationDecision,
   ): Promise<PublishedEntity> {
     if (decision.action === "CREATE") {
@@ -651,6 +751,40 @@ export class CatalogPublicationService {
     return entityId;
   }
 
+  private async resolveProblemReference(
+    client: PoolClient,
+    reference: TopoChange["lines"][number]["problem"],
+    published: Map<string, PublishedEntity>,
+  ): Promise<string> {
+    const entityId = reference.kind === "SOURCE"
+      ? published.get(reference.localRef)?.entityId
+      : reference.catalogEntityId;
+    if (!entityId) {
+      throw new CatalogPublicationError(
+        "source_reference_unresolved",
+        "topo problem source reference has not been published",
+      );
+    }
+    const target = await client.query<{ id: string }>(
+      `
+        SELECT entities.id
+        FROM catalog.entities AS entities
+        JOIN catalog.problems AS problems ON problems.entity_id = entities.id
+        WHERE entities.id = $1
+          AND entities.kind = 'PROBLEM'
+          AND entities.state = 'PUBLISHED'
+      `,
+      [entityId],
+    );
+    if (!target.rows[0]) {
+      throw new CatalogPublicationError(
+        "reference_kind_mismatch",
+        "topo line reference must resolve to a published problem",
+      );
+    }
+    return target.rows[0].id;
+  }
+
   private assertProposalIntegrity(
     proposal: ProposalRow,
     envelope: CatalogProposalEnvelopeV1,
@@ -770,7 +904,7 @@ export class CatalogPublicationService {
     client: PoolClient,
     proposalId: string,
     envelope: CatalogProposalEnvelopeV1,
-    change: PlaceChange | ProblemChange,
+    change: PlaceChange | ProblemChange | TopoChange,
     decision: PublicationDecision,
     entity: PublishedEntity,
     curatorUserId: string,
@@ -917,5 +1051,44 @@ export class CatalogPublicationService {
       created: false,
       entities: parsed.data.entities,
     };
+  }
+
+  private async loadTopoCheckpoints(
+    client: PoolClient,
+    proposalId: string,
+    changes: TopoChange[],
+  ): Promise<Map<string, TopoCheckpointRow>> {
+    if (changes.length === 0) return new Map();
+    const result = await client.query<TopoCheckpointRow>(
+      `
+        SELECT id, topo_local_ref, photo_asset_id, export_asset_id,
+               photo_blob_sha256, background_pixel_sha256,
+               drawing_document_id, drawing_export_bundle_id,
+               export_bundle_sha256
+        FROM catalog.rockdev_topo_media_checkpoints
+        WHERE proposal_id = $1
+        ORDER BY topo_local_ref
+      `,
+      [proposalId],
+    );
+    const checkpoints = new Map(result.rows.map((row) => [row.topo_local_ref, row]));
+    if (
+      checkpoints.size !== changes.length ||
+      changes.some((change) => {
+        const checkpoint = checkpoints.get(change.localRef);
+        return !checkpoint ||
+          checkpoint.photo_blob_sha256 !== change.photoBlobSha256 ||
+          checkpoint.background_pixel_sha256 !== change.backgroundPixelSha256 ||
+          checkpoint.drawing_document_id !== change.drawingDocumentId ||
+          checkpoint.drawing_export_bundle_id !== change.drawingExportBundleId ||
+          checkpoint.export_bundle_sha256 !== change.exportBundleSha256;
+      })
+    ) {
+      throw new CatalogPublicationError(
+        "topo_media_not_imported",
+        "topo publication requires an exact Catalog media-import checkpoint",
+      );
+    }
+    return checkpoints;
   }
 }

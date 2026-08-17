@@ -24,6 +24,9 @@ body { background: #f5f5f0; }
 .catalog-review-decision { display: grid; gap: 20px; }
 .catalog-review-decision .ant-card-body { display: grid; gap: 20px; }
 .catalog-review-result-table { margin-top: 16px; }
+.catalog-media-import-form { width: 100%; }
+.catalog-media-import-form > .ant-space-item { width: 100%; }
+.catalog-media-rights-fields { width: 100%; }
 
 @media (max-width: 900px) {
   .catalog-filter-grid { grid-template-columns: repeat(2, minmax(140px, 1fr)); }

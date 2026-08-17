@@ -78,6 +78,22 @@ background contract transactionally; from then on deletion is administrator
 only and the background blob remains referenced. Every semantic line queues one
 idempotent, separately mapped Drawpile layer command.
 
+Catalog publication never points at Rockdev or Drawpile object keys. A curator
+first requests verified copies into the Catalog content-addressed namespace;
+each proposal/topo/role edge retains the exact canonical copy request, verifier
+receipt, rights declaration, and digest even when two edges reuse one byte-identical
+Catalog asset. The copy is necessarily an external side effect before the
+database checkpoint transaction. Request IDs and destination keys are therefore
+deterministic, so retrying the same import reconciles a completed copy instead of
+creating another object. If the database transaction still cannot commit, the
+copy remains unreferenced: the Catalog object-store operator must inventory
+`catalog/sha256/` against `catalog.media_assets` and the immutable verification
+ledger, quarantine unmatched objects for the configured retention interval, and
+route physical removal through the audited media-retention workflow. An object
+listing alone must never be promoted into a Catalog checkpoint, and an unmatched
+object must never be deleted inline with an API failure. Deploying a concrete
+copy agent without that replay and inventory procedure remains a release gate.
+
 ## Migration and rollback
 
 There is no production dual-auth or dual-write interval. Before cutover, users

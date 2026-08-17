@@ -67,6 +67,13 @@ docker exec -i -e "PGPASSWORD=${owner_password}" "${test_name}" \
   psql -U topomare_owner -d topomare --set=ON_ERROR_STOP=1 \
   <"${runtime_dir}/provision-runtime-access.sql" >/dev/null
 
+(
+  cd -- "${repository_root}/services/api"
+  TOPOMARE_TEST_DATABASE_URL="postgresql://topomare_owner:${owner_password}@127.0.0.1:${port}/topomare" \
+  TOPOMARE_RUNTIME_TEST_DATABASE_URL="postgresql://topomare_runtime:${runtime_password}@127.0.0.1:${port}/topomare" \
+    npx vitest run --no-file-parallelism test/catalog-media-import.integration.test.ts >/dev/null
+)
+
 docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
   psql -U topomare_owner -d topomare --set=ON_ERROR_STOP=1 \
   -c 'CREATE TABLE rockdev.runtime_future_guard (id uuid PRIMARY KEY)' >/dev/null
@@ -93,6 +100,36 @@ actual="$(docker exec -e "PGPASSWORD=${runtime_password}" "${test_name}" \
            NOT has_function_privilege(current_user, 'rockdev.complete_drawpile_route_layer(bigint,text,text,integer,text,uuid,uuid,text,bigint,jsonb)', 'EXECUTE'),
            NOT has_function_privilege(current_user, 'rockdev.provision_drawpile_identity_alias(uuid,uuid)', 'EXECUTE'),
            NOT has_function_privilege(current_user, 'rockdev.register_mergin_project(text,text,uuid,text,text,uuid,boolean)', 'EXECUTE'),
+           has_function_privilege(current_user, 'catalog.canonical_json_sha256(jsonb)', 'EXECUTE')
+             AND has_function_privilege(current_user, 'catalog.canonical_json(jsonb)', 'EXECUTE')
+             AND has_function_privilege(current_user, 'catalog.deterministic_uuid_v5(text,text)', 'EXECUTE')
+             AND has_function_privilege(current_user, 'catalog.length_prefixed_utf8(text)', 'EXECUTE')
+             AND has_function_privilege(current_user, 'catalog.lock_rockdev_media_import_source(uuid)', 'EXECUTE')
+             AND has_function_privilege(current_user, 'catalog.rockdev_topo_line_evidence_sha256(uuid)', 'EXECUTE')
+             AND has_function_privilege(current_user, 'rockdev.export_bundle_has_exact_line_mapping(uuid)', 'EXECUTE')
+             AND has_function_privilege(current_user, 'rockdev.export_bundle_is_promotion_usable(uuid)', 'EXECUTE'),
+           has_table_privilege(current_user, 'catalog.topos', 'INSERT')
+             AND has_table_privilege(current_user, 'catalog.topos', 'UPDATE')
+             AND NOT has_table_privilege(current_user, 'catalog.topos', 'DELETE')
+             AND NOT has_table_privilege(current_user, 'catalog.topos', 'TRUNCATE')
+             AND has_table_privilege(current_user, 'catalog.topo_lines', 'INSERT')
+             AND has_table_privilege(current_user, 'catalog.topo_lines', 'DELETE')
+             AND NOT has_table_privilege(current_user, 'catalog.topo_lines', 'UPDATE')
+             AND NOT has_table_privilege(current_user, 'catalog.topo_lines', 'TRUNCATE'),
+           NOT EXISTS (
+             SELECT 1
+             FROM unnest(ARRAY[
+               'catalog.media_assets',
+               'catalog.media_import_asset_verifications',
+               'catalog.media_import_receipts',
+               'catalog.rockdev_topo_line_evidence',
+               'catalog.rockdev_topo_media_checkpoints'
+             ]) AS immutable_table(name)
+             WHERE NOT has_table_privilege(current_user, immutable_table.name, 'INSERT')
+                OR has_table_privilege(current_user, immutable_table.name, 'UPDATE')
+                OR has_table_privilege(current_user, immutable_table.name, 'DELETE')
+                OR has_table_privilege(current_user, immutable_table.name, 'TRUNCATE')
+           ),
            NOT EXISTS (
              SELECT 1
              FROM unnest(ARRAY[
@@ -106,7 +143,7 @@ actual="$(docker exec -e "PGPASSWORD=${runtime_password}" "${test_name}" \
                 OR has_table_privilege(current_user, protected_table.name, 'TRUNCATE')
            );
   ")"
-[[ "${actual}" == 'topomare_runtime|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t' ]] || {
+[[ "${actual}" == 'topomare_runtime|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t' ]] || {
   printf 'unexpected runtime privilege result: %s\n' "${actual}" >&2
   exit 1
 }

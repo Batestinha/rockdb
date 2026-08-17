@@ -2,6 +2,7 @@ import {
   CatalogPlaceKindSchema,
   CatalogProposalDispositionRequestSchema,
   CatalogProposalEnvelopeV1Schema,
+  CatalogRockdevMediaImportRequestV1Schema,
   CatalogProposalReviewSortSchema,
   CatalogProposalSourceSchema,
   CatalogProposalStateSchema,
@@ -51,6 +52,11 @@ import {
   CatalogPublicationService,
 } from "./catalog-publication-service.js";
 import { CatalogReadService } from "./catalog-read-service.js";
+import {
+  CatalogMediaImportError,
+  CatalogMediaImportService,
+  type CatalogMediaObjectImporter,
+} from "./catalog-media-import-service.js";
 import type { DatabasePool } from "./database.js";
 import type { WebApplicationConfig } from "./config.js";
 import {
@@ -184,6 +190,7 @@ export function createServer(input: {
   piwigoProviderNamespace?: string;
   wabpProviderNamespace?: string;
   galleryServiceIdentityVerifier?: ServiceIdentityVerifier;
+  catalogMediaObjectImporter?: CatalogMediaObjectImporter;
 }) {
   const galleryApplication = input.webApplications?.find(
     (application) => application.applicationKey === "gallery",
@@ -275,6 +282,11 @@ export function createServer(input: {
   const proposalReviews = new CatalogProposalReviewService(input.pool);
   const publications = new CatalogPublicationService(input.pool);
   const catalogRead = new CatalogReadService(input.pool);
+  const catalogMediaImports = new CatalogMediaImportService(
+    input.pool,
+    input.catalogMediaObjectImporter,
+    access,
+  );
   const rockdevPhotos = new RockdevPhotoService(
     input.pool,
     access,
@@ -874,6 +886,56 @@ export function createServer(input: {
             ? 404
             : 409;
         return reply.code(statusCode).send({ error: error.code, message: error.message });
+      }
+    },
+  );
+
+  server.post(
+    "/v1/catalog/review/proposals/:proposalId/media-import",
+    {
+      preHandler: [
+        setNoStore,
+        requirePrincipal,
+        requireWebSession,
+        requireCatalogWebSession,
+        requireApplicationLaunch,
+        requireCsrf,
+      ],
+    },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = CatalogProposalParamsSchema.safeParse(request.params);
+      const body = CatalogRockdevMediaImportRequestV1Schema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_catalog_media_import",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        const result = await catalogMediaImports.importRockdevProposal(
+          principal.userId,
+          params.data.proposalId,
+          body.data,
+        );
+        return reply.code(result.created ? 201 : 200).send(result);
+      } catch (error) {
+        if (!(error instanceof CatalogMediaImportError)) throw error;
+        const statusCode = error.code === "permission_denied"
+          ? 403
+          : error.code === "proposal_not_found"
+            ? 404
+            : error.code === "importer_unavailable" || error.code === "media_copy_failed"
+              ? 503
+              : 409;
+        return reply.code(statusCode).send({
+          error: error.code,
+          message: error.message,
+          ...(error.accessReason ? { reason: error.accessReason } : {}),
+        });
       }
     },
   );

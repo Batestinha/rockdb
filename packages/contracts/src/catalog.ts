@@ -89,6 +89,7 @@ const TopoChangeSchema = z
     exportBundleSha256: Sha256Schema,
     drawingDocumentId: UuidSchema,
     drawingExportBundleId: UuidSchema,
+    visibility: CatalogVisibilitySchema,
     lines: z
       .array(
         z
@@ -99,7 +100,8 @@ const TopoChangeSchema = z
           })
           .strict(),
       )
-      .min(1),
+      .min(1)
+      .max(1_000),
   })
   .strict()
   .superRefine((change, context) => {
@@ -109,6 +111,29 @@ const TopoChangeSchema = z
         message: "targetCatalogEntityId and baseCatalogVersion must be supplied together",
       });
     }
+    const layerIds = new Set<string>();
+    const problemReferences = new Set<string>();
+    change.lines.forEach((line, index) => {
+      const problemReference = line.problem.kind === "SOURCE"
+        ? `SOURCE:${line.problem.localRef}`
+        : `CATALOG:${line.problem.catalogEntityId.toLowerCase()}`;
+      if (layerIds.has(line.layerId)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["lines", index, "layerId"],
+          message: "topo line layerId values must be unique",
+        });
+      }
+      if (problemReferences.has(problemReference)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["lines", index, "problem"],
+          message: "a topo may reference each problem only once",
+        });
+      }
+      layerIds.add(line.layerId);
+      problemReferences.add(problemReference);
+    });
   });
 
 export const CatalogProposalChangeSchema = z.union([
@@ -139,6 +164,176 @@ export const CatalogProposalEnvelopeV1Schema = z
   })
   .strict();
 export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1Schema>;
+
+const RightsStatementSchema = z.string().trim().min(1).max(2_000);
+const CatalogObjectKeySchema = z
+  .string()
+  .regex(/^catalog\/sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u);
+const SourceObjectKeySchema = z
+  .string()
+  .min(1)
+  .max(1_000)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/u)
+  .refine(
+    (value) => value
+      .split("/")
+      .every((part) => part !== "" && part !== "." && part !== ".."),
+    "source object key must be a normalized opaque key",
+  );
+const RasterDimensionSchema = z.number().int().positive().max(2_147_483_647);
+const SafeByteSizeSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+
+export const CatalogMediaAssetKindSchema = z.enum([
+  "ROCKDEV_PHOTO",
+  "DRAWPILE_TOPO_PNG",
+]);
+export type CatalogMediaAssetKind = z.infer<typeof CatalogMediaAssetKindSchema>;
+
+export const CatalogMediaCopyRequestV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    requestId: UuidSchema,
+    proposalId: UuidSchema,
+    topoLocalRef: NonEmptyIdentifierSchema,
+    source: z.discriminatedUnion("kind", [
+      z
+        .object({
+          kind: z.literal("ROCKDEV_PHOTO"),
+          protectedPhotoId: UuidSchema,
+          blobId: UuidSchema,
+          objectKey: SourceObjectKeySchema,
+          sha256: Sha256Schema,
+          byteSize: SafeByteSizeSchema,
+          mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+          width: RasterDimensionSchema,
+          height: RasterDimensionSchema,
+          canonicalPixelSha256: Sha256Schema,
+          pixelDecoderSha256: Sha256Schema,
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("DRAWPILE_TOPO_PNG"),
+          drawingDocumentId: UuidSchema,
+          drawingExportBundleId: UuidSchema,
+          exportArtifactId: UuidSchema,
+          objectKey: SourceObjectKeySchema,
+          sha256: Sha256Schema,
+          byteSize: SafeByteSizeSchema,
+          mimeType: z.literal("image/png"),
+          exportBundleSha256: Sha256Schema,
+          exportManifestSha256: Sha256Schema,
+          lineMappingSha256: Sha256Schema,
+        })
+        .strict(),
+    ]),
+  })
+  .strict();
+export type CatalogMediaCopyRequestV1 = z.infer<typeof CatalogMediaCopyRequestV1Schema>;
+
+export const CatalogMediaCopyReceiptV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    requestId: UuidSchema,
+    requestSha256: Sha256Schema,
+    catalogObjectKey: CatalogObjectKeySchema,
+    sha256: Sha256Schema,
+    byteSize: SafeByteSizeSchema,
+    mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    width: RasterDimensionSchema,
+    height: RasterDimensionSchema,
+    canonicalPixelSha256: Sha256Schema,
+    pixelDecoderSha256: Sha256Schema,
+    verifierId: NonEmptyIdentifierSchema,
+    verifiedAt: IsoDateTimeSchema,
+    receiptSha256: Sha256Schema,
+  })
+  .strict()
+  .superRefine((receipt, context) => {
+    const expectedObjectKey = `catalog/sha256/${receipt.sha256.slice(0, 2)}/${receipt.sha256}`;
+    if (receipt.catalogObjectKey !== expectedObjectKey) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["catalogObjectKey"],
+        message: "Catalog object key must be derived from the copied byte digest",
+      });
+    }
+  });
+export type CatalogMediaCopyReceiptV1 = z.infer<typeof CatalogMediaCopyReceiptV1Schema>;
+
+export const CatalogRockdevMediaImportRequestV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    idempotencyKey: NonEmptyIdentifierSchema,
+    topos: z
+      .array(
+        z
+          .object({
+            localRef: NonEmptyIdentifierSchema,
+            photoRightsStatement: RightsStatementSchema,
+            exportRightsStatement: RightsStatementSchema,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(1_000),
+  })
+  .strict()
+  .superRefine((request, context) => {
+    const refs = new Set<string>();
+    request.topos.forEach((topo, index) => {
+      if (refs.has(topo.localRef)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["topos", index, "localRef"],
+          message: "each topo localRef must have exactly one rights declaration",
+        });
+      }
+      refs.add(topo.localRef);
+    });
+  });
+export type CatalogRockdevMediaImportRequestV1 = z.infer<
+  typeof CatalogRockdevMediaImportRequestV1Schema
+>;
+
+export const CatalogRockdevTopoMediaCheckpointSchema = z
+  .object({
+    checkpointId: UuidSchema,
+    localRef: NonEmptyIdentifierSchema,
+    photoAssetId: UuidSchema,
+    exportAssetId: UuidSchema,
+    protectedPhotoId: UuidSchema,
+    photoBlobSha256: Sha256Schema,
+    backgroundPixelSha256: Sha256Schema,
+    drawingDocumentId: UuidSchema,
+    drawingExportBundleId: UuidSchema,
+    exportBundleSha256: Sha256Schema,
+    exportManifestSha256: Sha256Schema,
+    exportArtifactSha256: Sha256Schema,
+    lineMappingSha256: Sha256Schema,
+    photoRightsStatement: RightsStatementSchema,
+    exportRightsStatement: RightsStatementSchema,
+  })
+  .strict();
+export type CatalogRockdevTopoMediaCheckpoint = z.infer<
+  typeof CatalogRockdevTopoMediaCheckpointSchema
+>;
+
+export const CatalogRockdevMediaImportResultV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    proposalId: UuidSchema,
+    requestSha256: Sha256Schema,
+    resultSha256: Sha256Schema,
+    importedByUserId: UuidSchema,
+    importedAt: IsoDateTimeSchema,
+    created: z.boolean(),
+    checkpoints: z.array(CatalogRockdevTopoMediaCheckpointSchema).min(1).max(1_000),
+  })
+  .strict();
+export type CatalogRockdevMediaImportResultV1 = z.infer<
+  typeof CatalogRockdevMediaImportResultV1Schema
+>;
 
 export const CatalogPublicationEntityDecisionSchema = z.discriminatedUnion("action", [
   z.object({ localRef: NonEmptyIdentifierSchema, action: z.literal("CREATE") }).strict(),
@@ -337,6 +532,7 @@ export const CatalogProposalReviewDetailSchema = z
     envelope: CatalogProposalEnvelopeV1Schema,
     referencedCatalogEntities: z.array(CatalogProposalReferencedEntitySchema).max(3_000),
     decisions: z.array(CatalogProposalReviewDecisionSchema).max(2_000),
+    mediaImport: CatalogRockdevMediaImportResultV1Schema.optional(),
     publication: CatalogProposalPublicationResultSchema.optional(),
   })
   .strict();

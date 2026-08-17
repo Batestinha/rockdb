@@ -6,6 +6,7 @@ import type {
   CatalogProposalSource,
   CatalogProposalState,
   CatalogPublicationBody,
+  CatalogRockdevMediaImportRequestV1,
   CatalogSearchResult,
   CatalogSortDirection,
 } from "@topomare/contracts";
@@ -36,6 +37,7 @@ import {
   FileCheck2,
   FileText,
   Image,
+  Import,
   MapPin,
   MessageSquareWarning,
   Search,
@@ -44,6 +46,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   decideProposal,
+  importRockdevProposalMedia,
   loadProposalReviewDetail,
   loadProposalReviewPage,
   publishProposal,
@@ -195,6 +198,7 @@ function ChangeMetadata({
       <Descriptions.Item label="Drawing document">
         <Typography.Text code copyable>{change.drawingDocumentId}</Typography.Text>
       </Descriptions.Item>
+      <Descriptions.Item label="Visibility">{change.visibility}</Descriptions.Item>
       <Descriptions.Item label="Lines" span={2}>
         {change.lines.map((line) => `${line.label} (${sourceReference(line.problem)})`).join("; ")}
       </Descriptions.Item>
@@ -403,7 +407,12 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
   const [mergeTargets, setMergeTargets] = useState<Record<string, CatalogSearchResult[]>>({});
   const [mergeLoading, setMergeLoading] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
+  const [importingMedia, setImportingMedia] = useState(false);
   const [mutationId, setMutationId] = useState(() => crypto.randomUUID());
+  const [mediaImportId, setMediaImportId] = useState(() => crypto.randomUUID());
+  const [mediaRights, setMediaRights] = useState<
+    Record<string, { photo: string; export: string }>
+  >({});
 
   const load = () => {
     const controller = new AbortController();
@@ -422,6 +431,11 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
               }
             : { action: "CREATE" as const },
         ])));
+        setMediaRights(Object.fromEntries(nextDetail.envelope.changes.flatMap((change) =>
+          change.entityKind === "TOPO"
+            ? [[change.localRef, { photo: "", export: "" }] as const]
+            : [],
+        )));
       })
       .catch((caught) => {
         if (!controller.signal.aborted) {
@@ -444,6 +458,17 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
     [detail],
   );
   const containsTopo = detail?.envelope.changes.some((change) => change.entityKind === "TOPO") ?? false;
+  const topoChanges = detail?.envelope.changes.filter(
+    (change): change is Extract<ProposalChange, { entityKind: "TOPO" }> =>
+      change.entityKind === "TOPO",
+  ) ?? [];
+  const importedTopoRefs = new Set(
+    detail?.mediaImport?.checkpoints.map((checkpoint) => checkpoint.localRef) ?? [],
+  );
+  const topoMediaReady = !containsTopo || (
+    importedTopoRefs.size === topoChanges.length &&
+    topoChanges.every((change) => importedTopoRefs.has(change.localRef))
+  );
   const actionable = detail?.proposal.state === "SUBMITTED" || detail?.proposal.state === "IN_REVIEW";
 
   const searchTargets = async (change: ProposalChange, query: string) => {
@@ -465,7 +490,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
     setError(undefined);
     try {
       if (outcome === "ACCEPT") {
-        if (containsTopo) throw new Error("Topo media must pass the Catalog media-import checkpoint first.");
+        if (!topoMediaReady) throw new Error("Topo media must pass the Catalog media-import checkpoint first.");
         const decisions: CatalogPublicationBody["decisions"] = detail.envelope.changes.map((change) => {
           const draft = drafts[change.localRef];
           if (!draft) throw new Error(`Missing decision for ${change.localRef}`);
@@ -496,6 +521,37 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
       setError(caught instanceof Error ? caught.message : "Catalog decision failed");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const importMedia = async () => {
+    if (!detail || topoChanges.length === 0 || detail.mediaImport) return;
+    setImportingMedia(true);
+    setError(undefined);
+    try {
+      const topos: CatalogRockdevMediaImportRequestV1["topos"] = topoChanges.map((change) => {
+        const rights = mediaRights[change.localRef];
+        if (!rights || rights.photo.trim() === "" || rights.export.trim() === "") {
+          throw new Error(`Record photo and export rights for ${change.localRef}`);
+        }
+        return {
+          localRef: change.localRef,
+          photoRightsStatement: rights.photo.trim(),
+          exportRightsStatement: rights.export.trim(),
+        };
+      });
+      await importRockdevProposalMedia(proposalId, {
+        schemaVersion: 1,
+        idempotencyKey: mediaImportId,
+        topos,
+      });
+      setMediaImportId(crypto.randomUUID());
+      const controller = load();
+      window.setTimeout(() => controller.abort(), 30_000);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Catalog media import failed");
+    } finally {
+      setImportingMedia(false);
     }
   };
 
@@ -532,7 +588,20 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
       width: 310,
       render: (_, change) => {
         if (change.entityKind === "TOPO") {
-          return <Tag color="orange">Media import checkpoint required</Tag>;
+          return (
+            <Space direction="vertical" size={4}>
+              <Tag color={importedTopoRefs.has(change.localRef) ? "green" : "orange"}>
+                {importedTopoRefs.has(change.localRef)
+                  ? "Catalog media verified"
+                  : "Media import checkpoint required"}
+              </Tag>
+              {change.targetCatalogEntityId && change.baseCatalogVersion ? (
+                <Typography.Text>Update Catalog topo v{change.baseCatalogVersion}</Typography.Text>
+              ) : (
+                <Typography.Text>Create a canonical Catalog topo</Typography.Text>
+              )}
+            </Space>
+          );
         }
         const draft = drafts[change.localRef];
         if (change.targetCatalogEntityId && change.baseCatalogVersion) {
@@ -646,10 +715,14 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
         {containsTopo ? (
           <Alert
             className="catalog-review-alert"
-            type="warning"
+            type={topoMediaReady ? "success" : "warning"}
             showIcon
-            message="Topo publication is not available yet"
-            description="The immutable drawing export is preserved, but Catalog cannot publish it until protected media has been imported and verified. Request changes or reject remains available."
+            message={topoMediaReady
+              ? "Topo media is owned and verified by Catalog"
+              : "Topo publication requires a Catalog media checkpoint"}
+            description={topoMediaReady
+              ? "The protected photo, rendered PNG, and exact drawing-layer evidence are checkpointed for atomic publication."
+              : "Import and verify each protected photo and rendered export into Catalog-owned storage before publishing."}
           />
         ) : null}
         <Table
@@ -660,6 +733,103 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
           scroll={{ x: 900 }}
         />
       </Card>
+
+      {containsTopo ? (
+        <Card
+          className="catalog-review-section"
+          title={<Space><Import size={18} /> Catalog media import</Space>}
+        >
+          {detail.mediaImport ? (
+            <>
+              <Alert
+                type="success"
+                showIcon
+                message={`${detail.mediaImport.checkpoints.length} topo media checkpoints verified`}
+                description={`Imported ${readableDate(detail.mediaImport.importedAt)} · receipt ${shortDigest(detail.mediaImport.resultSha256)}`}
+              />
+              <Table
+                className="catalog-review-result-table"
+                rowKey="checkpointId"
+                pagination={false}
+                dataSource={detail.mediaImport.checkpoints}
+                columns={[
+                  { title: "Proposal topo", dataIndex: "localRef" },
+                  {
+                    title: "Photo blob",
+                    dataIndex: "photoBlobSha256",
+                    render: (value: string) => <Typography.Text code>{shortDigest(value)}</Typography.Text>,
+                  },
+                  {
+                    title: "Export bundle",
+                    dataIndex: "exportBundleSha256",
+                    render: (value: string) => <Typography.Text code>{shortDigest(value)}</Typography.Text>,
+                  },
+                  {
+                    title: "Layer map",
+                    dataIndex: "lineMappingSha256",
+                    render: (value: string) => <Typography.Text code>{shortDigest(value)}</Typography.Text>,
+                  },
+                ]}
+              />
+            </>
+          ) : (
+            <Space direction="vertical" size={16} className="catalog-media-import-form">
+              <Typography.Paragraph type="secondary">
+                Rights are Catalog policy evidence. Object keys and technical metadata are read from
+                sealed source records and verified by the Catalog importer; they cannot be entered here.
+              </Typography.Paragraph>
+              {topoChanges.map((change) => (
+                <Card key={change.localRef} size="small" title={change.localRef}>
+                  <Space direction="vertical" size={12} className="catalog-media-rights-fields">
+                    <Input.TextArea
+                      aria-label={`Photo rights for ${change.localRef}`}
+                      rows={2}
+                      maxLength={2_000}
+                      showCount
+                      placeholder="Rights statement for the protected source photo"
+                      value={mediaRights[change.localRef]?.photo ?? ""}
+                      onChange={(event) => setMediaRights((current) => ({
+                        ...current,
+                        [change.localRef]: {
+                          photo: event.target.value,
+                          export: current[change.localRef]?.export ?? "",
+                        },
+                      }))}
+                    />
+                    <Input.TextArea
+                      aria-label={`Export rights for ${change.localRef}`}
+                      rows={2}
+                      maxLength={2_000}
+                      showCount
+                      placeholder="Rights statement for the rendered Drawpile export"
+                      value={mediaRights[change.localRef]?.export ?? ""}
+                      onChange={(event) => setMediaRights((current) => ({
+                        ...current,
+                        [change.localRef]: {
+                          photo: current[change.localRef]?.photo ?? "",
+                          export: event.target.value,
+                        },
+                      }))}
+                    />
+                  </Space>
+                </Card>
+              ))}
+              <Button
+                type="primary"
+                icon={<Import size={16} />}
+                loading={importingMedia}
+                disabled={!actionable || topoChanges.some((change) => {
+                  const rights = mediaRights[change.localRef];
+                  return !rights || rights.photo.trim() === "" || rights.export.trim() === "";
+                })}
+                onClick={() => void importMedia()}
+              >
+                Import and verify Catalog media
+              </Button>
+            </Space>
+          )}
+        </Card>
+      ) : null}
 
       {detail.decisions.length > 0 ? (
         <Card className="catalog-review-section" title="Decision history">
@@ -726,7 +896,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
             onChange={(event) => setOutcome(event.target.value as ReviewOutcome)}
           >
             <Space direction="vertical">
-              <Radio value="ACCEPT" disabled={containsTopo}>
+              <Radio value="ACCEPT" disabled={!topoMediaReady}>
                 <Space><CheckCircle2 size={16} /> Publish reviewed changes to Catalog</Space>
               </Radio>
               <Radio value="REQUEST_CHANGES">
@@ -751,14 +921,14 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
             title={outcome === "ACCEPT" ? "Publish to the canonical Catalog?" : "Record this proposal decision?"}
             description="This action is audited and the decision evidence is immutable."
             okText={outcome === "ACCEPT" ? "Publish" : "Record decision"}
-            disabled={reason.trim() === "" || (outcome === "ACCEPT" && containsTopo)}
+            disabled={reason.trim() === "" || (outcome === "ACCEPT" && !topoMediaReady)}
             onConfirm={() => void submit()}
           >
             <Button
               type={outcome === "REJECT" ? "default" : "primary"}
               danger={outcome === "REJECT"}
               loading={submitting}
-              disabled={reason.trim() === "" || (outcome === "ACCEPT" && containsTopo)}
+              disabled={reason.trim() === "" || (outcome === "ACCEPT" && !topoMediaReady)}
               icon={outcome === "ACCEPT"
                 ? <CheckCircle2 size={16} />
                 : outcome === "REQUEST_CHANGES"
