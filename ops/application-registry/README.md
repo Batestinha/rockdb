@@ -10,7 +10,10 @@ location, replace every `example.invalid` origin with that environment's exact
 origin, and enable an application only after its protected endpoint is ready.
 For the intended Topomare production release, the operator-console origin is
 `https://wabpconsole.topomare.de`. Its Tailscale origin is an alternate browser
-origin for the same application and is not the hub launch URL.
+origin for the same application and is not the hub launch URL. The browser-auth
+environment contract must configure exactly that canonical origin plus one
+exact HTTPS `*.ts.net` origin; only the canonical origin belongs in
+`iam.applications.launch_url`.
 
 Apply the declaration only after migrations:
 

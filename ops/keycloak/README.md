@@ -1,8 +1,9 @@
 # Keycloak development realm
 
 This directory provides a disposable Keycloak 26.7 development realm for the
-Topomare hub, gallery, catalog, and Rockdev, plus the one WABP Gallery service
-principal. It consumes the same OIDC origins, client IDs, audience, secret-file
+Topomare hub, gallery, catalog, Rockdev, and the single-owner WABP operator
+console, plus the one WABP Gallery service principal. It consumes the same OIDC
+origins, client IDs, audience, secret-file
 paths, image reference, and bootstrap-admin variables as the repository
 environment contract.
 
@@ -33,8 +34,8 @@ paths are present in the realm template.
 
 ## Local use
 
-Create the five client-secret files referenced by `.env`, with distinct random
-values of at least 32 characters: four interactive BFF secrets and the separate
+Create the six client-secret files referenced by `.env`, with distinct random
+values of at least 32 characters: five interactive BFF secrets and the separate
 WABP Gallery service secret. Keep them under the ignored `tmp/` directory for
 local development. Then run from the repository root:
 
@@ -43,7 +44,10 @@ node --env-file=.env ops/keycloak/run-local.mjs up --detach
 ```
 
 Use distinct hostnames such as `hub.localhost`, `gallery.localhost`,
-`catalog.localhost`, and `rockdev.localhost` in the four local origins. Different ports on one hostname are rejected because
+`catalog.localhost`, and `rockdev.localhost` in the four development origins.
+The console client always uses its exact canonical
+`https://wabpconsole.topomare.de` origin and one exact configured HTTPS
+`*.ts.net` alternate. Different ports on one hostname are rejected because
 host-only session cookies do not isolate by port.
 
 The launcher renders a mode-`0600` import at
@@ -55,14 +59,17 @@ callbacks:
 - `${TOPOMARE_GALLERY_ORIGIN}/api/v1/auth/callback`
 - `${TOPOMARE_CATALOG_ORIGIN}/api/v1/auth/callback`
 - `${TOPOMARE_ROCKDEV_ORIGIN}/api/v1/auth/callback`
+- `https://wabpconsole.topomare.de/api/v1/auth/callback`
+- `${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN}/api/v1/auth/callback`
 
 There are no wildcard callbacks, implicit grants, or password/direct grants.
-All four authorization-code clients require S256 PKCE, disable service accounts,
-and emit the `topomare-api` access-token audience. The fifth confidential client
-is the sole service-account client: it has no browser flow, redirect URI, web
-origin, or optional scope, and its client-credentials tokens receive only the
-`topomare-api` audience scope. The API additionally requires its exact configured
-`azp`/`client_id`; an interactive access token cannot enter that boundary.
+All five authorization-code clients require S256 PKCE, disable service accounts,
+and emit the `topomare-api` access-token audience. A separate sixth confidential
+client is the sole service-account client: it has no browser flow, redirect URI,
+web origin, or optional scope, and its client-credentials tokens receive only
+the `topomare-api` audience scope. The API additionally requires its exact
+configured `azp`/`client_id`; an interactive access token cannot enter that
+boundary.
 
 Stop the disposable realm with:
 

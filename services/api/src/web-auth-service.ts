@@ -1,4 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  OPERATOR_CONSOLE_APPLICATION_KEY,
+  OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
+  OperatorConsoleOriginSchema,
+  UuidSchema,
+  WABP_CONSOLE_CANONICAL_ORIGIN,
+} from "@topomare/contracts";
 import * as oidc from "openid-client";
 import type { DatabasePool } from "./database.js";
 import type { TopomarePrincipal } from "./auth.js";
@@ -43,6 +50,18 @@ interface SessionRow {
   provider_subject: string;
 }
 
+interface PolicySessionResolutionRow extends SessionRow {
+  policy_authorized: boolean;
+}
+
+interface LoginUserRow {
+  id: string;
+  status: string;
+  identity_id: string;
+  exact_user_authorized: boolean;
+  permissions_authorized: boolean;
+}
+
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -71,8 +90,109 @@ function safeReturnTo(value: string | undefined, origin: string): string {
   return `${resolved.pathname}${resolved.search}${resolved.hash}`;
 }
 
+function isTailscaleConsoleOrigin(origin: string): boolean {
+  if (!OperatorConsoleOriginSchema.safeParse(origin).success) {
+    return false;
+  }
+  const labels = new URL(origin).hostname.toLowerCase().split(".");
+  return (
+    labels.length >= 4 &&
+    labels.at(-2) === "ts" &&
+    labels.at(-1) === "net" &&
+    labels
+      .slice(0, -2)
+      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+  );
+}
+
+function validateApplicationEndpoints(applications: WebApplicationConfig[]): void {
+  const cookieHostnames = new Set<string>();
+  const grouped = new Map<string, WebApplicationConfig[]>();
+  const clients = new Map<string, WebApplicationConfig>();
+
+  for (const application of applications) {
+    const cookieHostname = new URL(application.origin).hostname.toLowerCase();
+    if (cookieHostnames.has(cookieHostname)) {
+      throw new Error("web authentication applications must use unique cookie hostnames");
+    }
+    cookieHostnames.add(cookieHostname);
+    grouped.set(application.applicationKey, [
+      ...(grouped.get(application.applicationKey) ?? []),
+      application,
+    ]);
+
+    const existingClient = clients.get(application.oidcClientId);
+    if (
+      existingClient &&
+      (existingClient.applicationKey !== application.applicationKey ||
+        existingClient.oidcClientSecret !== application.oidcClientSecret)
+    ) {
+      throw new Error("an OIDC browser client cannot be shared by different applications");
+    }
+    clients.set(application.oidcClientId, application);
+
+    if (
+      application.applicationKey !== OPERATOR_CONSOLE_APPLICATION_KEY &&
+      application.sessionAuthorization !== undefined
+    ) {
+      throw new Error("only the operator console may configure an exact-owner session policy");
+    }
+  }
+
+  for (const [applicationKey, endpoints] of grouped) {
+    if (applicationKey !== OPERATOR_CONSOLE_APPLICATION_KEY && endpoints.length !== 1) {
+      throw new Error("only the operator console may use multiple exact browser origins");
+    }
+  }
+
+  const consoleEndpoints = grouped.get(OPERATOR_CONSOLE_APPLICATION_KEY);
+  if (!consoleEndpoints) {
+    return;
+  }
+  if (consoleEndpoints.length !== 2) {
+    throw new Error("operator-console authentication requires exactly two browser origins");
+  }
+  const canonical = consoleEndpoints.find(
+    (application) => application.origin === WABP_CONSOLE_CANONICAL_ORIGIN,
+  );
+  const alternate = consoleEndpoints.find(
+    (application) => application.origin !== WABP_CONSOLE_CANONICAL_ORIGIN,
+  );
+  if (!canonical || !alternate || !isTailscaleConsoleOrigin(alternate.origin)) {
+    throw new Error(
+      "operator-console authentication requires its exact canonical and Tailscale origins",
+    );
+  }
+  if (
+    canonical.oidcClientId !== alternate.oidcClientId ||
+    canonical.oidcClientSecret !== alternate.oidcClientSecret
+  ) {
+    throw new Error("operator-console origins must use one exact OIDC client");
+  }
+
+  const ownerIds = new Set<string>();
+  for (const endpoint of consoleEndpoints) {
+    const policy = endpoint.sessionAuthorization;
+    if (
+      !policy ||
+      !UuidSchema.safeParse(policy.exactUserId).success ||
+      policy.requiredPermissions.length !== OPERATOR_CONSOLE_REQUIRED_PERMISSIONS.length ||
+      !policy.requiredPermissions.every(
+        (permission, index) => permission === OPERATOR_CONSOLE_REQUIRED_PERMISSIONS[index],
+      )
+    ) {
+      throw new Error(
+        "operator-console sessions require the exact owner, app.launch, and operator_console.full",
+      );
+    }
+    ownerIds.add(policy.exactUserId);
+  }
+  if (ownerIds.size !== 1) {
+    throw new Error("operator-console origins must use the same exact owner UUID");
+  }
+}
+
 export class WebAuthService {
-  readonly #applications: Map<string, WebApplicationConfig>;
   readonly #applicationsByHost: Map<string, WebApplicationConfig>;
   readonly #oidcConfigurations = new Map<string, Promise<oidc.Configuration>>();
 
@@ -84,16 +204,8 @@ export class WebAuthService {
     private readonly absoluteSeconds: number,
   ) {
     this.issuer = issuer.replace(/\/$/u, "");
-    this.#applications = new Map(applications.map((app) => [app.applicationKey, app]));
+    validateApplicationEndpoints(applications);
     this.#applicationsByHost = new Map(applications.map((app) => [new URL(app.origin).host, app]));
-    const cookieHostnames = new Set(applications.map((app) => new URL(app.origin).hostname));
-    if (
-      this.#applications.size !== applications.length ||
-      this.#applicationsByHost.size !== applications.length ||
-      cookieHostnames.size !== applications.length
-    ) {
-      throw new Error("web authentication applications must use unique keys and cookie hostnames");
-    }
   }
 
   applicationForHost(host: string | undefined): WebApplicationConfig | undefined {
@@ -207,9 +319,20 @@ export class WebAuthService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const userResult = await client.query<{ id: string; status: string; identity_id: string }>(
+      const policy = application.sessionAuthorization;
+      const userResult = await client.query<LoginUserRow>(
         `
-          SELECT users.id, users.status, identities.id AS identity_id
+          SELECT users.id, users.status, identities.id AS identity_id,
+                 ($3::uuid IS NULL OR users.id = $3) AS exact_user_authorized,
+                 NOT EXISTS (
+                   SELECT 1
+                   FROM unnest($4::text[]) AS required(permission_key)
+                   WHERE NOT iam.has_effective_global_permission(
+                     users.id,
+                     $5,
+                     required.permission_key
+                   )
+                 ) AS permissions_authorized
           FROM iam.external_identities AS identities
           JOIN iam.users AS users ON users.id = identities.user_id
           WHERE identities.provider = 'keycloak'
@@ -217,7 +340,13 @@ export class WebAuthService {
             AND identities.provider_subject = $2
           FOR UPDATE OF identities, users
         `,
-        [claims.iss, claims.sub],
+        [
+          claims.iss,
+          claims.sub,
+          policy?.exactUserId ?? null,
+          policy?.requiredPermissions ?? [],
+          application.applicationKey,
+        ],
       );
       const user = userResult.rows[0];
       if (!user) {
@@ -225,6 +354,9 @@ export class WebAuthService {
       }
       if (user.status !== "ACTIVE") {
         throw new Error("Topomare account is not active");
+      }
+      if (!user.exact_user_authorized || !user.permissions_authorized) {
+        throw new Error("Topomare account is not authorized for this application session");
       }
       await client.query(
         `
@@ -284,6 +416,11 @@ export class WebAuthService {
       return undefined;
     }
 
+    const sessionSha256 = sha256(token);
+    if (application.sessionAuthorization) {
+      return this.resolvePolicySession(application, sessionSha256);
+    }
+
     const result = await this.pool.query<SessionRow>(
       `
         UPDATE iam.web_sessions AS sessions
@@ -310,7 +447,13 @@ export class WebAuthService {
                   users.display_name, users.status,
                   identities.provider_namespace, identities.provider_subject
       `,
-      [sha256(token), application.applicationKey, application.origin, this.idleSeconds, this.issuer],
+      [
+        sessionSha256,
+        application.applicationKey,
+        application.origin,
+        this.idleSeconds,
+        this.issuer,
+      ],
     );
     const session = result.rows[0];
     if (!session) {
@@ -376,8 +519,128 @@ export class WebAuthService {
     }
   }
 
+  private async resolvePolicySession(
+    application: WebApplicationConfig,
+    sessionSha256: string,
+  ): Promise<WebSessionPrincipal | undefined> {
+    const policy = application.sessionAuthorization;
+    if (!policy) {
+      throw new Error("policy session resolution requires an application policy");
+    }
+
+    const result = await this.pool.query<PolicySessionResolutionRow>(
+      `
+        WITH candidate AS MATERIALIZED (
+          SELECT sessions.session_sha256, sessions.csrf_sha256,
+                 sessions.application_key, sessions.user_id,
+                 users.display_name, users.status,
+                 identities.provider_namespace, identities.provider_subject,
+                 users.status = 'ACTIVE'
+                   AND identities.user_id = sessions.user_id
+                   AND identities.provider = 'keycloak'
+                   AND identities.provider_namespace = $5
+                   AND users.id = $6
+                   AND NOT EXISTS (
+                     SELECT 1
+                     FROM unnest($7::text[]) AS required(permission_key)
+                     WHERE NOT iam.has_effective_global_permission(
+                       users.id,
+                       sessions.application_key,
+                       required.permission_key
+                     )
+                   ) AS policy_authorized
+          FROM iam.web_sessions AS sessions
+          JOIN iam.users AS users ON users.id = sessions.user_id
+          JOIN iam.external_identities AS identities
+            ON identities.id = sessions.external_identity_id
+          WHERE sessions.session_sha256 = $1
+            AND sessions.application_key = $2
+            AND sessions.request_origin = $3
+            AND sessions.revoked_at IS NULL
+            AND sessions.idle_expires_at > clock_timestamp()
+            AND sessions.absolute_expires_at > clock_timestamp()
+        ), resolved AS (
+          UPDATE iam.web_sessions AS sessions
+          SET last_seen_at = CASE
+                WHEN candidate.policy_authorized THEN clock_timestamp()
+                ELSE sessions.last_seen_at
+              END,
+              idle_expires_at = CASE
+                WHEN candidate.policy_authorized THEN LEAST(
+                  sessions.absolute_expires_at,
+                  clock_timestamp() + ($4::integer * interval '1 second')
+                )
+                ELSE sessions.idle_expires_at
+              END,
+              revoked_at = CASE
+                WHEN candidate.policy_authorized THEN sessions.revoked_at
+                ELSE clock_timestamp()
+              END,
+              revocation_reason = CASE
+                WHEN candidate.policy_authorized THEN sessions.revocation_reason
+                ELSE 'application_authorization_revoked'
+              END
+          FROM candidate
+          WHERE sessions.session_sha256 = candidate.session_sha256
+            AND sessions.revoked_at IS NULL
+          RETURNING candidate.session_sha256, candidate.csrf_sha256,
+                    candidate.application_key, candidate.user_id,
+                    candidate.display_name, candidate.status,
+                    candidate.provider_namespace, candidate.provider_subject,
+                    candidate.policy_authorized
+        ), audit_event AS (
+          INSERT INTO audit.events (
+            actor_user_id, action, target_type, target_id, detail
+          )
+          SELECT resolved.user_id, 'iam.session.revoked', 'iam.web_session',
+                 resolved.session_sha256, $8::jsonb
+          FROM resolved
+          WHERE NOT resolved.policy_authorized
+          RETURNING id
+        )
+        SELECT resolved.session_sha256, resolved.csrf_sha256,
+               resolved.application_key, resolved.user_id,
+               resolved.display_name, resolved.status,
+               resolved.provider_namespace, resolved.provider_subject,
+               resolved.policy_authorized
+        FROM resolved
+        CROSS JOIN (SELECT count(*) FROM audit_event) AS completed_audit
+        WHERE resolved.policy_authorized
+      `,
+      [
+        sessionSha256,
+        application.applicationKey,
+        application.origin,
+        this.idleSeconds,
+        this.issuer,
+        policy.exactUserId,
+        policy.requiredPermissions,
+        JSON.stringify({
+          reason: "application_authorization_revoked",
+          applicationKey: application.applicationKey,
+          origin: application.origin,
+        }),
+      ],
+    );
+    const session = result.rows[0];
+    if (!session) {
+      return undefined;
+    }
+
+    return {
+      userId: session.user_id,
+      displayName: session.display_name,
+      oidcIssuer: session.provider_namespace,
+      oidcSubject: session.provider_subject,
+      authenticationMethod: "SESSION",
+      applicationKey: session.application_key,
+      sessionSha256: session.session_sha256,
+      csrfSha256: session.csrf_sha256,
+    };
+  }
+
   private oidcConfiguration(application: WebApplicationConfig): Promise<oidc.Configuration> {
-    let configuration = this.#oidcConfigurations.get(application.applicationKey);
+    let configuration = this.#oidcConfigurations.get(application.oidcClientId);
     if (!configuration) {
       configuration = oidc.discovery(
         new URL(this.issuer),
@@ -385,7 +648,7 @@ export class WebAuthService {
         { client_secret: application.oidcClientSecret },
         oidc.ClientSecretPost(application.oidcClientSecret),
       );
-      this.#oidcConfigurations.set(application.applicationKey, configuration);
+      this.#oidcConfigurations.set(application.oidcClientId, configuration);
     }
     return configuration;
   }

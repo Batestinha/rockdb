@@ -22,6 +22,13 @@ export const templateTokens = Object.freeze({
   rockdevOrigin: "__TOPOMARE_ROCKDEV_ORIGIN__",
   rockdevBaseUrl: "__TOPOMARE_ROCKDEV_BASE_URL__",
   rockdevRedirectUri: "__TOPOMARE_ROCKDEV_REDIRECT_URI__",
+  operatorConsoleClientId: "__TOPOMARE_OPERATOR_CONSOLE_CLIENT_ID__",
+  operatorConsoleClientSecret: "__TOPOMARE_OPERATOR_CONSOLE_CLIENT_SECRET__",
+  operatorConsoleOrigin: "__TOPOMARE_OPERATOR_CONSOLE_ORIGIN__",
+  operatorConsoleBaseUrl: "__TOPOMARE_OPERATOR_CONSOLE_BASE_URL__",
+  operatorConsoleRedirectUri: "__TOPOMARE_OPERATOR_CONSOLE_REDIRECT_URI__",
+  operatorConsoleTailscaleOrigin: "__TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN__",
+  operatorConsoleTailscaleRedirectUri: "__TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_REDIRECT_URI__",
   wabpGalleryServiceClientId: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_ID__",
   wabpGalleryServiceClientSecret: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_SECRET__"
 });
@@ -47,6 +54,13 @@ const expectedTemplate = Object.freeze({
   rockdevOrigin: templateTokens.rockdevOrigin,
   rockdevBaseUrl: templateTokens.rockdevBaseUrl,
   rockdevRedirectUri: templateTokens.rockdevRedirectUri,
+  operatorConsoleClientId: templateTokens.operatorConsoleClientId,
+  operatorConsoleClientSecret: templateTokens.operatorConsoleClientSecret,
+  operatorConsoleOrigin: templateTokens.operatorConsoleOrigin,
+  operatorConsoleBaseUrl: templateTokens.operatorConsoleBaseUrl,
+  operatorConsoleRedirectUri: templateTokens.operatorConsoleRedirectUri,
+  operatorConsoleTailscaleOrigin: templateTokens.operatorConsoleTailscaleOrigin,
+  operatorConsoleTailscaleRedirectUri: templateTokens.operatorConsoleTailscaleRedirectUri,
   wabpGalleryServiceClientId: templateTokens.wabpGalleryServiceClientId,
   wabpGalleryServiceClientSecret: templateTokens.wabpGalleryServiceClientSecret
 });
@@ -88,6 +102,21 @@ function validateOrigin(value, name) {
   return origin.origin;
 }
 
+function validateTailscaleOrigin(value, name) {
+  const origin = validateOrigin(value, name);
+  const parsed = new URL(origin);
+  const labels = parsed.hostname.toLowerCase().split(".");
+  invariant(
+    parsed.port === "" &&
+      labels.length >= 4 &&
+      labels.at(-2) === "ts" &&
+      labels.at(-1) === "net" &&
+      labels.slice(0, -2).every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)),
+    `${name} must use one exact Tailscale HTTPS hostname`
+  );
+  return origin;
+}
+
 async function readClientSecret(filename, name, workingDirectory) {
   const resolved = path.resolve(workingDirectory, filename);
   const raw = await readFile(resolved, "utf8");
@@ -127,11 +156,21 @@ export async function renderRealmConfiguration({ environment, templatePath, work
   const galleryClientId = requireString(environment, "TOPOMARE_GALLERY_OIDC_CLIENT_ID");
   const catalogClientId = requireString(environment, "TOPOMARE_CATALOG_OIDC_CLIENT_ID");
   const rockdevClientId = requireString(environment, "TOPOMARE_ROCKDEV_OIDC_CLIENT_ID");
+  const operatorConsoleClientId = requireString(
+    environment,
+    "TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID"
+  );
   const wabpGalleryServiceClientId = requireString(
     environment,
     "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID"
   );
-  const interactiveClientIds = [hubClientId, galleryClientId, catalogClientId, rockdevClientId];
+  const interactiveClientIds = [
+    hubClientId,
+    galleryClientId,
+    catalogClientId,
+    rockdevClientId,
+    operatorConsoleClientId
+  ];
   invariant(new Set(interactiveClientIds).size === interactiveClientIds.length, "interactive OIDC client IDs must differ");
   invariant(!interactiveClientIds.includes("topomare-api"), "interactive client IDs must differ from the API audience");
   invariant(
@@ -144,7 +183,26 @@ export async function renderRealmConfiguration({ environment, templatePath, work
   const galleryOrigin = validateOrigin(requireString(environment, "TOPOMARE_GALLERY_ORIGIN"), "TOPOMARE_GALLERY_ORIGIN");
   const catalogOrigin = validateOrigin(requireString(environment, "TOPOMARE_CATALOG_ORIGIN"), "TOPOMARE_CATALOG_ORIGIN");
   const rockdevOrigin = validateOrigin(requireString(environment, "TOPOMARE_ROCKDEV_ORIGIN"), "TOPOMARE_ROCKDEV_ORIGIN");
-  const interactiveOrigins = [hubOrigin, galleryOrigin, catalogOrigin, rockdevOrigin];
+  const operatorConsoleOrigin = validateOrigin(
+    requireString(environment, "TOPOMARE_OPERATOR_CONSOLE_ORIGIN"),
+    "TOPOMARE_OPERATOR_CONSOLE_ORIGIN"
+  );
+  invariant(
+    operatorConsoleOrigin === "https://wabpconsole.topomare.de",
+    "TOPOMARE_OPERATOR_CONSOLE_ORIGIN must be https://wabpconsole.topomare.de"
+  );
+  const operatorConsoleTailscaleOrigin = validateTailscaleOrigin(
+    requireString(environment, "TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN"),
+    "TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN"
+  );
+  const interactiveOrigins = [
+    hubOrigin,
+    galleryOrigin,
+    catalogOrigin,
+    rockdevOrigin,
+    operatorConsoleOrigin,
+    operatorConsoleTailscaleOrigin
+  ];
   invariant(new Set(interactiveOrigins).size === interactiveOrigins.length, "interactive origins must differ");
   invariant(new Set(interactiveOrigins.map((origin) => new URL(origin).hostname)).size === interactiveOrigins.length, "interactive origins must use distinct hostnames for cookie isolation");
 
@@ -168,12 +226,23 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     "TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE",
     workingDirectory
   );
+  const operatorConsoleClientSecret = await readClientSecret(
+    requireString(environment, "TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE"),
+    "TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE",
+    workingDirectory
+  );
   const wabpGalleryServiceClientSecret = await readClientSecret(
     requireString(environment, "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE"),
     "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE",
     workingDirectory
   );
-  const interactiveClientSecrets = [hubClientSecret, galleryClientSecret, catalogClientSecret, rockdevClientSecret];
+  const interactiveClientSecrets = [
+    hubClientSecret,
+    galleryClientSecret,
+    catalogClientSecret,
+    rockdevClientSecret,
+    operatorConsoleClientSecret
+  ];
   invariant(new Set(interactiveClientSecrets).size === interactiveClientSecrets.length, "interactive OIDC client secrets must differ");
   invariant(
     !interactiveClientSecrets.includes(wabpGalleryServiceClientSecret),
@@ -201,6 +270,14 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     [templateTokens.rockdevOrigin]: rockdevOrigin,
     [templateTokens.rockdevBaseUrl]: `${rockdevOrigin}/`,
     [templateTokens.rockdevRedirectUri]: `${rockdevOrigin}/api/v1/auth/callback`,
+    [templateTokens.operatorConsoleClientId]: operatorConsoleClientId,
+    [templateTokens.operatorConsoleClientSecret]: operatorConsoleClientSecret,
+    [templateTokens.operatorConsoleOrigin]: operatorConsoleOrigin,
+    [templateTokens.operatorConsoleBaseUrl]: `${operatorConsoleOrigin}/`,
+    [templateTokens.operatorConsoleRedirectUri]: `${operatorConsoleOrigin}/api/v1/auth/callback`,
+    [templateTokens.operatorConsoleTailscaleOrigin]: operatorConsoleTailscaleOrigin,
+    [templateTokens.operatorConsoleTailscaleRedirectUri]:
+      `${operatorConsoleTailscaleOrigin}/api/v1/auth/callback`,
     [templateTokens.wabpGalleryServiceClientId]: wabpGalleryServiceClientId,
     [templateTokens.wabpGalleryServiceClientSecret]: wabpGalleryServiceClientSecret
   };
@@ -227,6 +304,14 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     rockdevOrigin,
     rockdevBaseUrl: `${rockdevOrigin}/`,
     rockdevRedirectUri: `${rockdevOrigin}/api/v1/auth/callback`,
+    operatorConsoleClientId,
+    operatorConsoleClientSecret,
+    operatorConsoleOrigin,
+    operatorConsoleBaseUrl: `${operatorConsoleOrigin}/`,
+    operatorConsoleRedirectUri: `${operatorConsoleOrigin}/api/v1/auth/callback`,
+    operatorConsoleTailscaleOrigin,
+    operatorConsoleTailscaleRedirectUri:
+      `${operatorConsoleTailscaleOrigin}/api/v1/auth/callback`,
     wabpGalleryServiceClientId,
     wabpGalleryServiceClientSecret
   };
@@ -254,8 +339,10 @@ function validateInteractiveClient(client, expected, label) {
   invariant(client.attributes?.["pkce.code.challenge.method"] === "S256", `${label} client must require S256 PKCE`);
   invariant(client.rootUrl === expected.origin, `${label} client root URL must equal its exact origin`);
   invariant(client.baseUrl === expected.baseUrl, `${label} client base URL must equal its exact origin`);
-  invariant(JSON.stringify(client.redirectUris) === JSON.stringify([expected.redirectUri]), `${label} client must have one exact callback URI`);
-  invariant(JSON.stringify(client.webOrigins) === JSON.stringify([expected.origin]), `${label} client must have one exact web origin`);
+  const redirectUris = expected.redirectUris ?? [expected.redirectUri];
+  const webOrigins = expected.webOrigins ?? [expected.origin];
+  invariant(JSON.stringify(client.redirectUris) === JSON.stringify(redirectUris), `${label} client must have its exact callback URI set`);
+  invariant(JSON.stringify(client.webOrigins) === JSON.stringify(webOrigins), `${label} client must have its exact web-origin set`);
   invariant(!client.redirectUris.some((uri) => uri.includes("*")), `${label} redirect URI must not contain a wildcard`);
   invariant(client.defaultClientScopes?.includes("topomare-api-audience"), `${label} client must include the API audience scope`);
 }
@@ -322,7 +409,7 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
   invariant(Array.isArray(realm.users) && realm.users.length === 0, "realm import must not contain users or credentials");
 
   const clients = realm.clients ?? [];
-  invariant(clients.length === 6, "realm must contain exactly the API, four interactive clients, and one WABP Gallery service client");
+  invariant(clients.length === 7, "realm must contain exactly the API, five interactive clients, and one WABP Gallery service client");
   invariant(new Set(clients.map((client) => client.clientId)).size === clients.length, "OIDC client IDs must be unique");
   invariant(
     clients.filter((client) => client.serviceAccountsEnabled === true).length === 1,
@@ -358,6 +445,19 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
     baseUrl: expected.rockdevBaseUrl,
     redirectUri: expected.rockdevRedirectUri
   }, "Rockdev");
+  validateInteractiveClient(findClient(realm, expected.operatorConsoleClientId), {
+    clientSecret: expected.operatorConsoleClientSecret,
+    origin: expected.operatorConsoleOrigin,
+    baseUrl: expected.operatorConsoleBaseUrl,
+    redirectUris: [
+      expected.operatorConsoleRedirectUri,
+      expected.operatorConsoleTailscaleRedirectUri
+    ],
+    webOrigins: [
+      expected.operatorConsoleOrigin,
+      expected.operatorConsoleTailscaleOrigin
+    ]
+  }, "operator console");
   validateServiceAccountClient(findClient(realm, expected.wabpGalleryServiceClientId), {
     clientSecret: expected.wabpGalleryServiceClientSecret
   });

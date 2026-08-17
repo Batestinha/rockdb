@@ -24,6 +24,12 @@ const baseEnvironment = {
   TOPOMARE_ROCKDEV_ORIGIN: "https://rockdev.test.invalid",
   TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: "topomare-rockdev",
   TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
+  TOPOMARE_OPERATOR_CONSOLE_ORIGIN: "https://wabpconsole.topomare.de",
+  TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
+    "https://wa-bot-operator-console.example.ts.net",
+  TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
+  TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: "topomare-operator-console",
+  TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
 };
 
 describe("API configuration", () => {
@@ -89,6 +95,34 @@ describe("API configuration", () => {
         TOPOMARE_ROCKDEV_ORIGIN: "https://catalog.test.invalid:8443",
       }),
     ).rejects.toThrow(/distinct cookie hostnames/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: "topomare-rockdev",
+      }),
+    ).rejects.toThrow(/distinct OIDC client/u);
+  });
+
+  it("requires the exact canonical console origin and one exact Tailscale alternate", async () => {
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: "https://console.topomare.de",
+      }),
+    ).rejects.toThrow();
+    for (const tailscaleOrigin of [
+      "http://wa-bot-operator-console.example.ts.net",
+      "https://wa-bot-operator-console.example.ts.net/",
+      "https://wa-bot-operator-console.example.ts.net/console",
+      "https://console.example.invalid",
+    ]) {
+      await expect(
+        loadConfig({
+          ...baseEnvironment,
+          TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: tailscaleOrigin,
+        }),
+      ).rejects.toThrow();
+    }
   });
 
   it("rejects a partial Drawpile signer configuration", async () => {
@@ -100,12 +134,13 @@ describe("API configuration", () => {
     ).rejects.toThrow(/complete set/u);
   });
 
-  it("loads four isolated browser clients and the complete Drawpile signer set", async () => {
+  it("loads five isolated browser clients, both console endpoints, and the Drawpile signer", async () => {
     const directory = await mkdtemp(join(tmpdir(), "topomare-api-config-"));
     const hubSecretFile = join(directory, "hub-secret");
     const gallerySecretFile = join(directory, "gallery-secret");
     const catalogSecretFile = join(directory, "catalog-secret");
     const rockdevSecretFile = join(directory, "rockdev-secret");
+    const operatorConsoleSecretFile = join(directory, "operator-console-secret");
     const drawpileKeyFile = join(directory, "drawpile-private.pem");
     const privateKey = generateKeyPairSync("ed25519").privateKey.export({
       format: "pem",
@@ -117,6 +152,7 @@ describe("API configuration", () => {
         writeFile(gallerySecretFile, "gallery-secret"),
         writeFile(catalogSecretFile, "catalog-secret"),
         writeFile(rockdevSecretFile, "rockdev-secret"),
+        writeFile(operatorConsoleSecretFile, "operator-console-secret"),
         writeFile(drawpileKeyFile, privateKey),
       ]);
       const config = await loadConfig({
@@ -125,6 +161,7 @@ describe("API configuration", () => {
         TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: gallerySecretFile,
         TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile,
         TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile,
+        TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: operatorConsoleSecretFile,
         TOPOMARE_DRAWPILE_EXTAUTH_GROUP: "topomare-rockdev",
         TOPOMARE_DRAWPILE_SIGNING_KEY_ID: "drawpile-test-1",
         TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: drawpileKeyFile,
@@ -135,6 +172,30 @@ describe("API configuration", () => {
         "gallery",
         "catalog",
         "rockdev",
+        "operator-console",
+        "operator-console",
+      ]);
+      expect(config.webApplications.slice(-2)).toEqual([
+        {
+          applicationKey: "operator-console",
+          origin: "https://wabpconsole.topomare.de",
+          oidcClientId: "topomare-operator-console",
+          oidcClientSecret: "operator-console-secret",
+          sessionAuthorization: {
+            exactUserId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
+            requiredPermissions: ["app.launch", "operator_console.full"],
+          },
+        },
+        {
+          applicationKey: "operator-console",
+          origin: "https://wa-bot-operator-console.example.ts.net",
+          oidcClientId: "topomare-operator-console",
+          oidcClientSecret: "operator-console-secret",
+          sessionAuthorization: {
+            exactUserId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
+            requiredPermissions: ["app.launch", "operator_console.full"],
+          },
+        },
       ]);
       expect(config.drawpileExternalAuth).toEqual({
         group: "topomare-rockdev",

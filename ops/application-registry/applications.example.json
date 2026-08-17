@@ -36,7 +36,7 @@
     {
       "key": "operator-console",
       "label": "Operator console",
-      "launchUrl": "https://wabpconsole.example.invalid",
+      "launchUrl": "https://wabpconsole.topomare.de",
       "enabled": false,
       "autoRedirectEligible": false,
       "sortOrder": 90

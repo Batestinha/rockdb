@@ -4,6 +4,7 @@ import {
   CatalogReadEntityKindSchema,
   CatalogSearchSortSchema,
   CatalogSortDirectionSchema,
+  OperatorConsoleSessionV1Schema,
   PiwigoActiveUsersFilterRequestV1Schema,
   PiwigoServiceOperationAuthorizationRequestV1Schema,
   PiwigoServiceOperationAuthorizationResponseV1Schema,
@@ -97,6 +98,9 @@ export function createServer(input: {
 }) {
   const galleryApplication = input.webApplications?.find(
     (application) => application.applicationKey === "gallery",
+  );
+  const operatorConsoleConfigured = input.webApplications?.some(
+    (application) => application.applicationKey === "operator-console",
   );
   const serviceAuthorizationConfigured =
     input.galleryServiceIdentityVerifier !== undefined &&
@@ -252,6 +256,23 @@ export function createServer(input: {
     }
   };
 
+  const requireOperatorConsoleWebSession = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    const principal = requireResolvedPrincipal(request);
+    if (!isWebSessionPrincipal(principal)) {
+      return reply.code(403).send({ error: "browser_session_required" });
+    }
+    const application = webAuth?.applicationForHost(request.headers.host);
+    if (
+      principal.applicationKey !== "operator-console" ||
+      application?.applicationKey !== "operator-console"
+    ) {
+      return reply.code(403).send({ error: "operator_console_session_required" });
+    }
+  };
+
   const setNoStore = async (
     _request: Parameters<typeof requirePrincipal>[0],
     reply: Parameters<typeof requirePrincipal>[1],
@@ -387,6 +408,35 @@ export function createServer(input: {
     };
     },
   );
+
+  if (operatorConsoleConfigured) {
+    server.get(
+      "/v1/integrations/operator-console/session",
+      {
+        preHandler: [
+          setNoStore,
+          requirePrincipal,
+          requireWebSession,
+          requireOperatorConsoleWebSession,
+        ],
+      },
+      async (request) => {
+        const principal = requireResolvedPrincipal(request);
+        const application = webAuth?.applicationForHost(request.headers.host);
+        if (!application) {
+          throw new Error("operator-console session resolved without its exact application");
+        }
+        return OperatorConsoleSessionV1Schema.parse({
+          schemaVersion: 1,
+          applicationKey: "operator-console",
+          origin: application.origin,
+          topomareUserId: principal.userId,
+          accountStatus: "ACTIVE",
+          permissions: { launch: true, full: true },
+        });
+      },
+    );
+  }
 
   if (gallery) {
     server.get(

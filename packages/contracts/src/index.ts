@@ -8,4 +8,5 @@ export * from "./drawpile.js";
 export * from "./gallery.js";
 export * from "./identity-source-snapshots.js";
 export * from "./migration.js";
+export * from "./operator-console.js";
 export * from "./rockdev.js";

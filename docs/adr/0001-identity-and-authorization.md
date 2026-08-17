@@ -34,3 +34,13 @@ deny are omitted without disclosing a reason for an individual ID.
 - The canonical operator-console origin is
   `https://wabpconsole.topomare.de`. It and the alternate Tailscale origin use
   the same principal and `operator_console.full` grant.
+- The two console origins share one confidential OIDC client but have separate
+  host-only cookies and database sessions bound to their exact initiating
+  origin. A session cannot be replayed between them.
+- Console login and every session resolution require the configured owner UUID,
+  an active account, effective `app.launch`, and effective
+  `operator_console.full`. Losing any condition permanently revokes the current
+  console session; restoring a grant does not revive it.
+- WABP consumes the no-store, strict v1 projection at
+  `/v1/integrations/operator-console/session`. It must treat any non-affirmative
+  response or central unavailability as denial and has no token-auth fallback.

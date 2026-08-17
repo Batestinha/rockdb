@@ -4,6 +4,10 @@ import {
   DrawpileGroupSchema,
   DrawpileKeyIdSchema,
   NonEmptyIdentifierSchema,
+  OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
+  OperatorConsoleOriginSchema,
+  UuidSchema,
+  WABP_CONSOLE_CANONICAL_ORIGIN,
 } from "@topomare/contracts";
 
 function isLoopbackDevelopmentUrl(url: URL): boolean {
@@ -54,6 +58,24 @@ const OidcIssuerSchema = z.string().url().superRefine((value, context) => {
   }
 });
 
+const OperatorConsoleTailscaleOriginSchema = OperatorConsoleOriginSchema.superRefine(
+  (value, context) => {
+    const hostname = new URL(value).hostname.toLowerCase();
+    const labels = hostname.split(".");
+    if (
+      labels.length < 4 ||
+      labels.at(-2) !== "ts" ||
+      labels.at(-1) !== "net" ||
+      labels.slice(0, -2).some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "operator-console alternate origin must use one exact Tailscale HTTPS hostname",
+      });
+    }
+  },
+);
+
 const ConfigSchema = z
   .object({
     TOPOMARE_DATABASE_URL: z.string().url(),
@@ -76,6 +98,11 @@ const ConfigSchema = z
     TOPOMARE_ROCKDEV_ORIGIN: HttpOriginSchema,
     TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
+    TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: OperatorConsoleTailscaleOriginSchema,
+    TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: UuidSchema,
+    TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
+    TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     TOPOMARE_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
     TOPOMARE_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
     TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: z.string().min(1).optional(),
@@ -111,10 +138,14 @@ export interface ApiConfig {
 }
 
 export interface WebApplicationConfig {
-  applicationKey: "hub" | "gallery" | "catalog" | "rockdev";
+  applicationKey: "hub" | "gallery" | "catalog" | "rockdev" | "operator-console";
   origin: string;
   oidcClientId: string;
   oidcClientSecret: string;
+  sessionAuthorization?: {
+    exactUserId: string;
+    requiredPermissions: readonly string[];
+  };
 }
 
 async function readSecret(path: string): Promise<string> {
@@ -149,6 +180,15 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     TOPOMARE_ROCKDEV_ORIGIN: environment.TOPOMARE_ROCKDEV_ORIGIN,
     TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: environment.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
     TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE,
+    TOPOMARE_OPERATOR_CONSOLE_ORIGIN: environment.TOPOMARE_OPERATOR_CONSOLE_ORIGIN,
+    TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
+      environment.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN,
+    TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:
+      environment.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
+    TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID:
+      environment.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
+    TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE:
+      environment.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE,
     TOPOMARE_DRAWPILE_EXTAUTH_GROUP: environment.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
     TOPOMARE_DRAWPILE_SIGNING_KEY_ID: environment.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
     TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE:
@@ -164,7 +204,16 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   const galleryOrigin = new URL(parsed.TOPOMARE_GALLERY_ORIGIN).origin;
   const catalogOrigin = new URL(parsed.TOPOMARE_CATALOG_ORIGIN).origin;
   const rockdevOrigin = new URL(parsed.TOPOMARE_ROCKDEV_ORIGIN).origin;
-  const applicationOrigins = [hubOrigin, galleryOrigin, catalogOrigin, rockdevOrigin];
+  const operatorConsoleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_ORIGIN;
+  const operatorConsoleTailscaleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN;
+  const applicationOrigins = [
+    hubOrigin,
+    galleryOrigin,
+    catalogOrigin,
+    rockdevOrigin,
+    operatorConsoleOrigin,
+    operatorConsoleTailscaleOrigin,
+  ];
   if (
     new Set(applicationOrigins.map((origin) => new URL(origin).hostname)).size !==
     applicationOrigins.length
@@ -176,6 +225,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     parsed.TOPOMARE_GALLERY_OIDC_CLIENT_ID,
     parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
     parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
+    parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
   ];
   if (new Set(applicationClientIds).size !== applicationClientIds.length) {
     throw new Error("Topomare web applications must use distinct OIDC client IDs");
@@ -200,6 +250,13 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   ) {
     throw new Error("Drawpile external authentication configuration must be provided as a complete set");
   }
+  const operatorConsoleClientSecret = await readSecret(
+    parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE,
+  );
+  const operatorConsoleSessionAuthorization = {
+    exactUserId: parsed.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
+    requiredPermissions: OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
+  } as const;
 
   return {
     databaseUrl: parsed.TOPOMARE_DATABASE_URL,
@@ -238,6 +295,20 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         origin: rockdevOrigin,
         oidcClientId: parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
         oidcClientSecret: await readSecret(parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE),
+      },
+      {
+        applicationKey: "operator-console",
+        origin: operatorConsoleOrigin,
+        oidcClientId: parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
+        oidcClientSecret: operatorConsoleClientSecret,
+        sessionAuthorization: operatorConsoleSessionAuthorization,
+      },
+      {
+        applicationKey: "operator-console",
+        origin: operatorConsoleTailscaleOrigin,
+        oidcClientId: parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
+        oidcClientSecret: operatorConsoleClientSecret,
+        sessionAuthorization: operatorConsoleSessionAuthorization,
       },
     ],
     ...(parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP &&
