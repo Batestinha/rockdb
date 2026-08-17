@@ -1,5 +1,6 @@
 import pg from "pg";
 import { readMigrationFiles } from "./migration-files.js";
+import { sqlForRunnerTransaction } from "./migration-transaction.js";
 
 const { Client } = pg;
 const databaseUrl = process.env.TOPOMARE_DATABASE_URL;
@@ -9,6 +10,10 @@ if (!databaseUrl) {
 }
 
 const client = new Client({ connectionString: databaseUrl });
+const migrations = (await readMigrationFiles()).map((migration) => ({
+  ...migration,
+  runnerSql: sqlForRunnerTransaction(migration.version, migration.sql),
+}));
 
 try {
   await client.connect();
@@ -27,7 +32,7 @@ try {
   );
   const applied = new Map(appliedResult.rows.map((row) => [row.version, row.sha256]));
 
-  for (const migration of await readMigrationFiles()) {
+  for (const migration of migrations) {
     const recordedHash = applied.get(migration.version);
     if (recordedHash !== undefined) {
       if (recordedHash !== migration.sha256) {
@@ -40,7 +45,7 @@ try {
 
     await client.query("BEGIN");
     try {
-      await client.query(migration.sql);
+      await client.query(migration.runnerSql);
       await client.query(
         "INSERT INTO platform.schema_migrations (version, sha256) VALUES ($1, $2)",
         [migration.version, migration.sha256],
@@ -58,4 +63,3 @@ try {
   }
   await client.end().catch(() => undefined);
 }
-
