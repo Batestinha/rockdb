@@ -28,6 +28,10 @@ const services = model.services;
 assert.match(model.name, /^topomare-mergin-acceptance-[a-z0-9]+$/u);
 assert.equal(services.db.image, expectedImages.db);
 assert.equal(services.redis.image, expectedImages.redis);
+assert.deepEqual(services.db.healthcheck.test, [
+  "CMD-SHELL",
+  'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"',
+]);
 for (const name of [
   "data-init",
   "init-db",

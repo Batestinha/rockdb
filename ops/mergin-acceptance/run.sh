@@ -39,9 +39,45 @@ REPORT_FILE="${TEST_ROOT}/report.json"
 COMPOSE_STARTED=0
 SOCAT_PID=''
 
+sanitize_diagnostics() {
+  node "${SCRIPT_DIR}/scripts/redact-diagnostics.mjs"
+}
+
+capture_failure_diagnostics() {
+  local diagnostics_file="${TEST_ROOT}/failure-diagnostics.log"
+  local container_id
+
+  {
+    printf '%s\n' '--- disposable Mergin Compose services ---'
+    docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" \
+      ps --all --format json || true
+
+    printf '%s\n' '--- disposable Mergin container states ---'
+    while IFS= read -r container_id; do
+      [[ "${container_id}" =~ ^[0-9a-f]{64}$ ]] || continue
+      docker inspect --format '{{.Id}} {{.Name}} {{json .State}}' \
+        "${container_id}" || true
+    done < <(
+      docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" \
+        ps --all --quiet 2>/dev/null || true
+    )
+
+    printf '%s\n' '--- disposable Mergin Compose logs (last 500 lines per service) ---'
+    docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" \
+      logs --no-color --timestamps --tail 500 || true
+  } 2>&1 | sanitize_diagnostics >"${diagnostics_file}"
+  chmod 0600 "${diagnostics_file}"
+  printf '%s\n' 'Mergin acceptance failed; sanitized pre-cleanup diagnostics follow.' >&2
+  cat "${diagnostics_file}" >&2
+}
+
 cleanup() {
   local status=$?
   trap - EXIT
+  if (( status != 0 && COMPOSE_STARTED == 1 )); then
+    capture_failure_diagnostics || \
+      printf '%s\n' 'warning: could not capture sanitized failure diagnostics' >&2
+  fi
   if [[ "${SOCAT_PID}" =~ ^[0-9]+$ ]]; then
     kill "${SOCAT_PID}" >/dev/null 2>&1 || true
     wait "${SOCAT_PID}" >/dev/null 2>&1 || true
@@ -118,6 +154,7 @@ for image in "${MERGIN_BACKEND_IMAGE}" "${MERGIN_POSTGRES_IMAGE}" "${MERGIN_REDI
 done
 
 node "${SCRIPT_DIR}/tests/pinned-container-policy-test.mjs" "${ENV_FILE}"
+node "${SCRIPT_DIR}/tests/diagnostic-redaction-test.mjs"
 docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" config --quiet
 
 COMPOSE_STARTED=1
@@ -146,8 +183,6 @@ for ((attempt = 1; attempt <= 30; attempt++)); do
   sleep 1
 done
 if (( HOST_READY == 0 )); then
-  docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" ps >&2 || true
-  docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" logs server >&2 || true
   die 'Mergin became healthy in-container but not through the temporary loopback forwarder'
 fi
 

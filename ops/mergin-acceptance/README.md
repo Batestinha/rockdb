@@ -47,6 +47,10 @@ cd ops/mergin-acceptance
 Every run creates fresh test credentials, uniquely named containers and
 volumes, and a temporary project workspace. Cleanup removes only resources
 whose generated Compose project starts with `topomare-mergin-acceptance-`.
+The PostgreSQL readiness probe uses the final TCP listener rather than the
+bootstrap-only Unix socket. If a run fails after Compose starts, `run.sh`
+prints redacted service status, container state, and bounded logs before it
+removes the disposable resources.
 
 To retain the machine-readable evidence outside the disposable directory:
 
