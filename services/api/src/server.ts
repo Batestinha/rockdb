@@ -390,6 +390,29 @@ export function createServer(input: {
 
   server.get("/health", async () => ({ status: "ok" }));
 
+  server.get("/ready", async (_request, reply) => {
+    reply.header("cache-control", "no-store");
+    try {
+      const result = await input.pool.query<{
+        hub_registered: boolean;
+        catalog_ready: boolean;
+        rockdev_ready: boolean;
+      }>(`
+        SELECT
+          EXISTS (SELECT 1 FROM iam.applications WHERE key = 'hub') AS hub_registered,
+          to_regclass('catalog.publication_proposals') IS NOT NULL AS catalog_ready,
+          to_regclass('rockdev.development_sites') IS NOT NULL AS rockdev_ready
+      `);
+      const state = result.rows[0];
+      if (!state?.hub_registered || !state.catalog_ready || !state.rockdev_ready) {
+        return reply.code(503).send({ status: "not_ready" });
+      }
+      return { status: "ready" };
+    } catch {
+      return reply.code(503).send({ status: "not_ready" });
+    }
+  });
+
   server.get("/v1/auth/login", async (request, reply) => {
     if (!webAuth) {
       return reply.code(503).send({ error: "browser_auth_not_configured" });

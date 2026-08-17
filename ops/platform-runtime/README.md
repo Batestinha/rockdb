@@ -1,0 +1,180 @@
+# Topomare platform production runtime target
+
+Target `1.0.0-precutover.1` packages the central account/API service, the Hub,
+Catalog and Rockdev browser applications, Keycloak, and Postgres. It is a
+pre-cutover target: it can be built and rehearsed without exposing a hostname,
+but it must not be published until every gate in [OPERATIONS.md](OPERATIONS.md)
+is complete.
+
+The target has no Piwigo password adapter, JID lookup, shared browser cookie,
+dual authentication, or legacy route. Keycloak owns credentials; the API's
+`iam` schema owns authorization. Piwigo, WABP, Mergin and Drawpile are explicit
+permanent relying-party integrations.
+
+## Runtime topology
+
+```text
+host Caddy / Cloudflare Tunnel
+  -> 127.0.0.1:3210  Hub static image
+  -> 127.0.0.1:3211  Catalog static image
+  -> 127.0.0.1:3212  Rockdev static image
+  -> 127.0.0.1:3200  Topomare API
+  -> 127.0.0.1:58080 Keycloak
+  -> 127.0.0.1:59000 Keycloak health management (never gateway-routed)
+
+API + Keycloak -> private Postgres network
+API + Keycloak -> ordinary outbound network (restricted by the release firewall/proxy gate)
+```
+
+Postgres is never published. All runtime and management ports bind host
+loopback only; the Keycloak management port is not public gateway input.
+Static containers and the API are read-only, capability-free,
+and have `no-new-privileges`. No service mounts the Docker socket.
+
+Postgres initializes three distinct roles: owner/migrator,
+`topomare_runtime`, and `topomare_keycloak`. The API receives only the runtime
+URL. Migration and application-registry jobs are explicit `operator` profile
+one-shots. The runtime grant contract makes the signed identity ledger and its
+Piwigo/WABP projections read-only to the API.
+
+## Assemble a release
+
+These commands intentionally require a narrowly scoped root deployment
+context: secret files are split across numeric container owners, and the realm
+renderer reads UID-10001 inputs to produce a UID-1000 file. An ordinary service
+account cannot read the complete credential set.
+
+1. Copy `.env.example` to `.env`, set mode `0600`, replace every reserved
+   hostname/UUID/example digest, and create every secret as a mode-`0600`
+   non-symlink file. Database URL files use the fixed internal host `database`
+   and their matching dedicated role.
+2. Pin the Node and Nginx build bases, set the five local build tags, and run:
+
+   ```bash
+   TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+     ops/platform-runtime/scripts/build-images.sh
+   ```
+
+   Push those exact images to the reviewed registry and replace the deploy
+   image values with immutable `@sha256:` RepoDigests. A local tag is never a
+   production deployment input. The builder refuses a dirty worktree and
+   writes the no-overwrite `TOPOMARE_BUILD_MANIFEST_FILE`, linking the clean
+   source commit/tree, VERSION, bases, public build arguments and five local
+   image IDs.
+3. Render the secret-bearing Keycloak realm from the same environment:
+
+   ```bash
+   TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+     ops/platform-runtime/scripts/render-realm.sh
+   ```
+
+   `TOPOMARE_KEYCLOAK_ORIGIN` is the public server origin
+   `https://auth.topomare.de`; `TOPOMARE_OIDC_ISSUER` is the distinct realm
+   issuer `https://auth.topomare.de/realms/topomare`. The realm path must not
+   be configured as Keycloak's server base path.
+
+4. Create `/var/lib/topomare/postgres` (or `/srv/topomare/postgres`) as a
+   dedicated mode-`0700` non-symlink directory. Prepare the complete
+   application-registry declaration with all applications disabled except the
+   hub until their individual backends are ready. All runtime starts use
+   `scripts/compose.sh`. That root-only wrapper verifies enforcing SELinux and
+   applies `container_file_t:s0` only to the exact validated bind sources before
+   invoking Compose. This is required because the long bind API preserves
+   `create_host_path:false` but does not reliably apply its `z`/`Z` request.
+5. On a first installation only, create the exact one-use sentinel named in
+   `TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE`, owned by the configured
+   Postgres UID, mode `0600`, containing only
+   `TOPOMARE_POSTGRES_INITIALIZE_V1`. Then run:
+
+   ```bash
+   TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+     ops/platform-runtime/scripts/initialize-postgres.sh
+   ```
+
+   The initializer requires an exactly empty PGDATA, prepares the exact SELinux
+   bind contexts, verifies `PG_VERSION`, removes its container, and retires the
+   sentinel. The normal database service always refuses empty PGDATA and cannot
+   initialize a replacement cluster.
+6. Continue with the isolated bootstrap below. Final offline validation is
+   intentionally deferred until the temporary Keycloak administrator and its
+   password file have been retired; validation rejects either artifact.
+
+## First isolated start
+
+Do this with no public gateway route:
+
+```bash
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh up -d database
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh --profile operator run --rm migrate
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh --profile operator run --rm provision-runtime-access
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh --profile operator run --rm reconcile-applications
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh --profile bootstrap up -d keycloak-bootstrap
+# Complete the audited permanent-admin/MFA/bootstrap-admin retirement procedure below.
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh --profile bootstrap rm --force --stop keycloak-bootstrap
+# Delete TOPOMARE_KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD_FILE before final validation.
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/validate.sh
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh up -d keycloak api hub-web catalog-web rockdev-web
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/smoke.sh
+```
+
+The one-use database initialization described above precedes this sequence.
+The order is intentional: normal startup cannot initialize PGDATA, new
+application code never starts against an unmigrated schema, and the runtime
+role is not used for DDL or registry reconciliation.
+
+Before starting normal Keycloak for the first time, run the isolated
+`keycloak-bootstrap` profile on loopback only. Create a named permanent master
+administrator, grant only the required administration role, enroll strong MFA,
+verify a fresh login, delete the temporary bootstrap administrator, stop the
+profile, and retire its password file. Record the affected identities and
+Keycloak admin-event IDs in the release receipt. Normal `keycloak` neither
+mounts nor reads the bootstrap credential. Startup realm import is create-only;
+it does not reconcile an existing realm, so every later callback, client, or
+secret change requires an explicit audited Keycloak reconciliation and drift
+comparison before restart.
+
+## Gateway boundary
+
+The versioned host gateway owns TLS and exact host routing. It must strip the
+external `/api` prefix before proxying to port 3200, preserve the exact Host,
+set the public HTTPS scheme, reject unknown hosts, and overwrite rather than
+append trusted client-IP headers. Static application hosts proxy their other
+paths to the corresponding loopback web port. `auth.topomare.de` proxies only
+to the Keycloak loopback port; it must deny `/admin`, master-realm, and
+administration REST surfaces. The operator console remains a separate WABP
+surface at `wabpconsole.topomare.de`; its browser-auth endpoints use this API.
+
+Do not add an apex Piwigo fallback or legacy login/register proxy to this
+target. The atomic cutover either installs the new release and signed identity
+ledger together or restores the previous coordinated epoch.
+
+## Local policy test
+
+The test renders Compose using disposable non-secret fixture files and proves
+loopback binding, lack of database publication/Docker socket, strict secret
+handling, non-creating bind sources, SELinux relabel declarations, and symlink
+rejection. The database-role test starts real Postgres with SELinux labels
+enabled:
+
+```bash
+ops/platform-runtime/scripts/tests/policy-test.sh
+ops/platform-runtime/scripts/tests/database-role-test.sh
+sudo ops/platform-runtime/scripts/tests/startup-test.sh
+```
+
+The startup test uses a uniquely named disposable `/tmp` root, the production
+numeric service owners, real bind mounts and the host SELinux policy. It proves
+that an absent bind source is not created, empty normal startup fails closed,
+the authorization sentinel is single-use, and the initialized cluster accepts
+migrations and the restricted runtime role. The initializer's disposable path
+exception is available only to root, only when the test control is supplied
+outside the environment file, and only below that exact startup-test prefix.

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+source "${script_dir}/lib.sh"
+
+platform_require_command docker
+platform_require_command git
+platform_require_command node
+platform_load_env
+
+node_image="${TOPOMARE_NODE_BUILD_IMAGE:-}"
+nginx_image="${TOPOMARE_NGINX_BASE_IMAGE:-}"
+[[ "${node_image}" =~ @sha256:[0-9a-f]{64}$ ]] || platform_die "TOPOMARE_NODE_BUILD_IMAGE must be digest pinned"
+[[ "${nginx_image}" =~ @sha256:[0-9a-f]{64}$ ]] || platform_die "TOPOMARE_NGINX_BASE_IMAGE must be digest pinned"
+
+repository_root="$(cd -- "${platform_runtime_dir}/../.." && pwd)"
+dockerfile="${platform_runtime_dir}/Dockerfile"
+[[ -z "$(git -C "${repository_root}" status --porcelain=v1 --untracked-files=all)" ]] ||
+  platform_die "production images must be built from a clean worktree"
+source_commit="$(git -C "${repository_root}" rev-parse --verify HEAD)"
+source_tree="$(git -C "${repository_root}" rev-parse --verify HEAD^{tree})"
+version="$(<"${platform_runtime_dir}/VERSION")"
+results="$(mktemp /tmp/topomare-platform-build-results.XXXXXX)"
+cleanup() { find "${results}" -delete; }
+trap cleanup EXIT
+
+common_args=(
+  --file "${dockerfile}"
+  --build-arg "TOPOMARE_NODE_BUILD_IMAGE=${node_image}"
+  --build-arg "TOPOMARE_NGINX_BASE_IMAGE=${nginx_image}"
+  --build-arg "VITE_DRAWPILE_EXTAUTH_GROUP=${TOPOMARE_DRAWPILE_EXTAUTH_GROUP}"
+  --build-arg "VITE_ROCKDEV_MERGIN_URL=${TOPOMARE_ROCKDEV_MERGIN_URL}"
+  --build-arg "VITE_ROCKDEV_DRAWPILE_CLIENT_URL=${TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL}"
+  --build-arg "VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE=${TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE}"
+  --build-arg "VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=${TOPOMARE_ROCKDEV_MAP_TILE_ATTRIBUTION}"
+)
+
+for specification in \
+  "api:${TOPOMARE_API_BUILD_TAG:?set TOPOMARE_API_BUILD_TAG}" \
+  "operator:${TOPOMARE_OPERATOR_BUILD_TAG:?set TOPOMARE_OPERATOR_BUILD_TAG}" \
+  "hub-web:${TOPOMARE_HUB_WEB_BUILD_TAG:?set TOPOMARE_HUB_WEB_BUILD_TAG}" \
+  "catalog-web:${TOPOMARE_CATALOG_WEB_BUILD_TAG:?set TOPOMARE_CATALOG_WEB_BUILD_TAG}" \
+  "rockdev-web:${TOPOMARE_ROCKDEV_WEB_BUILD_TAG:?set TOPOMARE_ROCKDEV_WEB_BUILD_TAG}"; do
+  target="${specification%%:*}"
+  tag="${specification#*:}"
+  [[ "${tag}" =~ ^[a-z0-9][a-z0-9./_-]*:[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ||
+    platform_die "invalid local build tag: ${tag}"
+  docker buildx build "${common_args[@]}" --target "${target}" --tag "${tag}" --load "${repository_root}"
+  image_result="$(docker image inspect --format '{{.Id}}\t{{.Size}}\t{{.Config.User}}' "${tag}")"
+  printf '%s\t%s\t%s\n' "${target}" "${tag}" "${image_result}" >>"${results}"
+done
+
+node "${platform_runtime_dir}/scripts/write-build-manifest.mjs" \
+  "${TOPOMARE_BUILD_MANIFEST_FILE:?set TOPOMARE_BUILD_MANIFEST_FILE}" \
+  "${results}" "${source_commit}" "${source_tree}" "${version}" "${node_image}" "${nginx_image}"
+cleanup
+trap - EXIT
+printf 'images built locally and recorded; push them and put immutable RepoDigests in the deploy environment\n'

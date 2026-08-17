@@ -1,0 +1,14 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+**/node_modules
+**/dist
+**/coverage
+**/.cache
+**/*.log
+tmp
+storage
+ops/platform-runtime/.env
+ops/platform-runtime/backups

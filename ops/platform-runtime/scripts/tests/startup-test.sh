@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+runtime_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+test_dir="$(mktemp -d /tmp/topomare-platform-runtime-startup-test.XXXXXX)"
+fixture_env="${test_dir}/runtime.env"
+secret_dir="${test_dir}/secrets"
+generated_dir="${test_dir}/generated"
+config_dir="${test_dir}/config"
+data_dir="${test_dir}/postgres"
+sentinel="${test_dir}/postgres-initialize-once"
+test_suffix="$(printf '%s' "${test_dir##*.}" | tr '[:upper:]' '[:lower:]')"
+project_name="topomare-startup-test-${test_suffix}"
+postgres_image="${TOPOMARE_RUNTIME_STARTUP_TEST_POSTGRES_IMAGE:-postgis/postgis:16-3.4}"
+operator_image="${TOPOMARE_RUNTIME_STARTUP_TEST_OPERATOR_IMAGE:-topomare-platform-operator:runtime-target-test}"
+
+[[ "${EUID}" -eq 0 ]] || {
+  printf 'error: startup test must run as root to exercise production numeric ownership\n' >&2
+  exit 1
+}
+
+cleanup() {
+  if [[ -f "${fixture_env}" ]]; then
+    docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+      --profile initialize --profile operator down --remove-orphans --volumes \
+      >/dev/null 2>&1 || true
+  fi
+  if command -v restorecon >/dev/null 2>&1; then
+    restorecon -F -- "${runtime_dir}/postgres-init.sh" \
+      "${runtime_dir}/provision-runtime-access.sql" >/dev/null 2>&1 || true
+  fi
+  find "${test_dir}" -depth -delete
+}
+trap cleanup EXIT
+
+require_status() {
+  local expected="$1"
+  shift
+  local actual
+  set +e
+  "$@" >/dev/null 2>"${test_dir}/expected-failure.log"
+  actual=$?
+  set -e
+  [[ "${actual}" -eq "${expected}" ]] || {
+    printf 'expected exit %s, got %s from:' "${expected}" "${actual}" >&2
+    printf ' %q' "$@" >&2
+    printf '\n' >&2
+    sed -n '1,120p' "${test_dir}/expected-failure.log" >&2
+    exit 1
+  }
+}
+
+wait_for_database() {
+  local container_id state
+  container_id="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+    ps --quiet database)"
+  [[ -n "${container_id}" ]] || {
+    printf 'database container is absent\n' >&2
+    exit 1
+  }
+  for attempt in {1..60}; do
+    state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "${container_id}")"
+    [[ "${state}" == healthy ]] && return 0
+    if [[ "${state}" == exited || "${state}" == dead || "${attempt}" == 60 ]]; then
+      docker logs --tail 200 "${container_id}" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+runtime_compose() {
+  TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
+    "${runtime_dir}/scripts/compose.sh" "$@"
+}
+
+mkdir -m 0700 -- "${secret_dir}" "${generated_dir}" "${config_dir}"
+owner_password='startup-owner-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+runtime_password='startup-runtime-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+keycloak_password='startup-keycloak-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+secret_names=(
+  postgres-owner-password postgres-owner-password-operator runtime-database-password
+  keycloak-database-password-init keycloak-database-password-runtime owner-database-url
+  runtime-database-url keycloak-bootstrap-admin-password hub-oidc-client-secret
+  gallery-oidc-client-secret catalog-oidc-client-secret rockdev-oidc-client-secret
+  operator-console-oidc-client-secret drawpile-signing-private.pem rockdev-media-gateway-token
+)
+for name in "${secret_names[@]}"; do
+  printf '%s\n' "startup-${name}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" >"${secret_dir}/${name}"
+done
+printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password"
+printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password-operator"
+printf '%s\n' "${runtime_password}" >"${secret_dir}/runtime-database-password"
+printf '%s\n' "${keycloak_password}" >"${secret_dir}/keycloak-database-password-init"
+printf '%s\n' "${keycloak_password}" >"${secret_dir}/keycloak-database-password-runtime"
+printf 'postgresql://topomare_owner:%s@database:5432/topomare\n' "${owner_password}" \
+  >"${secret_dir}/owner-database-url"
+printf 'postgresql://topomare_runtime:%s@database:5432/topomare\n' "${runtime_password}" \
+  >"${secret_dir}/runtime-database-url"
+printf '{}\n' >"${generated_dir}/topomare-realm.json"
+printf '{}\n' >"${config_dir}/applications.json"
+chmod 0600 "${secret_dir}"/* "${generated_dir}/topomare-realm.json" \
+  "${config_dir}/applications.json"
+chown 999:999 "${secret_dir}/postgres-owner-password" \
+  "${secret_dir}/runtime-database-password" \
+  "${secret_dir}/keycloak-database-password-init"
+chown 1000:1000 "${secret_dir}/keycloak-database-password-runtime" \
+  "${secret_dir}/keycloak-bootstrap-admin-password" \
+  "${generated_dir}/topomare-realm.json"
+chown 10001:10001 "${secret_dir}/postgres-owner-password-operator" \
+  "${secret_dir}/owner-database-url" "${secret_dir}/runtime-database-url" \
+  "${secret_dir}/hub-oidc-client-secret" "${secret_dir}/gallery-oidc-client-secret" \
+  "${secret_dir}/catalog-oidc-client-secret" "${secret_dir}/rockdev-oidc-client-secret" \
+  "${secret_dir}/operator-console-oidc-client-secret" \
+  "${secret_dir}/drawpile-signing-private.pem" "${secret_dir}/rockdev-media-gateway-token" \
+  "${config_dir}/applications.json"
+
+sed \
+  -e "s|^COMPOSE_PROJECT_NAME=.*|COMPOSE_PROJECT_NAME=${project_name}|" \
+  -e "s|^TOPOMARE_POSTGRES_IMAGE=.*|TOPOMARE_POSTGRES_IMAGE=${postgres_image}|" \
+  -e "s|^TOPOMARE_OPERATOR_IMAGE=.*|TOPOMARE_OPERATOR_IMAGE=${operator_image}|" \
+  -e "s|^TOPOMARE_POSTGRES_DATA_DIR=.*|TOPOMARE_POSTGRES_DATA_DIR=${test_dir}/missing-postgres|" \
+  -e "s|^TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE=.*|TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE=${sentinel}|" \
+  -e "s|/etc/topomare/secrets|${secret_dir}|g" \
+  -e "s|/etc/topomare/generated/topomare-realm.json|${generated_dir}/topomare-realm.json|" \
+  -e "s|/etc/topomare/config/applications.v1.json|${config_dir}/applications.json|" \
+  "${runtime_dir}/.env.example" >"${fixture_env}"
+chmod 0600 "${fixture_env}"
+
+# A bind declared with create_host_path:false must fail closed and must not
+# silently manufacture the configured production data directory.
+if docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+  run --rm --no-deps database >/dev/null 2>"${test_dir}/expected-failure.log"; then
+  printf 'database unexpectedly started with an absent bind source\n' >&2
+  exit 1
+fi
+[[ ! -e "${test_dir}/missing-postgres" ]] || {
+  printf 'Compose created an absent PGDATA bind source\n' >&2
+  exit 1
+}
+
+mkdir -m 0700 -- "${data_dir}"
+chown 999:999 "${data_dir}"
+sed -i "s|^TOPOMARE_POSTGRES_DATA_DIR=.*|TOPOMARE_POSTGRES_DATA_DIR=${data_dir}|" "${fixture_env}"
+
+TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
+  "${runtime_dir}/scripts/prepare-selinux-contexts.sh" >/dev/null
+
+# The ordinary service must exit with its explicit refusal code on empty
+# PGDATA; initialization is authorized only through the separate profile.
+require_status 70 runtime_compose run --rm --no-deps database
+[[ -z "$(find "${data_dir}" -mindepth 1 -maxdepth 1 -print -quit)" ]] || {
+  printf 'normal database startup modified empty PGDATA\n' >&2
+  exit 1
+}
+
+printf '%s\n' TOPOMARE_POSTGRES_INITIALIZE_V1 >"${sentinel}"
+chmod 0600 "${sentinel}"
+chown 999:999 "${sentinel}"
+TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
+  "${runtime_dir}/scripts/initialize-postgres.sh" >/dev/null
+
+[[ -s "${data_dir}/PG_VERSION" ]] || {
+  printf 'initializer did not create PG_VERSION\n' >&2
+  exit 1
+}
+[[ ! -e "${sentinel}" ]] || {
+  printf 'initializer did not retire its one-use sentinel\n' >&2
+  exit 1
+}
+[[ -z "$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+  --profile initialize ps --all --quiet database-initialize)" ]] || {
+  printf 'initializer container was retained after successful initialization\n' >&2
+  exit 1
+}
+if TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
+  "${runtime_dir}/scripts/initialize-postgres.sh" >/dev/null 2>"${test_dir}/expected-failure.log"; then
+  printf 'initializer was reusable without a fresh authorization sentinel\n' >&2
+  exit 1
+fi
+
+if command -v getenforce >/dev/null 2>&1 && [[ "$(getenforce)" == Enforcing ]] \
+  && docker info --format '{{json .SecurityOptions}}' | grep -q 'name=selinux'; then
+  [[ "$(stat -c '%C' -- "${data_dir}")" == *container_file_t* ]] || {
+    printf 'explicit SELinux bind context was not applied to PGDATA: %s\n' \
+      "$(stat -c '%C' -- "${data_dir}")" >&2
+    exit 1
+  }
+fi
+[[ "$(stat -c '%u:%g:%a' -- "${data_dir}")" == '999:999:700' ]] || {
+  printf 'PGDATA ownership or mode drifted during initialization\n' >&2
+  exit 1
+}
+
+runtime_compose up --detach database >/dev/null
+wait_for_database
+
+runtime_compose --profile operator run --rm migrate >/dev/null
+runtime_compose --profile operator run --rm provision-runtime-access >/dev/null
+
+actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+  exec --no-TTY --env "PGPASSWORD=${runtime_password}" database \
+  psql --username topomare_runtime --dbname topomare --tuples-only --no-align \
+  --set ON_ERROR_STOP=1 --command \
+  "SELECT current_user, to_regclass('iam.users') IS NOT NULL, to_regclass('catalog.publication_proposals') IS NOT NULL, has_table_privilege(current_user, 'catalog.publication_proposals', 'INSERT');")"
+[[ "${actual}" == 'topomare_runtime|t|t|t' ]] || {
+  printf 'migrated runtime-access contract is unavailable: %s\n' "${actual}" >&2
+  exit 1
+}
+
+runtime_compose restart database >/dev/null
+wait_for_database
+
+printf 'platform runtime first-install/startup test passed (UID 999 PGDATA, UID 10001 operator, SELinux bind labels)\n'

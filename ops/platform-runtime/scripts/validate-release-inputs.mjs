@@ -1,0 +1,130 @@
+#!/usr/bin/env node
+
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
+const [registryPath, ownerUrlPath, runtimeUrlPath, ownerPasswordPath, runtimePasswordPath] =
+  process.argv.slice(2);
+if (
+  !registryPath ||
+  !ownerUrlPath ||
+  !runtimeUrlPath ||
+  !ownerPasswordPath ||
+  !runtimePasswordPath ||
+  process.argv.length !== 7
+) {
+  throw new Error(
+    "usage: validate-release-inputs.mjs <registry> <owner-url> <runtime-url> <owner-password> <runtime-password>",
+  );
+}
+
+const ownerPassword = (await readFile(ownerPasswordPath, "utf8")).trimEnd();
+const runtimePassword = (await readFile(runtimePasswordPath, "utf8")).trimEnd();
+await assertDatabaseUrl(ownerUrlPath, "topomare_owner", ownerPassword);
+await assertDatabaseUrl(runtimeUrlPath, "topomare_runtime", runtimePassword);
+
+const bytes = await readFile(registryPath);
+if (bytes.length === 0 || bytes.length > 1024 * 1024) {
+  throw new Error("application registry size is invalid");
+}
+
+const parsed = JSON.parse(bytes.toString("utf8"));
+if (
+  !parsed ||
+  typeof parsed !== "object" ||
+  Array.isArray(parsed) ||
+  parsed.schemaVersion !== 1 ||
+  !Array.isArray(parsed.applications)
+) {
+  throw new Error("application registry envelope is invalid");
+}
+
+const expectedLaunchUrls = new Map([
+  ["hub", null],
+  ["gallery", process.env.TOPOMARE_GALLERY_ORIGIN],
+  ["rockdev", process.env.TOPOMARE_ROCKDEV_ORIGIN],
+  ["catalog", process.env.TOPOMARE_CATALOG_ORIGIN],
+  ["operator-console", "https://wabpconsole.topomare.de"],
+]);
+const expectedKeys = new Set([...expectedLaunchUrls.keys(), "climbing-ingest"]);
+if (parsed.applications.length !== expectedKeys.size) {
+  throw new Error("application registry must declare every application exactly once");
+}
+
+const seen = new Set();
+for (const application of parsed.applications) {
+  if (!application || typeof application !== "object" || Array.isArray(application)) {
+    throw new Error("application registry row is invalid");
+  }
+  const keys = Object.keys(application).sort().join(",");
+  if (keys !== "autoRedirectEligible,enabled,key,label,launchUrl,sortOrder") {
+    throw new Error("application registry row has an unexpected shape");
+  }
+  if (
+    typeof application.key !== "string" ||
+    !expectedKeys.has(application.key) ||
+    seen.has(application.key) ||
+    typeof application.label !== "string" ||
+    application.label.trim().length === 0 ||
+    typeof application.enabled !== "boolean" ||
+    typeof application.autoRedirectEligible !== "boolean" ||
+    !Number.isSafeInteger(application.sortOrder)
+  ) {
+    throw new Error("application registry row has invalid fields");
+  }
+  seen.add(application.key);
+
+  if (expectedLaunchUrls.has(application.key)) {
+    if (application.launchUrl !== expectedLaunchUrls.get(application.key)) {
+      throw new Error(`application launch URL is stale: ${application.key}`);
+    }
+  } else {
+    assertProductionHttpsUrl(application.launchUrl, "climbing-ingest launch URL");
+  }
+}
+
+if (parsed.applications.find((application) => application.key === "hub")?.enabled !== true) {
+  throw new Error("hub must remain enabled");
+}
+
+process.stdout.write(`${createHash("sha256").update(bytes).digest("hex")}\n`);
+
+function assertProductionHttpsUrl(value, label) {
+  if (typeof value !== "string") {
+    throw new Error(`${label} must be an HTTPS URL`);
+  }
+  const url = new URL(value);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.port ||
+    url.hostname.endsWith(".invalid") ||
+    url.hostname.endsWith(".test") ||
+    url.hostname === "example.com" ||
+    url.hostname.endsWith(".example.com")
+  ) {
+    throw new Error(`${label} is reserved or non-canonical`);
+  }
+}
+
+async function assertDatabaseUrl(filePath, expectedUser, expectedPassword) {
+  const value = (await readFile(filePath, "utf8")).trimEnd();
+  const expected = `postgresql://${expectedUser}:${expectedPassword}@database:5432/topomare`;
+  if (value !== expected) throw new Error(`${expectedUser} database URL is stale or non-canonical`);
+  const parsedUrl = new URL(value);
+  if (
+    parsedUrl.protocol !== "postgresql:" ||
+    parsedUrl.username !== expectedUser ||
+    parsedUrl.password !== expectedPassword ||
+    parsedUrl.hostname !== "database" ||
+    parsedUrl.port !== "5432" ||
+    parsedUrl.pathname !== "/topomare" ||
+    parsedUrl.search ||
+    parsedUrl.hash
+  ) {
+    throw new Error(`${expectedUser} database URL fields are invalid`);
+  }
+}

@@ -1,0 +1,473 @@
+name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}
+
+services:
+  database:
+    image: ${TOPOMARE_POSTGRES_IMAGE:?set TOPOMARE_POSTGRES_IMAGE}
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        test -s /var/lib/postgresql/data/PG_VERSION || {
+          echo 'refusing to initialize an empty production Postgres data directory' >&2
+          exit 70
+        }
+        exec /usr/local/bin/docker-entrypoint.sh postgres
+    environment:
+      POSTGRES_DB: topomare
+      POSTGRES_USER: topomare_owner
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-owner-password
+      TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE: /run/secrets/runtime-database-password
+      TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_FILE: /run/secrets/keycloak-database-password-init
+    user: ${TOPOMARE_POSTGRES_UID:?set Postgres UID}:${TOPOMARE_POSTGRES_GID:?set Postgres GID}
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_POSTGRES_DATA_DIR:?set TOPOMARE_POSTGRES_DATA_DIR}
+        target: /var/lib/postgresql/data
+        bind:
+          selinux: Z
+          create_host_path: false
+      - type: bind
+        source: ./postgres-init.sh
+        target: /docker-entrypoint-initdb.d/010-topomare-roles.sh
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE:?set owner password file}
+        target: /run/secrets/postgres-owner-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE:?set runtime password file}
+        target: /run/secrets/runtime-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE:?set Keycloak DB initialization password file}
+        target: /run/secrets/keycloak-database-password-init
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U topomare_owner -d topomare"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    stop_grace_period: 60s
+    mem_limit: 2g
+    pids_limit: 512
+    shm_size: 256m
+    security_opt: ["no-new-privileges:true"]
+
+  database-initialize:
+    image: ${TOPOMARE_POSTGRES_IMAGE:?set TOPOMARE_POSTGRES_IMAGE}
+    profiles: [initialize]
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        test "$$(cat /run/topomare-initialize-sentinel)" = TOPOMARE_POSTGRES_INITIALIZE_V1
+        test ! -e /var/lib/postgresql/data/PG_VERSION
+        test -z "$$(find /var/lib/postgresql/data -mindepth 1 -maxdepth 1 -print -quit)"
+        exec /usr/local/bin/docker-entrypoint.sh postgres
+    environment:
+      POSTGRES_DB: topomare
+      POSTGRES_USER: topomare_owner
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-owner-password
+      TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE: /run/secrets/runtime-database-password
+      TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_FILE: /run/secrets/keycloak-database-password-init
+    user: ${TOPOMARE_POSTGRES_UID:?set Postgres UID}:${TOPOMARE_POSTGRES_GID:?set Postgres GID}
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_POSTGRES_DATA_DIR:?set TOPOMARE_POSTGRES_DATA_DIR}
+        target: /var/lib/postgresql/data
+        bind: { selinux: Z, create_host_path: false }
+      - type: bind
+        source: ./postgres-init.sh
+        target: /docker-entrypoint-initdb.d/010-topomare-roles.sh
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE:?set owner password file}
+        target: /run/secrets/postgres-owner-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE:?set runtime password file}
+        target: /run/secrets/runtime-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE:?set Keycloak DB initialization password file}
+        target: /run/secrets/keycloak-database-password-init
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE:?set one-use Postgres initialization sentinel}
+        target: /run/topomare-initialize-sentinel
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U topomare_owner -d topomare"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    restart: "no"
+    stop_grace_period: 60s
+    mem_limit: 2g
+    pids_limit: 512
+    shm_size: 256m
+    security_opt: ["no-new-privileges:true"]
+
+  keycloak:
+    image: ${TOPOMARE_KEYCLOAK_IMAGE:?set TOPOMARE_KEYCLOAK_IMAGE}
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        export KC_DB_PASSWORD="$$(cat /run/secrets/keycloak-database-password-runtime)"
+        exec /opt/keycloak/bin/kc.sh start --import-realm
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://database:5432/topomare_keycloak
+      KC_DB_USERNAME: topomare_keycloak
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME: ${TOPOMARE_KEYCLOAK_ORIGIN:?set TOPOMARE_KEYCLOAK_ORIGIN}
+      KC_HOSTNAME_STRICT: "true"
+      KC_CACHE: local
+      JAVA_OPTS_KC_HEAP: -XX:InitialRAMPercentage=30 -XX:MaxRAMPercentage=70
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_RUNTIME_FILE:?set Keycloak runtime DB password file}
+        target: /run/secrets/keycloak-database-password-runtime
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_KEYCLOAK_REALM_FILE:?set rendered realm file}
+        target: /opt/keycloak/data/import/topomare-realm.json
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    ports:
+      - 127.0.0.1:${TOPOMARE_KEYCLOAK_LOOPBACK_PORT:?set Keycloak loopback port}:8080
+      - 127.0.0.1:${TOPOMARE_KEYCLOAK_MANAGEMENT_LOOPBACK_PORT:?set Keycloak management loopback port}:9000
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -euc
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf 'GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3;
+          grep -Eq '"status"[[:space:]]*:[[:space:]]*"UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      database: { condition: service_healthy }
+    user: ${TOPOMARE_KEYCLOAK_UID:?set Keycloak UID}:${TOPOMARE_KEYCLOAK_GID:?set Keycloak GID}
+    networks: [backend, egress]
+    restart: unless-stopped
+    mem_limit: 1g
+    pids_limit: 512
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  keycloak-bootstrap:
+    image: ${TOPOMARE_KEYCLOAK_IMAGE:?set TOPOMARE_KEYCLOAK_IMAGE}
+    profiles: [bootstrap]
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        export KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/keycloak-bootstrap-admin-password)"
+        export KC_DB_PASSWORD="$$(cat /run/secrets/keycloak-database-password-runtime)"
+        exec /opt/keycloak/bin/kc.sh start --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${TOPOMARE_KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:?set bootstrap admin username}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://database:5432/topomare_keycloak
+      KC_DB_USERNAME: topomare_keycloak
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME: ${TOPOMARE_KEYCLOAK_ORIGIN:?set TOPOMARE_KEYCLOAK_ORIGIN}
+      KC_HOSTNAME_STRICT: "true"
+      KC_CACHE: local
+      JAVA_OPTS_KC_HEAP: -XX:InitialRAMPercentage=30 -XX:MaxRAMPercentage=70
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD_FILE:?set Keycloak bootstrap password file}
+        target: /run/secrets/keycloak-bootstrap-admin-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_RUNTIME_FILE:?set Keycloak runtime DB password file}
+        target: /run/secrets/keycloak-database-password-runtime
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_KEYCLOAK_REALM_FILE:?set rendered realm file}
+        target: /opt/keycloak/data/import/topomare-realm.json
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    ports:
+      - 127.0.0.1:${TOPOMARE_KEYCLOAK_LOOPBACK_PORT:?set Keycloak loopback port}:8080
+      - 127.0.0.1:${TOPOMARE_KEYCLOAK_MANAGEMENT_LOOPBACK_PORT:?set Keycloak management loopback port}:9000
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -euc
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf 'GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3;
+          grep -Eq '"status"[[:space:]]*:[[:space:]]*"UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      database: { condition: service_healthy }
+    user: ${TOPOMARE_KEYCLOAK_UID:?set Keycloak UID}:${TOPOMARE_KEYCLOAK_GID:?set Keycloak GID}
+    networks: [backend, egress]
+    restart: "no"
+    mem_limit: 1g
+    pids_limit: 512
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  migrate:
+    image: ${TOPOMARE_OPERATOR_IMAGE:?set operator image}
+    profiles: [operator]
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        export TOPOMARE_DATABASE_URL="$$(cat /run/secrets/owner-database-url)"
+        npm run db:migrate
+        npm run db:verify
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_OWNER_DATABASE_URL_FILE:?set owner DB URL file}
+        target: /run/secrets/owner-database-url
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    depends_on:
+      database: { condition: service_healthy }
+    networks: [backend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    mem_limit: 1g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  provision-runtime-access:
+    image: ${TOPOMARE_POSTGRES_IMAGE:?set TOPOMARE_POSTGRES_IMAGE}
+    profiles: [operator]
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        password="$$(cat /run/secrets/postgres-owner-password-operator)"
+        printf 'database:5432:topomare:topomare_owner:%s\n' "$${password}" >/tmp/pgpass
+        unset password
+        chmod 0600 /tmp/pgpass
+        export PGPASSFILE=/tmp/pgpass
+        exec psql --host=database --port=5432 --username=topomare_owner --dbname=topomare \
+          --set=ON_ERROR_STOP=1 \
+          --file=/contracts/provision-runtime-access.sql
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE:?set operator-owned owner password file}
+        target: /run/secrets/postgres-owner-password-operator
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ./provision-runtime-access.sql
+        target: /contracts/provision-runtime-access.sql
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    depends_on:
+      database: { condition: service_healthy }
+    user: ${TOPOMARE_OPERATOR_UID:?set operator UID}:${TOPOMARE_OPERATOR_GID:?set operator GID}
+    networks: [backend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    mem_limit: 512m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  reconcile-applications:
+    image: ${TOPOMARE_OPERATOR_IMAGE:?set operator image}
+    profiles: [operator]
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        export TOPOMARE_DATABASE_URL="$$(cat /run/secrets/owner-database-url)"
+        exec npm run iam:reconcile-applications -- --registry /config/applications.json
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_OWNER_DATABASE_URL_FILE:?set owner DB URL file}
+        target: /run/secrets/owner-database-url
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_APPLICATION_REGISTRY_FILE:?set application registry file}
+        target: /config/applications.json
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    depends_on:
+      database: { condition: service_healthy }
+    networks: [backend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    mem_limit: 512m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  api:
+    image: ${TOPOMARE_API_IMAGE:?set TOPOMARE_API_IMAGE}
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        export TOPOMARE_DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec node services/api/dist/main.js
+    environment: &api-environment
+      TOPOMARE_HTTP_HOST: 0.0.0.0
+      TOPOMARE_HTTP_PORT: 3200
+      TOPOMARE_OIDC_ISSUER: ${TOPOMARE_OIDC_ISSUER:?set TOPOMARE_OIDC_ISSUER}
+      TOPOMARE_OIDC_AUDIENCE: topomare-api
+      TOPOMARE_HUB_ORIGIN: ${TOPOMARE_HUB_ORIGIN:?set TOPOMARE_HUB_ORIGIN}
+      TOPOMARE_HUB_OIDC_CLIENT_ID: ${TOPOMARE_HUB_OIDC_CLIENT_ID:?set hub client ID}
+      TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: /run/secrets/hub-oidc-client-secret
+      TOPOMARE_GALLERY_ORIGIN: ${TOPOMARE_GALLERY_ORIGIN:?set TOPOMARE_GALLERY_ORIGIN}
+      TOPOMARE_GALLERY_OIDC_CLIENT_ID: ${TOPOMARE_GALLERY_OIDC_CLIENT_ID:?set gallery client ID}
+      TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: /run/secrets/gallery-oidc-client-secret
+      TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: ${TOPOMARE_PIWIGO_PROVIDER_NAMESPACE:?set Piwigo namespace}
+      TOPOMARE_WABP_PROVIDER_NAMESPACE: ${TOPOMARE_WABP_PROVIDER_NAMESPACE:?set WABP namespace}
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID:?set WABP service client ID}
+      TOPOMARE_CATALOG_ORIGIN: ${TOPOMARE_CATALOG_ORIGIN:?set TOPOMARE_CATALOG_ORIGIN}
+      TOPOMARE_CATALOG_OIDC_CLIENT_ID: ${TOPOMARE_CATALOG_OIDC_CLIENT_ID:?set catalog client ID}
+      TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: /run/secrets/catalog-oidc-client-secret
+      TOPOMARE_ROCKDEV_ORIGIN: ${TOPOMARE_ROCKDEV_ORIGIN:?set TOPOMARE_ROCKDEV_ORIGIN}
+      TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: ${TOPOMARE_ROCKDEV_OIDC_CLIENT_ID:?set Rockdev client ID}
+      TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: /run/secrets/rockdev-oidc-client-secret
+      TOPOMARE_OPERATOR_CONSOLE_ORIGIN: https://wabpconsole.topomare.de
+      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: ${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:?set exact Tailscale origin}
+      TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:?set console owner UUID}
+      TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: ${TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID:?set console client ID}
+      TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: /run/secrets/operator-console-oidc-client-secret
+      TOPOMARE_DRAWPILE_EXTAUTH_GROUP: ${TOPOMARE_DRAWPILE_EXTAUTH_GROUP:?set Drawpile auth group}
+      TOPOMARE_DRAWPILE_SIGNING_KEY_ID: ${TOPOMARE_DRAWPILE_SIGNING_KEY_ID:?set Drawpile signing key ID}
+      TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: /run/secrets/drawpile-signing-private-key
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN:?set media gateway origin}
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: /run/secrets/rockdev-media-gateway-token
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS:-10000}
+      TOPOMARE_SESSION_IDLE_SECONDS: ${TOPOMARE_SESSION_IDLE_SECONDS:-1800}
+      TOPOMARE_SESSION_ABSOLUTE_SECONDS: ${TOPOMARE_SESSION_ABSOLUTE_SECONDS:-43200}
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_RUNTIME_DATABASE_URL_FILE:?set runtime DB URL file}
+        target: /run/secrets/runtime-database-url
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE:?set hub secret file}
+        target: /run/secrets/hub-oidc-client-secret
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE:?set gallery secret file}
+        target: /run/secrets/gallery-oidc-client-secret
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE:?set catalog secret file}
+        target: /run/secrets/catalog-oidc-client-secret
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE:?set Rockdev secret file}
+        target: /run/secrets/rockdev-oidc-client-secret
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE:?set console secret file}
+        target: /run/secrets/operator-console-oidc-client-secret
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE:?set Drawpile signing key}
+        target: /run/secrets/drawpile-signing-private-key
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE:?set media gateway token}
+        target: /run/secrets/rockdev-media-gateway-token
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    ports:
+      - 127.0.0.1:${TOPOMARE_API_LOOPBACK_PORT:?set API loopback port}:3200
+    depends_on:
+      database: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    networks: [backend, egress]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    mem_limit: 1g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  hub-web:
+    image: ${TOPOMARE_HUB_WEB_IMAGE:?set hub web image}
+    ports: ["127.0.0.1:${TOPOMARE_HUB_LOOPBACK_PORT:?set hub port}:8080"]
+    networks: [frontend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m", "/var/cache/nginx:rw,noexec,nosuid,nodev,size=16m", "/var/run:rw,noexec,nosuid,nodev,size=1m"]
+    mem_limit: 256m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  catalog-web:
+    image: ${TOPOMARE_CATALOG_WEB_IMAGE:?set catalog web image}
+    ports: ["127.0.0.1:${TOPOMARE_CATALOG_LOOPBACK_PORT:?set catalog port}:8080"]
+    networks: [frontend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m", "/var/cache/nginx:rw,noexec,nosuid,nodev,size=16m", "/var/run:rw,noexec,nosuid,nodev,size=1m"]
+    mem_limit: 256m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  rockdev-web:
+    image: ${TOPOMARE_ROCKDEV_WEB_IMAGE:?set Rockdev web image}
+    ports: ["127.0.0.1:${TOPOMARE_ROCKDEV_LOOPBACK_PORT:?set Rockdev port}:8080"]
+    networks: [frontend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m", "/var/cache/nginx:rw,noexec,nosuid,nodev,size=16m", "/var/run:rw,noexec,nosuid,nodev,size=1m"]
+    mem_limit: 256m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  backend:
+    internal: true
+    enable_ipv6: false
+  frontend:
+    internal: true
+    enable_ipv6: false
+  egress:
+    enable_ipv6: false
