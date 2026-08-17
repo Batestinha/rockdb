@@ -515,7 +515,7 @@ describe("protected photo policy", () => {
             id, object_key, sha256, byte_size, mime_type, width, height, verified_at
           ) VALUES ($1, $2, $3, 100, 'image/jpeg', 10, 10, clock_timestamp())
         `,
-        [blobId, `sha256/${blobSha256}`, blobSha256],
+        [blobId, `sha256/${blobSha256.slice(0, 2)}/${blobSha256}`, blobSha256],
       );
       await pool.query(
         `

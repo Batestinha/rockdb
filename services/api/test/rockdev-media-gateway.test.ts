@@ -43,6 +43,8 @@ describe("Rockdev protected-media HTTP gateway", () => {
         expectedSha256: sha256,
         expectedByteSize: 100,
         expectedMimeType: "image/jpeg",
+        expectedWidth: 10,
+        expectedHeight: 10,
         expiresAt: "2026-08-17T12:15:00.000Z",
       }),
     ).resolves.toEqual({
@@ -143,6 +145,8 @@ describe("Rockdev protected-media HTTP gateway", () => {
         expectedSha256: sha256,
         expectedByteSize: 100,
         expectedMimeType: "image/jpeg",
+        expectedWidth: 10,
+        expectedHeight: 10,
         expiresAt: "2026-08-17T12:15:00.000Z",
       }),
     ).rejects.toThrow();

@@ -23,6 +23,7 @@ describe("media gateway configuration", () => {
     const directory = await mkdtemp(join(tmpdir(), "topomare-media-config-"));
     temporaryDirectories.push(directory);
     const tokenFile = await privateFile(directory, "token", "T".repeat(48));
+    const retentionTokenFile = await privateFile(directory, "retention-token", "R".repeat(48));
     const keyFile = await privateFile(directory, "key", randomBytes(32).toString("base64"));
     await expect(loadMediaGatewayConfig({
       PATH: "/usr/bin",
@@ -31,6 +32,7 @@ describe("media gateway configuration", () => {
       TOPOMARE_MEDIA_GATEWAY_ROCKDEV_ORIGIN: "https://rockdev.test.invalid",
       TOPOMARE_MEDIA_GATEWAY_DATA_ROOT: directory,
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: tokenFile,
+      TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: retentionTokenFile,
       TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: keyFile,
       TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
     })).resolves.toMatchObject({
@@ -45,12 +47,14 @@ describe("media gateway configuration", () => {
     const directory = await mkdtemp(join(tmpdir(), "topomare-media-config-"));
     temporaryDirectories.push(directory);
     const tokenFile = await privateFile(directory, "token", "T".repeat(48));
+    const retentionTokenFile = await privateFile(directory, "retention-token", "R".repeat(48));
     const keyFile = await privateFile(directory, "key", randomBytes(32).toString("base64"));
     const base = {
       TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN: "https://media.test.invalid",
       TOPOMARE_MEDIA_GATEWAY_ROCKDEV_ORIGIN: "https://rockdev.test.invalid",
       TOPOMARE_MEDIA_GATEWAY_DATA_ROOT: directory,
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: tokenFile,
+      TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: retentionTokenFile,
       TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: keyFile,
       TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
     };
@@ -66,6 +70,10 @@ describe("media gateway configuration", () => {
       ...base,
       TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: "0".repeat(64),
     })).rejects.toThrow(/reviewed release/u);
+    await expect(loadMediaGatewayConfig({
+      ...base,
+      TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: tokenFile,
+    })).rejects.toThrow(/different service tokens/u);
 
     await chmod(tokenFile, 0o644);
     await expect(loadMediaGatewayConfig(base)).rejects.toThrow(/could not be read/u);

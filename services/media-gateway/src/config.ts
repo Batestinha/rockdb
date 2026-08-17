@@ -32,6 +32,7 @@ const EnvironmentSchema = z
     TOPOMARE_MEDIA_GATEWAY_ROCKDEV_ORIGIN: OriginSchema,
     TOPOMARE_MEDIA_GATEWAY_DATA_ROOT: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: z.string().min(1),
+    TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: Sha256Schema,
     TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_BYTES: z.coerce
@@ -86,6 +87,7 @@ export interface MediaGatewayConfig {
   rockdevOrigin: string;
   dataRoot: string;
   serviceToken: string;
+  retentionServiceToken: string;
   capabilityHmacKey: Buffer;
   pixelDecoderSha256: string;
   maxUploadBytes: number;
@@ -130,6 +132,8 @@ export async function loadMediaGatewayConfig(
     TOPOMARE_MEDIA_GATEWAY_DATA_ROOT: environment.TOPOMARE_MEDIA_GATEWAY_DATA_ROOT,
     TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE:
       environment.TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE,
+    TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE:
+      environment.TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE,
     TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE:
       environment.TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE,
     TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:
@@ -162,11 +166,16 @@ export async function loadMediaGatewayConfig(
     throw new Error("media gateway and Rockdev must use distinct hostnames");
   }
 
-  const [serviceTokenText, hmacKeyText] = await Promise.all([
+  const [serviceTokenText, retentionServiceTokenText, hmacKeyText] = await Promise.all([
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE, 1_024),
+    readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE, 1_024),
   ]);
   const serviceToken = ServiceTokenSchema.parse(serviceTokenText);
+  const retentionServiceToken = ServiceTokenSchema.parse(retentionServiceTokenText);
+  if (retentionServiceToken === serviceToken) {
+    throw new Error("media gateway API and retention workers require different service tokens");
+  }
   if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(hmacKeyText)) {
     throw new Error("media gateway capability key must be canonical base64");
   }
@@ -190,6 +199,7 @@ export async function loadMediaGatewayConfig(
     rockdevOrigin: parsed.TOPOMARE_MEDIA_GATEWAY_ROCKDEV_ORIGIN,
     dataRoot: parsed.TOPOMARE_MEDIA_GATEWAY_DATA_ROOT,
     serviceToken,
+    retentionServiceToken,
     capabilityHmacKey,
     pixelDecoderSha256: decoderDigest,
     maxUploadBytes: parsed.TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_BYTES,

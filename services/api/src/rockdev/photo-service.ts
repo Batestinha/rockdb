@@ -16,6 +16,7 @@ import {
   RockdevSiteMediaResponseSchema,
   RockdevTopoStartRequestSchema,
   RockdevTopoStartResponseSchema,
+  type UploadGatewayRejectionReceipt,
   UuidSchema,
   type RockdevBoulderCreateRequest,
   type RockdevBoulderCreateResponse,
@@ -41,6 +42,8 @@ export interface RockdevMediaGateway {
     expectedSha256: string;
     expectedByteSize: number;
     expectedMimeType: string;
+    expectedWidth: number;
+    expectedHeight: number;
     expiresAt: string;
   }): Promise<{
     uploadUrl: string;
@@ -79,6 +82,8 @@ export class RockdevMediaGatewayRejection extends Error {
   constructor(
     readonly gatewayCode: RockdevMediaGatewayRejectionCode,
     readonly statusCode: number,
+    readonly rejectionReceipt?: UploadGatewayRejectionReceipt,
+    readonly rejectionReceiptSha256?: string,
   ) {
     super("Rockdev protected-media gateway rejected the request");
   }
@@ -612,6 +617,8 @@ export class RockdevPhotoService {
         expectedSha256: intent.expected_sha256,
         expectedByteSize: this.safeInteger(intent.expected_byte_size, "expected byte size"),
         expectedMimeType: intent.expected_mime_type,
+        expectedWidth: intent.expected_width,
+        expectedHeight: intent.expected_height,
         expiresAt: intent.expires_at.toISOString(),
       });
       return RockdevPhotoUploadIntentResponseSchema.parse({
@@ -670,6 +677,14 @@ export class RockdevPhotoService {
           error.gatewayCode === "image_decode_rejected" ||
           error.gatewayCode === "image_evidence_rejected")
       ) {
+        const completed = await this.recordUploadIntentRejected(
+          actorUserId,
+          uploadId,
+          error.gatewayCode,
+          error.rejectionReceipt,
+          error.rejectionReceiptSha256,
+        );
+        if (completed) return completed;
         throw new RockdevPhotoPolicyError(
           "upload_verification_failed",
           "Protected-media gateway rejected the staged object",
@@ -1305,6 +1320,131 @@ export class RockdevPhotoService {
 
   private uploadIntentExpired(intent: UploadIntentRow): boolean {
     return intent.expires_at.getTime() <= this.now().getTime();
+  }
+
+  private async recordUploadIntentRejected(
+    actorUserId: string,
+    uploadId: string,
+    rejectionCode:
+      | "upload_bytes_rejected"
+      | "image_decode_rejected"
+      | "image_evidence_rejected",
+    rejectionReceipt: UploadGatewayRejectionReceipt | undefined,
+    rejectionReceiptSha256: string | undefined,
+  ): Promise<RockdevPhotoUploadCompletionResponse | undefined> {
+    if (
+      !rejectionReceipt ||
+      !rejectionReceiptSha256 ||
+      createHash("sha256").update(canonicalJson(rejectionReceipt), "utf8").digest("hex") !==
+        rejectionReceiptSha256
+    ) {
+      throw this.gatewayUnavailable();
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query<UploadIntentRow & {
+        gateway_rejection_code: string | null;
+        gateway_rejection_receipt: UploadGatewayRejectionReceipt | null;
+        gateway_rejection_receipt_sha256: string | null;
+      }>(
+        `
+          SELECT id, boulder_id, uploader_user_id, mutation_id, request_sha256,
+                 original_file_name, staged_object_key, expected_sha256,
+                 expected_byte_size, expected_mime_type, expected_width,
+                 expected_height, captured_at, state, expires_at, completed_at,
+                 gateway_rejection_code, gateway_rejection_receipt,
+                 gateway_rejection_receipt_sha256
+          FROM rockdev.photo_upload_intents
+          WHERE id = $1
+          FOR UPDATE
+        `,
+        [uploadId],
+      );
+      const intent = locked.rows[0];
+      if (!intent) {
+        throw new RockdevPhotoPolicyError("upload_not_found", "Photo upload was not found");
+      }
+      if (intent.uploader_user_id !== actorUserId) {
+        throw new RockdevPhotoPolicyError("upload_not_owned", "Photo upload belongs to another user");
+      }
+      if (intent.state === "COMPLETED") {
+        const response = await this.completedUploadResponse(intent, client);
+        await client.query("COMMIT");
+        return response;
+      }
+      if (
+        rejectionReceipt.uploadId !== intent.id ||
+        rejectionReceipt.stagedObjectKey !== intent.staged_object_key ||
+        rejectionReceipt.expectedSha256 !== intent.expected_sha256 ||
+        rejectionReceipt.expectedByteSize !== this.safeInteger(
+          intent.expected_byte_size,
+          "expected byte size",
+        ) ||
+        rejectionReceipt.expectedMimeType !== intent.expected_mime_type ||
+        rejectionReceipt.expectedWidth !== intent.expected_width ||
+        rejectionReceipt.expectedHeight !== intent.expected_height ||
+        rejectionReceipt.reason !== rejectionCode
+      ) {
+        throw this.gatewayUnavailable();
+      }
+      if (
+        intent.state === "CANCELLED" &&
+        intent.gateway_rejection_code === rejectionCode &&
+        intent.gateway_rejection_receipt_sha256 === rejectionReceiptSha256 &&
+        canonicalJson(intent.gateway_rejection_receipt) === canonicalJson(rejectionReceipt)
+      ) {
+        await client.query("COMMIT");
+        return undefined;
+      }
+      if (intent.state !== "PENDING") {
+        throw new RockdevPhotoPolicyError(
+          "upload_terminal",
+          "Photo upload intent is already terminal",
+        );
+      }
+      const transitioned = await client.query(
+        `
+          UPDATE rockdev.photo_upload_intents
+          SET state = 'CANCELLED', gateway_rejection_code = $2,
+              gateway_rejection_receipt = $3::jsonb,
+              gateway_rejection_receipt_sha256 = $4
+          WHERE id = $1 AND state = 'PENDING'
+          RETURNING id
+        `,
+        [uploadId, rejectionCode, JSON.stringify(rejectionReceipt), rejectionReceiptSha256],
+      );
+      if (transitioned.rowCount !== 1) {
+        throw new Error("pending photo upload rejection transition did not update exactly one row");
+      }
+      const detail = {
+        mutationId: intent.mutation_id,
+        boulderId: intent.boulder_id,
+        expectedSha256: intent.expected_sha256,
+        rejectionCode,
+        rejectionReceiptSha256,
+        rejectionReceipt,
+      };
+      await this.audit(
+        client,
+        actorUserId,
+        "rockdev.photo.upload_intent.rejected",
+        intent.id,
+        detail,
+      );
+      await this.enqueue(client, "rockdev.photo.upload_intent.rejected", intent.id, {
+        uploadId: intent.id,
+        actorUserId,
+        ...detail,
+      });
+      await client.query("COMMIT");
+      return undefined;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   private async recordUploadIntentExpired(

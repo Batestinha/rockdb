@@ -81,9 +81,14 @@ docker compose --project-name "$project_name" -f compose.test.yaml exec -T datab
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/022_catalog_media_import.sql
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username topomare_test --dbname topomare_test --no-psqlrc \
+  < db/tests/023_audited_media_retention.sql
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --dry-run
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --check
 TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration
+TOPOMARE_RETENTION_TEST_DATABASE_URL="$database_url" \
+  npm --workspace @topomare/media-retention-worker run test:integration
 TOPOMARE_DATABASE_URL="$database_url" npm run iam:reconcile-applications -- \
   --registry ops/application-registry/applications.example.json
 TOPOMARE_DATABASE_URL="$database_url" npm run iam:reconcile-applications -- \
@@ -113,3 +118,4 @@ TOPOMARE_IDENTITY_CUTOVER_ADMIN_DATABASE_URL="$identity_role_admin_database_url"
   ./ops/identity-cutover/tests/database-role-contract-test.sh
 ./ops/piwigo-mariadb-reader-test/run.sh
 ./ops/drawpile-worker/scripts/tests/database-role-test.sh
+./ops/media-retention-worker/scripts/tests/database-role-test.sh

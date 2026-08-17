@@ -9,5 +9,6 @@ export * from "./drawpile-command-agent.js";
 export * from "./gallery.js";
 export * from "./identity-source-snapshots.js";
 export * from "./migration.js";
+export * from "./media-retention.js";
 export * from "./operator-console.js";
 export * from "./rockdev.js";

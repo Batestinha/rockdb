@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+source "${script_dir}/lib.sh"
+media_retention_require_command psql
+media_retention_require_command node
+
+admin_url_file="${TOPOMARE_MEDIA_RETENTION_ADMIN_DATABASE_URL_FILE:-}"
+[[ -n "${admin_url_file}" ]] ||
+  media_retention_die 'set TOPOMARE_MEDIA_RETENTION_ADMIN_DATABASE_URL_FILE'
+
+session_dir="$(mktemp -d /tmp/topomare-media-retention-psql.XXXXXX)"
+pgpass_fd=''
+cleanup() {
+  if [[ -n "${pgpass_fd}" ]]; then
+    exec {pgpass_fd}<&-
+  fi
+  find "${session_dir}" -depth -delete
+}
+trap cleanup EXIT
+service_file="${session_dir}/service.conf"
+pgpass_file="${session_dir}/pgpass"
+node "${script_dir}/prepare-psql-session.mjs" service \
+  "${admin_url_file}" "${service_file}"
+node "${script_dir}/prepare-psql-session.mjs" pgpass "${admin_url_file}" \
+  >"${pgpass_file}"
+exec {pgpass_fd}<"${pgpass_file}"
+find "${pgpass_file}" -maxdepth 0 -type f -delete
+
+unset TOPOMARE_MEDIA_RETENTION_ADMIN_DATABASE_URL_FILE
+PGSERVICEFILE="${service_file}" PGPASSFILE="/proc/self/fd/${pgpass_fd}" \
+  PGSERVICE=topomare_media_retention_admin \
+  psql --no-psqlrc \
+    --file="${media_retention_runtime_dir}/revoke-database-access.sql"

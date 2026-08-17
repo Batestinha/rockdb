@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { RockdevProtectedPhotoMimeTypeSchema } from "@topomare/contracts";
+import {
+  MediaCleanupPurgeRequestSchema,
+  RockdevProtectedPhotoMimeTypeSchema,
+} from "@topomare/contracts";
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -17,7 +20,9 @@ import {
 import {
   MediaStore,
   MediaStoreError,
+  rejectedUploadReceiptSha256,
   type FinalizedUploadRecord,
+  type RejectedUploadRecord,
   type UploadAuthorizationRecord,
 } from "./store.js";
 
@@ -34,6 +39,8 @@ const AuthorizeUploadRequestSchema = z
     expectedSha256: Sha256Schema,
     expectedByteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     expectedMimeType: RockdevProtectedPhotoMimeTypeSchema,
+    expectedWidth: z.number().int().positive().max(2_147_483_647),
+    expectedHeight: z.number().int().positive().max(2_147_483_647),
     expiresAt: IsoDateTimeSchema,
   })
   .strict()
@@ -98,9 +105,17 @@ class GatewayHttpError extends Error {
   constructor(
     readonly statusCode: number,
     readonly code: string,
+    readonly detail?: Readonly<Record<string, unknown>>,
   ) {
     super(code);
   }
+}
+
+function terminalRejectionError(receipt: RejectedUploadRecord): GatewayHttpError {
+  return new GatewayHttpError(422, receipt.reason, {
+    rejectionReceipt: receipt,
+    rejectionReceiptSha256: rejectedUploadReceiptSha256(receipt),
+  });
 }
 
 class CapacityGate {
@@ -167,6 +182,7 @@ export async function createMediaGatewayServer(
     "finalize_capacity_exhausted",
   );
   const readCapacity = new CapacityGate(config.maxConcurrentReads, "read_capacity_exhausted");
+  const cleanupCapacity = new CapacityGate(1, "cleanup_capacity_exhausted");
   const uploadRecords = new WeakMap<FastifyRequest, UploadAuthorizationRecord>();
   const uploadPermitReleases = new WeakMap<FastifyRequest, () => void>();
   await verifyPixelDecoderKnownAnswer();
@@ -354,7 +370,7 @@ export async function createMediaGatewayServer(
           if (rejected.stagedObjectKey !== input.stagedObjectKey) {
             throw new GatewayHttpError(409, "upload_echo_mismatch");
           }
-          throw new GatewayHttpError(422, rejected.reason);
+          throw terminalRejectionError(rejected);
         }
         const replay = await store.readVerifiedFinalized(pathUploadId);
         if (replay) {
@@ -371,41 +387,76 @@ export async function createMediaGatewayServer(
           throw new GatewayHttpError(409, "upload_not_finalizable");
         }
         const bytes = await store.readStaged(pathUploadId);
-        if (
-          bytes.length !== record.expectedByteSize ||
-          createHash("sha256").update(bytes).digest("hex") !== record.expectedSha256
-        ) {
-          throw new GatewayHttpError(422, "upload_bytes_rejected");
+        const observedSha256 = createHash("sha256").update(bytes).digest("hex");
+        if (bytes.length !== record.expectedByteSize || observedSha256 !== record.expectedSha256) {
+          const rejection = await store.rejectUpload({
+            schemaVersion: 1,
+            uploadId: pathUploadId,
+            stagedObjectKey: record.stagedObjectKey,
+            expectedSha256: record.expectedSha256,
+            expectedByteSize: record.expectedByteSize,
+            expectedMimeType: record.expectedMimeType,
+            expectedWidth: record.expectedWidth,
+            expectedHeight: record.expectedHeight,
+            observedSha256,
+            observedByteSize: bytes.length,
+            pixelDecoderSha256: config.pixelDecoderSha256,
+            observedImageEvidence: null,
+            reason: "upload_bytes_rejected",
+            rejectedAt: now().toISOString(),
+          });
+          throw terminalRejectionError(rejection);
         }
         let evidence;
         try {
           evidence = await decodeImageEvidence(bytes, config.maxPixels);
         } catch {
-          await store.rejectUpload({
+          const rejection = await store.rejectUpload({
             schemaVersion: 1,
             uploadId: pathUploadId,
             stagedObjectKey: record.stagedObjectKey,
             expectedSha256: record.expectedSha256,
+            expectedByteSize: record.expectedByteSize,
+            expectedMimeType: record.expectedMimeType,
+            expectedWidth: record.expectedWidth,
+            expectedHeight: record.expectedHeight,
+            observedSha256,
+            observedByteSize: bytes.length,
             pixelDecoderSha256: config.pixelDecoderSha256,
+            observedImageEvidence: null,
             reason: "image_decode_rejected",
             rejectedAt: now().toISOString(),
           });
-          throw new GatewayHttpError(422, "image_decode_rejected");
+          throw terminalRejectionError(rejection);
         }
         if (
           evidence.mimeType !== record.expectedMimeType ||
+          evidence.width !== record.expectedWidth ||
+          evidence.height !== record.expectedHeight ||
           evidence.pixelDecoderSha256 !== config.pixelDecoderSha256
         ) {
-          await store.rejectUpload({
+          const rejection = await store.rejectUpload({
             schemaVersion: 1,
             uploadId: pathUploadId,
             stagedObjectKey: record.stagedObjectKey,
             expectedSha256: record.expectedSha256,
+            expectedByteSize: record.expectedByteSize,
+            expectedMimeType: record.expectedMimeType,
+            expectedWidth: record.expectedWidth,
+            expectedHeight: record.expectedHeight,
+            observedSha256,
+            observedByteSize: bytes.length,
             pixelDecoderSha256: config.pixelDecoderSha256,
+            observedImageEvidence: {
+              mimeType: evidence.mimeType,
+              width: evidence.width,
+              height: evidence.height,
+              canonicalPixelSha256: evidence.canonicalPixelSha256,
+            },
             reason: "image_evidence_rejected",
             rejectedAt: now().toISOString(),
           });
-          throw new GatewayHttpError(422, "image_evidence_rejected");
+          throw terminalRejectionError(rejection);
         }
         const verifiedAt = now().toISOString();
         return store.promote(record, {
@@ -454,6 +505,23 @@ export async function createMediaGatewayServer(
     });
   });
 
+  server.post("/v1/media-cleanup/:cleanupRequestId/purge", {
+    bodyLimit: JSON_BODY_LIMIT,
+    onRequest: async (request) => {
+      requireServiceAuthorization(request, config.retentionServiceToken);
+    },
+  }, async (request, reply) => {
+    const path = z.object({ cleanupRequestId: UuidSchema }).strict().parse(request.params);
+    const input = MediaCleanupPurgeRequestSchema.parse(request.body);
+    if (path.cleanupRequestId !== input.cleanupRequestId) {
+      throw new GatewayHttpError(409, "cleanup_request_echo_mismatch");
+    }
+    const receipt = await cleanupCapacity.run(() =>
+      store.purgeCleanupTarget(input, now),
+    );
+    return reply.send(receipt);
+  });
+
   server.get("/v1/objects/:sha256", async (request, reply) => {
     const { sha256 } = ObjectParametersSchema.parse(request.params);
     const query = ReadCapabilityQuerySchema.parse(request.query);
@@ -497,7 +565,7 @@ export async function createMediaGatewayServer(
       applyUploadCors(reply, config.rockdevOrigin);
     }
     if (error instanceof GatewayHttpError) {
-      void reply.code(error.statusCode).send({ error: error.code });
+      void reply.code(error.statusCode).send({ error: error.code, ...error.detail });
       return;
     }
     if (error instanceof ZodError) {

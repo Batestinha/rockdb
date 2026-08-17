@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { canonicalJson, type UploadGatewayRejectionReceipt } from "@topomare/contracts";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AccessService } from "../src/access-service.js";
@@ -26,6 +27,8 @@ class VerifiedMediaGateway implements RockdevMediaGateway {
     sha256: string;
     byteSize: number;
     mimeType: string;
+    width: number;
+    height: number;
     expiresAt: string;
   }>();
   readonly finalized = new Map<
@@ -35,6 +38,11 @@ class VerifiedMediaGateway implements RockdevMediaGateway {
   corruptNextFinalize = false;
   failNextRead = false;
   timeoutAfterNextFinalize = false;
+  rejectNextFinalize:
+    | "upload_bytes_rejected"
+    | "image_decode_rejected"
+    | "image_evidence_rejected"
+    | undefined;
   finalizeCalls = 0;
 
   constructor(private readonly now: () => Date = () => new Date()) {}
@@ -45,6 +53,8 @@ class VerifiedMediaGateway implements RockdevMediaGateway {
       sha256: input.expectedSha256,
       byteSize: input.expectedByteSize,
       mimeType: input.expectedMimeType,
+      width: input.expectedWidth,
+      height: input.expectedHeight,
       expiresAt: input.expiresAt,
     });
     return {
@@ -64,6 +74,41 @@ class VerifiedMediaGateway implements RockdevMediaGateway {
     const declaration = this.declarations.get(input.uploadId);
     if (!declaration || declaration.stagedObjectKey !== input.stagedObjectKey) {
       throw new Error("missing test upload declaration");
+    }
+    if (this.rejectNextFinalize) {
+      const code = this.rejectNextFinalize;
+      this.rejectNextFinalize = undefined;
+      const receipt: UploadGatewayRejectionReceipt = {
+        schemaVersion: 1,
+        uploadId: input.uploadId,
+        stagedObjectKey: declaration.stagedObjectKey,
+        expectedSha256: declaration.sha256,
+        expectedByteSize: declaration.byteSize,
+        expectedMimeType: declaration.mimeType as "image/jpeg" | "image/png" | "image/webp",
+        expectedWidth: declaration.width,
+        expectedHeight: declaration.height,
+        observedSha256: code === "upload_bytes_rejected" ? "e".repeat(64) : declaration.sha256,
+        observedByteSize: code === "upload_bytes_rejected"
+          ? declaration.byteSize + 1
+          : declaration.byteSize,
+        pixelDecoderSha256: "d".repeat(64),
+        observedImageEvidence: code === "image_evidence_rejected"
+          ? {
+              mimeType: declaration.mimeType as "image/jpeg" | "image/png" | "image/webp",
+              width: declaration.width + 1,
+              height: declaration.height,
+              canonicalPixelSha256: "c".repeat(64),
+            }
+          : null,
+        reason: code,
+        rejectedAt: this.now().toISOString(),
+      };
+      throw new RockdevMediaGatewayRejection(
+        code,
+        422,
+        receipt,
+        createHash("sha256").update(canonicalJson(receipt), "utf8").digest("hex"),
+      );
     }
     if (new Date(declaration.expiresAt).getTime() <= this.now().getTime()) {
       throw new RockdevMediaGatewayRejection("upload_not_finalizable", 409);
@@ -234,6 +279,59 @@ describe("Rockdev direct boulder, protected-photo, and topo lifecycle", () => {
         )
       ).rows[0]?.count,
     ).toBe(0);
+
+    gateway.rejectNextFinalize = "image_decode_rejected";
+    const gatewayRejectedIntent = await media.createUploadIntent(
+      contributorId,
+      boulder.boulder.id,
+      {
+        mutationId: randomUUID(),
+        fileName: "decoder-rejected.jpg",
+        byteSize: 4_096,
+        mimeType: "image/jpeg",
+        sha256: "9".repeat(64),
+        width: 640,
+        height: 480,
+        capturedAt: "2026-08-17T11:30:00.000Z",
+      },
+    );
+    await expect(
+      media.completeUpload(contributorId, gatewayRejectedIntent.uploadId, {}),
+    ).rejects.toMatchObject<Partial<RockdevPhotoPolicyError>>({
+      code: "upload_verification_failed",
+    });
+    expect((
+      await pool.query<{
+        state: string;
+        gateway_rejection_code: string;
+        terminal_at: Date;
+        cleanup_count: number;
+        cleanup_event_count: number;
+      }>(
+        `
+          SELECT intent.state, intent.gateway_rejection_code, intent.terminal_at,
+                 (SELECT count(*)::int
+                  FROM rockdev.media_cleanup_requests AS request
+                  WHERE request.upload_intent_id = intent.id
+                    AND request.state = 'REQUESTED') AS cleanup_count,
+                 (SELECT count(*)::int
+                  FROM rockdev.media_cleanup_events AS event
+                  JOIN rockdev.media_cleanup_requests AS request
+                    ON request.id = event.request_id
+                  WHERE request.upload_intent_id = intent.id
+                    AND event.event_kind = 'REQUESTED') AS cleanup_event_count
+          FROM rockdev.photo_upload_intents AS intent
+          WHERE intent.id = $1
+        `,
+        [gatewayRejectedIntent.uploadId],
+      )
+    ).rows[0]).toMatchObject({
+      state: "CANCELLED",
+      gateway_rejection_code: "image_decode_rejected",
+      terminal_at: expect.any(Date),
+      cleanup_count: 1,
+      cleanup_event_count: 1,
+    });
 
     const deletableDigest = uniqueDigest();
     const routeDigest = uniqueDigest();

@@ -45,6 +45,7 @@ describe("Rockdev API client to protected-media gateway contract", () => {
       rockdevOrigin: "https://rockdev.test.invalid",
       dataRoot: root,
       serviceToken,
+      retentionServiceToken: "retention-service-token-that-is-at-least-thirty-two-bytes",
       capabilityHmacKey: Buffer.alloc(32, 7),
       pixelDecoderSha256: pixelDecoderSha256(),
       maxUploadBytes: 1_000_000,
@@ -71,6 +72,8 @@ describe("Rockdev API client to protected-media gateway contract", () => {
         expectedSha256: sha256,
         expectedByteSize: bytes.length,
         expectedMimeType: "image/png",
+        expectedWidth: 2,
+        expectedHeight: 2,
         expiresAt: "2026-08-17T18:10:00.000Z",
       });
       const uploaded = await fetch(authorization.uploadUrl, {

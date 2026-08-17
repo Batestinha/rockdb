@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { canonicalJson } from "@topomare/contracts";
 import { access, mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,6 +33,7 @@ async function fixture() {
     rockdevOrigin: "https://rockdev.test.invalid",
     dataRoot,
     serviceToken,
+    retentionServiceToken: "retention-service-token-that-is-at-least-thirty-two-bytes",
     capabilityHmacKey: Buffer.alloc(32, 7),
     pixelDecoderSha256: pixelDecoderSha256(),
     maxUploadBytes: 1_000_000,
@@ -65,6 +67,8 @@ describe("protected media gateway", () => {
         expectedSha256: sha256,
         expectedByteSize: bytes.length,
         expectedMimeType: "image/png",
+        expectedWidth: 4,
+        expectedHeight: 3,
         expiresAt,
       },
     });
@@ -171,6 +175,8 @@ describe("protected media gateway", () => {
         expectedSha256: sha256,
         expectedByteSize: bytes.length,
         expectedMimeType: "image/png",
+        expectedWidth: 4,
+        expectedHeight: 3,
         expiresAt,
       },
     });
@@ -231,6 +237,8 @@ describe("protected media gateway", () => {
         expectedSha256: sha256,
         expectedByteSize: bytes.length,
         expectedMimeType: "image/png",
+        expectedWidth: 4,
+        expectedHeight: 3,
         expiresAt: "2026-08-17T18:10:00.000Z",
       },
     });
@@ -281,6 +289,8 @@ describe("protected media gateway", () => {
         expectedSha256: sha256,
         expectedByteSize: bytes.length,
         expectedMimeType: "image/png",
+        expectedWidth: 4,
+        expectedHeight: 3,
         expiresAt: "2026-08-17T18:10:00.000Z",
       },
     });
@@ -306,19 +316,131 @@ describe("protected media gateway", () => {
       server.inject(finalizeRequest),
     ]);
     expect(finalized.map((response) => response.statusCode)).toEqual([422, 422]);
-    expect(finalized.map((response) => response.json())).toEqual([
-      { error: "image_decode_rejected" },
-      { error: "image_decode_rejected" },
-    ]);
-    expect((await server.inject(finalizeRequest)).json())
-      .toEqual({ error: "image_decode_rejected" });
+    const rejectionBodies = finalized.map((response) => response.json<{
+      error: string;
+      rejectionReceipt: Record<string, unknown>;
+      rejectionReceiptSha256: string;
+    }>());
+    expect(rejectionBodies[0]).toEqual(rejectionBodies[1]);
+    expect(rejectionBodies[0]).toMatchObject({
+      error: "image_decode_rejected",
+      rejectionReceipt: {
+        schemaVersion: 1,
+        uploadId,
+        stagedObjectKey: `staged/rockdev/${uploadId}`,
+        expectedSha256: sha256,
+        observedSha256: sha256,
+        observedByteSize: bytes.length,
+        reason: "image_decode_rejected",
+      },
+    });
+    expect(rejectionBodies[0]!.rejectionReceiptSha256).toBe(
+      createHash("sha256")
+        .update(canonicalJson(rejectionBodies[0]!.rejectionReceipt), "utf8")
+        .digest("hex"),
+    );
+    expect((await server.inject(finalizeRequest)).json()).toEqual(rejectionBodies[0]);
     await expect(access(join(dataRoot, "staged", uploadId))).resolves.toBeUndefined();
     await expect(access(join(dataRoot, "authorizations", `${uploadId}.json`)))
       .rejects.toMatchObject({ code: "ENOENT" });
     await server.close();
     const restarted = await createMediaGatewayServer({ config, now: () => now });
-    expect((await restarted.inject(finalizeRequest)).json())
-      .toEqual({ error: "image_decode_rejected" });
+    expect((await restarted.inject(finalizeRequest)).json()).toEqual(rejectionBodies[0]);
     await restarted.close();
+  });
+
+  it("purges only an exact reviewed target through the dedicated retention credential", async () => {
+    const { server, bytes, sha256 } = await fixture();
+    const authorization = await server.inject({
+      method: "POST",
+      url: "/v1/upload-authorizations",
+      headers: bearerHeaders(),
+      payload: {
+        schemaVersion: 1,
+        uploadId,
+        stagedObjectKey: `staged/rockdev/${uploadId}`,
+        expectedSha256: sha256,
+        expectedByteSize: bytes.length,
+        expectedMimeType: "image/png",
+        expectedWidth: 4,
+        expectedHeight: 3,
+        expiresAt: "2026-08-17T18:10:00.000Z",
+      },
+    });
+    const authorized = authorization.json<{
+      uploadUrl: string;
+      requiredHeaders: Record<string, string>;
+    }>();
+    const uploadUrl = new URL(authorized.uploadUrl);
+    await server.inject({
+      method: "PUT",
+      url: `${uploadUrl.pathname}${uploadUrl.search}`,
+      headers: { origin: "https://rockdev.test.invalid", ...authorized.requiredHeaders },
+      payload: bytes,
+    });
+    const finalized = await server.inject({
+      method: "POST",
+      url: `/v1/uploads/${uploadId}/finalize`,
+      headers: bearerHeaders(),
+      payload: { schemaVersion: 1, uploadId, stagedObjectKey: `staged/rockdev/${uploadId}` },
+    });
+    const object = finalized.json<{
+      objectKey: string;
+      byteSize: number;
+      mimeType: "image/png";
+      width: number;
+      height: number;
+      verifiedAt: string;
+    }>();
+    const cleanupRequestId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c";
+    const payload = {
+      schemaVersion: 1,
+      cleanupRequestId,
+      leaseToken: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
+      workerInstanceId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2f",
+      leaseExpiresAt: "2026-08-17T18:05:00.000Z",
+      targetBindingSha256: "a".repeat(64),
+      target: {
+        kind: "PROTECTED_OBJECT",
+        blobId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
+        storageKey: object.objectKey,
+        sha256,
+        byteSize: object.byteSize,
+        mimeType: object.mimeType,
+        width: object.width,
+        height: object.height,
+        verifiedAt: object.verifiedAt,
+      },
+    };
+    expect((await server.inject({
+      method: "POST",
+      url: `/v1/media-cleanup/${cleanupRequestId}/purge`,
+      headers: bearerHeaders(),
+      payload,
+    })).statusCode).toBe(401);
+    const purgeRequest = {
+      method: "POST" as const,
+      url: `/v1/media-cleanup/${cleanupRequestId}/purge`,
+      headers: {
+        authorization:
+          "Bearer retention-service-token-that-is-at-least-thirty-two-bytes",
+      },
+      payload,
+    };
+    const purged = await server.inject(purgeRequest);
+    expect(purged.statusCode).toBe(200);
+    expect(purged.json()).toMatchObject({
+      cleanupRequestId,
+      targetBindingSha256: "a".repeat(64),
+      outcome: "DELETED",
+      sha256,
+    });
+    expect((await server.inject(purgeRequest)).json()).toEqual(purged.json());
+    const mismatched = await server.inject({
+      ...purgeRequest,
+      payload: { ...payload, targetBindingSha256: "b".repeat(64) },
+    });
+    expect(mismatched.statusCode).toBe(409);
+    await server.close();
   });
 });

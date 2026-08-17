@@ -1,4 +1,10 @@
-import { Sha256Schema, UuidSchema } from "@topomare/contracts";
+import { createHash } from "node:crypto";
+import {
+  canonicalJson,
+  Sha256Schema,
+  UploadGatewayRejectionReceiptSchema,
+  UuidSchema,
+} from "@topomare/contracts";
 import { z } from "zod";
 import {
   RockdevMediaGatewayRejection,
@@ -67,17 +73,42 @@ const ReadAuthorizationResponseSchema = z
   })
   .strict();
 
-const DeterministicGatewayRejectionSchema = z
+const TerminalGatewayRejectionSchema = z
   .object({
     error: z.enum([
-      "upload_not_finalizable",
       "upload_bytes_rejected",
       "image_decode_rejected",
       "image_evidence_rejected",
-      "storage_not_found",
     ]),
+    rejectionReceipt: UploadGatewayRejectionReceiptSchema,
+    rejectionReceiptSha256: Sha256Schema,
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.rejectionReceipt.reason !== value.error) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["rejectionReceipt", "reason"],
+        message: "terminal rejection code must match its retained receipt",
+      });
+    }
+    if (
+      createHash("sha256")
+        .update(canonicalJson(value.rejectionReceipt), "utf8")
+        .digest("hex") !== value.rejectionReceiptSha256
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["rejectionReceiptSha256"],
+        message: "terminal rejection digest must match its retained receipt",
+      });
+    }
+  });
+
+const DeterministicGatewayRejectionSchema = z.union([
+  z.object({ error: z.enum(["upload_not_finalizable", "storage_not_found"]) }).strict(),
+  TerminalGatewayRejectionSchema,
+]);
 
 export class RockdevMediaGatewayError extends Error {
   constructor(message: string) {
@@ -200,7 +231,16 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
           if (text.length > 0 && text.length <= 65_536) {
             const rejection = DeterministicGatewayRejectionSchema.safeParse(JSON.parse(text));
             if (rejection.success) {
-              throw new RockdevMediaGatewayRejection(rejection.data.error, response.status);
+              throw new RockdevMediaGatewayRejection(
+                rejection.data.error,
+                response.status,
+                "rejectionReceipt" in rejection.data
+                  ? rejection.data.rejectionReceipt
+                  : undefined,
+                "rejectionReceiptSha256" in rejection.data
+                  ? rejection.data.rejectionReceiptSha256
+                  : undefined,
+              );
             }
           }
         } catch (error) {
