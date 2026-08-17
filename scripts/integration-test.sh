@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project_name="topomare-platform-integration"
+project_name="${TOPOMARE_TEST_COMPOSE_PROJECT:-topomare-platform-integration}"
 database_port="${TOPOMARE_TEST_DATABASE_PORT:-55432}"
 database_url="postgresql://topomare_test:local-test-only@127.0.0.1:${database_port}/topomare_test"
 identity_database_name="topomare_identity_migration_test"
@@ -75,6 +75,9 @@ docker compose --project-name "$project_name" -f compose.test.yaml exec -T datab
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/020_mergin_poller_evidence.sql
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username topomare_test --dbname topomare_test --no-psqlrc \
+  < db/tests/021_drawpile_outbox_worker.sql
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --dry-run
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --check
 TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration
@@ -106,3 +109,4 @@ TOPOMARE_IDENTITY_CUTOVER_ADMIN_DATABASE_URL="$identity_role_admin_database_url"
   TOPOMARE_IDENTITY_ROLE_CONTRACT_TEST_DISPOSABLE=1 \
   ./ops/identity-cutover/tests/database-role-contract-test.sh
 ./ops/piwigo-mariadb-reader-test/run.sh
+./ops/drawpile-worker/scripts/tests/database-role-test.sh

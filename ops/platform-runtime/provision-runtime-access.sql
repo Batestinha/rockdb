@@ -101,6 +101,8 @@ GRANT USAGE, SELECT ON SEQUENCE
 TO topomare_runtime;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA iam, catalog, rockdev, audit, platform FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA iam, catalog, rockdev, audit, platform
+  FROM topomare_runtime;
 GRANT EXECUTE ON FUNCTION
   iam.has_effective_global_permission(uuid, text, text),
   rockdev.media_blob_is_purgeable(uuid),

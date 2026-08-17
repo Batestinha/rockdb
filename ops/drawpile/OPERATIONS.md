@@ -74,8 +74,8 @@ scripts/configure-server.sh
 
 `configure-server.sh` fails before writing policy unless all four staged
 gateway probes return `503`. After it verifies every managed server setting,
-an empty `/api/users`, and the listing whitelist, replace the gate with the
-reviewed exact-Origin proxy and run `scripts/healthcheck.sh`. Repeat this
+an empty connected-user `/api/users` drain, and the listing whitelist, replace
+the gate with the reviewed exact-Origin proxy and run `scripts/healthcheck.sh`. Repeat this
 gate/configure/reopen sequence after a restore, database replacement, or any
 restart whose persisted configuration has not already been verified.
 
@@ -115,7 +115,8 @@ The health check proves:
 - every managed server value, including external-auth, guest, elevation,
   avatar, invite, limits, persistence, lookup, host, reset and log-retention
   settings;
-- an empty Drawpile `/api/users` response;
+- an empty Drawpile connected-user `/api/users` response (this endpoint is not
+  an `/accounts` inventory and does not provision the companion account);
 - an unlocked, enabled, empty listing-server whitelist; and
 - the public WebSocket Origin matrix: exact self-host Origin `101`, with
   absent, official-hosted and hostile Origins all `403`.

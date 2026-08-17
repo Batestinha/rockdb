@@ -598,10 +598,10 @@ drawpile_assert_runtime_policy() {
     drawpile_die 'one or more managed Drawpile 2.3.0 server settings differ from target 1.0.0'
 }
 
-drawpile_assert_no_internal_users() {
+drawpile_assert_no_connected_users() {
   local actual_json="$1"
   jq -e 'type == "array" and length == 0' <<<"${actual_json}" >/dev/null || \
-    drawpile_die 'Drawpile internal user accounts are forbidden by the central-identity target'
+    drawpile_die 'Drawpile connected-user drain is not empty'
 }
 
 drawpile_assert_listing_policy() {

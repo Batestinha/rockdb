@@ -122,7 +122,7 @@ drawpile_assert_listing_policy "${ACTUAL_WHITELIST}"
 
 ACTUAL_USERS="$(curl --config "${ADMIN_CURL_CONFIG}" \
   --fail --silent --show-error --max-time 10 "${ADMIN_URL}/users")"
-drawpile_assert_no_internal_users "${ACTUAL_USERS}"
+drawpile_assert_no_connected_users "${ACTUAL_USERS}"
 
 LOCAL_WS_STATUS="$(drawpile_websocket_status \
   "http://${DRAWPILE_INTERNAL_IPV4}:${DRAWPILE_WEBSOCKET_LISTEN_PORT}/drawpile-web/ws" \

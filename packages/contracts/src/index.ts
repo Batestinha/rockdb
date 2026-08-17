@@ -5,6 +5,7 @@ export * from "./capture-epoch-manifest.js";
 export * from "./catalog.js";
 export * from "./common.js";
 export * from "./drawpile.js";
+export * from "./drawpile-command-agent.js";
 export * from "./gallery.js";
 export * from "./identity-source-snapshots.js";
 export * from "./migration.js";

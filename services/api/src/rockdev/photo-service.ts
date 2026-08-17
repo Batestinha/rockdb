@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
+  drawpileRouteLayerName,
   RockdevBoulderCreateRequestSchema,
   RockdevBoulderCreateResponseSchema,
   RockdevLineCreateRequestSchema,
@@ -1156,6 +1157,7 @@ export class RockdevPhotoService {
         stableCode: line.stable_code,
         semanticLayerId: line.semantic_layer_id,
         label: request.label,
+        layerName: drawpileRouteLayerName(line.stable_code, request.label),
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
         idempotencyKey: `drawpile-layer:${line.id}`,
       });

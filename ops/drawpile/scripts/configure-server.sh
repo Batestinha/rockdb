@@ -67,7 +67,7 @@ drawpile_assert_runtime_policy "${ACTUAL_SETTINGS}"
 ACTUAL_USERS="$(curl --config "${ADMIN_CURL_CONFIG}" \
   --fail --silent --show-error --max-time 10 \
   "${ADMIN_URL}/users")"
-drawpile_assert_no_internal_users "${ACTUAL_USERS}"
+drawpile_assert_no_connected_users "${ACTUAL_USERS}"
 
 ACTUAL_WHITELIST="$(curl --config "${ADMIN_CURL_CONFIG}" \
   --fail --silent --show-error --max-time 10 \

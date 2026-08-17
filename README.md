@@ -37,10 +37,14 @@ authenticated hub/catalog foundations, canonical catalog publication,
 Rockdev map/hierarchy and state-transition workflow, intake/drawing ledgers,
 direct boulder, protected-photo, transactionally frozen topo workflows,
 immutable curator-reviewed Rockdev-to-Catalog proposal submission, and a
-separate capability-authenticated protected-media gateway. The gateway and
-Drawpile provisioning/layer commands are not deployed in the live environment.
-Mergin has a digest-pinned, deployment-disabled production target, native
-exact-version GeoPackage/GeoDiff extraction, and a durable sequential poller.
+separate capability-authenticated protected-media gateway. The gateway, strict
+Drawpile provisioning/layer contracts, crash-safe Drawpile outbox worker target,
+and database reconciliation ledger are implemented but undeployed; the pinned
+native-protocol companion that actually hosts sessions and writes layers is a
+separate remaining gate, including provisioning its dedicated internal
+`HOST`+`PERSIST` account and session operator authority. Mergin has a
+digest-pinned, deployment-disabled production target, native exact-version
+GeoPackage/GeoDiff extraction, and a durable sequential poller.
 Reviewed Mergin desktop/mobile acceptance, account/project provisioning,
 attachment import, coordinated backup/restore rehearsal, the reviewed Drawpile
 browser/agent build and export verifier, Catalog topo-media import, production

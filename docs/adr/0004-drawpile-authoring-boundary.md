@@ -10,6 +10,14 @@ photo is copied into a known bottom `PHOTO` layer, while each proposed line has
 one stable semantic Rockdev identifier and one separately recorded Drawpile
 numeric layer identifier.
 
+That service account is a target requirement, not a capability of the current
+server scaffold or outbox worker. The still-unimplemented pinned native-
+protocol companion must provision and exclusively own a dedicated internal
+account with `HOST` and `PERSIST`, plus either per-session operator authority or
+one deliberately enduring operator connection. Drawpile's administration
+`/users` endpoint reports connected users; an empty response is a cutover-drain
+check and does not prove that the required account exists in `/accounts`.
+
 The browser's **Start topo** command is the freeze boundary. In one Rockdev
 database transaction it locks the protected photo, verifies the expected
 canonical pixel digest, changes the photo from `AVAILABLE` to `FROZEN`, creates
@@ -27,6 +35,22 @@ semantic layer identity and then appends exactly one idempotent
 `drawpile.route_layer.create` command for that identity. The database rejects
 reassignment or reuse of a recorded Drawpile numeric layer ID. These invariants
 are authoritative even if a browser omits or changes its controls.
+
+Drawpile 2.3.0's administration HTTP API does not create sessions or canvas
+layers. The central outbox worker therefore calls one private, pinned
+protocol-speaking companion for those two commands. The companion contract is
+release- and protocol-exact, bearer-authenticated, and durably idempotent by the
+immutable outbox key plus payload SHA-256. The worker never writes Drawpile
+state files, hosts through a guest/password account, or treats an admin API
+operation as a substitute. It obtains only a short-lived protected-media read
+authorization for the background and submits the complete version 2 contract.
+
+Database-owned claim and completion functions are the reconciliation boundary.
+They recover stale attempts, append claim/failure/success evidence, re-check
+media and document availability under row locks, and assign a returned native
+session ULID or numeric layer ID once. A permanent or exhausted document
+failure becomes terminal with one stable sanitized code; remote bodies,
+credentials and signed media URLs are never durable Rockdev data.
 
 Rockdev provisions each drawing with a persisted, collision-safe
 `topo-<19-lowercase-hex>` server alias that stays within Drawpile's 32-character
@@ -102,4 +126,5 @@ client, browser handoff, signer, provisioning/export agent, exact-origin
 WebSocket gateway, and end-to-end negative tests are deployed together. There
 is no compatibility switch to guest, password, or hosted-client access. A new
 server starts behind a deliberate WebSocket `503` gate; the route is enabled
-only after the external-auth-only policy and empty local-user set are verified.
+only after the external-auth-only human-user policy, zero connected-user drain,
+and exact dedicated companion account/authority are independently verified.

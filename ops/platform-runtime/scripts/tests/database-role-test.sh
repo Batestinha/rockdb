@@ -87,6 +87,10 @@ actual="$(docker exec -e "PGPASSWORD=${runtime_password}" "${test_name}" \
            NOT has_table_privilege(current_user, 'rockdev.runtime_future_guard', 'SELECT'),
            NOT has_table_privilege(current_user, 'rockdev.runtime_future_guard', 'INSERT'),
            has_function_privilege(current_user, 'rockdev.start_topo(uuid,uuid,text)', 'EXECUTE'),
+           NOT has_function_privilege(current_user, 'rockdev.claim_next_drawpile_command(text,integer,integer,integer,integer)', 'EXECUTE'),
+           NOT has_function_privilege(current_user, 'rockdev.fail_drawpile_command(bigint,text,text,integer,text,uuid,rockdev.drawpile_command_failure_code,boolean)', 'EXECUTE'),
+           NOT has_function_privilege(current_user, 'rockdev.complete_drawpile_document_provision(bigint,text,text,integer,text,uuid,text,bigint,jsonb)', 'EXECUTE'),
+           NOT has_function_privilege(current_user, 'rockdev.complete_drawpile_route_layer(bigint,text,text,integer,text,uuid,uuid,text,bigint,jsonb)', 'EXECUTE'),
            NOT has_function_privilege(current_user, 'rockdev.provision_drawpile_identity_alias(uuid,uuid)', 'EXECUTE'),
            NOT has_function_privilege(current_user, 'rockdev.register_mergin_project(text,text,uuid,text,text,uuid,boolean)', 'EXECUTE'),
            NOT EXISTS (
@@ -102,7 +106,7 @@ actual="$(docker exec -e "PGPASSWORD=${runtime_password}" "${test_name}" \
                 OR has_table_privilege(current_user, protected_table.name, 'TRUNCATE')
            );
   ")"
-[[ "${actual}" == 'topomare_runtime|t|t|t|t|t|t|t|t|t|t|t|t|t|t' ]] || {
+[[ "${actual}" == 'topomare_runtime|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t' ]] || {
   printf 'unexpected runtime privilege result: %s\n' "${actual}" >&2
   exit 1
 }
