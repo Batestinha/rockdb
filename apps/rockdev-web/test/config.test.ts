@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  configuredDrawpileClientUrl,
   configuredMerginProjectUrl,
   configuredRockdevMapTiles,
+  drawpileSessionUrl,
 } from "../src/config.js";
 
 describe("Rockdev browser configuration", () => {
@@ -14,6 +16,27 @@ describe("Rockdev browser configuration", () => {
     expect(() =>
       configuredMerginProjectUrl("https://user:secret@mergin.topomare.test/project"),
     ).toThrow(/without credentials/u);
+  });
+});
+
+describe("Rockdev Drawpile client configuration", () => {
+  it("uses one exact self-hosted HTTPS origin and native session ULID", () => {
+    expect(configuredDrawpileClientUrl("https://drawpile.topomare.test/")).toBe(
+      "https://drawpile.topomare.test",
+    );
+    expect(
+      drawpileSessionUrl(
+        "https://drawpile.topomare.test",
+        "01j5a7b8c9d0e1f2g3h4jkmnpq",
+      ),
+    ).toBe(
+      "https://drawpile.topomare.test/?session=01j5a7b8c9d0e1f2g3h4jkmnpq",
+    );
+    expect(() => configuredDrawpileClientUrl("https://drawpile.topomare.test/client"))
+      .toThrow(/without credentials, path/u);
+    expect(() =>
+      drawpileSessionUrl("https://drawpile.topomare.test", "photo-not-a-native-session"),
+    ).toThrow(/identifier/u);
   });
 });
 

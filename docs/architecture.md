@@ -55,6 +55,16 @@ with the protected background's canonical pixel hash verified, are proposed for
 catalog publication. Workspace deletion never silently removes a published
 catalog asset; legal/privacy purge is a separate audited operation.
 
+Direct browser uploads use an authenticated protected-media gateway rather than
+API filesystem access. Rockdev records an immutable upload declaration before
+issuing the exact `PUT`, then accepts the object only after independent byte,
+metadata, decoded-pixel, and decoder-digest verification. An unannotated photo
+may be deleted by its uploader or a Rockdev administrator. **Start topo** freezes
+that policy and creates the one-per-photo drawing plus its version 2 locked
+background contract transactionally; from then on deletion is administrator
+only and the background blob remains referenced. Every semantic line queues one
+idempotent, separately mapped Drawpile layer command.
+
 ## Migration and rollback
 
 There is no production dual-auth or dual-write interval. Before cutover, users

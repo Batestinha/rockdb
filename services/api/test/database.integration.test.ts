@@ -485,9 +485,9 @@ describe("protected photo policy", () => {
     await pool.query(
       `
         INSERT INTO rockdev.boulders (
-          id, site_id, name, source_project_id, source_feature_id,
+          id, site_id, name, source_kind, source_project_id, source_feature_id,
           current_source_version, created_by
-        ) VALUES ($1, $2, 'Integration Boulder', 'rockdev-field', $1, 1, $3)
+        ) VALUES ($1, $2, 'Integration Boulder', 'MERGIN', 'rockdev-field', $1, 1, $3)
       `,
       [boulderId, siteId, userId],
     );
@@ -561,7 +561,8 @@ describe("protected photo policy", () => {
         headers: { authorization: "Bearer integration-user" },
         payload: {},
       });
-      expect(invalidDeletion.statusCode).toBe(400);
+      expect(invalidDeletion.statusCode).toBe(403);
+      expect(invalidDeletion.json()).toMatchObject({ error: "browser_session_required" });
 
       const routeDeletion = await server.inject({
         method: "DELETE",
@@ -569,11 +570,18 @@ describe("protected photo policy", () => {
         headers: { authorization: "Bearer integration-user" },
         payload: { reason: "uploader cleanup through the API" },
       });
-      expect(routeDeletion.statusCode).toBe(200);
-      expect(routeDeletion.json()).toMatchObject({ photoId: routePhoto.photoId, created: true });
+      expect(routeDeletion.statusCode).toBe(403);
+      expect(routeDeletion.json()).toMatchObject({ error: "browser_session_required" });
     } finally {
       await server.close();
     }
+    expect(
+      await photos.deletePhoto({
+        photoId: routePhoto.photoId,
+        actorUserId: userId,
+        reason: "uploader cleanup through the service boundary",
+      }),
+    ).toMatchObject({ photoId: routePhoto.photoId, created: true });
 
     await pool.query(
       `

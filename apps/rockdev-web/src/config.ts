@@ -26,6 +26,43 @@ export interface RockdevMapTileConfig {
   attribution: string;
 }
 
+export function configuredDrawpileClientUrl(value: unknown): string | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string") {
+    throw new Error("The Drawpile client URL must be a string.");
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("The Drawpile client URL must be an absolute HTTPS URL.");
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.pathname !== "/" ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    throw new Error(
+      "The Drawpile client URL must be an HTTPS origin without credentials, path, query, or fragment.",
+    );
+  }
+  return url.origin;
+}
+
+export function drawpileSessionUrl(clientOrigin: string, sessionUlid: string): string {
+  if (!/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u.test(sessionUlid)) {
+    throw new Error("Drawpile session identifier is invalid.");
+  }
+  const validatedOrigin = configuredDrawpileClientUrl(clientOrigin);
+  if (!validatedOrigin) throw new Error("Drawpile client origin is required.");
+  const url = new URL("/", validatedOrigin);
+  url.searchParams.set("session", sessionUlid);
+  return url.href;
+}
+
 export function configuredRockdevMapTiles(
   urlTemplateValue: unknown,
   attributionValue: unknown,

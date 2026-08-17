@@ -224,12 +224,13 @@ END;
 $test$;
 
 INSERT INTO rockdev.boulders (
-  id, site_id, name, source_project_id, source_feature_id,
+  id, site_id, name, source_kind, source_project_id, source_feature_id,
   current_source_version, created_by
 ) VALUES (
   '50000000-0000-4000-8000-000000000001',
   '40000000-0000-4000-8000-000000000001',
   'Migration boulder',
+  'MERGIN',
   'migration-project-one',
   '30000000-0000-4000-8000-000000000002',
   0,
@@ -304,9 +305,11 @@ END;
 $test$;
 
 INSERT INTO rockdev.topo_lines (
-  drawing_document_id, label, problem_name, created_by
+  drawing_document_id, mutation_id, request_sha256,
+  label, problem_name, created_by
 ) VALUES (
-  :'drawing_document_id', '1', 'Migration line',
+  :'drawing_document_id', '91000000-0000-4000-8000-000000000001', repeat('e', 64),
+  '1', 'Migration line',
   '10000000-0000-4000-8000-000000000001'
 ) RETURNING id AS line_id, semantic_layer_id \gset
 

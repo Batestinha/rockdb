@@ -10,6 +10,24 @@ photo is copied into a known bottom `PHOTO` layer, while each proposed line has
 one stable semantic Rockdev identifier and one separately recorded Drawpile
 numeric layer identifier.
 
+The browser's **Start topo** command is the freeze boundary. In one Rockdev
+database transaction it locks the protected photo, verifies the expected
+canonical pixel digest, changes the photo from `AVAILABLE` to `FROZEN`, creates
+the photo's only drawing document, and appends the idempotent provisioning
+command. No first-stroke callback or Drawpile webhook controls uploader
+deletion. A failed transaction leaves neither a frozen orphan nor a drawing
+document. An uploader may delete an `AVAILABLE` photo; after this transaction,
+only a Rockdev administrator may delete it, and the referenced content blob is
+retained for the drawing.
+
+Provisioning consumes the strict version 2 bootstrap contract. It must install
+the protected photo as the locked, bottom `PHOTO` layer with operator-only
+structural writes. Creating a Rockdev line first allocates a unique immutable
+semantic layer identity and then appends exactly one idempotent
+`drawpile.route_layer.create` command for that identity. The database rejects
+reassignment or reuse of a recorded Drawpile numeric layer ID. These invariants
+are authoritative even if a browser omits or changes its controls.
+
 Rockdev provisions each drawing with a persisted, collision-safe
 `topo-<19-lowercase-hex>` server alias that stays within Drawpile's 32-character
 alias limit. The agent records Drawpile's separately generated, native
@@ -62,6 +80,14 @@ in Rockdev or Catalog rather than joining live authoring sessions.
 Automatic history reset is disabled for canonical sessions. A controlled reset
 requires a verified predecessor export and retained raw history, and records
 the predecessor/successor lineage.
+
+Protected bytes are not served from the API process. A separately authenticated
+media gateway issues exact upload and read authorizations and, at upload
+completion, returns independently measured byte SHA-256, size, MIME type,
+dimensions, canonical pixel SHA-256, and decoder SHA-256. Rockdev accepts only
+the declared content-addressed object identity. Gateway failures are exposed as
+a generic unavailable result; upstream details and credentials never cross the
+browser boundary.
 
 ## Deployment gate
 

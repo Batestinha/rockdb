@@ -88,10 +88,10 @@ export const MerginPhotoPayloadSchema = z
         "expected a normalized project-relative attachment path",
       ),
     sha256: Sha256Schema,
-    byteSize: z.number().int().positive(),
+    byteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     mimeType: z.string().trim().min(1).max(255),
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
+    width: z.number().int().positive().max(2_147_483_647),
+    height: z.number().int().positive().max(2_147_483_647),
     capturedAt: IsoDateTimeSchema,
   })
   .strict();
@@ -186,12 +186,13 @@ export type MerginChangesetEnvelopeV1 = z.infer<typeof MerginChangesetEnvelopeV1
 
 export const RockdevPhotoUploadIntentRequestSchema = z
   .object({
+    mutationId: UuidSchema,
     fileName: z.string().trim().min(1).max(255),
-    byteSize: z.number().int().positive(),
+    byteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     mimeType: z.string().trim().min(1).max(255),
     sha256: Sha256Schema,
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
+    width: z.number().int().positive().max(2_147_483_647),
+    height: z.number().int().positive().max(2_147_483_647),
     capturedAt: IsoDateTimeSchema,
   })
   .strict();
@@ -204,6 +205,8 @@ export const RockdevPhotoUploadIntentResponseSchema = z
     uploadId: UuidSchema,
     stagedObjectKey: NonEmptyIdentifierSchema,
     uploadUrl: z.string().url(),
+    uploadMethod: z.literal("PUT"),
+    requiredHeaders: z.record(z.string().min(1).max(200), z.string().min(1).max(2_000)),
     expiresAt: IsoDateTimeSchema,
   })
   .strict();
@@ -238,9 +241,9 @@ export const RockdevTopoStartRequestSchema = z
   .strict();
 export type RockdevTopoStartRequest = z.infer<typeof RockdevTopoStartRequestSchema>;
 
-export const DrawpileProvisioningContractV1Schema = z
+export const DrawpileProvisioningContractV2Schema = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     drawingDocumentId: UuidSchema,
     photoId: UuidSchema,
     backgroundBlobId: UuidSchema,
@@ -255,6 +258,7 @@ export const DrawpileProvisioningContractV1Schema = z
         role: z.literal("PHOTO"),
         position: z.literal("BOTTOM"),
         writePolicy: z.literal("OPERATOR_ONLY"),
+        locked: z.literal(true),
       })
       .strict(),
     routeLayerPolicy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
@@ -262,8 +266,8 @@ export const DrawpileProvisioningContractV1Schema = z
     putImagePolicy: z.literal("OPERATOR_ONLY"),
   })
   .strict();
-export type DrawpileProvisioningContractV1 = z.infer<
-  typeof DrawpileProvisioningContractV1Schema
+export type DrawpileProvisioningContractV2 = z.infer<
+  typeof DrawpileProvisioningContractV2Schema
 >;
 
 export const DrawpileHistoryIndexSchema = z
@@ -278,18 +282,21 @@ export type DrawpileHistoryIndex = z.infer<typeof DrawpileHistoryIndexSchema>;
 export const RockdevTopoStartResponseSchema = z
   .object({
     drawingDocumentId: UuidSchema,
+    created: z.boolean(),
     photoBlobSha256: Sha256Schema,
     backgroundPixelSha256: Sha256Schema,
     provisioningIdempotencyKey: NonEmptyIdentifierSchema,
-    bootstrapContract: DrawpileProvisioningContractV1Schema,
+    bootstrapContract: DrawpileProvisioningContractV2Schema,
     bootstrapContractSha256: Sha256Schema,
     state: z.enum(["PENDING_PROVISION", "ACTIVE", "ARCHIVED", "FAILED"]),
+    drawpileSessionUlid: z.string().regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u).optional(),
   })
   .strict();
 export type RockdevTopoStartResponse = z.infer<typeof RockdevTopoStartResponseSchema>;
 
 export const RockdevLineCreateRequestSchema = z
   .object({
+    mutationId: UuidSchema,
     label: z.string().trim().min(1).max(120),
     problemName: z.string().trim().min(1).max(240),
     gradeSystem: z.string().trim().min(1).max(50).optional(),
@@ -314,6 +321,7 @@ export const RockdevLineCreateResponseSchema = z
     lineId: UuidSchema,
     stableCode: NonEmptyIdentifierSchema,
     semanticLayerId: UuidSchema,
+    replayed: z.boolean(),
   })
   .strict();
 export type RockdevLineCreateResponse = z.infer<typeof RockdevLineCreateResponseSchema>;
@@ -533,4 +541,151 @@ export const RockdevSiteMutationResponseSchema = z
   .strict();
 export type RockdevSiteMutationResponse = z.infer<
   typeof RockdevSiteMutationResponseSchema
+>;
+
+export const RockdevBoulderSourceSchema = z.enum(["DIRECT", "MERGIN"]);
+export type RockdevBoulderSource = z.infer<typeof RockdevBoulderSourceSchema>;
+
+export const RockdevPhotoSourceSchema = z.enum(["DIRECT", "MERGIN"]);
+export type RockdevPhotoSource = z.infer<typeof RockdevPhotoSourceSchema>;
+
+export const RockdevBoulderCreateRequestSchema = z
+  .object({
+    mutationId: UuidSchema,
+    name: z.string().trim().min(1).max(240),
+    notes: z.string().trim().max(10_000).optional(),
+  })
+  .strict();
+export type RockdevBoulderCreateRequest = z.infer<
+  typeof RockdevBoulderCreateRequestSchema
+>;
+
+export const RockdevTopoLineRecordSchema = z
+  .object({
+    id: UuidSchema,
+    stableCode: z.string().regex(/^R[0-9]{3,}$/u),
+    semanticLayerId: UuidSchema,
+    drawpileLayerId: z.number().int().min(1).max(8_388_607).optional(),
+    label: z.string().trim().min(1).max(120),
+    problemName: z.string().trim().min(1).max(240),
+    gradeSystem: z.string().trim().min(1).max(50).optional(),
+    gradeValue: z.string().trim().min(1).max(50).optional(),
+    description: z.string().trim().max(10_000).optional(),
+    state: z.enum(["ACTIVE", "WITHDRAWN"]),
+  })
+  .strict();
+export type RockdevTopoLineRecord = z.infer<typeof RockdevTopoLineRecordSchema>;
+
+export const RockdevDrawingDocumentRecordSchema = z
+  .object({
+    id: UuidSchema,
+    state: z.enum(["PENDING_PROVISION", "ACTIVE", "ARCHIVED", "FAILED"]),
+    drawpileSessionUlid: z.string().regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u).optional(),
+    lines: z.array(RockdevTopoLineRecordSchema).max(1_000),
+  })
+  .strict();
+export type RockdevDrawingDocumentRecord = z.infer<
+  typeof RockdevDrawingDocumentRecordSchema
+>;
+
+export const RockdevPhotoRecordSchema = z
+  .object({
+    id: UuidSchema,
+    source: RockdevPhotoSourceSchema,
+    blobSha256: Sha256Schema,
+    canonicalPixelSha256: Sha256Schema,
+    mimeType: z.string().trim().min(1).max(255),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    capturedAt: IsoDateTimeSchema,
+    frozen: z.boolean(),
+    uploadedByCurrentUser: z.boolean(),
+    canDelete: z.boolean(),
+    canStartTopo: z.boolean(),
+    drawing: RockdevDrawingDocumentRecordSchema.optional(),
+  })
+  .strict()
+  .superRefine((photo, context) => {
+    if (photo.drawing !== undefined && !photo.frozen) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["frozen"],
+        message: "a photo with a drawing document must be frozen",
+      });
+    }
+    if (photo.canStartTopo && photo.drawing !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["canStartTopo"],
+        message: "an existing drawing document is opened rather than started again",
+      });
+    }
+  });
+export type RockdevPhotoRecord = z.infer<typeof RockdevPhotoRecordSchema>;
+
+export const RockdevBoulderRecordSchema = z
+  .object({
+    id: UuidSchema,
+    siteId: UuidSchema,
+    name: z.string().trim().min(1).max(240),
+    notes: z.string().trim().max(10_000).optional(),
+    source: RockdevBoulderSourceSchema,
+    createdAt: IsoDateTimeSchema,
+    photos: z.array(RockdevPhotoRecordSchema).max(1_000),
+  })
+  .strict();
+export type RockdevBoulderRecord = z.infer<typeof RockdevBoulderRecordSchema>;
+
+export const RockdevBoulderCreateResponseSchema = z
+  .object({
+    boulder: RockdevBoulderRecordSchema,
+    replayed: z.boolean(),
+  })
+  .strict();
+export type RockdevBoulderCreateResponse = z.infer<
+  typeof RockdevBoulderCreateResponseSchema
+>;
+
+export const RockdevSiteMediaCapabilitiesSchema = z
+  .object({
+    canAddBoulder: z.boolean(),
+    canAddPhoto: z.boolean(),
+    canDrawTopo: z.boolean(),
+    isAdmin: z.boolean(),
+  })
+  .strict();
+
+export const RockdevSiteMediaResponseSchema = z
+  .object({
+    siteId: UuidSchema,
+    acceptsNewBoulderMedia: z.boolean(),
+    boulders: z.array(RockdevBoulderRecordSchema).max(2_000),
+    capabilities: RockdevSiteMediaCapabilitiesSchema,
+  })
+  .strict();
+export type RockdevSiteMediaResponse = z.infer<
+  typeof RockdevSiteMediaResponseSchema
+>;
+
+export const RockdevPhotoReadAuthorizationResponseSchema = z
+  .object({
+    url: z.string().url(),
+    expiresAt: IsoDateTimeSchema,
+    sha256: Sha256Schema,
+  })
+  .strict();
+export type RockdevPhotoReadAuthorizationResponse = z.infer<
+  typeof RockdevPhotoReadAuthorizationResponseSchema
+>;
+
+export const RockdevPhotoDeleteResponseSchema = z
+  .object({
+    photoId: UuidSchema,
+    blobId: UuidSchema,
+    created: z.boolean(),
+    purgeRequestId: UuidSchema.optional(),
+  })
+  .strict();
+export type RockdevPhotoDeleteResponse = z.infer<
+  typeof RockdevPhotoDeleteResponseSchema
 >;

@@ -134,7 +134,16 @@ describe("API configuration", () => {
     ).rejects.toThrow(/complete set/u);
   });
 
-  it("loads five isolated browser clients, both console endpoints, and the Drawpile signer", async () => {
+  it("rejects a partial protected-media gateway configuration", async () => {
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+      }),
+    ).rejects.toThrow(/provided together/u);
+  });
+
+  it("loads isolated browser, Drawpile signer, and protected-media boundaries", async () => {
     const directory = await mkdtemp(join(tmpdir(), "topomare-api-config-"));
     const hubSecretFile = join(directory, "hub-secret");
     const gallerySecretFile = join(directory, "gallery-secret");
@@ -142,6 +151,7 @@ describe("API configuration", () => {
     const rockdevSecretFile = join(directory, "rockdev-secret");
     const operatorConsoleSecretFile = join(directory, "operator-console-secret");
     const drawpileKeyFile = join(directory, "drawpile-private.pem");
+    const mediaGatewayTokenFile = join(directory, "media-gateway-token");
     const privateKey = generateKeyPairSync("ed25519").privateKey.export({
       format: "pem",
       type: "pkcs8",
@@ -154,6 +164,7 @@ describe("API configuration", () => {
         writeFile(rockdevSecretFile, "rockdev-secret"),
         writeFile(operatorConsoleSecretFile, "operator-console-secret"),
         writeFile(drawpileKeyFile, privateKey),
+        writeFile(mediaGatewayTokenFile, "media-gateway-token"),
       ]);
       const config = await loadConfig({
         ...baseEnvironment,
@@ -165,6 +176,9 @@ describe("API configuration", () => {
         TOPOMARE_DRAWPILE_EXTAUTH_GROUP: "topomare-rockdev",
         TOPOMARE_DRAWPILE_SIGNING_KEY_ID: "drawpile-test-1",
         TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: drawpileKeyFile,
+        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: mediaGatewayTokenFile,
+        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: "2500",
       });
 
       expect(config.webApplications.map((application) => application.applicationKey)).toEqual([
@@ -201,6 +215,11 @@ describe("API configuration", () => {
         group: "topomare-rockdev",
         keyId: "drawpile-test-1",
         privateKey: privateKey.trim(),
+      });
+      expect(config.rockdevMediaGateway).toEqual({
+        origin: "https://media.test.invalid",
+        serviceToken: "media-gateway-token",
+        timeoutMs: 2_500,
       });
       expect(config.piwigoProviderNamespace).toBe("piwigo-production");
       expect(config.wabpGalleryService).toEqual({

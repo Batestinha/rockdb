@@ -33,6 +33,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { RockdevMapTileConfig } from "./config.js";
 import { createSite, loadSites, transitionSite } from "./site-api.js";
 import { SiteMap } from "./SiteMap.js";
+import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 
 const states: RockdevSiteState[] = [
   "POTENTIAL_UNVISITED",
@@ -78,11 +79,15 @@ export function RockdevWorkspace({
   merginError,
   tileConfig,
   tileError,
+  drawpileClientOrigin,
+  drawpileConfigurationError,
 }: {
   merginUrl?: string;
   merginError?: string;
   tileConfig?: RockdevMapTileConfig;
   tileError?: string;
+  drawpileClientOrigin?: string;
+  drawpileConfigurationError?: string;
 }) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<RockdevSiteState>();
@@ -381,6 +386,11 @@ export function RockdevWorkspace({
                     Change state
                   </Button>
                 ) : null}
+                <RockdevMediaPanel
+                  siteId={selectedSite.id}
+                  {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
+                  {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
+                />
               </Space>
             </Card>
           ) : (

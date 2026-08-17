@@ -9,9 +9,15 @@ import {
   PiwigoServiceOperationAuthorizationRequestV1Schema,
   PiwigoServiceOperationAuthorizationResponseV1Schema,
   PiwigoSubjectAuthorizationRequestV1Schema,
+  RockdevBoulderCreateRequestSchema,
+  RockdevLineCreateRequestSchema,
+  RockdevPhotoDeleteRequestSchema,
+  RockdevPhotoUploadCompletionRequestSchema,
+  RockdevPhotoUploadIntentRequestSchema,
   RockdevSiteCreateRequestSchema,
   RockdevSiteStateSchema,
   RockdevSiteTransitionRequestSchema,
+  RockdevTopoStartRequestSchema,
   UuidSchema,
 } from "@topomare/contracts";
 import cookie from "@fastify/cookie";
@@ -56,6 +62,7 @@ import {
 import {
   RockdevPhotoPolicyError,
   RockdevPhotoService,
+  type RockdevMediaGateway,
 } from "./rockdev/photo-service.js";
 import {
   RockdevSiteService,
@@ -87,10 +94,10 @@ const CatalogTreeQuerySchema = z
 
 const CatalogProposalParamsSchema = z.object({ proposalId: UuidSchema }).strict();
 const RockdevPhotoParamsSchema = z.object({ photoId: UuidSchema }).strict();
-const RockdevPhotoDeleteBodySchema = z
-  .object({ reason: z.string().trim().min(1).max(2_000) })
-  .strict();
 const RockdevSiteParamsSchema = z.object({ siteId: UuidSchema }).strict();
+const RockdevBoulderParamsSchema = z.object({ boulderId: UuidSchema }).strict();
+const RockdevUploadParamsSchema = z.object({ uploadId: UuidSchema }).strict();
+const RockdevDrawingParamsSchema = z.object({ drawingDocumentId: UuidSchema }).strict();
 const RockdevSiteListQuerySchema = z
   .object({
     q: z.string().trim().max(240).default(""),
@@ -146,6 +153,7 @@ export function createServer(input: {
   sessionIdleSeconds?: number;
   sessionAbsoluteSeconds?: number;
   drawpileExternalAuth?: DrawpileExternalAuthService;
+  rockdevMediaGateway?: RockdevMediaGateway;
   piwigoProviderNamespace?: string;
   wabpProviderNamespace?: string;
   galleryServiceIdentityVerifier?: ServiceIdentityVerifier;
@@ -239,7 +247,11 @@ export function createServer(input: {
   const proposals = new CatalogProposalService(input.pool);
   const publications = new CatalogPublicationService(input.pool);
   const catalogRead = new CatalogReadService(input.pool);
-  const rockdevPhotos = new RockdevPhotoService(input.pool);
+  const rockdevPhotos = new RockdevPhotoService(
+    input.pool,
+    access,
+    input.rockdevMediaGateway,
+  );
   const rockdevSites = new RockdevSiteService(input.pool, access);
 
   const requireCsrf = async (request: Parameters<typeof requirePrincipal>[0], reply: Parameters<typeof requirePrincipal>[1]) => {
@@ -897,6 +909,231 @@ export function createServer(input: {
     },
   );
 
+  const rockdevMediaErrorResponse = (
+    error: unknown,
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    if (!(error instanceof RockdevPhotoPolicyError)) throw error;
+    const statusCode =
+      error.code === "permission_denied" ||
+      error.code === "not_photo_uploader" ||
+      error.code === "photo_frozen" ||
+      error.code === "upload_not_owned"
+        ? 403
+        : error.code === "site_not_found" ||
+            error.code === "boulder_not_found" ||
+            error.code === "photo_not_found" ||
+            error.code === "drawing_not_found" ||
+            error.code === "upload_not_found"
+          ? 404
+          : error.code === "media_gateway_unavailable"
+            ? 503
+            : 409;
+    return reply.code(statusCode).send({
+      error: error.code,
+      message: error.message,
+      ...(error.permission ? { requiredPermission: error.permission } : {}),
+      ...(error.accessReason ? { reason: error.accessReason } : {}),
+    });
+  };
+
+  const rockdevBrowserReadHandlers = [
+    setNoStore,
+    requirePrincipal,
+    requireWebSession,
+    requireApplicationLaunch,
+    requireRockdevWebSession,
+  ];
+  const rockdevBrowserMutationHandlers = [
+    ...rockdevBrowserReadHandlers,
+    requireCsrf,
+  ];
+
+  server.get(
+    "/v1/rockdev/sites/:siteId/media",
+    { preHandler: rockdevBrowserReadHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevSiteParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_media_site",
+          issues: params.error.issues,
+        });
+      }
+      try {
+        return await rockdevPhotos.listSiteMedia(principal.userId, params.data.siteId);
+      } catch (error) {
+        return rockdevMediaErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/sites/:siteId/boulders",
+    { preHandler: rockdevBrowserMutationHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevSiteParamsSchema.safeParse(request.params);
+      const body = RockdevBoulderCreateRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_boulder_creation",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        const result = await rockdevPhotos.createBoulder(
+          principal.userId,
+          params.data.siteId,
+          body.data,
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) {
+        return rockdevMediaErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/boulders/:boulderId/photo-uploads",
+    { preHandler: rockdevBrowserMutationHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevBoulderParamsSchema.safeParse(request.params);
+      const body = RockdevPhotoUploadIntentRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_photo_upload_intent",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        return reply.code(201).send(
+          await rockdevPhotos.createUploadIntent(
+            principal.userId,
+            params.data.boulderId,
+            body.data,
+          ),
+        );
+      } catch (error) {
+        return rockdevMediaErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/photo-uploads/:uploadId/complete",
+    { preHandler: rockdevBrowserMutationHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevUploadParamsSchema.safeParse(request.params);
+      const body = RockdevPhotoUploadCompletionRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_photo_upload_completion",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        return await rockdevPhotos.completeUpload(
+          principal.userId,
+          params.data.uploadId,
+          body.data,
+        );
+      } catch (error) {
+        return rockdevMediaErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.get(
+    "/v1/rockdev/photos/:photoId/read-authorization",
+    { preHandler: rockdevBrowserReadHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevPhotoParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_photo_read_authorization",
+          issues: params.error.issues,
+        });
+      }
+      try {
+        return await rockdevPhotos.authorizePhotoRead(principal.userId, params.data.photoId);
+      } catch (error) {
+        return rockdevMediaErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/photos/:photoId/topo",
+    { preHandler: rockdevBrowserMutationHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevPhotoParamsSchema.safeParse(request.params);
+      const body = RockdevTopoStartRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_topo_start",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        const result = await rockdevPhotos.startTopo(
+          principal.userId,
+          params.data.photoId,
+          body.data,
+        );
+        return reply.code(result.created ? 201 : 200).send(result);
+      } catch (error) {
+        return rockdevMediaErrorResponse(error, reply);
+      }
+    },
+  );
+
+  server.post(
+    "/v1/rockdev/drawing-documents/:drawingDocumentId/lines",
+    { preHandler: rockdevBrowserMutationHandlers },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const params = RockdevDrawingParamsSchema.safeParse(request.params);
+      const body = RockdevLineCreateRequestSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: "invalid_rockdev_topo_line",
+          issues: [
+            ...(params.success ? [] : params.error.issues),
+            ...(body.success ? [] : body.error.issues),
+          ],
+        });
+      }
+      try {
+        const result = await rockdevPhotos.createLine(
+          principal.userId,
+          params.data.drawingDocumentId,
+          body.data,
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) {
+        return rockdevMediaErrorResponse(error, reply);
+      }
+    },
+  );
+
   if (input.drawpileExternalAuth) {
     server.get("/v1/drawpile/auth/contract", async (_request, reply) => {
       reply.header("cache-control", "no-store");
@@ -943,11 +1180,11 @@ export function createServer(input: {
 
   server.delete(
     "/v1/rockdev/photos/:photoId",
-    { preHandler: [requirePrincipal, requireCsrf] },
+    { preHandler: rockdevBrowserMutationHandlers },
     async (request, reply) => {
       const principal = requireResolvedPrincipal(request);
       const params = RockdevPhotoParamsSchema.safeParse(request.params);
-      const body = RockdevPhotoDeleteBodySchema.safeParse(request.body);
+      const body = RockdevPhotoDeleteRequestSchema.safeParse(request.body);
       if (!params.success || !body.success) {
         return reply.code(400).send({
           error: "invalid_photo_deletion_request",
@@ -964,11 +1201,7 @@ export function createServer(input: {
           reason: body.data.reason,
         });
       } catch (error) {
-        if (error instanceof RockdevPhotoPolicyError) {
-          const statusCode = error.code === "photo_not_found" ? 404 : 403;
-          return reply.code(statusCode).send({ error: error.code, message: error.message });
-        }
-        throw error;
+        return rockdevMediaErrorResponse(error, reply);
       }
     },
   );

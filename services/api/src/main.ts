@@ -6,6 +6,7 @@ import {
   DrawpileTokenSigner,
 } from "./drawpile-auth-service.js";
 import { createServer } from "./server.js";
+import { HttpRockdevMediaGateway } from "./rockdev/media-gateway.js";
 
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
@@ -31,6 +32,13 @@ const drawpileExternalAuth = config.drawpileExternalAuth
       },
     )
   : undefined;
+const rockdevMediaGateway = config.rockdevMediaGateway
+  ? new HttpRockdevMediaGateway(
+      config.rockdevMediaGateway.origin,
+      config.rockdevMediaGateway.serviceToken,
+      config.rockdevMediaGateway.timeoutMs,
+    )
+  : undefined;
 const server = createServer({
   pool,
   identityVerifier,
@@ -42,6 +50,7 @@ const server = createServer({
   wabpProviderNamespace: config.wabpGalleryService.providerNamespace,
   galleryServiceIdentityVerifier,
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
+  ...(rockdevMediaGateway ? { rockdevMediaGateway } : {}),
 });
 
 const shutdown = async (): Promise<void> => {

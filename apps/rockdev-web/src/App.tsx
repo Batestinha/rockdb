@@ -1,6 +1,7 @@
 import { AppShell, AuthGate } from "@topomare/web-ui";
 import { DrawpileAuthPage } from "./DrawpileAuthPage.js";
 import {
+  configuredDrawpileClientUrl,
   configuredMerginProjectUrl,
   configuredRockdevMapTiles,
 } from "./config.js";
@@ -11,10 +12,22 @@ function RockdevHome({ userName }: { userName: string }) {
   let merginConfigurationError: string | undefined;
   let tileConfig: ReturnType<typeof configuredRockdevMapTiles>;
   let tileConfigurationError: string | undefined;
+  let drawpileClientOrigin: string | undefined;
+  let drawpileConfigurationError: string | undefined;
   try {
     merginUrl = configuredMerginProjectUrl(import.meta.env.VITE_ROCKDEV_MERGIN_URL);
   } catch (error) {
     merginConfigurationError = error instanceof Error ? error.message : "Invalid Mergin URL.";
+  }
+  try {
+    drawpileClientOrigin = configuredDrawpileClientUrl(
+      import.meta.env.VITE_ROCKDEV_DRAWPILE_CLIENT_URL,
+    );
+    if (!drawpileClientOrigin) {
+      drawpileConfigurationError = "The self-hosted Drawpile client origin is not configured for this build.";
+    }
+  } catch (error) {
+    drawpileConfigurationError = error instanceof Error ? error.message : "Invalid Drawpile client origin.";
   }
   try {
     tileConfig = configuredRockdevMapTiles(
@@ -38,6 +51,8 @@ function RockdevHome({ userName }: { userName: string }) {
         {...(merginConfigurationError ? { merginError: merginConfigurationError } : {})}
         {...(tileConfig ? { tileConfig } : {})}
         {...(tileConfigurationError ? { tileError: tileConfigurationError } : {})}
+        {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
+        {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
       />
     </AppShell>
   );

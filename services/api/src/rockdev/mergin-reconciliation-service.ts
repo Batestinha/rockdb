@@ -1210,9 +1210,9 @@ export class MerginReconciliationService {
       await client.query(
         `
           INSERT INTO rockdev.boulders (
-            id, site_id, name, notes, source_project_id, source_feature_id,
+            id, site_id, name, notes, source_kind, source_project_id, source_feature_id,
             current_source_version, created_by
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          ) VALUES ($1, $2, $3, $4, 'MERGIN', $5, $6, $7, $8)
         `,
         [
           boulderId,

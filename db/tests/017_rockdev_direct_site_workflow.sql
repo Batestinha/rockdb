@@ -124,19 +124,19 @@ DO $test$
 BEGIN
   BEGIN
     INSERT INTO rockdev.boulders (
-      id, site_id, name, source_project_id, source_feature_id,
+      id, site_id, name, source_kind, source_project_id, source_feature_id,
       current_source_version, created_by
     ) VALUES (
       '17000000-0000-4000-8000-000000000040',
       '17000000-0000-4000-8000-000000000030',
-      'Rejected boulder', 'direct-workflow-busted-policy',
+      'Rejected boulder', 'MERGIN', 'direct-workflow-busted-policy',
       '17000000-0000-4000-8000-000000000041', 1,
       '17000000-0000-4000-8000-000000000001'
     );
     RAISE EXCEPTION 'expected boulder rejection on busted site';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM = 'expected boulder rejection on busted site'
-       OR position('busted site cannot accept new boulders' IN SQLERRM) = 0 THEN
+       OR position('unavailable site cannot accept new boulders' IN SQLERRM) = 0 THEN
       RAISE;
     END IF;
   END;
@@ -155,12 +155,12 @@ INSERT INTO rockdev.development_sites (
   '17000000-0000-4000-8000-000000000001'
 );
 INSERT INTO rockdev.boulders (
-  id, site_id, name, source_project_id, source_feature_id,
+  id, site_id, name, source_kind, source_project_id, source_feature_id,
   current_source_version, created_by
 ) VALUES (
   '17000000-0000-4000-8000-000000000052',
   '17000000-0000-4000-8000-000000000050',
-  'Existing boulder', 'direct-workflow-busted-policy',
+  'Existing boulder', 'MERGIN', 'direct-workflow-busted-policy',
   '17000000-0000-4000-8000-000000000053', 1,
   '17000000-0000-4000-8000-000000000001'
 );
@@ -172,20 +172,22 @@ DO $test$
 BEGIN
   BEGIN
     INSERT INTO rockdev.photo_upload_intents (
-      id, boulder_id, uploader_user_id, original_file_name, staged_object_key,
+      id, boulder_id, uploader_user_id, mutation_id, request_sha256,
+      original_file_name, staged_object_key,
       expected_sha256, expected_byte_size, expected_mime_type,
       expected_width, expected_height, captured_at, expires_at
     ) VALUES (
       '17000000-0000-4000-8000-000000000060',
       '17000000-0000-4000-8000-000000000052',
       '17000000-0000-4000-8000-000000000001',
+      '17000000-0000-4000-8000-000000000061', repeat('5', 64),
       'boulder.jpg', 'staged/direct-workflow-test.jpg', repeat('6', 64),
       100, 'image/jpeg', 10, 10, clock_timestamp(), clock_timestamp() + interval '1 hour'
     );
     RAISE EXCEPTION 'expected photo rejection on busted site';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM = 'expected photo rejection on busted site'
-       OR position('busted site cannot accept new photos' IN SQLERRM) = 0 THEN
+       OR position('unavailable site or boulder cannot accept new photos' IN SQLERRM) = 0 THEN
       RAISE;
     END IF;
   END;

@@ -8,7 +8,7 @@ import {
   DrawpileExternalAuthRequestSchema,
   DrawpileIdentityResponseSchema,
   DrawpileHistoryIndexSchema,
-  DrawpileProvisioningContractV1Schema,
+  DrawpileProvisioningContractV2Schema,
   IdentityLedgerImportExpectationsV1Schema,
   IdentityLedgerImportReportV1Schema,
   IdentityMigrationLedgerV2Schema,
@@ -318,6 +318,7 @@ describe("Rockdev mutation contracts", () => {
     ).toBe(false);
     expect(
       RockdevPhotoUploadIntentRequestSchema.safeParse({
+        mutationId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
         fileName: "boulder.jpg",
         byteSize: 100,
         mimeType: "image/jpeg",
@@ -333,6 +334,7 @@ describe("Rockdev mutation contracts", () => {
   it("requires catalog target and observed base version as a pair for a line", () => {
     expect(
       RockdevLineCreateRequestSchema.safeParse({
+        mutationId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
         label: "1",
         problemName: "Slab",
         targetCatalogEntityId: siteId,
@@ -353,24 +355,29 @@ describe("Rockdev mutation contracts", () => {
 
   it("uses revocable authenticated route layers instead of sticky TRUSTED grants", () => {
     const contract = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       drawingDocumentId: userId,
       photoId: siteId,
       backgroundBlobId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
       backgroundBlobSha256: "a".repeat(64),
       backgroundPixelSha256: "b".repeat(64),
       sessionAlias: "topo-0000000000000000001",
-      adminDescription: "topomare-topo-v1",
+      adminDescription: "topomare-topo-v2",
       adminDescriptionSha256: "c".repeat(64),
       resetThreshold: 0,
-      photoLayer: { role: "PHOTO", position: "BOTTOM", writePolicy: "OPERATOR_ONLY" },
+      photoLayer: {
+        role: "PHOTO",
+        position: "BOTTOM",
+        writePolicy: "OPERATOR_ONLY",
+        locked: true,
+      },
       routeLayerPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
       annotationPolicy: "REJECT_AT_EXPORT",
       putImagePolicy: "OPERATOR_ONLY",
     };
-    expect(DrawpileProvisioningContractV1Schema.safeParse(contract).success).toBe(true);
+    expect(DrawpileProvisioningContractV2Schema.safeParse(contract).success).toBe(true);
     expect(
-      DrawpileProvisioningContractV1Schema.safeParse({
+      DrawpileProvisioningContractV2Schema.safeParse({
         ...contract,
         routeLayerPolicy: "TRUSTED_ROUTE_BRUSH_ONLY",
       }).success,

@@ -35,6 +35,9 @@ architecture document are complete.
 The repository currently contains the identity and permission ledger,
 authenticated hub/catalog foundations, canonical catalog publication,
 Rockdev map/list and state-transition workflow, intake/drawing ledgers, and
-pre-production Mergin and Drawpile
-boundaries. Live Mergin polling, the reviewed Drawpile browser/agent build, and
-the coordinated Piwigo/WABP cutover remain release gates.
+direct boulder, protected-photo, and transactionally frozen topo workflows.
+The protected-media gateway and Drawpile provisioning/layer commands have
+strict application contracts, but their live workers are not deployed here.
+Live Mergin polling, reviewed Mergin attachment import, the reviewed Drawpile
+browser/agent build and export verifier, catalog promotion, and the coordinated
+Piwigo/WABP cutover remain release gates.
