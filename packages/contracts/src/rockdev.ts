@@ -21,6 +21,15 @@ export const RockdevSiteStateSchema = z.enum([
 ]);
 export type RockdevSiteState = z.infer<typeof RockdevSiteStateSchema>;
 
+export const RockdevProtectedPhotoMimeTypeSchema = z.enum([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+export type RockdevProtectedPhotoMimeType = z.infer<
+  typeof RockdevProtectedPhotoMimeTypeSchema
+>;
+
 export const MerginEntityKindSchema = z.enum([
   "AREA",
   "SITE",
@@ -94,7 +103,7 @@ export const MerginPhotoPayloadSchema = z
       ),
     sha256: Sha256Schema,
     byteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    mimeType: z.string().trim().min(1).max(255),
+    mimeType: RockdevProtectedPhotoMimeTypeSchema,
     width: z.number().int().positive().max(2_147_483_647),
     height: z.number().int().positive().max(2_147_483_647),
     capturedAt: IsoDateTimeSchema,
@@ -194,7 +203,7 @@ export const RockdevPhotoUploadIntentRequestSchema = z
     mutationId: UuidSchema,
     fileName: z.string().trim().min(1).max(255),
     byteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    mimeType: z.string().trim().min(1).max(255),
+    mimeType: RockdevProtectedPhotoMimeTypeSchema,
     sha256: Sha256Schema,
     width: z.number().int().positive().max(2_147_483_647),
     height: z.number().int().positive().max(2_147_483_647),
@@ -779,7 +788,7 @@ export const RockdevPhotoRecordSchema = z
     source: RockdevPhotoSourceSchema,
     blobSha256: Sha256Schema,
     canonicalPixelSha256: Sha256Schema,
-    mimeType: z.string().trim().min(1).max(255),
+    mimeType: RockdevProtectedPhotoMimeTypeSchema,
     width: z.number().int().positive(),
     height: z.number().int().positive(),
     capturedAt: IsoDateTimeSchema,

@@ -452,6 +452,21 @@ describe("Rockdev direct site contract", () => {
 });
 
 describe("Rockdev mutation contracts", () => {
+  it("accepts only the protected-media gateway's three raster formats", () => {
+    expect(
+      RockdevPhotoUploadIntentRequestSchema.safeParse({
+        mutationId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
+        fileName: "unsafe.svg",
+        byteSize: 100,
+        mimeType: "image/svg+xml",
+        sha256: "a".repeat(64),
+        width: 10,
+        height: 10,
+        capturedAt: "2026-08-17T12:00:00.000Z",
+      }).success,
+    ).toBe(false);
+  });
+
   it("never accepts an actor or an admin assertion from request JSON", () => {
     expect(
       RockdevPhotoDeleteRequestSchema.safeParse({

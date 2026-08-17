@@ -305,6 +305,7 @@ export function RockdevMediaPanel({
                               src={photoUrls[photo.id]!}
                               alt={`Protected boulder photo for ${boulder.name}`}
                               className="boulder-photo"
+                              referrerPolicy="no-referrer"
                             />
                           ) : (
                             <Alert type="warning" message="Preview authorization unavailable" />

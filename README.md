@@ -35,13 +35,13 @@ architecture document are complete.
 The repository currently contains the identity and permission ledger,
 authenticated hub/catalog foundations, canonical catalog publication,
 Rockdev map/hierarchy and state-transition workflow, intake/drawing ledgers,
-direct boulder, protected-photo, transactionally frozen topo workflows, and
-immutable curator-reviewed Rockdev-to-Catalog proposal submission.
-The protected-media gateway and Drawpile provisioning/layer commands have
-strict application contracts, but their live workers are not deployed here.
-Mergin now has a digest-pinned, deployment-disabled production target plus a
-native exact-version GeoPackage/GeoDiff extractor and durable sequential poller.
+direct boulder, protected-photo, transactionally frozen topo workflows,
+immutable curator-reviewed Rockdev-to-Catalog proposal submission, and a
+separate capability-authenticated protected-media gateway. The gateway and
+Drawpile provisioning/layer commands are not deployed in the live environment.
+Mergin has a digest-pinned, deployment-disabled production target, native
+exact-version GeoPackage/GeoDiff extraction, and a durable sequential poller.
 Reviewed Mergin desktop/mobile acceptance, account/project provisioning,
-attachment import, backup/restore rehearsal, the reviewed Drawpile browser/agent
-build and export verifier, Catalog topo-media import/review UI, production
+attachment import, coordinated backup/restore rehearsal, the reviewed Drawpile
+browser/agent build and export verifier, Catalog topo-media import, production
 deployment, and the coordinated Piwigo/WABP cutover remain release gates.
