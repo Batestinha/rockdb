@@ -1,6 +1,9 @@
 import { Sha256Schema, UuidSchema } from "@topomare/contracts";
 import { z } from "zod";
-import type { RockdevMediaGateway } from "./photo-service.js";
+import {
+  RockdevMediaGatewayRejection,
+  type RockdevMediaGateway,
+} from "./photo-service.js";
 
 const HttpUrlSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
@@ -61,6 +64,18 @@ const ReadAuthorizationResponseSchema = z
     sha256: Sha256Schema,
     url: HttpUrlSchema,
     expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+
+const DeterministicGatewayRejectionSchema = z
+  .object({
+    error: z.enum([
+      "upload_not_finalizable",
+      "upload_bytes_rejected",
+      "image_decode_rejected",
+      "image_evidence_rejected",
+      "storage_not_found",
+    ]),
   })
   .strict();
 
@@ -178,6 +193,20 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
       throw new RockdevMediaGatewayError("media gateway request failed");
     }
     if (!response.ok) {
+      const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
+      if (contentType === "application/json" && response.status >= 400 && response.status < 500) {
+        try {
+          const text = await response.text();
+          if (text.length > 0 && text.length <= 65_536) {
+            const rejection = DeterministicGatewayRejectionSchema.safeParse(JSON.parse(text));
+            if (rejection.success) {
+              throw new RockdevMediaGatewayRejection(rejection.data.error, response.status);
+            }
+          }
+        } catch (error) {
+          if (error instanceof RockdevMediaGatewayRejection) throw error;
+        }
+      }
       throw new RockdevMediaGatewayError(`media gateway rejected request (${response.status})`);
     }
     const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();

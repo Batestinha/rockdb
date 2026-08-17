@@ -85,9 +85,15 @@ Protected bytes are not served from the API process. A separately authenticated
 media gateway issues exact upload and read authorizations and, at upload
 completion, returns independently measured byte SHA-256, size, MIME type,
 dimensions, canonical pixel SHA-256, and decoder SHA-256. Rockdev accepts only
-the declared content-addressed object identity. Gateway failures are exposed as
-a generic unavailable result; upstream details and credentials never cross the
-browser boundary.
+the declared content-addressed object identity. A completion retry asks the
+gateway for that upload ID's exact durable finalization receipt even after the
+authorization deadline; it accepts the receipt only when its immutable
+declaration bindings and pre-deadline verification timestamp match. An expired
+upload with no finalization receipt transitions terminally with an audit event
+and outbox event in the same database commit. Successful protected-read
+authorization is audited without storing its URL or capability. Gateway
+failures are exposed as a generic unavailable result; upstream details and
+credentials never cross the browser boundary.
 
 ## Deployment gate
 

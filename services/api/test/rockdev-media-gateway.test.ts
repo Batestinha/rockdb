@@ -3,6 +3,7 @@ import {
   HttpRockdevMediaGateway,
   RockdevMediaGatewayError,
 } from "../src/rockdev/media-gateway.js";
+import { RockdevMediaGatewayRejection } from "../src/rockdev/photo-service.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -154,6 +155,35 @@ describe("Rockdev protected-media HTTP gateway", () => {
     );
     await expect(
       rejectedGateway.finalizeUpload({ uploadId, stagedObjectKey }),
+    ).rejects.toBeInstanceOf(RockdevMediaGatewayError);
+  });
+
+  it("preserves only reviewed deterministic finalization rejections for domain handling", async () => {
+    const expiredGateway = new HttpRockdevMediaGateway(
+      "https://media.test.invalid",
+      "token",
+      1_000,
+      vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({ error: "upload_not_finalizable" }, 409),
+      ),
+    );
+    await expect(
+      expiredGateway.finalizeUpload({ uploadId, stagedObjectKey }),
+    ).rejects.toMatchObject<Partial<RockdevMediaGatewayRejection>>({
+      gatewayCode: "upload_not_finalizable",
+      statusCode: 409,
+    });
+
+    const unknownRejectionGateway = new HttpRockdevMediaGateway(
+      "https://media.test.invalid",
+      "token",
+      1_000,
+      vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({ error: "unreviewed_gateway_code" }, 409),
+      ),
+    );
+    await expect(
+      unknownRejectionGateway.finalizeUpload({ uploadId, stagedObjectKey }),
     ).rejects.toBeInstanceOf(RockdevMediaGatewayError);
   });
 });

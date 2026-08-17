@@ -3,6 +3,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AccessService } from "../src/access-service.js";
 import {
+  RockdevMediaGatewayRejection,
   RockdevPhotoPolicyError,
   RockdevPhotoService,
   type RockdevMediaGateway,
@@ -25,9 +26,18 @@ class VerifiedMediaGateway implements RockdevMediaGateway {
     sha256: string;
     byteSize: number;
     mimeType: string;
+    expiresAt: string;
   }>();
+  readonly finalized = new Map<
+    string,
+    Awaited<ReturnType<RockdevMediaGateway["finalizeUpload"]>>
+  >();
   corruptNextFinalize = false;
   failNextRead = false;
+  timeoutAfterNextFinalize = false;
+  finalizeCalls = 0;
+
+  constructor(private readonly now: () => Date = () => new Date()) {}
 
   async authorizeUpload(input: Parameters<RockdevMediaGateway["authorizeUpload"]>[0]) {
     this.declarations.set(input.uploadId, {
@@ -35,6 +45,7 @@ class VerifiedMediaGateway implements RockdevMediaGateway {
       sha256: input.expectedSha256,
       byteSize: input.expectedByteSize,
       mimeType: input.expectedMimeType,
+      expiresAt: input.expiresAt,
     });
     return {
       uploadUrl: `https://media.test.invalid/uploads/${input.uploadId}`,
@@ -47,13 +58,19 @@ class VerifiedMediaGateway implements RockdevMediaGateway {
   }
 
   async finalizeUpload(input: Parameters<RockdevMediaGateway["finalizeUpload"]>[0]) {
+    this.finalizeCalls += 1;
+    const replay = this.finalized.get(input.uploadId);
+    if (replay) return replay;
     const declaration = this.declarations.get(input.uploadId);
     if (!declaration || declaration.stagedObjectKey !== input.stagedObjectKey) {
       throw new Error("missing test upload declaration");
     }
+    if (new Date(declaration.expiresAt).getTime() <= this.now().getTime()) {
+      throw new RockdevMediaGatewayRejection("upload_not_finalizable", 409);
+    }
     const sha256 = this.corruptNextFinalize ? "e".repeat(64) : declaration.sha256;
     this.corruptNextFinalize = false;
-    return {
+    const finalized = {
       objectKey: `sha256/${sha256.slice(0, 2)}/${sha256}`,
       sha256,
       byteSize: declaration.byteSize,
@@ -62,8 +79,14 @@ class VerifiedMediaGateway implements RockdevMediaGateway {
       height: 480,
       canonicalPixelSha256: "c".repeat(64),
       pixelDecoderSha256: "d".repeat(64),
-      verifiedAt: "2026-08-17T12:00:00.000Z",
+      verifiedAt: this.now().toISOString(),
     };
+    this.finalized.set(input.uploadId, finalized);
+    if (this.timeoutAfterNextFinalize) {
+      this.timeoutAfterNextFinalize = false;
+      throw new Error("simulated timeout after durable gateway finalization");
+    }
+    return finalized;
   }
 
   async authorizeRead(input: Parameters<RockdevMediaGateway["authorizeRead"]>[0]) {
@@ -235,10 +258,41 @@ describe("Rockdev direct boulder, protected-photo, and topo lifecycle", () => {
     gateway.failNextRead = true;
     await expect(media.authorizePhotoRead(contributorId, routePhoto.photoId)).rejects
       .toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "media_gateway_unavailable" });
+    expect(
+      (
+        await pool.query<{ count: number }>(
+          `
+            SELECT count(*)::int AS count
+            FROM audit.events
+            WHERE action = 'rockdev.photo.read_authorization.issued'
+              AND target_id = $1::text
+          `,
+          [routePhoto.photoId],
+        )
+      ).rows[0]?.count,
+    ).toBe(0);
     await expect(media.authorizePhotoRead(noAccessId, routePhoto.photoId)).rejects
       .toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "permission_denied" });
-    await expect(media.authorizePhotoRead(contributorId, routePhoto.photoId)).resolves
-      .toMatchObject({ sha256: routeDigest });
+    const readAuthorization = await media.authorizePhotoRead(contributorId, routePhoto.photoId);
+    expect(readAuthorization).toMatchObject({ sha256: routeDigest });
+    const readAudit = (
+      await pool.query<{ detail: Record<string, unknown> }>(
+        `
+          SELECT detail
+          FROM audit.events
+          WHERE action = 'rockdev.photo.read_authorization.issued'
+            AND target_id = $1::text
+        `,
+        [routePhoto.photoId],
+      )
+    ).rows;
+    expect(readAudit).toEqual([{
+      detail: {
+        blobSha256: routeDigest,
+        expiresAt: readAuthorization.expiresAt,
+      },
+    }]);
+    expect(JSON.stringify(readAudit)).not.toMatch(/url|capability|cap\b/iu);
     const beforeTopo = await media.listSiteMedia(contributorId, createdSite.site.id);
     const listedRoutePhoto = beforeTopo.boulders[0]?.photos.find(
       (photo) => photo.id === routePhoto.photoId,
@@ -405,5 +459,213 @@ describe("Rockdev direct boulder, protected-photo, and topo lifecycle", () => {
       outbox_count: 3,
       idempotency_count: 3,
     });
+  });
+
+  it("recovers the exact durable gateway receipt after a finalize timeout and intent expiry", async () => {
+    let nowMs = Date.now() + 60_000;
+    const now = () => new Date(nowMs);
+    const gateway = new VerifiedMediaGateway(now);
+    const access = new AccessService(pool);
+    const media = new RockdevPhotoService(pool, access, gateway, now);
+    const sites = new RockdevSiteService(pool, access);
+    const createdSite = await sites.create(contributorId, {
+      mutationId: randomUUID(),
+      name: `Finalize recovery ${randomUUID()}`,
+      location: { type: "Point", coordinates: [-9.11, 38.7] },
+    });
+    const boulder = await media.createBoulder(contributorId, createdSite.site.id, {
+      mutationId: randomUUID(),
+      name: "Finalize recovery block",
+    });
+    const digest = `${randomUUID().replaceAll("-", "")}${randomUUID().replaceAll("-", "")}`;
+    const intent = await media.createUploadIntent(contributorId, boulder.boulder.id, {
+      mutationId: randomUUID(),
+      fileName: "recovery.jpg",
+      byteSize: 4_096,
+      mimeType: "image/jpeg",
+      sha256: digest,
+      width: 640,
+      height: 480,
+      capturedAt: now().toISOString(),
+    });
+
+    await expect(media.completeUpload(otherContributorId, intent.uploadId, {})).rejects
+      .toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "upload_not_owned" });
+    expect(gateway.finalizeCalls).toBe(0);
+
+    gateway.timeoutAfterNextFinalize = true;
+    await expect(media.completeUpload(contributorId, intent.uploadId, {})).rejects
+      .toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "media_gateway_unavailable" });
+    expect(gateway.finalizeCalls).toBe(1);
+    expect(gateway.finalized.has(intent.uploadId)).toBe(true);
+    expect(
+      (
+        await pool.query<{ state: string; submission_count: number }>(
+          `
+            SELECT intent.state,
+                   (SELECT count(*)::int FROM rockdev.photo_submissions
+                    WHERE upload_intent_id = intent.id) AS submission_count
+            FROM rockdev.photo_upload_intents AS intent
+            WHERE intent.id = $1
+          `,
+          [intent.uploadId],
+        )
+      ).rows[0],
+    ).toEqual({ state: "PENDING", submission_count: 0 });
+
+    nowMs += 16 * 60 * 1_000;
+    const recovered = await media.completeUpload(contributorId, intent.uploadId, {});
+    expect(recovered).toMatchObject({ uploadId: intent.uploadId, blobSha256: digest });
+    expect(gateway.finalizeCalls).toBe(2);
+    await expect(media.completeUpload(contributorId, intent.uploadId, {})).resolves.toEqual(recovered);
+    expect(gateway.finalizeCalls).toBe(2);
+    expect(
+      (
+        await pool.query<{ state: string; submission_count: number; accepted_count: number }>(
+          `
+            SELECT intent.state,
+                   (SELECT count(*)::int FROM rockdev.photo_submissions
+                    WHERE upload_intent_id = intent.id) AS submission_count,
+                   (SELECT count(*)::int FROM audit.events
+                    WHERE action = 'rockdev.photo.direct.accepted'
+                      AND detail ->> 'uploadId' = intent.id::text) AS accepted_count
+            FROM rockdev.photo_upload_intents AS intent
+            WHERE intent.id = $1
+          `,
+          [intent.uploadId],
+        )
+      ).rows[0],
+    ).toEqual({ state: "COMPLETED", submission_count: 1, accepted_count: 1 });
+  });
+
+  it("commits deterministic expired-finalization closure with audit and outbox evidence", async () => {
+    let nowMs = Date.now() + 60_000;
+    const now = () => new Date(nowMs);
+    const gateway = new VerifiedMediaGateway(now);
+    const access = new AccessService(pool);
+    const media = new RockdevPhotoService(pool, access, gateway, now);
+    const sites = new RockdevSiteService(pool, access);
+    const createdSite = await sites.create(contributorId, {
+      mutationId: randomUUID(),
+      name: `Finalize expiry ${randomUUID()}`,
+      location: { type: "Point", coordinates: [-9.1, 38.69] },
+    });
+    const boulder = await media.createBoulder(contributorId, createdSite.site.id, {
+      mutationId: randomUUID(),
+      name: "Finalize expiry block",
+    });
+    const intent = await media.createUploadIntent(contributorId, boulder.boulder.id, {
+      mutationId: randomUUID(),
+      fileName: "expired.jpg",
+      byteSize: 4_096,
+      mimeType: "image/jpeg",
+      sha256: "7".repeat(64),
+      width: 640,
+      height: 480,
+      capturedAt: now().toISOString(),
+    });
+
+    nowMs += 16 * 60 * 1_000;
+    await expect(media.completeUpload(contributorId, intent.uploadId, {})).rejects
+      .toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "upload_expired" });
+    expect(gateway.finalizeCalls).toBe(1);
+    const evidence = (
+      await pool.query<{
+        state: string;
+        audit_count: number;
+        outbox_count: number;
+        outbox_payload: Record<string, unknown>;
+        submission_count: number;
+      }>(
+        `
+          SELECT intent.state,
+                 (SELECT count(*)::int FROM audit.events
+                  WHERE action = 'rockdev.photo.upload_intent.expired'
+                    AND target_id = intent.id::text) AS audit_count,
+                 (SELECT count(*)::int FROM rockdev.outbox
+                  WHERE topic = 'rockdev.photo.upload_intent.expired'
+                    AND aggregate_id = intent.id) AS outbox_count,
+                 (SELECT payload FROM rockdev.outbox
+                  WHERE topic = 'rockdev.photo.upload_intent.expired'
+                    AND aggregate_id = intent.id) AS outbox_payload,
+                 (SELECT count(*)::int FROM rockdev.photo_submissions
+                  WHERE upload_intent_id = intent.id) AS submission_count
+          FROM rockdev.photo_upload_intents AS intent
+          WHERE intent.id = $1
+        `,
+        [intent.uploadId],
+      )
+    ).rows[0];
+    expect(evidence).toMatchObject({
+      state: "EXPIRED",
+      audit_count: 1,
+      outbox_count: 1,
+      submission_count: 0,
+      outbox_payload: {
+        uploadId: intent.uploadId,
+        actorUserId: contributorId,
+        expectedSha256: "7".repeat(64),
+      },
+    });
+    expect(JSON.stringify(evidence?.outbox_payload)).not.toMatch(/delete|purge|objectKey|notBefore/iu);
+    await expect(media.completeUpload(contributorId, intent.uploadId, {})).rejects
+      .toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "upload_terminal" });
+    expect(gateway.finalizeCalls).toBe(1);
+  });
+
+  it("commits replay-detected upload expiry before returning the domain error", async () => {
+    let nowMs = Date.now() + 60_000;
+    const now = () => new Date(nowMs);
+    const gateway = new VerifiedMediaGateway(now);
+    const access = new AccessService(pool);
+    const media = new RockdevPhotoService(pool, access, gateway, now);
+    const sites = new RockdevSiteService(pool, access);
+    const createdSite = await sites.create(contributorId, {
+      mutationId: randomUUID(),
+      name: `Intent replay expiry ${randomUUID()}`,
+      location: { type: "Point", coordinates: [-9.09, 38.68] },
+    });
+    const boulder = await media.createBoulder(contributorId, createdSite.site.id, {
+      mutationId: randomUUID(),
+      name: "Intent replay expiry block",
+    });
+    const request = {
+      mutationId: randomUUID(),
+      fileName: "expired-replay.jpg",
+      byteSize: 4_096,
+      mimeType: "image/jpeg",
+      sha256: "6".repeat(64),
+      width: 640,
+      height: 480,
+      capturedAt: now().toISOString(),
+    };
+    const intent = await media.createUploadIntent(
+      contributorId,
+      boulder.boulder.id,
+      request,
+    );
+
+    nowMs += 16 * 60 * 1_000;
+    await expect(
+      media.createUploadIntent(contributorId, boulder.boulder.id, request),
+    ).rejects.toMatchObject<Partial<RockdevPhotoPolicyError>>({ code: "upload_expired" });
+    expect(
+      (
+        await pool.query<{ state: string; audit_count: number; outbox_count: number }>(
+          `
+            SELECT intent.state,
+                   (SELECT count(*)::int FROM audit.events
+                    WHERE action = 'rockdev.photo.upload_intent.expired'
+                      AND target_id = intent.id::text) AS audit_count,
+                   (SELECT count(*)::int FROM rockdev.outbox
+                    WHERE topic = 'rockdev.photo.upload_intent.expired'
+                      AND aggregate_id = intent.id) AS outbox_count
+            FROM rockdev.photo_upload_intents AS intent
+            WHERE intent.id = $1
+          `,
+          [intent.uploadId],
+        )
+      ).rows[0],
+    ).toEqual({ state: "EXPIRED", audit_count: 1, outbox_count: 1 });
   });
 });

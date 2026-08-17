@@ -67,6 +67,22 @@ export interface RockdevMediaGateway {
   }): Promise<{ url: string; expiresAt: string }>;
 }
 
+export type RockdevMediaGatewayRejectionCode =
+  | "upload_not_finalizable"
+  | "upload_bytes_rejected"
+  | "image_decode_rejected"
+  | "image_evidence_rejected"
+  | "storage_not_found";
+
+export class RockdevMediaGatewayRejection extends Error {
+  constructor(
+    readonly gatewayCode: RockdevMediaGatewayRejectionCode,
+    readonly statusCode: number,
+  ) {
+    super("Rockdev protected-media gateway rejected the request");
+  }
+}
+
 type RockdevMediaPermission =
   | "rockdev.view"
   | "rockdev.boulder.add"
@@ -185,6 +201,12 @@ interface ProtectedPhotoRow {
   deleted_at: Date | null;
 }
 
+type UploadExpiryResolution =
+  | { state: "COMPLETED"; response: RockdevPhotoUploadCompletionResponse }
+  | { state: "EXPIRED" }
+  | { state: "TERMINAL" }
+  | { state: "NOT_EXPIRED" };
+
 export class RockdevPhotoService {
   readonly #access: AccessService;
 
@@ -192,6 +214,7 @@ export class RockdevPhotoService {
     private readonly pool: DatabasePool,
     access?: AccessService,
     private readonly gateway?: RockdevMediaGateway,
+    private readonly now: () => Date = () => new Date(),
   ) {
     this.#access = access ?? new AccessService(pool);
   }
@@ -459,6 +482,7 @@ export class RockdevPhotoService {
     });
     const client = await this.pool.connect();
     let intent: UploadIntentRow;
+    let expired = false;
     try {
       await client.query("BEGIN");
       await this.lockMutation(client, actorUserId, request.mutationId);
@@ -485,12 +509,9 @@ export class RockdevPhotoService {
         if (intent.state !== "PENDING") {
           throw new RockdevPhotoPolicyError("upload_terminal", "Photo upload intent is already terminal");
         }
-        if (intent.expires_at.getTime() <= Date.now()) {
-          await client.query(
-            "UPDATE rockdev.photo_upload_intents SET state = 'EXPIRED' WHERE id = $1",
-            [intent.id],
-          );
-          throw new RockdevPhotoPolicyError("upload_expired", "Photo upload intent has expired");
+        if (this.uploadIntentExpired(intent)) {
+          await this.recordUploadIntentExpired(client, intent, actorUserId);
+          expired = true;
         }
       } else {
         const availability = await client.query<{
@@ -520,7 +541,7 @@ export class RockdevPhotoService {
           );
         }
         const uploadId = randomUUID();
-        const expiresAt = new Date(Date.now() + 15 * 60 * 1_000);
+        const expiresAt = new Date(this.now().getTime() + 15 * 60 * 1_000);
         const inserted = await client.query<UploadIntentRow>(
           `
             INSERT INTO rockdev.photo_upload_intents (
@@ -579,6 +600,10 @@ export class RockdevPhotoService {
       client.release();
     }
 
+    if (expired) {
+      throw new RockdevPhotoPolicyError("upload_expired", "Photo upload intent has expired");
+    }
+
     return this.gatewayCall(async () => {
       const authorized = await gateway.authorizeUpload({
         uploadId: intent.id,
@@ -610,15 +635,47 @@ export class RockdevPhotoService {
     await this.requirePermission(actorUserId, "rockdev.photo.add");
     const gateway = this.requireGateway();
     const initial = await this.readUploadIntent(uploadId);
-    this.assertUploadCompletable(initial, actorUserId);
+    this.assertUploadFinalizeEligible(initial, actorUserId);
     if (initial.state === "COMPLETED") return this.completedUploadResponse(initial);
 
-    const verified = await this.gatewayCall(() =>
-      gateway.finalizeUpload({
+    let verified: Awaited<ReturnType<RockdevMediaGateway["finalizeUpload"]>>;
+    try {
+      verified = await gateway.finalizeUpload({
         uploadId,
         stagedObjectKey: initial.staged_object_key,
-      }),
-    );
+      });
+    } catch (error) {
+      if (
+        error instanceof RockdevMediaGatewayRejection &&
+        (error.gatewayCode === "upload_not_finalizable" ||
+          error.gatewayCode === "storage_not_found") &&
+        this.uploadIntentExpired(initial)
+      ) {
+        const resolution = await this.resolveExpiredUpload(actorUserId, uploadId);
+        if (resolution.state === "COMPLETED") return resolution.response;
+        if (resolution.state === "EXPIRED") {
+          throw new RockdevPhotoPolicyError("upload_expired", "Photo upload intent has expired");
+        }
+        if (resolution.state === "TERMINAL") {
+          throw new RockdevPhotoPolicyError(
+            "upload_terminal",
+            "Photo upload intent is already terminal",
+          );
+        }
+      }
+      if (
+        error instanceof RockdevMediaGatewayRejection &&
+        (error.gatewayCode === "upload_bytes_rejected" ||
+          error.gatewayCode === "image_decode_rejected" ||
+          error.gatewayCode === "image_evidence_rejected")
+      ) {
+        throw new RockdevPhotoPolicyError(
+          "upload_verification_failed",
+          "Protected-media gateway rejected the staged object",
+        );
+      }
+      throw this.gatewayUnavailable();
+    }
     this.assertVerifiedUpload(initial, verified);
 
     const client = await this.pool.connect();
@@ -638,7 +695,7 @@ export class RockdevPhotoService {
       );
       const intent = lockedResult.rows[0];
       if (!intent) throw new RockdevPhotoPolicyError("upload_not_found", "Photo upload was not found");
-      this.assertUploadCompletable(intent, actorUserId);
+      this.assertUploadFinalizeEligible(intent, actorUserId);
       if (intent.state === "COMPLETED") {
         const response = await this.completedUploadResponse(intent, client);
         await client.query("COMMIT");
@@ -781,40 +838,57 @@ export class RockdevPhotoService {
     const photoId = UuidSchema.parse(photoIdInput);
     await this.requirePermission(actorUserId, "rockdev.view");
     const gateway = this.requireGateway();
-    const result = await this.pool.query<{
-      object_key: string;
-      sha256: string;
-    }>(
-      `
-        SELECT blob.object_key, blob.sha256
-        FROM rockdev.protected_photos AS photo
-        JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
-        JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-        JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
-        JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
-        WHERE photo.id = $1
-          AND photo.deleted_at IS NULL
-          AND submission.archived_at IS NULL
-          AND boulder.archived_at IS NULL
-          AND site.archived_at IS NULL
-          AND blob.purged_at IS NULL
-      `,
-      [photoId],
-    );
-    const row = result.rows[0];
-    if (!row) throw new RockdevPhotoPolicyError("photo_not_found", "Protected photo was not found");
-    return this.gatewayCall(async () => {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query<{
+        object_key: string;
+        sha256: string;
+      }>(
+        `
+          SELECT blob.object_key, blob.sha256
+          FROM rockdev.protected_photos AS photo
+          JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+          JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+          JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+          JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
+          WHERE photo.id = $1
+            AND photo.deleted_at IS NULL
+            AND submission.archived_at IS NULL
+            AND boulder.archived_at IS NULL
+            AND site.archived_at IS NULL
+            AND blob.purged_at IS NULL
+          FOR SHARE OF photo, submission, boulder, site, blob
+        `,
+        [photoId],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        throw new RockdevPhotoPolicyError("photo_not_found", "Protected photo was not found");
+      }
       const authorized = await gateway.authorizeRead({
         photoId,
         objectKey: row.object_key,
         sha256: row.sha256,
       });
-      return RockdevPhotoReadAuthorizationResponseSchema.parse({
+      const response = RockdevPhotoReadAuthorizationResponseSchema.parse({
         url: authorized.url,
         expiresAt: authorized.expiresAt,
         sha256: row.sha256,
       });
-    });
+      await this.audit(client, actorUserId, "rockdev.photo.read_authorization.issued", photoId, {
+        blobSha256: row.sha256,
+        expiresAt: response.expiresAt,
+      });
+      await client.query("COMMIT");
+      return response;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      if (error instanceof RockdevPhotoPolicyError) throw error;
+      throw this.gatewayUnavailable();
+    } finally {
+      client.release();
+    }
   }
 
   async startTopo(
@@ -1227,16 +1301,107 @@ export class RockdevPhotoService {
     return intent;
   }
 
-  private assertUploadCompletable(intent: UploadIntentRow, actorUserId: string): void {
+  private uploadIntentExpired(intent: UploadIntentRow): boolean {
+    return intent.expires_at.getTime() <= this.now().getTime();
+  }
+
+  private async recordUploadIntentExpired(
+    client: PoolClient,
+    intent: UploadIntentRow,
+    actorUserId: string,
+  ): Promise<void> {
+    const transitioned = await client.query(
+      `
+        UPDATE rockdev.photo_upload_intents
+        SET state = 'EXPIRED'
+        WHERE id = $1 AND state = 'PENDING'
+        RETURNING id
+      `,
+      [intent.id],
+    );
+    if (transitioned.rowCount !== 1) {
+      throw new Error("pending photo upload expiry transition did not update exactly one row");
+    }
+    const detail = {
+      mutationId: intent.mutation_id,
+      boulderId: intent.boulder_id,
+      expectedSha256: intent.expected_sha256,
+      expiresAt: intent.expires_at.toISOString(),
+    };
+    await this.audit(
+      client,
+      actorUserId,
+      "rockdev.photo.upload_intent.expired",
+      intent.id,
+      detail,
+    );
+    await this.enqueue(client, "rockdev.photo.upload_intent.expired", intent.id, {
+      uploadId: intent.id,
+      actorUserId,
+      ...detail,
+    });
+  }
+
+  private async resolveExpiredUpload(
+    actorUserId: string,
+    uploadId: string,
+  ): Promise<UploadExpiryResolution> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query<UploadIntentRow>(
+        `
+          SELECT id, boulder_id, uploader_user_id, mutation_id, request_sha256,
+                 original_file_name, staged_object_key, expected_sha256,
+                 expected_byte_size, expected_mime_type, expected_width,
+                 expected_height, captured_at, state, expires_at, completed_at
+          FROM rockdev.photo_upload_intents
+          WHERE id = $1
+          FOR UPDATE
+        `,
+        [uploadId],
+      );
+      const intent = locked.rows[0];
+      if (!intent) {
+        throw new RockdevPhotoPolicyError("upload_not_found", "Photo upload was not found");
+      }
+      if (intent.uploader_user_id !== actorUserId) {
+        throw new RockdevPhotoPolicyError("upload_not_owned", "Photo upload belongs to another user");
+      }
+
+      let resolution: UploadExpiryResolution;
+      if (intent.state === "COMPLETED") {
+        resolution = {
+          state: "COMPLETED",
+          response: await this.completedUploadResponse(intent, client),
+        };
+      } else if (intent.state === "EXPIRED") {
+        resolution = { state: "EXPIRED" };
+      } else if (intent.state !== "PENDING") {
+        resolution = { state: "TERMINAL" };
+      } else if (!this.uploadIntentExpired(intent)) {
+        resolution = { state: "NOT_EXPIRED" };
+      } else {
+        await this.recordUploadIntentExpired(client, intent, actorUserId);
+        resolution = { state: "EXPIRED" };
+      }
+      await client.query("COMMIT");
+      return resolution;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private assertUploadFinalizeEligible(intent: UploadIntentRow, actorUserId: string): void {
     if (intent.uploader_user_id !== actorUserId) {
       throw new RockdevPhotoPolicyError("upload_not_owned", "Photo upload belongs to another user");
     }
     if (intent.state === "COMPLETED") return;
     if (intent.state !== "PENDING") {
       throw new RockdevPhotoPolicyError("upload_terminal", "Photo upload intent is already terminal");
-    }
-    if (intent.expires_at.getTime() <= Date.now()) {
-      throw new RockdevPhotoPolicyError("upload_expired", "Photo upload intent has expired");
     }
   }
 
@@ -1255,7 +1420,8 @@ export class RockdevPhotoService {
       !digestShape.test(verified.canonicalPixelSha256) ||
       !digestShape.test(verified.pixelDecoderSha256) ||
       verified.objectKey !== `sha256/${verified.sha256.slice(0, 2)}/${verified.sha256}` ||
-      !Number.isFinite(new Date(verified.verifiedAt).getTime())
+      !Number.isFinite(new Date(verified.verifiedAt).getTime()) ||
+      new Date(verified.verifiedAt).getTime() > intent.expires_at.getTime()
     ) {
       throw new RockdevPhotoPolicyError(
         "upload_verification_failed",
@@ -1350,11 +1516,15 @@ export class RockdevPhotoService {
     try {
       return await operation();
     } catch {
-      throw new RockdevPhotoPolicyError(
-        "media_gateway_unavailable",
-        "Rockdev protected-media gateway could not complete the request",
-      );
+      throw this.gatewayUnavailable();
     }
+  }
+
+  private gatewayUnavailable(): RockdevPhotoPolicyError {
+    return new RockdevPhotoPolicyError(
+      "media_gateway_unavailable",
+      "Rockdev protected-media gateway could not complete the request",
+    );
   }
 
   private requestDigest(kind: string, body: unknown): string {
