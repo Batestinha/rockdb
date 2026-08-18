@@ -29,6 +29,13 @@ export const templateTokens = Object.freeze({
   operatorConsoleRedirectUri: "__TOPOMARE_OPERATOR_CONSOLE_REDIRECT_URI__",
   operatorConsoleTailscaleOrigin: "__TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN__",
   operatorConsoleTailscaleRedirectUri: "__TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_REDIRECT_URI__",
+  climbingIngestClientId: "__TOPOMARE_CLIMBING_INGEST_CLIENT_ID__",
+  climbingIngestClientSecret: "__TOPOMARE_CLIMBING_INGEST_CLIENT_SECRET__",
+  climbingIngestOrigin: "__TOPOMARE_CLIMBING_INGEST_ORIGIN__",
+  climbingIngestBaseUrl: "__TOPOMARE_CLIMBING_INGEST_BASE_URL__",
+  climbingIngestRedirectUri: "__TOPOMARE_CLIMBING_INGEST_REDIRECT_URI__",
+  climbingIngestTailscaleOrigin: "__TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN__",
+  climbingIngestTailscaleRedirectUri: "__TOPOMARE_CLIMBING_INGEST_TAILSCALE_REDIRECT_URI__",
   wabpGalleryServiceClientId: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_ID__",
   wabpGalleryServiceClientSecret: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_SECRET__",
   piwigoGalleryCallbackClientId: "__TOPOMARE_PIWIGO_GALLERY_CALLBACK_CLIENT_ID__",
@@ -64,6 +71,13 @@ const expectedTemplate = Object.freeze({
   operatorConsoleRedirectUri: templateTokens.operatorConsoleRedirectUri,
   operatorConsoleTailscaleOrigin: templateTokens.operatorConsoleTailscaleOrigin,
   operatorConsoleTailscaleRedirectUri: templateTokens.operatorConsoleTailscaleRedirectUri,
+  climbingIngestClientId: templateTokens.climbingIngestClientId,
+  climbingIngestClientSecret: templateTokens.climbingIngestClientSecret,
+  climbingIngestOrigin: templateTokens.climbingIngestOrigin,
+  climbingIngestBaseUrl: templateTokens.climbingIngestBaseUrl,
+  climbingIngestRedirectUri: templateTokens.climbingIngestRedirectUri,
+  climbingIngestTailscaleOrigin: templateTokens.climbingIngestTailscaleOrigin,
+  climbingIngestTailscaleRedirectUri: templateTokens.climbingIngestTailscaleRedirectUri,
   wabpGalleryServiceClientId: templateTokens.wabpGalleryServiceClientId,
   wabpGalleryServiceClientSecret: templateTokens.wabpGalleryServiceClientSecret,
   piwigoGalleryCallbackClientId: templateTokens.piwigoGalleryCallbackClientId,
@@ -166,6 +180,10 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     environment,
     "TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID"
   );
+  const climbingIngestClientId = requireString(
+    environment,
+    "TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID"
+  );
   const wabpGalleryServiceClientId = requireString(
     environment,
     "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID"
@@ -187,7 +205,8 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     galleryClientId,
     catalogClientId,
     rockdevClientId,
-    operatorConsoleClientId
+    operatorConsoleClientId,
+    climbingIngestClientId
   ];
   invariant(new Set(interactiveClientIds).size === interactiveClientIds.length, "interactive OIDC client IDs must differ");
   invariant(!interactiveClientIds.includes("topomare-api"), "interactive client IDs must differ from the API audience");
@@ -221,13 +240,27 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     requireString(environment, "TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN"),
     "TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN"
   );
+  const climbingIngestOrigin = validateOrigin(
+    requireString(environment, "TOPOMARE_CLIMBING_INGEST_ORIGIN"),
+    "TOPOMARE_CLIMBING_INGEST_ORIGIN"
+  );
+  invariant(
+    climbingIngestOrigin === "https://ingest.topomare.de",
+    "TOPOMARE_CLIMBING_INGEST_ORIGIN must be https://ingest.topomare.de"
+  );
+  const climbingIngestTailscaleOrigin = validateTailscaleOrigin(
+    requireString(environment, "TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN"),
+    "TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN"
+  );
   const interactiveOrigins = [
     hubOrigin,
     galleryOrigin,
     catalogOrigin,
     rockdevOrigin,
     operatorConsoleOrigin,
-    operatorConsoleTailscaleOrigin
+    operatorConsoleTailscaleOrigin,
+    climbingIngestOrigin,
+    climbingIngestTailscaleOrigin
   ];
   invariant(new Set(interactiveOrigins).size === interactiveOrigins.length, "interactive origins must differ");
   invariant(new Set(interactiveOrigins.map((origin) => new URL(origin).hostname)).size === interactiveOrigins.length, "interactive origins must use distinct hostnames for cookie isolation");
@@ -257,6 +290,11 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     "TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE",
     workingDirectory
   );
+  const climbingIngestClientSecret = await readClientSecret(
+    requireString(environment, "TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE"),
+    "TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE",
+    workingDirectory
+  );
   const wabpGalleryServiceClientSecret = await readClientSecret(
     requireString(environment, "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE"),
     "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE",
@@ -272,7 +310,8 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     galleryClientSecret,
     catalogClientSecret,
     rockdevClientSecret,
-    operatorConsoleClientSecret
+    operatorConsoleClientSecret,
+    climbingIngestClientSecret
   ];
   invariant(new Set(interactiveClientSecrets).size === interactiveClientSecrets.length, "interactive OIDC client secrets must differ");
   invariant(
@@ -314,6 +353,15 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     [templateTokens.operatorConsoleTailscaleOrigin]: operatorConsoleTailscaleOrigin,
     [templateTokens.operatorConsoleTailscaleRedirectUri]:
       `${operatorConsoleTailscaleOrigin}/api/v1/auth/callback`,
+    [templateTokens.climbingIngestClientId]: climbingIngestClientId,
+    [templateTokens.climbingIngestClientSecret]: climbingIngestClientSecret,
+    [templateTokens.climbingIngestOrigin]: climbingIngestOrigin,
+    [templateTokens.climbingIngestBaseUrl]: `${climbingIngestOrigin}/`,
+    [templateTokens.climbingIngestRedirectUri]:
+      `${climbingIngestOrigin}/api/v1/auth/callback`,
+    [templateTokens.climbingIngestTailscaleOrigin]: climbingIngestTailscaleOrigin,
+    [templateTokens.climbingIngestTailscaleRedirectUri]:
+      `${climbingIngestTailscaleOrigin}/api/v1/auth/callback`,
     [templateTokens.wabpGalleryServiceClientId]: wabpGalleryServiceClientId,
     [templateTokens.wabpGalleryServiceClientSecret]: wabpGalleryServiceClientSecret,
     [templateTokens.piwigoGalleryCallbackClientId]: piwigoGalleryCallbackClientId,
@@ -351,6 +399,14 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     operatorConsoleTailscaleOrigin,
     operatorConsoleTailscaleRedirectUri:
       `${operatorConsoleTailscaleOrigin}/api/v1/auth/callback`,
+    climbingIngestClientId,
+    climbingIngestClientSecret,
+    climbingIngestOrigin,
+    climbingIngestBaseUrl: `${climbingIngestOrigin}/`,
+    climbingIngestRedirectUri: `${climbingIngestOrigin}/api/v1/auth/callback`,
+    climbingIngestTailscaleOrigin,
+    climbingIngestTailscaleRedirectUri:
+      `${climbingIngestTailscaleOrigin}/api/v1/auth/callback`,
     wabpGalleryServiceClientId,
     wabpGalleryServiceClientSecret,
     piwigoGalleryCallbackClientId,
@@ -470,7 +526,7 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
   invariant(Array.isArray(realm.users) && realm.users.length === 0, "realm import must not contain users or credentials");
 
   const clients = realm.clients ?? [];
-  invariant(clients.length === 9, "realm must contain exactly two resource audiences, five interactive clients, and two isolated Gallery service clients");
+  invariant(clients.length === 10, "realm must contain exactly two resource audiences, six interactive clients, and two isolated Gallery service clients");
   invariant(new Set(clients.map((client) => client.clientId)).size === clients.length, "OIDC client IDs must be unique");
   invariant(
     clients.filter((client) => client.serviceAccountsEnabled === true).length === 2,
@@ -521,6 +577,19 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
       expected.operatorConsoleTailscaleOrigin
     ]
   }, "operator console");
+  validateInteractiveClient(findClient(realm, expected.climbingIngestClientId), {
+    clientSecret: expected.climbingIngestClientSecret,
+    origin: expected.climbingIngestOrigin,
+    baseUrl: expected.climbingIngestBaseUrl,
+    redirectUris: [
+      expected.climbingIngestRedirectUri,
+      expected.climbingIngestTailscaleRedirectUri
+    ],
+    webOrigins: [
+      expected.climbingIngestOrigin,
+      expected.climbingIngestTailscaleOrigin
+    ]
+  }, "climbing-ingest");
   validateServiceAccountClient(findClient(realm, expected.wabpGalleryServiceClientId), {
     clientSecret: expected.wabpGalleryServiceClientSecret,
     audienceScope: "topomare-api-audience"

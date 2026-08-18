@@ -14,6 +14,7 @@ import {
   CLIMBING_INGEST_SUBMIT_PERMISSION_KEY,
   ClimbingIngestSubmissionAuthorizationDeniedSchema,
   ClimbingIngestSubmissionAuthorizationV1Schema,
+  TOPOMARE_BROWSER_CSRF_HEADER_NAME,
   OperatorConsoleSessionV1Schema,
   PiwigoActiveUsersFilterRequestV1Schema,
   PiwigoServiceOperationAuthorizationRequestV1Schema,
@@ -316,7 +317,7 @@ export function createServer(input: {
       return reply.code(403).send({ error: "origin_validation_failed" });
     }
     const names = webAuth.cookieNames(application);
-    const csrfHeader = request.headers["x-topomare-csrf"];
+    const csrfHeader = request.headers[TOPOMARE_BROWSER_CSRF_HEADER_NAME];
     if (
       typeof csrfHeader !== "string" ||
       !webAuth.csrfMatches(principal, request.cookies[names.csrf], csrfHeader)
@@ -402,6 +403,34 @@ export function createServer(input: {
     }
   };
 
+  const requireClimbingIngestWebSession = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    const principal = requireResolvedPrincipal(request);
+    if (!isWebSessionPrincipal(principal)) {
+      return reply.code(403).send({ error: "browser_session_required" });
+    }
+    const application = webAuth?.applicationForHost(request.headers.host);
+    if (
+      principal.applicationKey !== CLIMBING_INGEST_APPLICATION_KEY ||
+      application?.applicationKey !== CLIMBING_INGEST_APPLICATION_KEY
+    ) {
+      return reply.code(403).send({ error: "climbing_ingest_session_required" });
+    }
+  };
+
+  const requireClimbingIngestHostSession = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    const application = webAuth?.applicationForHost(request.headers.host);
+    if (application?.applicationKey !== CLIMBING_INGEST_APPLICATION_KEY) {
+      return;
+    }
+    return requireClimbingIngestWebSession(request, reply);
+  };
+
   const setNoStore = async (
     _request: Parameters<typeof requirePrincipal>[0],
     reply: Parameters<typeof requirePrincipal>[1],
@@ -468,7 +497,7 @@ export function createServer(input: {
     }
   });
 
-  server.get("/v1/auth/login", async (request, reply) => {
+  server.get("/v1/auth/login", { preHandler: setNoStore }, async (request, reply) => {
     if (!webAuth) {
       return reply.code(503).send({ error: "browser_auth_not_configured" });
     }
@@ -496,7 +525,7 @@ export function createServer(input: {
     }
   });
 
-  server.get("/v1/auth/callback", async (request, reply) => {
+  server.get("/v1/auth/callback", { preHandler: setNoStore }, async (request, reply) => {
     if (!webAuth) {
       return reply.code(503).send({ error: "browser_auth_not_configured" });
     }
@@ -551,13 +580,13 @@ export function createServer(input: {
 
   server.get(
     "/v1/auth/session",
-    { preHandler: [requirePrincipal, requireWebSession, requireApplicationLaunch] },
+    { preHandler: [setNoStore, requirePrincipal, requireWebSession, requireApplicationLaunch] },
     async (request) => {
-    const principal = requireResolvedPrincipal(request);
-    return {
-      authenticated: true,
-      user: { id: principal.userId, displayName: principal.displayName },
-    };
+      const principal = requireResolvedPrincipal(request);
+      return {
+        authenticated: true,
+        user: { id: principal.userId, displayName: principal.displayName },
+      };
     },
   );
 
@@ -709,7 +738,7 @@ export function createServer(input: {
 
   server.post(
     "/v1/auth/logout",
-    { preHandler: [requirePrincipal, requireCsrf] },
+    { preHandler: [setNoStore, requirePrincipal, requireWebSession, requireCsrf] },
     async (request, reply) => {
       const principal = requireResolvedPrincipal(request);
       if (isWebSessionPrincipal(principal) && webAuth) {
@@ -742,7 +771,14 @@ export function createServer(input: {
 
   server.get(
     "/v1/integrations/climbing-ingest/submission-authorization",
-    { preHandler: [setNoStore, requirePrincipal] },
+    {
+      preHandler: [
+        setNoStore,
+        requirePrincipal,
+        requireWebSession,
+        requireClimbingIngestWebSession,
+      ],
+    },
     async (request, reply) => {
       const principal = requireResolvedPrincipal(request);
       const decision = await access.check({
@@ -768,55 +804,63 @@ export function createServer(input: {
     },
   );
 
-  server.get("/v1/catalog/search", { preHandler: requirePrincipal }, async (request, reply) => {
-    const principal = requireResolvedPrincipal(request);
-    const decision = await access.check({
-      userId: principal.userId,
-      applicationKey: "catalog",
-      permissionKey: "catalog.view",
-    });
-    if (!decision.allowed) {
-      return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
-    }
-    const parsed = CatalogSearchQuerySchema.safeParse(request.query);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: "invalid_query", issues: parsed.error.issues });
-    }
-    return catalogRead.search({
-      query: parsed.data.q,
-      ...(parsed.data.entityKind ? { entityKind: parsed.data.entityKind } : {}),
-      ...(parsed.data.placeKind ? { placeKind: parsed.data.placeKind } : {}),
-      ...(parsed.data.gradeSystem ? { gradeSystem: parsed.data.gradeSystem } : {}),
-      ...(parsed.data.ancestorId ? { ancestorId: parsed.data.ancestorId } : {}),
-      sort: parsed.data.sort,
-      direction: parsed.data.direction,
-      limit: parsed.data.limit,
-      offset: parsed.data.offset,
-    });
-  });
-
-  server.get("/v1/catalog/tree", { preHandler: requirePrincipal }, async (request, reply) => {
-    const principal = requireResolvedPrincipal(request);
-    const decision = await access.check({
-      userId: principal.userId,
-      applicationKey: "catalog",
-      permissionKey: "catalog.view",
-    });
-    if (!decision.allowed) {
-      return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
-    }
-    const parsed = CatalogTreeQuerySchema.safeParse(request.query);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: "invalid_parent_id", issues: parsed.error.issues });
-    }
-    return {
-      nodes: await catalogRead.tree({
-        ...(parsed.data.parentId ? { parentId: parsed.data.parentId } : {}),
+  server.get(
+    "/v1/catalog/search",
+    { preHandler: [requirePrincipal, requireClimbingIngestHostSession] },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const decision = await access.check({
+        userId: principal.userId,
+        applicationKey: "catalog",
+        permissionKey: "catalog.view",
+      });
+      if (!decision.allowed) {
+        return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
+      }
+      const parsed = CatalogSearchQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "invalid_query", issues: parsed.error.issues });
+      }
+      return catalogRead.search({
+        query: parsed.data.q,
+        ...(parsed.data.entityKind ? { entityKind: parsed.data.entityKind } : {}),
+        ...(parsed.data.placeKind ? { placeKind: parsed.data.placeKind } : {}),
+        ...(parsed.data.gradeSystem ? { gradeSystem: parsed.data.gradeSystem } : {}),
+        ...(parsed.data.ancestorId ? { ancestorId: parsed.data.ancestorId } : {}),
         sort: parsed.data.sort,
         direction: parsed.data.direction,
-      }),
-    };
-  });
+        limit: parsed.data.limit,
+        offset: parsed.data.offset,
+      });
+    },
+  );
+
+  server.get(
+    "/v1/catalog/tree",
+    { preHandler: [requirePrincipal, requireClimbingIngestHostSession] },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const decision = await access.check({
+        userId: principal.userId,
+        applicationKey: "catalog",
+        permissionKey: "catalog.view",
+      });
+      if (!decision.allowed) {
+        return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
+      }
+      const parsed = CatalogTreeQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "invalid_parent_id", issues: parsed.error.issues });
+      }
+      return {
+        nodes: await catalogRead.tree({
+          ...(parsed.data.parentId ? { parentId: parsed.data.parentId } : {}),
+          sort: parsed.data.sort,
+          direction: parsed.data.direction,
+        }),
+      };
+    },
+  );
 
   server.get(
     "/v1/catalog/review/proposals",
@@ -973,42 +1017,46 @@ export function createServer(input: {
     },
   );
 
-  server.post("/v1/catalog/proposals", { preHandler: [requirePrincipal, requireCsrf] }, async (request, reply) => {
-    const principal = requireResolvedPrincipal(request);
-    const parsed = CatalogProposalEnvelopeV1Schema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: "invalid_proposal", issues: parsed.error.issues });
-    }
-    if (parsed.data.submittedByUserId !== principal.userId) {
-      return reply.code(403).send({ error: "submitter_mismatch" });
-    }
-
-    if (parsed.data.sourceSystem === "ROCKDEV") {
-      return reply.code(409).send({
-        error: "rockdev_snapshot_submission_required",
-        message: "Rockdev proposals are submitted only from immutable curator snapshots",
-      });
-    }
-
-    const decision = await access.check({
-      userId: principal.userId,
-      applicationKey: "climbing-ingest",
-      permissionKey: "climbing_ingest.submit",
-    });
-    if (!decision.allowed) {
-      return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
-    }
-
-    try {
-      const stored = await proposals.submit(parsed.data);
-      return reply.code(stored.created ? 201 : 200).send(stored);
-    } catch (error) {
-      if (error instanceof ProposalConflictError) {
-        return reply.code(409).send({ error: "idempotency_conflict" });
+  server.post(
+    "/v1/catalog/proposals",
+    { preHandler: [requirePrincipal, requireClimbingIngestHostSession, requireCsrf] },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const parsed = CatalogProposalEnvelopeV1Schema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "invalid_proposal", issues: parsed.error.issues });
       }
-      throw error;
-    }
-  });
+      if (parsed.data.submittedByUserId !== principal.userId) {
+        return reply.code(403).send({ error: "submitter_mismatch" });
+      }
+
+      if (parsed.data.sourceSystem === "ROCKDEV") {
+        return reply.code(409).send({
+          error: "rockdev_snapshot_submission_required",
+          message: "Rockdev proposals are submitted only from immutable curator snapshots",
+        });
+      }
+
+      const decision = await access.check({
+        userId: principal.userId,
+        applicationKey: "climbing-ingest",
+        permissionKey: "climbing_ingest.submit",
+      });
+      if (!decision.allowed) {
+        return reply.code(403).send({ error: "permission_denied", reason: decision.reason });
+      }
+
+      try {
+        const stored = await proposals.submit(parsed.data);
+        return reply.code(stored.created ? 201 : 200).send(stored);
+      } catch (error) {
+        if (error instanceof ProposalConflictError) {
+          return reply.code(409).send({ error: "idempotency_conflict" });
+        }
+        throw error;
+      }
+    },
+  );
 
   server.post(
     "/v1/catalog/proposals/:proposalId/publish",

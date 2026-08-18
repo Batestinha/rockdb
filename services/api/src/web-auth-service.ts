@@ -1,10 +1,17 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  CLIMBING_INGEST_APPLICATION_KEY,
+  CLIMBING_INGEST_CANONICAL_ORIGIN,
+  CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS,
+  ClimbingIngestOriginSchema,
   OPERATOR_CONSOLE_APPLICATION_KEY,
   OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
   OperatorConsoleOriginSchema,
   UuidSchema,
   WABP_CONSOLE_CANONICAL_ORIGIN,
+  TOPOMARE_SECURE_CSRF_COOKIE_NAME,
+  TOPOMARE_SECURE_LOGIN_COOKIE_NAME,
+  TOPOMARE_SECURE_SESSION_COOKIE_NAME,
 } from "@topomare/contracts";
 import * as oidc from "openid-client";
 import type { DatabasePool } from "./database.js";
@@ -20,7 +27,6 @@ export interface WebSessionPrincipal extends TopomarePrincipal {
 }
 
 export interface CompletedLogin {
-  application: WebApplicationConfig;
   sessionToken: string;
   csrfToken: string;
   returnTo: string;
@@ -90,8 +96,11 @@ function safeReturnTo(value: string | undefined, origin: string): string {
   return `${resolved.pathname}${resolved.search}${resolved.hash}`;
 }
 
-function isTailscaleConsoleOrigin(origin: string): boolean {
-  if (!OperatorConsoleOriginSchema.safeParse(origin).success) {
+function isTailscaleOrigin(
+  origin: string,
+  schema: typeof OperatorConsoleOriginSchema | typeof ClimbingIngestOriginSchema,
+): boolean {
+  if (!schema.safeParse(origin).success) {
     return false;
   }
   const labels = new URL(origin).hostname.toLowerCase().split(".");
@@ -133,62 +142,117 @@ function validateApplicationEndpoints(applications: WebApplicationConfig[]): voi
 
     if (
       application.applicationKey !== OPERATOR_CONSOLE_APPLICATION_KEY &&
+      application.applicationKey !== CLIMBING_INGEST_APPLICATION_KEY &&
       application.sessionAuthorization !== undefined
     ) {
-      throw new Error("only the operator console may configure an exact-owner session policy");
+      throw new Error(
+        "only explicitly constrained web applications may configure a session policy",
+      );
     }
   }
 
   for (const [applicationKey, endpoints] of grouped) {
-    if (applicationKey !== OPERATOR_CONSOLE_APPLICATION_KEY && endpoints.length !== 1) {
-      throw new Error("only the operator console may use multiple exact browser origins");
+    if (
+      applicationKey !== OPERATOR_CONSOLE_APPLICATION_KEY &&
+      applicationKey !== CLIMBING_INGEST_APPLICATION_KEY &&
+      endpoints.length !== 1
+    ) {
+      throw new Error("only explicitly constrained applications may use multiple browser origins");
     }
   }
 
   const consoleEndpoints = grouped.get(OPERATOR_CONSOLE_APPLICATION_KEY);
-  if (!consoleEndpoints) {
-    return;
-  }
-  if (consoleEndpoints.length !== 2) {
-    throw new Error("operator-console authentication requires exactly two browser origins");
-  }
-  const canonical = consoleEndpoints.find(
-    (application) => application.origin === WABP_CONSOLE_CANONICAL_ORIGIN,
-  );
-  const alternate = consoleEndpoints.find(
-    (application) => application.origin !== WABP_CONSOLE_CANONICAL_ORIGIN,
-  );
-  if (!canonical || !alternate || !isTailscaleConsoleOrigin(alternate.origin)) {
-    throw new Error(
-      "operator-console authentication requires its exact canonical and Tailscale origins",
+  if (consoleEndpoints) {
+    if (consoleEndpoints.length !== 2) {
+      throw new Error("operator-console authentication requires exactly two browser origins");
+    }
+    const canonical = consoleEndpoints.find(
+      (application) => application.origin === WABP_CONSOLE_CANONICAL_ORIGIN,
     );
-  }
-  if (
-    canonical.oidcClientId !== alternate.oidcClientId ||
-    canonical.oidcClientSecret !== alternate.oidcClientSecret
-  ) {
-    throw new Error("operator-console origins must use one exact OIDC client");
-  }
-
-  const ownerIds = new Set<string>();
-  for (const endpoint of consoleEndpoints) {
-    const policy = endpoint.sessionAuthorization;
+    const alternate = consoleEndpoints.find(
+      (application) => application.origin !== WABP_CONSOLE_CANONICAL_ORIGIN,
+    );
     if (
-      !policy ||
-      !UuidSchema.safeParse(policy.exactUserId).success ||
-      policy.requiredPermissions.length !== OPERATOR_CONSOLE_REQUIRED_PERMISSIONS.length ||
-      !policy.requiredPermissions.every(
-        (permission, index) => permission === OPERATOR_CONSOLE_REQUIRED_PERMISSIONS[index],
-      )
+      !canonical ||
+      !alternate ||
+      !isTailscaleOrigin(alternate.origin, OperatorConsoleOriginSchema)
     ) {
       throw new Error(
-        "operator-console sessions require the exact owner, app.launch, and operator_console.full",
+        "operator-console authentication requires its exact canonical and Tailscale origins",
       );
     }
-    ownerIds.add(policy.exactUserId);
+    if (
+      canonical.oidcClientId !== alternate.oidcClientId ||
+      canonical.oidcClientSecret !== alternate.oidcClientSecret
+    ) {
+      throw new Error("operator-console origins must use one exact OIDC client");
+    }
+
+    const ownerIds = new Set<string>();
+    for (const endpoint of consoleEndpoints) {
+      const policy = endpoint.sessionAuthorization;
+      if (
+        !policy ||
+        !UuidSchema.safeParse(policy.exactUserId).success ||
+        policy.requiredPermissions.length !== OPERATOR_CONSOLE_REQUIRED_PERMISSIONS.length ||
+        !policy.requiredPermissions.every(
+          (permission, index) => permission === OPERATOR_CONSOLE_REQUIRED_PERMISSIONS[index],
+        )
+      ) {
+        throw new Error(
+          "operator-console sessions require the exact owner, app.launch, and operator_console.full",
+        );
+      }
+      ownerIds.add(policy.exactUserId!);
+    }
+    if (ownerIds.size !== 1) {
+      throw new Error("operator-console origins must use the same exact owner UUID");
+    }
   }
-  if (ownerIds.size !== 1) {
-    throw new Error("operator-console origins must use the same exact owner UUID");
+
+  const climbingIngestEndpoints = grouped.get(CLIMBING_INGEST_APPLICATION_KEY);
+  if (climbingIngestEndpoints) {
+    if (climbingIngestEndpoints.length !== 2) {
+      throw new Error("climbing-ingest authentication requires exactly two browser origins");
+    }
+    const canonical = climbingIngestEndpoints.find(
+      (application) => application.origin === CLIMBING_INGEST_CANONICAL_ORIGIN,
+    );
+    const alternate = climbingIngestEndpoints.find(
+      (application) => application.origin !== CLIMBING_INGEST_CANONICAL_ORIGIN,
+    );
+    if (
+      !canonical ||
+      !alternate ||
+      !isTailscaleOrigin(alternate.origin, ClimbingIngestOriginSchema)
+    ) {
+      throw new Error(
+        "climbing-ingest authentication requires its exact canonical and Tailscale origins",
+      );
+    }
+    if (
+      canonical.oidcClientId !== alternate.oidcClientId ||
+      canonical.oidcClientSecret !== alternate.oidcClientSecret
+    ) {
+      throw new Error("climbing-ingest origins must use one exact OIDC client");
+    }
+    for (const endpoint of climbingIngestEndpoints) {
+      const policy = endpoint.sessionAuthorization;
+      if (
+        !policy ||
+        policy.exactUserId !== undefined ||
+        policy.requiredPermissions.length !==
+          CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS.length ||
+        !policy.requiredPermissions.every(
+          (permission, index) =>
+            permission === CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS[index],
+        )
+      ) {
+        throw new Error(
+          "climbing-ingest sessions require ACTIVE enabled-app climbing_ingest.submit access",
+        );
+      }
+    }
   }
 }
 
@@ -220,9 +284,9 @@ export class WebAuthService {
   } {
     const secure = new URL(application.origin).protocol === "https:";
     return {
-      session: secure ? "__Host-topomare-session" : "topomare_session",
-      csrf: secure ? "__Host-topomare-csrf" : "topomare_csrf",
-      login: secure ? "__Host-topomare-login" : "topomare_login",
+      session: secure ? TOPOMARE_SECURE_SESSION_COOKIE_NAME : "topomare_session",
+      csrf: secure ? TOPOMARE_SECURE_CSRF_COOKIE_NAME : "topomare_csrf",
+      login: secure ? TOPOMARE_SECURE_LOGIN_COOKIE_NAME : "topomare_login",
       secure,
     };
   }
@@ -403,7 +467,6 @@ export class WebAuthService {
     }
 
     return {
-      application,
       sessionToken,
       csrfToken,
       returnTo: transaction.return_to,
@@ -539,7 +602,7 @@ export class WebAuthService {
                    AND identities.user_id = sessions.user_id
                    AND identities.provider = 'keycloak'
                    AND identities.provider_namespace = $5
-                   AND users.id = $6
+                   AND ($6::uuid IS NULL OR users.id = $6)
                    AND NOT EXISTS (
                      SELECT 1
                      FROM unnest($7::text[]) AS required(permission_key)

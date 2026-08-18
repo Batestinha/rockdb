@@ -15,6 +15,21 @@ platform_require_command stat
 platform_require_command realpath
 platform_load_env
 
+validate_exact_tailscale_origin() {
+  node --input-type=module --eval '
+    const value = process.argv[1];
+    const origin = new URL(value);
+    const labels = origin.hostname.toLowerCase().split(".");
+    const validLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+    if (
+      value !== origin.origin || origin.protocol !== "https:" || origin.port ||
+      origin.username || origin.password || labels.length < 4 ||
+      labels.at(-2) !== "ts" || labels.at(-1) !== "net" ||
+      labels.slice(0, -2).some((label) => !validLabel.test(label))
+    ) process.exit(64);
+  ' "$1"
+}
+
 test_disposable="${TOPOMARE_RUNTIME_TEST_DISPOSABLE:-0}"
 if [[ "${test_disposable}" != 1 && "${EUID}" -ne 0 ]]; then
   platform_die "production validation requires the narrowly scoped deployment root"
@@ -64,6 +79,7 @@ operator_secrets=(
   TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE
+  TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE
@@ -207,12 +223,19 @@ unset password
 [[ "${TOPOMARE_ROCKDEV_ORIGIN:-}" == 'https://rockdev.topomare.de' ]] || platform_die "unexpected Rockdev origin"
 [[ "${TOPOMARE_OPERATOR_CONSOLE_ORIGIN:-}" == 'https://wabpconsole.topomare.de' ]] ||
   platform_die "unexpected operator-console canonical origin"
-[[ "${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:-}" =~ ^https://[a-z0-9][a-z0-9.-]*\.ts\.net$ ]] ||
+validate_exact_tailscale_origin "${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:-}" ||
   platform_die "operator-console alternate must be one exact Tailscale origin"
 [[ "${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] ||
   platform_die "operator-console owner must be one canonical UUIDv4"
 [[ "${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID}" != 00000000-0000-4000-8000-000000000001 ]] ||
   platform_die "operator-console owner still uses the reserved placeholder UUID"
+[[ "${TOPOMARE_CLIMBING_INGEST_ORIGIN:-}" == 'https://ingest.topomare.de' ]] ||
+  platform_die "unexpected climbing-ingest canonical origin"
+validate_exact_tailscale_origin "${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:-}" ||
+  platform_die "climbing-ingest alternate must be one exact Tailscale origin"
+[[ "${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN}" != \
+   'https://climbing-ingest.tailnet-name.ts.net' ]] ||
+  platform_die "climbing-ingest alternate still uses the example Tailscale hostname"
 
 for url_key in TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN TOPOMARE_ROCKDEV_MERGIN_URL \
   TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE; do

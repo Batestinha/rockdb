@@ -5,6 +5,9 @@ import type { DatabasePool } from "../src/database.js";
 const oidcFixture = vi.hoisted(() => ({
   issuer: "https://accounts.console-unit.test.invalid/realms/topomare",
   subject: "console-owner-subject",
+  discoveryInputs: [] as unknown[][],
+  clientAuthSecrets: [] as string[],
+  authorizationParameters: [] as Record<string, unknown>[],
 }));
 
 vi.mock("openid-client", () => ({
@@ -12,10 +15,22 @@ vi.mock("openid-client", () => ({
   randomNonce: () => "nonce-unit-test",
   randomPKCECodeVerifier: () => "v".repeat(43),
   calculatePKCECodeChallenge: async () => "challenge-unit-test",
-  buildAuthorizationUrl: () => new URL("https://accounts.console-unit.test.invalid/authorize"),
-  discovery: async () => ({ unit: "configuration" }),
-  ClientSecretPost: () => ({ unit: "client-auth" }),
+  buildAuthorizationUrl: (_configuration: unknown, parameters: Record<string, unknown>) => {
+    oidcFixture.authorizationParameters.push(parameters);
+    return new URL("https://accounts.console-unit.test.invalid/authorize");
+  },
+  discovery: async (...inputs: unknown[]) => {
+    oidcFixture.discoveryInputs.push(inputs);
+    return { unit: "configuration" };
+  },
+  ClientSecretPost: (secret: string) => {
+    oidcFixture.clientAuthSecrets.push(secret);
+    return { unit: "client-auth" };
+  },
   authorizationCodeGrant: async () => ({
+    access_token: "oidc-access-token-must-remain-server-side",
+    id_token: "oidc-id-token-must-remain-server-side",
+    refresh_token: "oidc-refresh-token-must-remain-server-side",
     claims: () => ({ iss: oidcFixture.issuer, sub: oidcFixture.subject, sid: "oidc-session" }),
   }),
 }));
@@ -113,7 +128,16 @@ async function complete(input: ReturnType<typeof fixture>) {
 describe("operator-console session issuance", () => {
   it("issues only after the exact owner and both current permissions are affirmed", async () => {
     const input = fixture({});
-    await expect(complete(input)).resolves.toMatchObject({ returnTo: "/operations" });
+    const completed = await complete(input);
+    expect(completed).toMatchObject({ returnTo: "/operations" });
+    expect(Object.keys(completed).sort()).toEqual([
+      "csrfToken",
+      "returnTo",
+      "sessionToken",
+    ]);
+    expect(JSON.stringify(completed)).not.toContain("oidc-access-token");
+    expect(JSON.stringify(completed)).not.toContain("oidc-id-token");
+    expect(JSON.stringify(completed)).not.toContain("oidc-refresh-token");
 
     const statements = input.transactionQuery.mock.calls.map(([sql]) => compactSql(sql));
     expect(statements).toEqual([
@@ -149,5 +173,203 @@ describe("operator-console session issuance", () => {
         compactSql(sql).startsWith("INSERT INTO iam.web_sessions"),
       ),
     ).toBe(false);
+  });
+});
+
+describe("climbing-ingest browser endpoint constraints", () => {
+  const climbingPolicy = {
+    requiredPermissions: ["climbing_ingest.submit"],
+  } as const;
+  const climbingApplications: WebApplicationConfig[] = [
+    {
+      applicationKey: "climbing-ingest",
+      origin: "https://ingest.topomare.de",
+      oidcClientId: "topomare-climbing-ingest",
+      oidcClientSecret: "climbing-ingest-unit-secret",
+      sessionAuthorization: climbingPolicy,
+    },
+    {
+      applicationKey: "climbing-ingest",
+      origin: "https://climbing-ingest.example.ts.net",
+      oidcClientId: "topomare-climbing-ingest",
+      oidcClientSecret: "climbing-ingest-unit-secret",
+      sessionAuthorization: climbingPolicy,
+    },
+  ];
+  const unusedPool = {} as DatabasePool;
+
+  it("maps only the two exact hosts and uses host-only secure cookies", () => {
+    const service = new WebAuthService(
+      unusedPool,
+      oidcFixture.issuer,
+      climbingApplications,
+      1_800,
+      43_200,
+    );
+    expect(service.applicationForHost("ingest.topomare.de")).toBe(climbingApplications[0]);
+    expect(service.applicationForHost("CLIMBING-INGEST.EXAMPLE.TS.NET")).toBe(
+      climbingApplications[1],
+    );
+    expect(service.applicationForHost("ingest.topomare.de.evil.example")).toBeUndefined();
+    expect(service.applicationForHost(undefined)).toBeUndefined();
+    expect(service.cookieNames(climbingApplications[0]!)).toEqual({
+      session: "__Host-topomare-session",
+      csrf: "__Host-topomare-csrf",
+      login: "__Host-topomare-login",
+      secure: true,
+    });
+  });
+
+  it("starts a confidential PKCE flow bound to the exact initiating origin and client", async () => {
+    const query = vi.fn(async (..._inputs: unknown[]) => ({ rows: [], rowCount: 1 }));
+    const pool = {
+      query,
+    } as unknown as DatabasePool;
+    const service = new WebAuthService(
+      pool,
+      oidcFixture.issuer,
+      climbingApplications,
+      1_800,
+      43_200,
+    );
+    const begun = await service.beginLogin(climbingApplications[1]!, "/capture?review=1");
+
+    expect(begun.authorizationUrl.href).toBe(
+      "https://accounts.console-unit.test.invalid/authorize",
+    );
+    expect(begun).not.toHaveProperty("accessToken");
+    expect(begun).not.toHaveProperty("clientSecret");
+    expect(oidcFixture.clientAuthSecrets.at(-1)).toBe("climbing-ingest-unit-secret");
+    expect(oidcFixture.discoveryInputs.at(-1)?.slice(0, 3)).toEqual([
+      new URL(oidcFixture.issuer),
+      "topomare-climbing-ingest",
+      { client_secret: "climbing-ingest-unit-secret" },
+    ]);
+    expect(oidcFixture.authorizationParameters.at(-1)).toEqual({
+      redirect_uri:
+        "https://climbing-ingest.example.ts.net/api/v1/auth/callback",
+      response_type: "code",
+      scope: "openid",
+      code_challenge: "challenge-unit-test",
+      code_challenge_method: "S256",
+      state: "state-unit-test",
+      nonce: "nonce-unit-test",
+    });
+    expect(query.mock.calls[1]?.[1]).toEqual([
+      expect.any(String),
+      expect.any(String),
+      "climbing-ingest",
+      "https://climbing-ingest.example.ts.net",
+      "v".repeat(43),
+      "nonce-unit-test",
+      "/capture?review=1",
+    ]);
+  });
+
+  it("issues no-user-pinned sessions only after effective submit access is affirmed", async () => {
+    const input = fixture({});
+    const service = new WebAuthService(
+      input.pool,
+      oidcFixture.issuer,
+      climbingApplications,
+      1_800,
+      43_200,
+    );
+    const completed = await service.completeLogin(
+      climbingApplications[0]!,
+      new URL(
+        "https://ingest.topomare.de/api/v1/auth/callback?state=state-unit-test&code=code-unit-test",
+      ),
+      "state-unit-test",
+      "browser-nonce-unit-test",
+    );
+    expect(JSON.stringify(completed)).not.toContain("climbing-ingest-unit-secret");
+    expect(input.transactionQuery.mock.calls[1]?.[1]).toEqual([
+      oidcFixture.issuer,
+      oidcFixture.subject,
+      null,
+      ["climbing_ingest.submit"],
+      "climbing-ingest",
+    ]);
+
+    const denied = fixture({ permissionsAuthorized: false });
+    const deniedService = new WebAuthService(
+      denied.pool,
+      oidcFixture.issuer,
+      climbingApplications,
+      1_800,
+      43_200,
+    );
+    await expect(
+      deniedService.completeLogin(
+        climbingApplications[0]!,
+        new URL(
+          "https://ingest.topomare.de/api/v1/auth/callback?state=state-unit-test&code=code-unit-test",
+        ),
+        "state-unit-test",
+        "browser-nonce-unit-test",
+      ),
+    ).rejects.toThrow(/not authorized/u);
+  });
+
+  it.each([
+    {
+      label: "missing alternate",
+      endpoints: [climbingApplications[0]!],
+      error: /exactly two browser origins/u,
+    },
+    {
+      label: "non-Tailscale alternate",
+      endpoints: [
+        climbingApplications[0]!,
+        { ...climbingApplications[1]!, origin: "https://ingest-backdoor.example.invalid" },
+      ],
+      error: /canonical and Tailscale origins/u,
+    },
+    {
+      label: "different client",
+      endpoints: [
+        climbingApplications[0]!,
+        { ...climbingApplications[1]!, oidcClientId: "topomare-climbing-ingest-shadow" },
+      ],
+      error: /one exact OIDC client/u,
+    },
+    {
+      label: "different secret",
+      endpoints: [
+        climbingApplications[0]!,
+        { ...climbingApplications[1]!, oidcClientSecret: "different-secret" },
+      ],
+      error: /cannot be shared/u,
+    },
+    {
+      label: "wrong permission",
+      endpoints: [
+        climbingApplications[0]!,
+        {
+          ...climbingApplications[1]!,
+          sessionAuthorization: { requiredPermissions: ["climbing_ingest.review"] },
+        },
+      ],
+      error: /climbing_ingest\.submit/u,
+    },
+    {
+      label: "exact-user restriction",
+      endpoints: [
+        climbingApplications[0]!,
+        {
+          ...climbingApplications[1]!,
+          sessionAuthorization: {
+            exactUserId: ownerUserId,
+            requiredPermissions: ["climbing_ingest.submit"],
+          },
+        },
+      ],
+      error: /climbing_ingest\.submit/u,
+    },
+  ])("rejects $label configuration", ({ endpoints, error }) => {
+    expect(
+      () => new WebAuthService(unusedPool, oidcFixture.issuer, endpoints, 1_800, 43_200),
+    ).toThrow(error);
   });
 });

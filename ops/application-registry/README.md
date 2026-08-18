@@ -15,6 +15,11 @@ environment contract must configure exactly that canonical origin plus one
 exact HTTPS `*.ts.net` origin; only the canonical origin belongs in
 `iam.applications.launch_url`.
 
+Climbing-ingest follows the same registry split: only
+`https://ingest.topomare.de` is its launch URL. Its one required exact HTTPS
+`*.ts.net` alternate is an identity/session endpoint configuration, not a
+second application row or registry launch URL.
+
 Apply the declaration only after migrations:
 
 ```bash

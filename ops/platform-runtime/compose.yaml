@@ -363,6 +363,10 @@ services:
       TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:?set console owner UUID}
       TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: ${TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID:?set console client ID}
       TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: /run/secrets/operator-console-oidc-client-secret
+      TOPOMARE_CLIMBING_INGEST_ORIGIN: https://ingest.topomare.de
+      TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: ${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:?set exact climbing-ingest Tailscale origin}
+      TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: ${TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID:?set climbing-ingest client ID}
+      TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: /run/secrets/climbing-ingest-oidc-client-secret
       TOPOMARE_DRAWPILE_EXTAUTH_GROUP: ${TOPOMARE_DRAWPILE_EXTAUTH_GROUP:?set Drawpile auth group}
       TOPOMARE_DRAWPILE_SIGNING_KEY_ID: ${TOPOMARE_DRAWPILE_SIGNING_KEY_ID:?set Drawpile signing key ID}
       TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: /run/secrets/drawpile-signing-private-key
@@ -400,6 +404,11 @@ services:
       - type: bind
         source: ${TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE:?set console secret file}
         target: /run/secrets/operator-console-oidc-client-secret
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE:?set climbing-ingest secret file}
+        target: /run/secrets/climbing-ingest-oidc-client-secret
         read_only: true
         bind: { selinux: z, create_host_path: false }
       - type: bind

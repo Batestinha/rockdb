@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import {
+  CLIMBING_INGEST_CANONICAL_ORIGIN,
+  CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS,
+  ClimbingIngestOriginSchema,
   DrawpileGroupSchema,
   DrawpileKeyIdSchema,
   NonEmptyIdentifierSchema,
@@ -76,6 +79,24 @@ const OperatorConsoleTailscaleOriginSchema = OperatorConsoleOriginSchema.superRe
   },
 );
 
+const ClimbingIngestTailscaleOriginSchema = ClimbingIngestOriginSchema.superRefine(
+  (value, context) => {
+    const hostname = new URL(value).hostname.toLowerCase();
+    const labels = hostname.split(".");
+    if (
+      labels.length < 4 ||
+      labels.at(-2) !== "ts" ||
+      labels.at(-1) !== "net" ||
+      labels.slice(0, -2).some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "climbing-ingest alternate origin must use one exact Tailscale HTTPS hostname",
+      });
+    }
+  },
+);
+
 const ConfigSchema = z
   .object({
     TOPOMARE_DATABASE_URL: z.string().url(),
@@ -103,6 +124,10 @@ const ConfigSchema = z
     TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: UuidSchema,
     TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
     TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    TOPOMARE_CLIMBING_INGEST_ORIGIN: z.literal(CLIMBING_INGEST_CANONICAL_ORIGIN),
+    TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: ClimbingIngestTailscaleOriginSchema,
+    TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
+    TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     TOPOMARE_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
     TOPOMARE_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
     TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: z.string().min(1).optional(),
@@ -151,12 +176,18 @@ export interface ApiConfig {
 }
 
 export interface WebApplicationConfig {
-  applicationKey: "hub" | "gallery" | "catalog" | "rockdev" | "operator-console";
+  applicationKey:
+    | "hub"
+    | "gallery"
+    | "catalog"
+    | "rockdev"
+    | "operator-console"
+    | "climbing-ingest";
   origin: string;
   oidcClientId: string;
   oidcClientSecret: string;
   sessionAuthorization?: {
-    exactUserId: string;
+    exactUserId?: string;
     requiredPermissions: readonly string[];
   };
 }
@@ -202,6 +233,13 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       environment.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
     TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE:
       environment.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE,
+    TOPOMARE_CLIMBING_INGEST_ORIGIN: environment.TOPOMARE_CLIMBING_INGEST_ORIGIN,
+    TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
+      environment.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN,
+    TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID:
+      environment.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
+    TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE:
+      environment.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE,
     TOPOMARE_DRAWPILE_EXTAUTH_GROUP: environment.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
     TOPOMARE_DRAWPILE_SIGNING_KEY_ID: environment.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
     TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE:
@@ -225,6 +263,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   const rockdevOrigin = new URL(parsed.TOPOMARE_ROCKDEV_ORIGIN).origin;
   const operatorConsoleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_ORIGIN;
   const operatorConsoleTailscaleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN;
+  const climbingIngestOrigin = parsed.TOPOMARE_CLIMBING_INGEST_ORIGIN;
+  const climbingIngestTailscaleOrigin = parsed.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN;
   const applicationOrigins = [
     hubOrigin,
     galleryOrigin,
@@ -232,6 +272,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     rockdevOrigin,
     operatorConsoleOrigin,
     operatorConsoleTailscaleOrigin,
+    climbingIngestOrigin,
+    climbingIngestTailscaleOrigin,
   ];
   if (
     new Set(applicationOrigins.map((origin) => new URL(origin).hostname)).size !==
@@ -245,6 +287,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
     parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
     parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
+    parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
   ];
   if (new Set(applicationClientIds).size !== applicationClientIds.length) {
     throw new Error("Topomare web applications must use distinct OIDC client IDs");
@@ -283,6 +326,12 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   const operatorConsoleSessionAuthorization = {
     exactUserId: parsed.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
     requiredPermissions: OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
+  } as const;
+  const climbingIngestClientSecret = await readSecret(
+    parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE,
+  );
+  const climbingIngestSessionAuthorization = {
+    requiredPermissions: CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS,
   } as const;
 
   return {
@@ -336,6 +385,20 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         oidcClientId: parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
         oidcClientSecret: operatorConsoleClientSecret,
         sessionAuthorization: operatorConsoleSessionAuthorization,
+      },
+      {
+        applicationKey: "climbing-ingest",
+        origin: climbingIngestOrigin,
+        oidcClientId: parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
+        oidcClientSecret: climbingIngestClientSecret,
+        sessionAuthorization: climbingIngestSessionAuthorization,
+      },
+      {
+        applicationKey: "climbing-ingest",
+        origin: climbingIngestTailscaleOrigin,
+        oidcClientId: parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
+        oidcClientSecret: climbingIngestClientSecret,
+        sessionAuthorization: climbingIngestSessionAuthorization,
       },
     ],
     ...(parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP &&

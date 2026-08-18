@@ -427,6 +427,46 @@
       "optionalClientScopes": []
     },
     {
+      "clientId": "__TOPOMARE_CLIMBING_INGEST_CLIENT_ID__",
+      "name": "Topomare climbing ingestion",
+      "description": "Confidential BFF authorization-code client for climbing-ingest on its exact canonical and Tailscale origins; OAuth tokens remain server-side.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__TOPOMARE_CLIMBING_INGEST_CLIENT_SECRET__",
+      "bearerOnly": false,
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "authorizationServicesEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "rootUrl": "__TOPOMARE_CLIMBING_INGEST_ORIGIN__",
+      "baseUrl": "__TOPOMARE_CLIMBING_INGEST_BASE_URL__",
+      "redirectUris": [
+        "__TOPOMARE_CLIMBING_INGEST_REDIRECT_URI__",
+        "__TOPOMARE_CLIMBING_INGEST_TAILSCALE_REDIRECT_URI__"
+      ],
+      "webOrigins": [
+        "__TOPOMARE_CLIMBING_INGEST_ORIGIN__",
+        "__TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN__"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "web-origins",
+        "topomare-api-audience"
+      ],
+      "optionalClientScopes": []
+    },
+    {
       "clientId": "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_ID__",
       "name": "WABP Gallery service",
       "description": "Single client-credentials principal for WABP calls into the Piwigo integration boundary.",

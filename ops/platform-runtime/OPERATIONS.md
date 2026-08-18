@@ -11,6 +11,9 @@ commit and one versioned deployment manifest:
    migrations from an empty database, and the isolated integration suite pass;
 3. the rendered Keycloak realm has registration disabled, exact callbacks,
    distinct browser/service clients, and no users or credentials embedded;
+   climbing-ingest has one confidential client bound only to
+   `https://ingest.topomare.de` and the reviewed exact `*.ts.net` alternate,
+   with no token or client-secret material present in either browser runtime;
    the temporary master administrator is deleted, the bootstrap secret is
    retired, a named permanent administrator has strong MFA, and live realm
    state is reconciled against the create-only import declaration;
@@ -54,8 +57,8 @@ destinations. The Compose network by itself is not an egress allowlist.
    only after local exact-host smoke succeeds.
 9. Verify hub 0/1/many application behavior, Piwigo same-user projection,
    WABP subject upload/idempotency, console domain and Tailscale login, Rockdev
-   map/hierarchy/media/Drawpile, Catalog search, revocation, and real audit
-   attribution.
+   map/hierarchy/media/Drawpile, climbing-ingest login and CSRF behavior on
+   both exact origins, Catalog search, revocation, and real audit attribution.
 
 ## Failure and rollback
 

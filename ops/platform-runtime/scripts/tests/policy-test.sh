@@ -21,7 +21,7 @@ secret_names=(
   keycloak-database-password-runtime
   owner-database-url runtime-database-url keycloak-bootstrap-admin-password
   hub-oidc-client-secret gallery-oidc-client-secret catalog-oidc-client-secret
-  rockdev-oidc-client-secret operator-console-oidc-client-secret
+  rockdev-oidc-client-secret operator-console-oidc-client-secret climbing-ingest-oidc-client-secret
   wabp-gallery-service-oidc-client-secret piwigo-gallery-callback-oidc-client-secret
   drawpile-signing-private.pem rockdev-media-gateway-token media-gateway-service-token
   media-gateway-retention-service-token media-gateway-capability-hmac-key
@@ -90,6 +90,7 @@ sed \
   -e 's|media-gateway.example.invalid|media.topomare.de|g' \
   -e 's|https://mergin.example.invalid|https://mergin.topomare.de|' \
   -e 's|https://tiles.example.invalid|https://tiles.topomare.de|' \
+  -e 's|https://climbing-ingest.tailnet-name.ts.net|https://climbing-ingest.reviewed-tailnet.ts.net|' \
   "${runtime_dir}/.env.example" >"${fixture_env}"
 chmod 0600 "${fixture_env}"
 
@@ -177,6 +178,11 @@ append_unknown_key() {
 append_test_control() {
   printf '%s\n' 'TOPOMARE_RUNTIME_TEST_DISPOSABLE=1' >>"$1"
 }
+restore_climbing_ingest_tailscale_placeholder() {
+  sed -i \
+    's|^TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=.*|TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://climbing-ingest.tailnet-name.ts.net|' \
+    "$1"
+}
 
 expect_validation_failure reserved-image replace_reserved_image
 expect_validation_failure placeholder-owner replace_placeholder_owner
@@ -186,6 +192,7 @@ expect_validation_failure excessive-media-upload-capacity exceed_media_upload_ca
 expect_validation_failure weak-retention-lease weaken_retention_lease
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
+expect_validation_failure climbing-ingest-placeholder restore_climbing_ingest_tailscale_placeholder
 
 printf '\n' >>"${generated_dir}/topomare-realm.json"
 if TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
@@ -203,6 +210,9 @@ grep -q 'published: "58080"' <<<"${rendered}"
 grep -q 'published: "59000"' <<<"${rendered}"
 grep -q 'published: "3213"' <<<"${rendered}"
 grep -q 'media.topomare.de=host-gateway' <<<"${rendered}"
+grep -q 'TOPOMARE_CLIMBING_INGEST_ORIGIN: https://ingest.topomare.de' <<<"${rendered}"
+grep -q 'TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: https://climbing-ingest.reviewed-tailnet.ts.net' <<<"${rendered}"
+grep -q 'target: /run/secrets/climbing-ingest-oidc-client-secret' <<<"${rendered}"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]]
 [[ "${rendered}" != *'published: "5432"'* ]]
 

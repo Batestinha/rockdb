@@ -33,8 +33,8 @@ paths are present in the realm template.
 
 ## Local use
 
-Create the seven client-secret files referenced by `.env`, with distinct random
-values of at least 32 characters: five interactive BFF secrets, the WABP-to-
+Create the eight client-secret files referenced by `.env`, with distinct random
+values of at least 32 characters: six interactive BFF secrets, the WABP-to-
 Piwigo authorization client, and the separate Piwigo-to-WABP callback client.
 Keep them under the ignored `tmp/` directory for local development. Then run
 from the repository root:
@@ -47,6 +47,8 @@ Use distinct hostnames such as `hub.localhost`, `gallery.localhost`,
 `catalog.localhost`, and `rockdev.localhost` in the four development origins.
 The console client always uses its exact canonical
 `https://wabpconsole.topomare.de` origin and one exact configured HTTPS
+`*.ts.net` alternate. The climbing-ingest client similarly uses only
+`https://ingest.topomare.de` and its one required exact configured HTTPS
 `*.ts.net` alternate. Different ports on one hostname are rejected because
 host-only session cookies do not isolate by port.
 
@@ -61,9 +63,12 @@ callbacks:
 - `${TOPOMARE_ROCKDEV_ORIGIN}/api/v1/auth/callback`
 - `https://wabpconsole.topomare.de/api/v1/auth/callback`
 - `${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN}/api/v1/auth/callback`
+- `https://ingest.topomare.de/api/v1/auth/callback`
+- `${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN}/api/v1/auth/callback`
 
 There are no wildcard callbacks, implicit grants, or password/direct grants.
-All five authorization-code clients require S256 PKCE, disable service accounts,
+All six authorization-code clients are confidential BFF clients, require S256
+PKCE, disable service accounts,
 and emit the `topomare-api` access-token audience. Two direction-specific
 confidential service clients have no browser flow, redirect URI, web origin, or
 optional scope. WABP's Piwigo authorization client receives only the

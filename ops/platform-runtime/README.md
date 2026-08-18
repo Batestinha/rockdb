@@ -42,6 +42,13 @@ URL. Migration and application-registry jobs are explicit `operator` profile
 one-shots. The runtime grant contract makes the signed identity ledger and its
 Piwigo/WABP projections read-only to the API.
 
+Climbing-ingest remains an externally packaged application, but Central owns
+its identity boundary. Central registers one dedicated confidential client for
+exactly `https://ingest.topomare.de` and the single configured HTTPS `*.ts.net`
+alternate. Both origins receive only host-bound opaque `HttpOnly` sessions;
+Keycloak tokens and the client secret remain inside Central. The secret file is
+an API/operator input and must not be mounted into the climbing-ingest runtime.
+
 The media cleanup service uses the separately provisioned
 `topomare_media_retention_worker` login. Its create/rotate/revoke procedure and
 the required private-file boundaries are documented in
@@ -174,6 +181,16 @@ paths to the corresponding loopback web port. `auth.topomare.de` proxies only
 to the Keycloak loopback port; it must deny `/admin`, master-realm, and
 administration REST surfaces. The operator console remains a separate WABP
 surface at `wabpconsole.topomare.de`; its browser-auth endpoints use this API.
+The climbing-ingest canonical and configured Tailscale origins must route only
+their external `/api/v1/auth/*`,
+`/api/v1/integrations/climbing-ingest/submission-authorization`, and reviewed
+Catalog API paths through a same-origin reverse proxy that strips `/api` and
+preserves the exact Host. The browser sends the opaque session cookie and, for
+mutations, the readable CSRF cookie value in `X-Topomare-CSRF`; Central rejects
+any mismatched Host or Origin. The climbing-ingest frontend must never receive,
+persist, or forward an OIDC bearer token or the confidential-client secret.
+The exact route, header, cookie, and permission contract is documented in
+[the climbing-ingest browser-session boundary](../../docs/integrations/climbing-ingest-browser-session.md).
 The exact protected-media origin proxies only to the media-gateway loopback
 port. The API container resolves that exact hostname to Docker's host gateway,
 so its service calls traverse the same reviewed TLS certificate without public

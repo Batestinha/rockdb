@@ -44,3 +44,16 @@ deny are omitted without disclosing a reason for an individual ID.
 - WABP consumes the no-store, strict v1 projection at
   `/v1/integrations/operator-console/session`. It must treat any non-affirmative
   response or central unavailability as denial and has no token-auth fallback.
+- Climbing-ingest uses one dedicated confidential authorization-code client on
+  exactly `https://ingest.topomare.de` and one required configured HTTPS
+  `*.ts.net` alternate. Central performs code exchange with S256 PKCE; the
+  browser receives only independent host-only opaque session and CSRF cookies,
+  never OIDC tokens or the client secret. The climbing-ingest submission
+  projection and its Host-scoped Catalog routes have no bearer fallback.
+- Climbing-ingest session issuance and every session resolution require an
+  ACTIVE account and effective deny-wins `climbing_ingest.submit` access. That
+  permission check also fails closed while the application is disabled. A
+  revoked session cannot be revived by restoring the grant.
+- Mutating same-origin API requests additionally require the exact configured
+  `Origin` and the session-bound double-submit CSRF value. Neither exact Host
+  accepts a session issued for the other origin.

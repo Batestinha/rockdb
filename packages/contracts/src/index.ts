@@ -1,5 +1,6 @@
 export * from "./access.js";
 export * from "./application-registry.js";
+export * from "./browser-session.js";
 export * from "./canonical-json.js";
 export * from "./capture-epoch-manifest.js";
 export * from "./catalog.js";

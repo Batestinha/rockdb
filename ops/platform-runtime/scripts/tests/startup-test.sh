@@ -85,7 +85,8 @@ secret_names=(
   keycloak-database-password-init keycloak-database-password-runtime owner-database-url
   runtime-database-url keycloak-bootstrap-admin-password hub-oidc-client-secret
   gallery-oidc-client-secret catalog-oidc-client-secret rockdev-oidc-client-secret
-  operator-console-oidc-client-secret drawpile-signing-private.pem rockdev-media-gateway-token
+  operator-console-oidc-client-secret climbing-ingest-oidc-client-secret
+  drawpile-signing-private.pem rockdev-media-gateway-token
   media-gateway-service-token media-gateway-retention-service-token
   media-gateway-capability-hmac-key media-retention-database-password
   media-retention-database-url media-retention-gateway-token
@@ -126,6 +127,7 @@ chown 10001:10001 "${secret_dir}/postgres-owner-password-operator" \
   "${secret_dir}/hub-oidc-client-secret" "${secret_dir}/gallery-oidc-client-secret" \
   "${secret_dir}/catalog-oidc-client-secret" "${secret_dir}/rockdev-oidc-client-secret" \
   "${secret_dir}/operator-console-oidc-client-secret" \
+  "${secret_dir}/climbing-ingest-oidc-client-secret" \
   "${secret_dir}/drawpile-signing-private.pem" "${secret_dir}/rockdev-media-gateway-token" \
   "${secret_dir}/media-retention-database-password" \
   "${config_dir}/applications.json"

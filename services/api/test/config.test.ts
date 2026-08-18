@@ -30,6 +30,11 @@ const baseEnvironment = {
   TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
   TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: "topomare-operator-console",
   TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
+  TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://ingest.topomare.de",
+  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
+    "https://climbing-ingest.example.ts.net",
+  TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: "topomare-climbing-ingest",
+  TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
 };
 
 describe("API configuration", () => {
@@ -101,6 +106,42 @@ describe("API configuration", () => {
         TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: "topomare-rockdev",
       }),
     ).rejects.toThrow(/distinct OIDC client/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
+          "https://wa-bot-operator-console.example.ts.net",
+      }),
+    ).rejects.toThrow(/distinct cookie hostnames/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: "topomare-operator-console",
+      }),
+    ).rejects.toThrow(/distinct OIDC client/u);
+  });
+
+  it("requires the exact canonical climbing-ingest origin and one exact Tailscale alternate", async () => {
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://climbing-ingest.topomare.de",
+      }),
+    ).rejects.toThrow();
+    for (const tailscaleOrigin of [
+      "http://climbing-ingest.example.ts.net",
+      "https://climbing-ingest.example.ts.net/",
+      "https://climbing-ingest.example.ts.net/ingest",
+      "https://climbing-ingest.example.ts.net:8443",
+      "https://climbing-ingest.example.invalid",
+    ]) {
+      await expect(
+        loadConfig({
+          ...baseEnvironment,
+          TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: tailscaleOrigin,
+        }),
+      ).rejects.toThrow();
+    }
   });
 
   it("requires the exact canonical console origin and one exact Tailscale alternate", async () => {
@@ -150,6 +191,7 @@ describe("API configuration", () => {
     const catalogSecretFile = join(directory, "catalog-secret");
     const rockdevSecretFile = join(directory, "rockdev-secret");
     const operatorConsoleSecretFile = join(directory, "operator-console-secret");
+    const climbingIngestSecretFile = join(directory, "climbing-ingest-secret");
     const drawpileKeyFile = join(directory, "drawpile-private.pem");
     const mediaGatewayTokenFile = join(directory, "media-gateway-token");
     const privateKey = generateKeyPairSync("ed25519").privateKey.export({
@@ -163,6 +205,7 @@ describe("API configuration", () => {
         writeFile(catalogSecretFile, "catalog-secret"),
         writeFile(rockdevSecretFile, "rockdev-secret"),
         writeFile(operatorConsoleSecretFile, "operator-console-secret"),
+        writeFile(climbingIngestSecretFile, "climbing-ingest-secret"),
         writeFile(drawpileKeyFile, privateKey),
         writeFile(mediaGatewayTokenFile, "media-gateway-token"),
       ]);
@@ -173,6 +216,7 @@ describe("API configuration", () => {
         TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile,
         TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile,
         TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: operatorConsoleSecretFile,
+        TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: climbingIngestSecretFile,
         TOPOMARE_DRAWPILE_EXTAUTH_GROUP: "topomare-rockdev",
         TOPOMARE_DRAWPILE_SIGNING_KEY_ID: "drawpile-test-1",
         TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: drawpileKeyFile,
@@ -188,8 +232,10 @@ describe("API configuration", () => {
         "rockdev",
         "operator-console",
         "operator-console",
+        "climbing-ingest",
+        "climbing-ingest",
       ]);
-      expect(config.webApplications.slice(-2)).toEqual([
+      expect(config.webApplications.slice(-4)).toEqual([
         {
           applicationKey: "operator-console",
           origin: "https://wabpconsole.topomare.de",
@@ -208,6 +254,24 @@ describe("API configuration", () => {
           sessionAuthorization: {
             exactUserId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
             requiredPermissions: ["app.launch", "operator_console.full"],
+          },
+        },
+        {
+          applicationKey: "climbing-ingest",
+          origin: "https://ingest.topomare.de",
+          oidcClientId: "topomare-climbing-ingest",
+          oidcClientSecret: "climbing-ingest-secret",
+          sessionAuthorization: {
+            requiredPermissions: ["climbing_ingest.submit"],
+          },
+        },
+        {
+          applicationKey: "climbing-ingest",
+          origin: "https://climbing-ingest.example.ts.net",
+          oidcClientId: "topomare-climbing-ingest",
+          oidcClientSecret: "climbing-ingest-secret",
+          sessionAuthorization: {
+            requiredPermissions: ["climbing_ingest.submit"],
           },
         },
       ]);

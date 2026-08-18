@@ -23,6 +23,7 @@ async function fixtureEnvironment() {
   const catalogSecretFile = path.join(temporary, "catalog-secret");
   const rockdevSecretFile = path.join(temporary, "rockdev-secret");
   const operatorConsoleSecretFile = path.join(temporary, "operator-console-secret");
+  const climbingIngestSecretFile = path.join(temporary, "climbing-ingest-secret");
   const wabpGalleryServiceSecretFile = path.join(temporary, "wabp-gallery-service-secret");
   const piwigoGalleryCallbackSecretFile = path.join(temporary, "piwigo-gallery-callback-secret");
   await writeFile(hubSecretFile, `${"h".repeat(48)}\n`, { mode: 0o600 });
@@ -30,6 +31,7 @@ async function fixtureEnvironment() {
   await writeFile(catalogSecretFile, `${"c".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(rockdevSecretFile, `${"r".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(operatorConsoleSecretFile, `${"o".repeat(48)}\n`, { mode: 0o600 });
+  await writeFile(climbingIngestSecretFile, `${"i".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(wabpGalleryServiceSecretFile, `${"w".repeat(48)}\n`, { mode: 0o600 });
   await writeFile(piwigoGalleryCallbackSecretFile, `${"p".repeat(48)}\n`, { mode: 0o600 });
   return {
@@ -44,6 +46,9 @@ async function fixtureEnvironment() {
       TOPOMARE_OPERATOR_CONSOLE_ORIGIN: "https://wabpconsole.topomare.de",
       TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
         "https://wa-bot-operator-console.example.ts.net",
+      TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://ingest.topomare.de",
+      TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
+        "https://climbing-ingest.example.ts.net",
       TOPOMARE_HUB_OIDC_CLIENT_ID: "topomare-hub",
       TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: hubSecretFile,
       TOPOMARE_GALLERY_OIDC_CLIENT_ID: "topomare-gallery",
@@ -54,6 +59,8 @@ async function fixtureEnvironment() {
       TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile,
       TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: "topomare-operator-console",
       TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: operatorConsoleSecretFile,
+      TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: "topomare-climbing-ingest",
+      TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: climbingIngestSecretFile,
       TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: "topomare-wabp-gallery-service",
       TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: wabpGalleryServiceSecretFile,
       TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: "topomare-piwigo-gallery-callback",
@@ -76,6 +83,7 @@ test("tracked realm template is strict, secret-free, and IAM-authoritative", asy
   assert.equal(source.includes(templateTokens.catalogClientSecret), true);
   assert.equal(source.includes(templateTokens.rockdevClientSecret), true);
   assert.equal(source.includes(templateTokens.operatorConsoleClientSecret), true);
+  assert.equal(source.includes(templateTokens.climbingIngestClientSecret), true);
   assert.equal(source.includes(templateTokens.wabpGalleryServiceClientSecret), true);
   assert.equal(source.includes(templateTokens.piwigoGalleryCallbackClientSecret), true);
   assert.equal(source.includes(templateTokens.wabpGalleryCallbackAudience), true);
@@ -106,6 +114,9 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   const operatorConsole = realm.clients.find(
     (client) => client.clientId === "topomare-operator-console"
   );
+  const climbingIngest = realm.clients.find(
+    (client) => client.clientId === "topomare-climbing-ingest"
+  );
   const wabpGalleryService = realm.clients.find(
     (client) => client.clientId === "topomare-wabp-gallery-service"
   );
@@ -132,11 +143,23 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
     "https://wabpconsole.topomare.de",
     "https://wa-bot-operator-console.example.ts.net"
   ]);
+  assert.deepEqual(climbingIngest.redirectUris, [
+    "https://ingest.topomare.de/api/v1/auth/callback",
+    "https://climbing-ingest.example.ts.net/api/v1/auth/callback"
+  ]);
+  assert.deepEqual(climbingIngest.webOrigins, [
+    "https://ingest.topomare.de",
+    "https://climbing-ingest.example.ts.net"
+  ]);
   assert.equal(hub.secret, "h".repeat(48));
   assert.equal(gallery.secret, "g".repeat(48));
   assert.equal(catalog.secret, "c".repeat(48));
   assert.equal(rockdev.secret, "r".repeat(48));
   assert.equal(operatorConsole.secret, "o".repeat(48));
+  assert.equal(climbingIngest.secret, "i".repeat(48));
+  assert.equal(climbingIngest.publicClient, false);
+  assert.equal(climbingIngest.serviceAccountsEnabled, false);
+  assert.equal(climbingIngest.defaultClientScopes.includes("topomare-api-audience"), true);
   assert.equal(wabpGalleryService.secret, "w".repeat(48));
   assert.equal(wabpGalleryService.serviceAccountsEnabled, true);
   assert.equal(wabpGalleryService.standardFlowEnabled, false);
@@ -169,6 +192,7 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   assert.equal((await stat(output)).mode & 0o777, 0o600);
   assert.equal((await readFile(output, "utf8")).includes(templateTokens.hubClientSecret), false);
   assert.equal((await readFile(output, "utf8")).includes(templateTokens.operatorConsoleClientSecret), false);
+  assert.equal((await readFile(output, "utf8")).includes(templateTokens.climbingIngestClientSecret), false);
   assert.equal((await readFile(output, "utf8")).includes(templateTokens.piwigoGalleryCallbackClientSecret), false);
 });
 
@@ -220,6 +244,29 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
     renderRealmConfiguration({
       environment: {
         ...environment,
+        TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://climbing-ingest.topomare.de"
+      },
+      templatePath
+    }),
+    /must be https:\/\/ingest\.topomare\.de/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
+          "https://climbing-ingest.example.ts.net:444"
+      },
+      templatePath
+    }),
+    /Tailscale HTTPS hostname/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
         TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
           "https://wa-bot-operator-console.example.ts.net:444"
       },
@@ -233,6 +280,29 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
       environment: {
         ...environment,
         TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE
+      },
+      templatePath
+    }),
+    /secrets must differ/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: "topomare-operator-console"
+      },
+      templatePath
+    }),
+    /client IDs must differ/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE:
+          environment.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE
       },
       templatePath
     }),
@@ -346,6 +416,15 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
   assert.throws(
     () => validateRealmConfiguration(wildcardConsoleRealm),
     /exact callback URI set/
+  );
+
+  const wildcardClimbingIngestRealm = structuredClone(await readRealmTemplate(templatePath));
+  wildcardClimbingIngestRealm.clients.find(
+    (client) => client.clientId === templateTokens.climbingIngestClientId
+  ).webOrigins = ["https://*.ts.net"];
+  assert.throws(
+    () => validateRealmConfiguration(wildcardClimbingIngestRealm),
+    /exact web-origin set/
   );
 
   const wrongAlgorithmRealm = structuredClone(await readRealmTemplate(templatePath));
