@@ -76,7 +76,7 @@ BEGIN
     PERFORM rockdev.register_mergin_project(
       'mergin-denied-registration', 'mergin-baseline-test-provider',
       '92000000-0000-4000-8000-000000000010', 'test/denied',
-      'rockdev-qgis-v1', '91000000-0000-4000-8000-000000000002', true
+      'rockdev-qgis-v1', '91000000-0000-4000-8000-000000000002', false
     );
     RAISE EXCEPTION 'expected explicit-deny Mergin registration rejection';
   EXCEPTION WHEN OTHERS THEN
@@ -90,7 +90,7 @@ BEGIN
     PERFORM rockdev.register_mergin_project(
       'mergin-suspended-registration', 'mergin-baseline-test-provider',
       '92000000-0000-4000-8000-000000000011', 'test/suspended',
-      'rockdev-qgis-v1', '91000000-0000-4000-8000-000000000003', true
+      'rockdev-qgis-v1', '91000000-0000-4000-8000-000000000003', false
     );
     RAISE EXCEPTION 'expected suspended Mergin registrar rejection';
   EXCEPTION WHEN OTHERS THEN
@@ -119,7 +119,7 @@ SELECT rockdev.register_mergin_project(
   'test/native-empty-v0',
   'rockdev-qgis-v1',
   '91000000-0000-4000-8000-000000000001',
-  true
+  false
 );
 SELECT rockdev.register_mergin_project(
   'mergin-baseline-policy-test',
@@ -128,7 +128,11 @@ SELECT rockdev.register_mergin_project(
   'test/native-empty-v0',
   'rockdev-qgis-v1',
   '91000000-0000-4000-8000-000000000001',
-  true
+  false
+);
+SELECT rockdev.activate_mergin_project(
+  'mergin-baseline-policy-test',
+  '91000000-0000-4000-8000-000000000001'
 );
 
 DO $test$
@@ -351,18 +355,18 @@ BEGIN
 END;
 $test$;
 
-INSERT INTO rockdev.mergin_account_projections (
-  user_id, mergin_username, credential_secret_ref
-) VALUES (
+SELECT rockdev.apply_mergin_account_projection(
   '91000000-0000-4000-8000-000000000001',
-  'linked-native-author',
-  'secret://test-only/mergin/linked-native-author'
+  'mergin-baseline-test-provider',
+  911,
+  'secret://test-only/mergin/linked-native-author',
+  '91000000-0000-4000-8000-000000000001'
 );
-INSERT INTO rockdev.mergin_project_memberships (
-  project_id, mergin_username, user_id
-) VALUES (
+SELECT rockdev.apply_mergin_project_membership(
   'mergin-baseline-policy-test',
-  'linked-native-author',
+  '91000000-0000-4000-8000-000000000001',
+  911,
+  'writer',
   '91000000-0000-4000-8000-000000000001'
 );
 INSERT INTO rockdev.intake_batches (
@@ -377,7 +381,8 @@ INSERT INTO rockdev.intake_batches (
   'mergin-baseline-policy-test', 1, 'rockdev-qgis-v1', repeat('4', 64),
   repeat('4', 64), 'rockdev.gpkg', 2048,
   repeat('4', 40), repeat('5', 64), 'ADDED', NULL,
-  'linked-native-author', '91000000-0000-4000-8000-000000000001',
+  rockdev.mergin_username_for_user('91000000-0000-4000-8000-000000000001'),
+  '91000000-0000-4000-8000-000000000001',
   jsonb_build_object(
     'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_GPKG_V1',
     'providerNamespace', 'mergin-baseline-test-provider',
@@ -391,7 +396,8 @@ INSERT INTO rockdev.intake_batches (
     'sourceGeoPackageSha256', repeat('5', 64),
     'sourceChangeKind', 'ADDED',
     'nativeChangesetSha256', NULL,
-    'merginAuthor', 'linked-native-author', 'changes', '[]'::jsonb
+    'merginAuthor', rockdev.mergin_username_for_user('91000000-0000-4000-8000-000000000001'),
+    'changes', '[]'::jsonb
   ),
   'APPLIED', 'MERGIN_NATIVE_GPKG_V1', 0, 0, 0, clock_timestamp()
 );

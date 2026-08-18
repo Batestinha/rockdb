@@ -63,7 +63,7 @@ async function createProject(): Promise<TestProject> {
   const projectPath = `field/${randomUUID()}`;
   const fieldSchemaVersion = "rockdev-field-v1";
   const userId = randomUUID();
-  const username = `poller-scout-${randomUUID()}`;
+  const username = `tm-${userId.replaceAll("-", "").toLowerCase()}`;
   const transport = new SequentialTransport();
 
   await pool.query("INSERT INTO iam.principals (id, kind) VALUES ($1, 'USER')", [userId]);
@@ -88,8 +88,12 @@ async function createProject(): Promise<TestProject> {
     projectPath,
     fieldSchemaVersion,
     registrarUserId: userId,
-    enabled: true,
+    enabled: false,
   });
+  await pool.query("SELECT rockdev.activate_mergin_project($1::text, $2::uuid)", [
+    projectId,
+    userId,
+  ]);
 
   return {
     projectId,
@@ -257,20 +261,20 @@ describe("Mergin poller durable intake", () => {
   it("persists source deletes through the existing reconciliation quarantine boundary", async () => {
     const project = await createProject();
     await pool.query(
-      `
-        INSERT INTO rockdev.mergin_account_projections (
-          user_id, mergin_username, credential_secret_ref
-        ) VALUES ($1, $2, $3)
-      `,
-      [project.userId, project.username, `secret://integration-only/${project.username}`],
+      `SELECT rockdev.apply_mergin_account_projection(
+         $1::uuid, $2::text, 17::bigint, $3::text, $1::uuid
+       )`,
+      [
+        project.userId,
+        project.providerNamespace,
+        `secret://integration-only/${project.username}`,
+      ],
     );
     await pool.query(
-      `
-        INSERT INTO rockdev.mergin_project_memberships (
-          project_id, mergin_username, user_id
-        ) VALUES ($1, $2, $3)
-      `,
-      [project.projectId, project.username, project.userId],
+      `SELECT rockdev.apply_mergin_project_membership(
+         $1::text, $2::uuid, 17::bigint, 'writer'::text, $2::uuid
+       )`,
+      [project.projectId, project.userId],
     );
     const deletedFeatureId = randomUUID();
     project.transport.versions.set(0, nativeV0(project));

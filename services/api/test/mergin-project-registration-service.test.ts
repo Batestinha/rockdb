@@ -63,6 +63,15 @@ describe("MerginProjectRegistrationService", () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it("rejects immediate enablement before reaching the database", async () => {
+    const { service, query } = serviceWithRows([{ project_id: request.projectId }]);
+
+    await expect(service.register({ ...request, enabled: true })).rejects.toBeInstanceOf(
+      ZodError,
+    );
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it.each([
     { label: "no row", rows: [] },
     {

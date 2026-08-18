@@ -19,27 +19,37 @@ SELECT
 FROM iam.roles AS role_row
 WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin';
 
-INSERT INTO rockdev.mergin_account_projections (
-  user_id, mergin_username, credential_secret_ref
-) VALUES (
+SELECT rockdev.apply_mergin_account_projection(
   '10000000-0000-4000-8000-000000000001',
-  'migration-scout',
-  'secret://test-only/mergin/migration-scout'
+  'test-ce',
+  101,
+  'secret://test-only/mergin/migration-scout',
+  '10000000-0000-4000-8000-000000000001'
 );
 SELECT rockdev.register_mergin_project(
   'migration-project-one', 'test-ce',
   '11000000-0000-4000-8000-000000000001', 'test/project-one',
-  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001', true
+  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001', false
 );
 SELECT rockdev.register_mergin_project(
   'migration-project-two', 'test-ce',
   '11000000-0000-4000-8000-000000000002', 'test/project-two',
-  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001', true
+  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001', false
 );
-INSERT INTO rockdev.mergin_project_memberships (project_id, mergin_username, user_id)
-VALUES
-  ('migration-project-one', 'migration-scout', '10000000-0000-4000-8000-000000000001'),
-  ('migration-project-two', 'migration-scout', '10000000-0000-4000-8000-000000000001');
+SELECT rockdev.apply_mergin_project_membership(
+  'migration-project-one', '10000000-0000-4000-8000-000000000001',
+  101, 'writer', '10000000-0000-4000-8000-000000000001'
+);
+SELECT rockdev.apply_mergin_project_membership(
+  'migration-project-two', '10000000-0000-4000-8000-000000000001',
+  101, 'writer', '10000000-0000-4000-8000-000000000001'
+);
+SELECT rockdev.activate_mergin_project(
+  'migration-project-one', '10000000-0000-4000-8000-000000000001'
+);
+SELECT rockdev.activate_mergin_project(
+  'migration-project-two', '10000000-0000-4000-8000-000000000001'
+);
 
 INSERT INTO rockdev.intake_batches (
   id, project_id, project_version, field_schema_version, changeset_sha256,
@@ -90,7 +100,8 @@ BEGIN
       'migration-project-one', 2, 'rockdev-qgis-v1', repeat('b', 64),
       repeat('b', 64), 'rockdev.gpkg', 1024,
       repeat('b', 40), repeat('c', 64), 'UPDATED', repeat('d', 64),
-      'migration-scout', '10000000-0000-4000-8000-000000000001',
+      rockdev.mergin_username_for_user('10000000-0000-4000-8000-000000000001'),
+      '10000000-0000-4000-8000-000000000001',
       jsonb_build_object(
         'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_GPKG_V1',
         'providerNamespace', 'test-ce',
@@ -104,7 +115,8 @@ BEGIN
         'sourceGeoPackageSha256', repeat('c', 64),
         'sourceChangeKind', 'UPDATED',
         'nativeChangesetSha256', repeat('d', 64),
-        'merginAuthor', 'migration-scout', 'changes', '[]'::jsonb
+        'merginAuthor', rockdev.mergin_username_for_user('10000000-0000-4000-8000-000000000001'),
+        'changes', '[]'::jsonb
       ),
       'APPLIED', 'MERGIN_NATIVE_GPKG_V1', 0, 0, 0, clock_timestamp()
     );

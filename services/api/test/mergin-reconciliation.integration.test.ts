@@ -64,7 +64,7 @@ interface TestProject {
 async function createTestProject(): Promise<TestProject> {
   const projectId = `mergin-integration-${randomUUID()}`;
   const userId = randomUUID();
-  const username = `scout-${randomUUID()}`;
+  const username = `tm-${userId.replaceAll("-", "").toLowerCase()}`;
   const providerNamespace = `ce-${randomUUID()}`;
   const upstreamProjectId = randomUUID();
   const projectPath = `field/${randomUUID()}`;
@@ -93,15 +93,12 @@ async function createTestProject(): Promise<TestProject> {
     projectPath,
     fieldSchemaVersion,
     registrarUserId: userId,
-    enabled: true,
+    enabled: false,
   });
-  await pool.query(
-    `
-      DELETE FROM iam.role_grants
-      WHERE principal_id = $1 AND source = 'mergin-registration-integration'
-    `,
-    [userId],
-  );
+  await pool.query("SELECT rockdev.activate_mergin_project($1::text, $2::uuid)", [
+    projectId,
+    userId,
+  ]);
   const service = new MerginReconciliationService(
     servicePool,
     new MerginCe2025_7_3Adapter(transport),
@@ -131,20 +128,23 @@ async function createTestProject(): Promise<TestProject> {
     [userId],
   );
   await pool.query(
-    `
-      INSERT INTO rockdev.mergin_account_projections (
-        user_id, mergin_username, credential_secret_ref
-      ) VALUES ($1, $2, $3)
-    `,
-    [userId, username, `secret://integration-only/mergin/${username}`],
+    `SELECT rockdev.apply_mergin_account_projection(
+       $1::uuid, $2::text, 17::bigint, $3::text, $1::uuid
+     )`,
+    [userId, providerNamespace, `secret://integration-only/mergin/${username}`],
+  );
+  await pool.query(
+    `SELECT rockdev.apply_mergin_project_membership(
+       $1::text, $2::uuid, 17::bigint, 'writer'::text, $2::uuid
+     )`,
+    [projectId, userId],
   );
   await pool.query(
     `
-      INSERT INTO rockdev.mergin_project_memberships (
-        project_id, mergin_username, user_id
-      ) VALUES ($1, $2, $3)
+      DELETE FROM iam.role_grants
+      WHERE principal_id = $1 AND source = 'mergin-registration-integration'
     `,
-    [projectId, username, userId],
+    [userId],
   );
 
   return {

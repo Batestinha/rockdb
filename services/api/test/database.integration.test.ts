@@ -360,15 +360,7 @@ describe("protected photo policy", () => {
     const batchId = randomUUID();
     const siteId = randomUUID();
     const boulderId = randomUUID();
-
-    await pool.query(
-      `
-        INSERT INTO rockdev.mergin_account_projections (
-          user_id, mergin_username, credential_secret_ref
-        ) VALUES ($1, 'integration-user', 'secret://integration/mergin-user')
-      `,
-      [userId],
-    );
+    const merginUsername = `tm-${userId.replaceAll("-", "").toLowerCase()}`;
     const upstreamProjectId = randomUUID();
     await pool.query(
       `
@@ -386,20 +378,28 @@ describe("protected photo policy", () => {
       projectPath: "topomare/rockdev-field",
       fieldSchemaVersion: "rockdev-field-v1",
       registrarUserId: userId,
-      enabled: true,
+      enabled: false,
     });
+    await pool.query(
+      `SELECT rockdev.apply_mergin_account_projection(
+         $1::uuid, 'mergin-ce-integration'::text, 17::bigint,
+         'secret://integration/mergin-user'::text, $1::uuid
+       )`,
+      [userId],
+    );
+    await pool.query(
+      `SELECT rockdev.apply_mergin_project_membership(
+         'rockdev-field'::text, $1::uuid, 17::bigint, 'writer'::text, $1::uuid
+       )`,
+      [userId],
+    );
+    await pool.query("SELECT rockdev.activate_mergin_project('rockdev-field', $1::uuid)", [
+      userId,
+    ]);
     await pool.query(
       `
         DELETE FROM iam.role_grants
         WHERE principal_id = $1 AND source = 'photo-policy-registration'
-      `,
-      [userId],
-    );
-    await pool.query(
-      `
-        INSERT INTO rockdev.mergin_project_memberships (
-          project_id, mergin_username, user_id
-        ) VALUES ('rockdev-field', 'integration-user', $1)
       `,
       [userId],
     );
@@ -438,7 +438,7 @@ describe("protected photo policy", () => {
           source_change_kind, native_changeset_sha256,
           change_count, applied_count, quarantined_count, finalized_at
         ) VALUES (
-          $1, 'rockdev-field', 1, $2::text, 'integration-user', $3,
+          $1, 'rockdev-field', 1, $2::text, $5::text, $3,
           jsonb_build_object(
             'schemaVersion', 1, 'provenanceKind', 'MERGIN_NATIVE_GPKG_V1',
             'providerNamespace', 'mergin-ce-integration',
@@ -452,7 +452,7 @@ describe("protected photo policy", () => {
             'sourceGeoPackageSha256', repeat('d', 64),
             'sourceChangeKind', 'ADDED',
             'nativeChangesetSha256', NULL,
-            'merginAuthor', 'integration-user', 'changes', '[]'::jsonb
+            'merginAuthor', $5::text, 'changes', '[]'::jsonb
           ),
           'rockdev-field-v1', 'APPLIED', 'MERGIN_NATIVE_GPKG_V1', $2::text,
           'rockdev.gpkg', 4096, repeat('c', 40), repeat('d', 64),
@@ -460,7 +460,7 @@ describe("protected photo policy", () => {
           clock_timestamp()
         )
       `,
-      [batchId, "b".repeat(64), userId, upstreamProjectId],
+      [batchId, "b".repeat(64), userId, upstreamProjectId, merginUsername],
     );
     await pool.query(
       `

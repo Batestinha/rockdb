@@ -28,21 +28,25 @@ SELECT rockdev.register_mergin_project(
   'test/native-provenance',
   'rockdev-qgis-v1',
   'a1000000-0000-4000-8000-000000000001',
-  true
+  false
 );
 
-INSERT INTO rockdev.mergin_account_projections (
-  user_id, mergin_username, credential_secret_ref
-) VALUES (
+SELECT rockdev.apply_mergin_account_projection(
   'a1000000-0000-4000-8000-000000000001',
-  'native-provenance-author',
-  'secret://test-only/mergin/native-provenance-author'
+  'mergin-native-test-provider',
+  141,
+  'secret://test-only/mergin/native-provenance-author',
+  'a1000000-0000-4000-8000-000000000001'
 );
-INSERT INTO rockdev.mergin_project_memberships (
-  project_id, mergin_username, user_id
-) VALUES (
+SELECT rockdev.apply_mergin_project_membership(
   'native-provenance-test',
-  'native-provenance-author',
+  'a1000000-0000-4000-8000-000000000001',
+  141,
+  'writer',
+  'a1000000-0000-4000-8000-000000000001'
+);
+SELECT rockdev.activate_mergin_project(
+  'native-provenance-test',
   'a1000000-0000-4000-8000-000000000001'
 );
 
@@ -79,7 +83,8 @@ INSERT INTO rockdev.intake_batches (
   'a3000000-0000-4000-8000-000000000001',
   'native-provenance-test', 1, 'rockdev-qgis-v1', repeat('2', 64),
   repeat('3', 64), 'rockdev.gpkg', 4096, repeat('4', 40), repeat('5', 64),
-  'ADDED', NULL, 'native-provenance-author',
+  'ADDED', NULL,
+  rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
   'a1000000-0000-4000-8000-000000000001',
   jsonb_build_object(
     'schemaVersion', 1,
@@ -90,7 +95,7 @@ INSERT INTO rockdev.intake_batches (
     'projectVersion', 1,
     'versionManifestSha256', repeat('3', 64),
     'fieldSchemaVersion', 'rockdev-qgis-v1',
-    'merginAuthor', 'native-provenance-author',
+    'merginAuthor', rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
     'sourceGeoPackagePath', 'rockdev.gpkg',
     'sourceGeoPackageSize', 4096,
     'sourceGeoPackageSha1', repeat('4', 40),
@@ -132,7 +137,8 @@ BEGIN
     ) VALUES (
       'a3000000-0000-4000-8000-000000000002',
       'native-provenance-test', 2, 'rockdev-qgis-v1', repeat('6', 64),
-      repeat('7', 64), 'native-provenance-author',
+      repeat('7', 64),
+      rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
       'a1000000-0000-4000-8000-000000000001',
       jsonb_build_object(
         'schemaVersion', 1,
@@ -143,7 +149,7 @@ BEGIN
         'projectVersion', 2,
         'versionManifestSha256', repeat('7', 64),
         'fieldSchemaVersion', 'rockdev-qgis-v1',
-        'merginAuthor', 'native-provenance-author',
+        'merginAuthor', rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
         'changes', '[]'::jsonb
       ),
       'APPLIED', 'ROCKDEV_VERSION_COMPANION_V1', 0, 0, 0, clock_timestamp()
@@ -168,7 +174,8 @@ BEGIN
       'a3000000-0000-4000-8000-000000000003',
       'native-provenance-test', 2, 'rockdev-qgis-v1', repeat('8', 64),
       repeat('9', 64), 'rockdev.gpkg', 4097, repeat('a', 40), repeat('b', 64),
-      'UPDATED', NULL, 'native-provenance-author',
+      'UPDATED', NULL,
+      rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
       'a1000000-0000-4000-8000-000000000001',
       jsonb_build_object(
         'schemaVersion', 1,
@@ -179,7 +186,7 @@ BEGIN
         'projectVersion', 2,
         'versionManifestSha256', repeat('9', 64),
         'fieldSchemaVersion', 'rockdev-qgis-v1',
-        'merginAuthor', 'native-provenance-author',
+        'merginAuthor', rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
         'sourceGeoPackagePath', 'rockdev.gpkg',
         'sourceGeoPackageSize', 4097,
         'sourceGeoPackageSha1', repeat('a', 40),
@@ -210,7 +217,8 @@ BEGIN
       'a3000000-0000-4000-8000-000000000004',
       'native-provenance-test', 2, 'rockdev-qgis-v1', repeat('c', 64),
       repeat('d', 64), 'rockdev.gpkg', 4096, repeat('4', 40), repeat('5', 64),
-      'UNCHANGED', NULL, 'native-provenance-author',
+      'UNCHANGED', NULL,
+      rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
       'a1000000-0000-4000-8000-000000000001',
       jsonb_build_object(
         'schemaVersion', 1,
@@ -221,7 +229,7 @@ BEGIN
         'projectVersion', 2,
         'versionManifestSha256', repeat('d', 64),
         'fieldSchemaVersion', 'rockdev-qgis-v1',
-        'merginAuthor', 'native-provenance-author',
+        'merginAuthor', rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
         'sourceGeoPackagePath', 'rockdev.gpkg',
         'sourceGeoPackageSize', 4096,
         'sourceGeoPackageSha1', repeat('4', 40),
@@ -249,7 +257,8 @@ INSERT INTO rockdev.intake_batches (
   'a3000000-0000-4000-8000-000000000005',
   'native-provenance-test', 2, 'rockdev-qgis-v1', repeat('e', 64),
   repeat('f', 64), 'rockdev.gpkg', 4096, repeat('4', 40), repeat('5', 64),
-  'UNCHANGED', NULL, 'native-provenance-author',
+  'UNCHANGED', NULL,
+  rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
   'a1000000-0000-4000-8000-000000000001',
   jsonb_build_object(
     'schemaVersion', 1,
@@ -260,7 +269,7 @@ INSERT INTO rockdev.intake_batches (
     'projectVersion', 2,
     'versionManifestSha256', repeat('f', 64),
     'fieldSchemaVersion', 'rockdev-qgis-v1',
-    'merginAuthor', 'native-provenance-author',
+    'merginAuthor', rockdev.mergin_username_for_user('a1000000-0000-4000-8000-000000000001'),
     'sourceGeoPackagePath', 'rockdev.gpkg',
     'sourceGeoPackageSize', 4096,
     'sourceGeoPackageSha1', repeat('4', 40),

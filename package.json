@@ -13,15 +13,17 @@
   ],
   "scripts": {
     "build": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run build --workspaces --if-present",
-    "typecheck": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run typecheck --workspaces --if-present",
+    "typecheck": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
+    "typecheck:scripts": "tsc -p scripts/tsconfig.json",
     "test": "npm run test:scripts && npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run test --workspaces --if-present",
-    "test:scripts": "vitest run scripts/test",
+    "test:scripts": "npm --workspace @topomare/contracts run build && vitest run scripts/test",
     "test:integration": "npm --workspace @topomare/api run test:integration",
     "test:integration:isolated": "./scripts/integration-test.sh",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:verify": "tsx scripts/verify-migrations.ts",
     "iam:reconcile-applications": "tsx scripts/reconcile-application-registry.ts",
     "drawpile:provision-identities": "tsx scripts/provision-drawpile-identities.ts",
+    "mergin:provision": "tsx scripts/provision-mergin-accounts-and-projects.ts",
     "dev:api": "npm --workspace @topomare/api run dev"
   },
   "dependencies": {

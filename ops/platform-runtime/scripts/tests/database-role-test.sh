@@ -281,7 +281,13 @@ actual="$(docker exec -e "PGPASSWORD=${runtime_password}" "${test_name}" \
            NOT has_function_privilege(current_user, 'rockdev.complete_drawpile_document_provision(bigint,text,text,integer,text,uuid,text,bigint,jsonb)', 'EXECUTE'),
            NOT has_function_privilege(current_user, 'rockdev.complete_drawpile_route_layer(bigint,text,text,integer,text,uuid,uuid,text,bigint,jsonb)', 'EXECUTE'),
            NOT has_function_privilege(current_user, 'rockdev.provision_drawpile_identity_alias(uuid,uuid)', 'EXECUTE'),
-           NOT has_function_privilege(current_user, 'rockdev.register_mergin_project(text,text,uuid,text,text,uuid,boolean)', 'EXECUTE'),
+           NOT has_function_privilege(current_user, 'rockdev.register_mergin_project(text,text,uuid,text,text,uuid,boolean)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_account_projection(uuid,text,bigint,text,uuid)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_project_membership(text,uuid,bigint,text,uuid)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.revoke_mergin_project_membership(text,uuid,uuid,text)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.disable_mergin_account_projection(uuid,uuid,text)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.activate_mergin_project(text,uuid)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.disable_mergin_project(text,uuid,text)', 'EXECUTE'),
            has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'iam.rockdev_mergin_intake_is_enabled()', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'catalog.lock_rockdev_media_import_source(uuid)', 'EXECUTE')
@@ -444,6 +450,12 @@ actual="$(docker exec -e "PGPASSWORD=${mergin_password}" "${test_name}" \
              AND NOT has_function_privilege(current_user, 'rockdev.bump_site_for_child_change()', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'rockdev.bump_sites_for_area_change()', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'rockdev.register_mergin_project(text,text,uuid,text,text,uuid,boolean)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_account_projection(uuid,text,bigint,text,uuid)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_project_membership(text,uuid,bigint,text,uuid)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.revoke_mergin_project_membership(text,uuid,uuid,text)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.disable_mergin_account_projection(uuid,uuid,text)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.activate_mergin_project(text,uuid)', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'rockdev.disable_mergin_project(text,uuid,text)', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'rockdev.start_topo(uuid,uuid,text)', 'EXECUTE'),
            NOT has_table_privilege(current_user, 'rockdev.runtime_future_guard', 'SELECT,INSERT'),
            NOT has_schema_privilege(current_user, 'platform', 'USAGE');

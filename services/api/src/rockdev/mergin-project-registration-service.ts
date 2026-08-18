@@ -37,7 +37,9 @@ export const MerginProjectRegistrationRequestSchema = z
     projectPath: MerginProjectPathSchema,
     fieldSchemaVersion: NonEmptyIdentifierSchema,
     registrarUserId: UuidSchema,
-    enabled: z.boolean(),
+    // A project is registered disabled. Provisioning activates it only after
+    // the exact account and membership projections have been committed.
+    enabled: z.literal(false),
   })
   .strict();
 export type MerginProjectRegistrationRequest = z.infer<

@@ -46,9 +46,12 @@ docker compose --env-file ops/mergin-production/.env \
   -f ops/mergin-production/compose.yaml up -d server celery-worker celery-beat
 ```
 
-Account and project provisioning is deliberately a separate, audited operator
-step. This milestone does not automate deletion, rename, shared accounts, or
-credential fallback.
+Account and project provisioning is a separate, audited operator step. Follow
+`PROVISIONING.md` with one complete deployment-owned manifest and pre-created
+mode-0600 credential files. Keep polling disabled until dry-run, apply, check,
+and the disposable cross-authority gate all pass from the release commit. The
+tool is absent from runtime images and does not automate deletion, rename,
+shared accounts, reactivation, or credential fallback.
 
 ## Project assembly and client acceptance
 

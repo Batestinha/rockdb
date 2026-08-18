@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "providerNamespace": "topomare-ce",
+  "merginOrigin": "https://mergin.example.invalid",
+  "databaseCredentialFile": "/deployment/secrets/topomare-owner-database.json",
+  "operatorCredentialFile": "/deployment/secrets/mergin-operator.json",
+  "operatorTopomareUserId": "00000000-0000-4000-8000-000000000001",
+  "workspaceName": "topomare",
+  "accounts": [
+    {
+      "topomareUserId": "00000000-0000-4000-8000-000000000002",
+      "credentialFile": "/deployment/secrets/mergin-account-00000000000040008000000000000002.json",
+      "credentialSecretRef": "secret://deployment/mergin/accounts/00000000-0000-4000-8000-000000000002",
+      "state": "active",
+      "disableReason": null
+    }
+  ],
+  "projects": [
+    {
+      "localProjectId": "rockdev-field",
+      "projectName": "rockdev",
+      "fieldSchemaVersion": "rockdev-field-v1",
+      "state": "active",
+      "disableReason": null,
+      "memberships": [
+        {
+          "topomareUserId": "00000000-0000-4000-8000-000000000002",
+          "role": "writer",
+          "state": "active",
+          "revokeReason": null
+        }
+      ]
+    }
+  ]
+}

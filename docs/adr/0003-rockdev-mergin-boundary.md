@@ -1,8 +1,8 @@
 # ADR 0003: Mergin and Rockdev ownership
 
 Status: accepted; production enablement remains blocked on reviewed
-desktop/mobile client acceptance, audited provisioning, attachment import, and
-the production restore rehearsal
+desktop/mobile client acceptance, the provisioning disposable gate,
+attachment import, and the production restore rehearsal
 
 ## Decision
 
@@ -136,9 +136,12 @@ did not exercise CE, a GeoPackage, or native GeoDiff.
   exact historical manifest, GeoPackage, attachment, GeoDiff, and Redis
   evidence. A production release must repeat the same coordinated epoch with
   its Topomare database and protected release configuration.
-- Implement audited project/account provisioning and the attachment byte
-  verifier/importer, then exercise the documented reconciliation observability
-  and operator recovery workflow in a deployment rehearsal.
+- Audited project/account provisioning is implemented as the operator-only
+  strict-manifest boundary in `ops/mergin-production/PROVISIONING.md`; its
+  disposable cross-authority release gate still must pass. Implement the
+  attachment byte verifier/importer, then exercise the documented
+  reconciliation observability and operator recovery workflow in a deployment
+  rehearsal.
 
 Production polling remains disabled until those gates pass. If the permanent
 CE credential and client experience is unacceptable, work stops for an EE or

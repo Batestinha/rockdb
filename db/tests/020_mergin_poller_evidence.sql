@@ -28,7 +28,11 @@ SELECT rockdev.register_mergin_project(
   'test/poll-evidence',
   'rockdev-field-v1',
   'b1000000-0000-4000-8000-000000000001',
-  true
+  false
+);
+SELECT rockdev.activate_mergin_project(
+  'poll-evidence-test',
+  'b1000000-0000-4000-8000-000000000001'
 );
 
 INSERT INTO rockdev.intake_batches (

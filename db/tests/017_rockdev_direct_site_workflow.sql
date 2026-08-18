@@ -23,7 +23,11 @@ SELECT rockdev.register_mergin_project(
   'database-test/direct-workflow-busted-policy',
   'rockdev-qgis-v1',
   '17000000-0000-4000-8000-000000000001',
-  true
+  false
+);
+SELECT rockdev.activate_mergin_project(
+  'direct-workflow-busted-policy',
+  '17000000-0000-4000-8000-000000000001'
 );
 
 INSERT INTO rockdev.development_sites (
