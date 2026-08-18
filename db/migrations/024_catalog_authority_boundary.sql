@@ -11,6 +11,105 @@ ALTER FUNCTION rockdev.reject_locked_or_purged_media_reference()
 -- exact intake columns that legitimately fire these triggers, but it must not
 -- receive direct UPDATE on development_sites.aggregate_revision (or on every
 -- site below a changed area).  Run only the trigger maintenance as the owner.
+-- An ownership move changes both aggregates: bump the old site as well as the
+-- new one so a snapshot of either site's child set becomes stale.
+CREATE OR REPLACE FUNCTION rockdev.bump_site_for_child_change()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  old_site_id uuid;
+  new_site_id uuid;
+BEGIN
+  IF TG_TABLE_NAME = 'scouting_visits' THEN
+    new_site_id := NEW.site_id;
+    IF TG_OP = 'UPDATE' THEN old_site_id := OLD.site_id; END IF;
+  ELSIF TG_TABLE_NAME = 'boulders' THEN
+    new_site_id := NEW.site_id;
+    IF TG_OP = 'UPDATE' THEN old_site_id := OLD.site_id; END IF;
+  ELSIF TG_TABLE_NAME = 'photo_submissions' THEN
+    SELECT site_id INTO new_site_id
+    FROM rockdev.boulders WHERE id = NEW.boulder_id;
+    IF TG_OP = 'UPDATE' THEN
+      SELECT site_id INTO old_site_id
+      FROM rockdev.boulders WHERE id = OLD.boulder_id;
+    END IF;
+  ELSIF TG_TABLE_NAME = 'protected_photos' THEN
+    SELECT boulder.site_id INTO new_site_id
+    FROM rockdev.photo_submissions AS submission
+    JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+    WHERE submission.id = NEW.submission_id;
+    IF TG_OP = 'UPDATE' THEN
+      SELECT boulder.site_id INTO old_site_id
+      FROM rockdev.photo_submissions AS submission
+      JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+      WHERE submission.id = OLD.submission_id;
+    END IF;
+  ELSIF TG_TABLE_NAME = 'drawing_documents' THEN
+    SELECT boulder.site_id INTO new_site_id
+    FROM rockdev.protected_photos AS photo
+    JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+    JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+    WHERE photo.id = NEW.photo_id;
+    IF TG_OP = 'UPDATE' THEN
+      SELECT boulder.site_id INTO old_site_id
+      FROM rockdev.protected_photos AS photo
+      JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+      JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+      WHERE photo.id = OLD.photo_id;
+    END IF;
+  ELSIF TG_TABLE_NAME IN (
+    'topo_lines', 'drawing_export_jobs', 'drawing_export_bundles',
+    'drawing_controlled_resets'
+  ) THEN
+    SELECT boulder.site_id INTO new_site_id
+    FROM rockdev.drawing_documents AS document
+    JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
+    JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+    JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+    WHERE document.id = NEW.drawing_document_id;
+    IF TG_OP = 'UPDATE' THEN
+      SELECT boulder.site_id INTO old_site_id
+      FROM rockdev.drawing_documents AS document
+      JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
+      JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+      JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+      WHERE document.id = OLD.drawing_document_id;
+    END IF;
+  ELSIF TG_TABLE_NAME IN (
+    'drawing_export_artifacts', 'drawing_export_line_mappings'
+  ) THEN
+    SELECT boulder.site_id INTO new_site_id
+    FROM rockdev.drawing_export_bundles AS bundle
+    JOIN rockdev.drawing_documents AS document ON document.id = bundle.drawing_document_id
+    JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
+    JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+    JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+    WHERE bundle.id = NEW.bundle_id;
+    IF TG_OP = 'UPDATE' THEN
+      SELECT boulder.site_id INTO old_site_id
+      FROM rockdev.drawing_export_bundles AS bundle
+      JOIN rockdev.drawing_documents AS document ON document.id = bundle.drawing_document_id
+      JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
+      JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+      JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+      WHERE bundle.id = OLD.bundle_id;
+    END IF;
+  ELSE
+    RAISE EXCEPTION 'unsupported aggregate child table %', TG_TABLE_NAME;
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND old_site_id IS DISTINCT FROM new_site_id
+     AND old_site_id IS NOT NULL THEN
+    PERFORM rockdev.bump_site_aggregate_revision(old_site_id);
+  END IF;
+  IF new_site_id IS NOT NULL THEN
+    PERFORM rockdev.bump_site_aggregate_revision(new_site_id);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 ALTER FUNCTION rockdev.bump_site_for_child_change()
   SECURITY DEFINER;
 ALTER FUNCTION rockdev.bump_site_for_child_change()

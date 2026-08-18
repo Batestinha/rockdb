@@ -19,13 +19,28 @@ WHERE role.application_key = 'rockdev' AND role.key = 'curator';
 INSERT INTO rockdev.development_sites (
   id, name, location, current_state, current_state_version,
   current_potential, source_kind, created_by
+) VALUES
+  (
+    '24000000-0000-4000-8000-000000000010',
+    'Catalog authority boundary site A',
+    ST_SetSRID(ST_Point(-9.12, 38.71), 4326),
+    'DEVELOPMENT_STARTED', 1, NULL, 'DIRECT',
+    '24000000-0000-4000-8000-000000000001'
+  ),
+  (
+    '24000000-0000-4000-8000-000000000011',
+    'Catalog authority boundary site B',
+    ST_SetSRID(ST_Point(-9.13, 38.72), 4326),
+    'DEVELOPMENT_STARTED', 1, NULL, 'DIRECT',
+    '24000000-0000-4000-8000-000000000001'
+  );
+
+INSERT INTO rockdev.boulders (
+  id, site_id, name, source_kind, created_by
 ) VALUES (
+  '24000000-0000-4000-8000-000000000012',
   '24000000-0000-4000-8000-000000000010',
-  'Catalog authority boundary site',
-  ST_SetSRID(ST_Point(-9.12, 38.71), 4326),
-  'DEVELOPMENT_STARTED',
-  1,
-  NULL,
+  'Catalog authority boundary moving boulder',
   'DIRECT',
   '24000000-0000-4000-8000-000000000001'
 );
@@ -100,6 +115,10 @@ DECLARE
   envelope_sha256 text;
   first_result record;
   replay_result record;
+  site_a_revision_before bigint;
+  site_b_revision_before bigint;
+  site_a_revision_after bigint;
+  site_b_revision_after bigint;
 BEGIN
   IF EXISTS (
     SELECT 1
@@ -212,6 +231,38 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'protected-media reference trigger boundary is unsafe';
   END IF;
+
+  SELECT aggregate_revision INTO site_a_revision_before
+  FROM rockdev.development_sites
+  WHERE id = '24000000-0000-4000-8000-000000000010';
+  SELECT aggregate_revision INTO site_b_revision_before
+  FROM rockdev.development_sites
+  WHERE id = '24000000-0000-4000-8000-000000000011';
+
+  UPDATE rockdev.boulders
+  SET site_id = '24000000-0000-4000-8000-000000000011'
+  WHERE id = '24000000-0000-4000-8000-000000000012';
+
+  SELECT aggregate_revision INTO site_a_revision_after
+  FROM rockdev.development_sites
+  WHERE id = '24000000-0000-4000-8000-000000000010';
+  SELECT aggregate_revision INTO site_b_revision_after
+  FROM rockdev.development_sites
+  WHERE id = '24000000-0000-4000-8000-000000000011';
+  IF site_a_revision_after <> site_a_revision_before + 1
+     OR site_b_revision_after <> site_b_revision_before + 1 THEN
+    RAISE EXCEPTION 'child ownership move did not bump both site revisions';
+  END IF;
+
+  BEGIN
+    PERFORM * FROM catalog.submit_sealed_rockdev_proposal(
+      '24000000-0000-4000-8000-000000000020',
+      envelope_sha256
+    );
+    RAISE EXCEPTION 'expected moved-child stale snapshot rejection';
+  EXCEPTION WHEN serialization_failure THEN
+    NULL;
+  END;
 END;
 $test$;
 

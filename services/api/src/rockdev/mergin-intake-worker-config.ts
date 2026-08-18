@@ -149,11 +149,19 @@ export async function loadMerginIntakeWorkerConfig(
     parsed.TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE,
   );
   const database = new URL(databaseUrl);
-  if (!["postgres:", "postgresql:"].includes(database.protocol)) {
-    throw new Error("Mergin worker database URL must use PostgreSQL");
-  }
-  if (!database.username || !database.password || !database.hostname || !database.pathname.slice(1)) {
-    throw new Error("Mergin worker database URL must contain explicit runtime credentials and database");
+  if (
+    database.protocol !== "postgresql:" ||
+    database.username !== "topomare_mergin_worker" ||
+    !database.password ||
+    database.hostname !== "database" ||
+    database.port !== "5432" ||
+    database.pathname !== "/topomare" ||
+    database.search ||
+    database.hash
+  ) {
+    throw new Error(
+      "Mergin worker database URL must use only the dedicated topomare_mergin_worker login",
+    );
   }
 
   return {

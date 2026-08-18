@@ -17,7 +17,7 @@ async function fixtureEnvironment(): Promise<NodeJS.ProcessEnv> {
   const credentialFile = join(directory, "reader.json");
   await writeFile(
     databaseFile,
-    "postgresql://topomare_runtime:test-password@database:5432/topomare\n",
+    "postgresql://topomare_mergin_worker:test-password@database:5432/topomare\n",
     { mode: 0o600 },
   );
   await writeFile(
@@ -38,7 +38,8 @@ describe("Mergin intake worker config", () => {
   it("loads bounded file-backed secrets and secure defaults", async () => {
     const config = await loadMerginIntakeWorkerConfig(await fixtureEnvironment());
     expect(config).toMatchObject({
-      databaseUrl: "postgresql://topomare_runtime:test-password@database:5432/topomare",
+      databaseUrl:
+        "postgresql://topomare_mergin_worker:test-password@database:5432/topomare",
       merginOrigin: "https://mergin.example.invalid",
       providerNamespace: "topomare-ce",
       workerInstanceId: "mergin.worker-1",
@@ -54,10 +55,30 @@ describe("Mergin intake worker config", () => {
     });
   });
 
-  it("rejects insecure database and partial reader credential contracts", async () => {
+  it("rejects wrong-role, malformed database, and partial reader credential contracts", async () => {
+    const wrongRole = await fixtureEnvironment();
+    await writeFile(
+      wrongRole.TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE!,
+      "postgresql://topomare_runtime:test-password@database:5432/topomare\n",
+    );
+    await expect(loadMerginIntakeWorkerConfig(wrongRole)).rejects.toThrow(
+      /dedicated topomare_mergin_worker login/u,
+    );
+
     const insecure = await fixtureEnvironment();
     await writeFile(insecure.TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE!, "https://db.invalid\n");
-    await expect(loadMerginIntakeWorkerConfig(insecure)).rejects.toThrow(/PostgreSQL/u);
+    await expect(loadMerginIntakeWorkerConfig(insecure)).rejects.toThrow(
+      /dedicated topomare_mergin_worker login/u,
+    );
+
+    const unexpectedEndpoint = await fixtureEnvironment();
+    await writeFile(
+      unexpectedEndpoint.TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE!,
+      "postgresql://topomare_mergin_worker:test-password@database:5432/topomare?sslmode=disable\n",
+    );
+    await expect(loadMerginIntakeWorkerConfig(unexpectedEndpoint)).rejects.toThrow(
+      /dedicated topomare_mergin_worker login/u,
+    );
 
     const partial = await fixtureEnvironment();
     const config = await loadMerginIntakeWorkerConfig(partial);

@@ -580,6 +580,126 @@ describe("Mergin reconciliation", () => {
     expect(mediaOutbox.rows[0]?.count).toBe("1");
   });
 
+  it("invalidates both site aggregates when the dedicated worker moves a boulder", async () => {
+    const project = await createTestProject();
+    const siteAFeatureId = randomUUID();
+    const siteBFeatureId = randomUUID();
+    const boulderFeatureId = randomUUID();
+    const firstObservedAt = "2026-08-16T12:00:00+00:00";
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 1,
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteAFeatureId,
+          payload: {
+            name: "Aggregate site A",
+            location: { type: "Point", coordinates: [-9.14, 38.72] },
+            state: "POTENTIAL_UNVISITED",
+            observedAt: firstObservedAt,
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteBFeatureId,
+          payload: {
+            name: "Aggregate site B",
+            location: { type: "Point", coordinates: [-9.15, 38.73] },
+            state: "POTENTIAL_UNVISITED",
+            observedAt: firstObservedAt,
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "BOULDER",
+          featureId: boulderFeatureId,
+          payload: {
+            siteFeatureId: siteAFeatureId,
+            name: "Moving boulder",
+            notes: "Starts at site A",
+            observedAt: firstObservedAt,
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+      appliedCount: 3,
+    });
+
+    const before = await pool.query<{
+      source_feature_id: string;
+      aggregate_revision: string;
+    }>(
+      `
+        SELECT source_feature_id::text, aggregate_revision::text
+        FROM rockdev.development_sites
+        WHERE source_project_id = $1
+          AND source_feature_id = ANY($2::uuid[])
+      `,
+      [project.projectId, [siteAFeatureId, siteBFeatureId]],
+    );
+    const revisionBefore = new Map(
+      before.rows.map((row) => [row.source_feature_id, BigInt(row.aggregate_revision)]),
+    );
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 2,
+      manifest: "b".repeat(64),
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "BOULDER",
+          featureId: boulderFeatureId,
+          payload: {
+            siteFeatureId: siteBFeatureId,
+            name: "Moving boulder",
+            notes: "Moved to site B",
+            observedAt: "2026-08-16T13:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+      appliedCount: 1,
+    });
+
+    const after = await pool.query<{
+      source_feature_id: string;
+      aggregate_revision: string;
+      owns_boulder: boolean;
+    }>(
+      `
+        SELECT site.source_feature_id::text,
+               site.aggregate_revision::text,
+               EXISTS (
+                 SELECT 1
+                 FROM rockdev.boulders AS boulder
+                 WHERE boulder.site_id = site.id
+                   AND boulder.source_project_id = $1
+                   AND boulder.source_feature_id = $2
+               ) AS owns_boulder
+        FROM rockdev.development_sites AS site
+        WHERE site.source_project_id = $1
+          AND site.source_feature_id = ANY($3::uuid[])
+      `,
+      [project.projectId, boulderFeatureId, [siteAFeatureId, siteBFeatureId]],
+    );
+    const result = new Map(after.rows.map((row) => [row.source_feature_id, row]));
+    expect(BigInt(result.get(siteAFeatureId)!.aggregate_revision)).toBe(
+      revisionBefore.get(siteAFeatureId)! + 1n,
+    );
+    expect(BigInt(result.get(siteBFeatureId)!.aggregate_revision)).toBe(
+      revisionBefore.get(siteBFeatureId)! + 1n,
+    );
+    expect(result.get(siteAFeatureId)!.owns_boulder).toBe(false);
+    expect(result.get(siteBFeatureId)!.owns_boulder).toBe(true);
+  });
+
   it("rejects concurrent conflicting observations of one immutable upstream version", async () => {
     const project = await createTestProject();
     const areaFeatureId = randomUUID();

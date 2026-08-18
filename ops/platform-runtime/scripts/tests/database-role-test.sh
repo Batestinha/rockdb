@@ -87,6 +87,8 @@ docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
     DROP ROLE topomare_mergin_worker;
     CREATE ROLE topomare_legacy_membership;
     GRANT topomare_legacy_membership TO topomare_runtime;
+    GRANT CREATE, TEMPORARY ON DATABASE topomare TO topomare_runtime;
+    GRANT CREATE ON SCHEMA public TO topomare_runtime;
     ALTER ROLE topomare_runtime INHERIT;
     ALTER ROLE topomare_runtime SET statement_timeout = '3s';
     ALTER ROLE topomare_runtime IN DATABASE topomare SET lock_timeout = '2s';
@@ -187,6 +189,30 @@ role_shape="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
 docker exec -i -e "PGPASSWORD=${owner_password}" "${test_name}" \
   psql -U topomare_owner -d topomare --set=ON_ERROR_STOP=1 \
   <"${runtime_dir}/provision-runtime-access.sql" >/dev/null
+
+database_schema_authority="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
+  psql -U topomare_owner -d topomare -At --set=ON_ERROR_STOP=1 -c "
+    SELECT bool_and(has_database_privilege(role_name, 'topomare', 'CONNECT'))
+       AND NOT bool_or(has_database_privilege(role_name, 'topomare', 'CREATE'))
+       AND NOT bool_or(has_database_privilege(role_name, 'topomare', 'TEMP'))
+       AND NOT EXISTS (
+         SELECT 1
+         FROM unnest(ARRAY['topomare_runtime','topomare_catalog_publisher','topomare_mergin_worker'])
+           AS service_role(role_name)
+         CROSS JOIN unnest(ARRAY['public','iam','catalog','rockdev','audit','platform'])
+           AS protected_schema(schema_name)
+         WHERE has_schema_privilege(
+           service_role.role_name, protected_schema.schema_name, 'CREATE'
+         )
+       )
+    FROM unnest(ARRAY['topomare_runtime','topomare_catalog_publisher','topomare_mergin_worker'])
+      AS service_role(role_name);
+  ")"
+[[ "${database_schema_authority}" == t ]] || {
+  printf 'service role database/schema authority was not normalized: %s\n' \
+    "${database_schema_authority}" >&2
+  exit 1
+}
 
 (
   cd -- "${repository_root}"

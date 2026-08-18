@@ -45,9 +45,13 @@ $$;
 
 BEGIN;
 REVOKE ALL ON DATABASE topomare FROM PUBLIC;
+REVOKE ALL ON DATABASE topomare
+  FROM topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
 GRANT CONNECT ON DATABASE topomare
   TO topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
 REVOKE CREATE ON SCHEMA public, iam, catalog, rockdev, audit, platform FROM PUBLIC;
+REVOKE ALL ON SCHEMA public, iam, catalog, rockdev, audit, platform
+  FROM topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
 GRANT USAGE ON SCHEMA iam, catalog, rockdev, audit
   TO topomare_runtime, topomare_catalog_publisher;
 GRANT USAGE ON SCHEMA iam, rockdev, audit TO topomare_mergin_worker;
@@ -324,6 +328,17 @@ BEGIN
       WHERE configured_role.rolname = role_name
     ) THEN
       RAISE EXCEPTION '% gained a membership or role configuration', role_name;
+    END IF;
+    IF NOT has_database_privilege(role_name, 'topomare', 'CONNECT')
+       OR has_database_privilege(role_name, 'topomare', 'CREATE')
+       OR has_database_privilege(role_name, 'topomare', 'TEMP')
+       OR EXISTS (
+         SELECT 1
+         FROM unnest(ARRAY['public', 'iam', 'catalog', 'rockdev', 'audit', 'platform'])
+           AS protected_schema(schema_name)
+         WHERE has_schema_privilege(role_name, protected_schema.schema_name, 'CREATE')
+       ) THEN
+      RAISE EXCEPTION '% has unexpected database or schema authority', role_name;
     END IF;
   END LOOP;
 END;
