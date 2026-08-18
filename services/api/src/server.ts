@@ -9,6 +9,11 @@ import {
   CatalogReadEntityKindSchema,
   CatalogSearchSortSchema,
   CatalogSortDirectionSchema,
+  CLIMBING_INGEST_APPLICATION_KEY,
+  CLIMBING_INGEST_SUBMISSION_AUTHORIZATION_DENIED_ERROR,
+  CLIMBING_INGEST_SUBMIT_PERMISSION_KEY,
+  ClimbingIngestSubmissionAuthorizationDeniedSchema,
+  ClimbingIngestSubmissionAuthorizationV1Schema,
   OperatorConsoleSessionV1Schema,
   PiwigoActiveUsersFilterRequestV1Schema,
   PiwigoServiceOperationAuthorizationRequestV1Schema,
@@ -734,6 +739,34 @@ export function createServer(input: {
     const principal = requireResolvedPrincipal(request);
     return { applications: await access.launchableApplications(principal.userId) };
   });
+
+  server.get(
+    "/v1/integrations/climbing-ingest/submission-authorization",
+    { preHandler: [setNoStore, requirePrincipal] },
+    async (request, reply) => {
+      const principal = requireResolvedPrincipal(request);
+      const decision = await access.check({
+        userId: principal.userId,
+        applicationKey: CLIMBING_INGEST_APPLICATION_KEY,
+        permissionKey: CLIMBING_INGEST_SUBMIT_PERMISSION_KEY,
+      });
+      if (!decision.allowed) {
+        return reply.code(403).send(
+          ClimbingIngestSubmissionAuthorizationDeniedSchema.parse({
+            error: CLIMBING_INGEST_SUBMISSION_AUTHORIZATION_DENIED_ERROR,
+          }),
+        );
+      }
+      return ClimbingIngestSubmissionAuthorizationV1Schema.parse({
+        schemaVersion: 1,
+        authorized: true,
+        applicationKey: CLIMBING_INGEST_APPLICATION_KEY,
+        permissionKey: CLIMBING_INGEST_SUBMIT_PERMISSION_KEY,
+        topomareUserId: principal.userId,
+        accountStatus: "ACTIVE",
+      });
+    },
+  );
 
   server.get("/v1/catalog/search", { preHandler: requirePrincipal }, async (request, reply) => {
     const principal = requireResolvedPrincipal(request);

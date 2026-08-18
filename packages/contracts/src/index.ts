@@ -3,6 +3,7 @@ export * from "./application-registry.js";
 export * from "./canonical-json.js";
 export * from "./capture-epoch-manifest.js";
 export * from "./catalog.js";
+export * from "./climbing-ingest.js";
 export * from "./common.js";
 export * from "./drawpile.js";
 export * from "./drawpile-command-agent.js";
