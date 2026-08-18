@@ -83,7 +83,13 @@ services:
       - --save
       - ""
       - --appendonly
-      - "no"
+      - "yes"
+      - --appendfsync
+      - always
+    volumes:
+      - type: volume
+        source: redis_data
+        target: /data
     networks:
       - acceptance
     healthcheck:
@@ -220,5 +226,8 @@ volumes:
     labels:
       topomare.test: mergin-ce-acceptance
   postgres_data:
+    labels:
+      topomare.test: mergin-ce-acceptance
+  redis_data:
     labels:
       topomare.test: mergin-ce-acceptance

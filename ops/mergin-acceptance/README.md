@@ -58,7 +58,27 @@ To retain the machine-readable evidence outside the disposable directory:
 MERGIN_ACCEPTANCE_REPORT_PATH=/tmp/mergin-acceptance-report.json ./run.sh
 ```
 
-The retained report contains no password or bearer token.
+The retained report contains no password or bearer token. In restore mode it
+also records the backup-manifest digest and the exact successful quiescence,
+empty-target, historical-evidence, and Redis-checkpoint assertions.
+
+To exercise the same native-version acceptance and then prove a coordinated,
+quiesced backup against empty replacement volumes, run:
+
+```bash
+MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL=1 ./run.sh
+```
+
+The restore mode stops Gunicorn and both Celery writers, records a non-vacuous
+Redis checkpoint, writes a custom-format PostgreSQL dump and numeric-owner
+archives of Mergin and Redis storage, and binds all artifacts plus the exact
+image references into a SHA-256 manifest. It then removes the source
+containers and volumes, refuses nonempty restore targets or unsafe archive
+members, restores into newly created volumes, and re-reads the historical
+project UUID, all three immutable manifests, the exact GeoPackage/attachment
+digests, native GeoDiffs, Redis sentinel, and Mergin server check. Test secrets
+are intentionally not copied into the backup; a production release stores its
+configuration and secrets in the separately protected release epoch.
 
 ## What passing means
 
@@ -74,9 +94,10 @@ A pass establishes against the actual pinned backend that:
 - no Topomare companion file is needed or present.
 
 It does **not** certify QGIS or mobile UI behavior, offline conflict UX,
-long-running storage operations, backup/restore, or production deployment. A
-manual client pass with the reviewed QGIS project and a Mergin Maps mobile
-client remains a separate release gate. It also does not by itself certify
+long-running storage operations, or production deployment. The optional
+restore mode certifies the disposable backup/restore procedure, not a snapshot
+of deployed data. A manual client pass with the reviewed QGIS project and a
+Mergin Maps mobile client remains a separate release gate. It also does not by itself certify
 Topomare's deterministic GeoPackage extractor or reconciliation worker; those
 components have their own contract and database tests. The rejected companion
 contract is not retained as a fallback.

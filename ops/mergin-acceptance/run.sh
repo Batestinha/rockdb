@@ -16,10 +16,14 @@ require_command() {
 
 require_command docker
 require_command curl
+require_command awk
 require_command node
 require_command openssl
+require_command python3
+require_command sha256sum
 require_command socat
 require_command sqlite3
+require_command tar
 
 docker compose version >/dev/null 2>&1 || die 'Docker Compose v2 is required'
 
@@ -30,12 +34,21 @@ if [[ -n "${MERGIN_ACCEPTANCE_REPORT_PATH:-}" ]]; then
     die 'MERGIN_ACCEPTANCE_REPORT_PATH already exists; refusing to overwrite it'
 fi
 
+RESTORE_REHEARSAL="${MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL:-0}"
+case "${RESTORE_REHEARSAL}" in
+  0|1) ;;
+  *) die 'MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL must be exactly 0 or 1' ;;
+esac
+
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/topomare-mergin-acceptance.XXXXXXXX")"
 TEST_SUFFIX="${TEST_ROOT##*.}"
 COMPOSE_PROJECT_NAME="topomare-mergin-acceptance-${TEST_SUFFIX,,}"
 ENV_FILE="${TEST_ROOT}/acceptance.env"
 WORK_DIR="${TEST_ROOT}/work"
 REPORT_FILE="${TEST_ROOT}/report.json"
+RESTORE_WORK_DIR="${TEST_ROOT}/restore-work"
+BACKUP_DIR="${TEST_ROOT}/backup"
+ARCHIVE_STAGING_DIR="${TEST_ROOT}/archive-staging"
 COMPOSE_STARTED=0
 SOCAT_PID=''
 
@@ -121,6 +134,227 @@ random_hex() {
   openssl rand -hex 32
 }
 
+acceptance_compose() {
+  docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" "$@"
+}
+
+stop_loopback_forwarder() {
+  if [[ "${SOCAT_PID}" =~ ^[0-9]+$ ]]; then
+    kill "${SOCAT_PID}" >/dev/null 2>&1 || true
+    wait "${SOCAT_PID}" >/dev/null 2>&1 || true
+  fi
+  SOCAT_PID=''
+}
+
+start_loopback_forwarder() {
+  local server_container_id server_internal_ip host_ready
+  stop_loopback_forwarder
+  server_container_id="$(acceptance_compose ps --quiet server)"
+  [[ "${server_container_id}" =~ ^[0-9a-f]{64}$ ]] || \
+    die 'could not resolve the disposable Mergin server container'
+  server_internal_ip="$(
+    docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+      "${server_container_id}"
+  )"
+  [[ "${server_internal_ip}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || \
+    die 'could not resolve the disposable Mergin internal IPv4 address'
+
+  socat \
+    "TCP4-LISTEN:${HOST_PORT},bind=127.0.0.1,reuseaddr,fork" \
+    "TCP4:${server_internal_ip}:5000" &
+  SOCAT_PID=$!
+
+  host_ready=0
+  for ((attempt = 1; attempt <= 30; attempt++)); do
+    if curl --noproxy '*' --fail --silent --output /dev/null --max-time 2 \
+      "${HOST_BASE_URL}/config"; then
+      host_ready=1
+      break
+    fi
+    sleep 1
+  done
+  (( host_ready == 1 )) || \
+    die 'Mergin became healthy in-container but not through the temporary loopback forwarder'
+}
+
+validate_storage_archive() {
+  local archive_path="$1"
+  python3 - "${archive_path}" <<'PY'
+import pathlib
+import sys
+import tarfile
+
+archive = pathlib.Path(sys.argv[1])
+with tarfile.open(archive, mode="r:gz") as handle:
+    members = handle.getmembers()
+    if not members:
+        raise SystemExit(f"empty archive: {archive}")
+    for member in members:
+        path = pathlib.PurePosixPath(member.name)
+        if path.is_absolute() or not path.parts or path.parts[0] != "data" or ".." in path.parts:
+            raise SystemExit(f"unsafe archive member: {member.name}")
+        if not (member.isdir() or member.isfile()):
+            raise SystemExit(f"unsupported archive member type: {member.name}")
+PY
+}
+
+assert_only_storage_services_running() {
+  local service
+  while IFS= read -r service; do
+    case "${service}" in
+      ''|db|redis) ;;
+      *) die "Mergin writer remained active during backup: ${service}" ;;
+    esac
+  done < <(acceptance_compose ps --services --status running)
+}
+
+rehearse_backup_restore() {
+  local redis_sentinel database_table_count restored_sentinel
+  redis_sentinel="$(random_hex)"
+  mkdir -m 0700 "${BACKUP_DIR}"
+  mkdir -m 0733 "${ARCHIVE_STAGING_DIR}"
+
+  acceptance_compose stop --timeout 30 server celery-worker celery-beat >/dev/null
+  assert_only_storage_services_running
+  [[ "$(acceptance_compose exec --no-TTY redis redis-cli --raw SET \
+    topomare:acceptance:restore-sentinel "${redis_sentinel}")" == 'OK' ]] || \
+    die 'could not persist the Redis restore sentinel'
+  [[ "$(acceptance_compose exec --no-TTY redis redis-cli --raw SAVE)" == 'OK' ]] || \
+    die 'could not force the Redis backup checkpoint'
+
+  acceptance_compose exec --no-TTY db \
+    pg_dump --username "${MERGIN_ACCEPTANCE_DB_USER}" \
+      --dbname "${MERGIN_ACCEPTANCE_DB_NAME}" \
+      --format custom --no-owner --no-privileges \
+      >"${BACKUP_DIR}/mergin.pgcustom.partial"
+  mv "${BACKUP_DIR}/mergin.pgcustom.partial" "${BACKUP_DIR}/mergin.pgcustom"
+
+  acceptance_compose run --rm --no-deps --user 901:999 \
+    --entrypoint /bin/sh --volume "${ARCHIVE_STAGING_DIR}:/output:Z" server -ec \
+    'umask 022; tar --numeric-owner -C / -czf /output/mergin-data.tar.gz.partial data; chmod 0644 /output/mergin-data.tar.gz.partial; mv /output/mergin-data.tar.gz.partial /output/mergin-data.tar.gz'
+  acceptance_compose stop --timeout 30 redis >/dev/null
+  acceptance_compose run --rm --no-deps --user 0:0 \
+    --entrypoint /bin/sh --volume "${ARCHIVE_STAGING_DIR}:/output:Z" redis -ec \
+    'umask 022; tar --numeric-owner -C / -czf /output/redis-data.tar.gz.partial data; chmod 0644 /output/redis-data.tar.gz.partial; mv /output/redis-data.tar.gz.partial /output/redis-data.tar.gz'
+  install -m 0600 "${ARCHIVE_STAGING_DIR}/mergin-data.tar.gz" \
+    "${BACKUP_DIR}/mergin-data.tar.gz"
+  install -m 0600 "${ARCHIVE_STAGING_DIR}/redis-data.tar.gz" \
+    "${BACKUP_DIR}/redis-data.tar.gz"
+  rm -f -- "${ARCHIVE_STAGING_DIR}/mergin-data.tar.gz" \
+    "${ARCHIVE_STAGING_DIR}/redis-data.tar.gz"
+
+  install -m 0600 "${REPORT_FILE}" "${BACKUP_DIR}/acceptance-report.json"
+  node --input-type=module - \
+    "${MERGIN_BACKEND_IMAGE}" "${MERGIN_POSTGRES_IMAGE}" "${MERGIN_REDIS_IMAGE}" \
+    "${BACKUP_DIR}/acceptance-report.json" >"${BACKUP_DIR}/release-metadata.json.partial" <<'NODE'
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
+const [backendImage, postgresImage, redisImage, reportPath] = process.argv.slice(2);
+const reportBytes = await readFile(reportPath);
+const report = JSON.parse(reportBytes.toString("utf8"));
+process.stdout.write(`${JSON.stringify({
+  schemaVersion: 1,
+  images: { backend: backendImage, postgres: postgresImage, redis: redisImage },
+  project: report.project,
+  acceptanceReportSha256: createHash("sha256").update(reportBytes).digest("hex"),
+}, null, 2)}\n`);
+NODE
+  mv "${BACKUP_DIR}/release-metadata.json.partial" \
+    "${BACKUP_DIR}/release-metadata.json"
+  chmod 0600 "${BACKUP_DIR}"/*
+  (
+    cd "${BACKUP_DIR}"
+    sha256sum \
+      acceptance-report.json mergin.pgcustom mergin-data.tar.gz \
+      redis-data.tar.gz release-metadata.json >SHA256SUMS.partial
+    mv SHA256SUMS.partial SHA256SUMS
+    chmod 0600 SHA256SUMS
+    sha256sum --check SHA256SUMS
+  )
+  validate_storage_archive "${BACKUP_DIR}/mergin-data.tar.gz"
+  validate_storage_archive "${BACKUP_DIR}/redis-data.tar.gz"
+
+  acceptance_compose stop --timeout 30 db >/dev/null
+  stop_loopback_forwarder
+  acceptance_compose down --volumes --remove-orphans --timeout 10 >/dev/null
+
+  chmod 0755 "${ARCHIVE_STAGING_DIR}"
+  install -m 0644 "${BACKUP_DIR}/mergin-data.tar.gz" \
+    "${ARCHIVE_STAGING_DIR}/mergin-data.tar.gz"
+  install -m 0644 "${BACKUP_DIR}/redis-data.tar.gz" \
+    "${ARCHIVE_STAGING_DIR}/redis-data.tar.gz"
+  acceptance_compose create db redis data-init >/dev/null
+  acceptance_compose rm --force --stop data-init >/dev/null
+  acceptance_compose run --rm --no-deps --user 0:0 --workdir / \
+    --cap-add CHOWN --cap-add FOWNER \
+    --entrypoint /bin/sh --volume "${ARCHIVE_STAGING_DIR}:/backup:ro,Z" data-init -ec \
+    'find /data -mindepth 1 -print -quit | grep -q . && exit 80 || true; tar --numeric-owner -C / -xzf /backup/mergin-data.tar.gz'
+  acceptance_compose run --rm --no-deps --user 0:0 \
+    --entrypoint /bin/sh --volume "${ARCHIVE_STAGING_DIR}:/backup:ro,Z" redis -ec \
+    'find /data -mindepth 1 -print -quit | grep -q . && exit 80 || true; tar --numeric-owner -C / -xzf /backup/redis-data.tar.gz'
+  rm -f -- "${ARCHIVE_STAGING_DIR}/mergin-data.tar.gz" \
+    "${ARCHIVE_STAGING_DIR}/redis-data.tar.gz"
+  chmod 0700 "${ARCHIVE_STAGING_DIR}"
+
+  acceptance_compose up --detach --wait --wait-timeout 180 db redis
+  database_table_count="$(
+    acceptance_compose exec --no-TTY db psql \
+      --username "${MERGIN_ACCEPTANCE_DB_USER}" \
+      --dbname "${MERGIN_ACCEPTANCE_DB_NAME}" --tuples-only --no-align \
+      --command "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');"
+  )"
+  [[ "${database_table_count}" == '0' ]] || \
+    die 'restore database was not empty before pg_restore'
+  acceptance_compose exec --no-TTY db pg_restore \
+    --username "${MERGIN_ACCEPTANCE_DB_USER}" \
+    --dbname "${MERGIN_ACCEPTANCE_DB_NAME}" \
+    --no-owner --no-privileges --exit-on-error --single-transaction \
+    <"${BACKUP_DIR}/mergin.pgcustom"
+
+  acceptance_compose up --detach --wait --wait-timeout 180 --no-deps \
+    server celery-worker celery-beat
+  start_loopback_forwarder
+  mkdir -m 0700 "${RESTORE_WORK_DIR}"
+  MERGIN_ACCEPTANCE_URL="${HOST_BASE_URL}" \
+  MERGIN_ACCEPTANCE_WORK_DIR="${RESTORE_WORK_DIR}" \
+  MERGIN_ACCEPTANCE_REPORT_PATH="${REPORT_FILE}" \
+  MERGIN_ACCEPTANCE_RESTORE_REPORT_PATH="${BACKUP_DIR}/acceptance-report.json" \
+  node "${SCRIPT_DIR}/scripts/exercise.mjs"
+
+  restored_sentinel="$(
+    acceptance_compose exec --no-TTY redis redis-cli --raw GET \
+      topomare:acceptance:restore-sentinel
+  )"
+  [[ "${restored_sentinel}" == "${redis_sentinel}" ]] || \
+    die 'restored Redis checkpoint did not retain its exact sentinel'
+  acceptance_compose exec --no-TTY server flask server check
+  node --input-type=module - "${REPORT_FILE}" \
+    "$(sha256sum "${BACKUP_DIR}/SHA256SUMS" | awk '{print $1}')" <<'NODE'
+import { readFile, rename, writeFile } from "node:fs/promises";
+
+const [reportPath, backupManifestSha256] = process.argv.slice(2);
+const report = JSON.parse(await readFile(reportPath, "utf8"));
+report.backupRestore = {
+  schemaVersion: 1,
+  quiescedServices: ["server", "celery-worker", "celery-beat"],
+  backupManifestSha256,
+  sourceVolumesDestroyedBeforeRestore: true,
+  emptyDatabaseVerified: true,
+  historicalProjectEvidenceVerified: true,
+  redisCheckpointVerified: true,
+};
+const temporary = `${reportPath}.restore-verified`;
+await writeFile(temporary, `${JSON.stringify(report, null, 2)}\n`, {
+  encoding: "utf8",
+  flag: "wx",
+  mode: 0o600,
+});
+await rename(temporary, reportPath);
+NODE
+  printf '%s\n' 'Mergin quiesced backup and empty-volume restore rehearsal passed.'
+}
+
 cat >"${ENV_FILE}" <<EOF
 COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}
 MERGIN_BACKEND_IMAGE=lutraconsulting/merginmaps-backend:2025.7.3@sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40
@@ -155,44 +389,22 @@ done
 
 node "${SCRIPT_DIR}/tests/pinned-container-policy-test.mjs" "${ENV_FILE}"
 node "${SCRIPT_DIR}/tests/diagnostic-redaction-test.mjs"
-docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" config --quiet
+acceptance_compose config --quiet
 
 COMPOSE_STARTED=1
-docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" \
-  up --detach --wait --wait-timeout 180
-
-SERVER_CONTAINER_ID="$(docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" ps --quiet server)"
-[[ "${SERVER_CONTAINER_ID}" =~ ^[0-9a-f]{64}$ ]] || \
-  die 'could not resolve the disposable Mergin server container'
-SERVER_INTERNAL_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${SERVER_CONTAINER_ID}")"
-[[ "${SERVER_INTERNAL_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || \
-  die 'could not resolve the disposable Mergin internal IPv4 address'
-
-socat \
-  "TCP4-LISTEN:${HOST_PORT},bind=127.0.0.1,reuseaddr,fork" \
-  "TCP4:${SERVER_INTERNAL_IP}:5000" &
-SOCAT_PID=$!
-
-HOST_READY=0
-for ((attempt = 1; attempt <= 30; attempt++)); do
-  if curl --noproxy '*' --fail --silent --output /dev/null --max-time 2 \
-    "${HOST_BASE_URL}/config"; then
-    HOST_READY=1
-    break
-  fi
-  sleep 1
-done
-if (( HOST_READY == 0 )); then
-  die 'Mergin became healthy in-container but not through the temporary loopback forwarder'
-fi
+acceptance_compose up --detach --wait --wait-timeout 180
+start_loopback_forwarder
 
 MERGIN_ACCEPTANCE_URL="${HOST_BASE_URL}" \
 MERGIN_ACCEPTANCE_WORK_DIR="${WORK_DIR}" \
 MERGIN_ACCEPTANCE_REPORT_PATH="${REPORT_FILE}" \
 node "${SCRIPT_DIR}/scripts/exercise.mjs"
 
-docker compose --env-file "${ENV_FILE}" --file "${COMPOSE_FILE}" \
-  exec --no-TTY server flask server check
+acceptance_compose exec --no-TTY server flask server check
+
+if [[ "${RESTORE_REHEARSAL}" == '1' ]]; then
+  rehearse_backup_restore
+fi
 
 printf '%s\n' \
   'Mergin CE isolated acceptance exercise passed.' \

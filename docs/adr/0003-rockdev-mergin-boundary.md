@@ -1,7 +1,8 @@
 # ADR 0003: Mergin and Rockdev ownership
 
-Status: accepted; production enablement remains blocked on the extraction worker
-and reviewed desktop/mobile client acceptance
+Status: accepted; production enablement remains blocked on reviewed
+desktop/mobile client acceptance, audited provisioning, attachment import, and
+the production restore rehearsal
 
 ## Decision
 
@@ -130,8 +131,11 @@ did not exercise CE, a GeoPackage, or native GeoDiff.
 - Run the reviewed QGIS project through supported desktop and Mergin mobile
   clients, including offline concurrency, retry/rebase, attachments, account
   disablement, and a configuration-only no-op sync.
-- Rehearse Mergin backup/restore and show that re-reading an old version yields
-  the same Rockdev domain digest after restart and restore.
+- The disposable Mergin backup/restore gate in `ops/mergin-acceptance` proves
+  a quiesced logical/database and storage restore into empty volumes, including
+  exact historical manifest, GeoPackage, attachment, GeoDiff, and Redis
+  evidence. A production release must repeat the same coordinated epoch with
+  its Topomare database and protected release configuration.
 - Implement audited project/account provisioning and the attachment byte
   verifier/importer, then exercise the documented reconciliation observability
   and operator recovery workflow in a deployment rehearsal.

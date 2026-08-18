@@ -28,6 +28,19 @@ const services = model.services;
 assert.match(model.name, /^topomare-mergin-acceptance-[a-z0-9]+$/u);
 assert.equal(services.db.image, expectedImages.db);
 assert.equal(services.redis.image, expectedImages.redis);
+assert.deepEqual(services.redis.command, [
+  "redis-server",
+  "--save",
+  "",
+  "--appendonly",
+  "yes",
+  "--appendfsync",
+  "always",
+]);
+assert.deepEqual(services.redis.volumes, [
+  { type: "volume", source: "redis_data", target: "/data" },
+]);
+assert.equal(model.volumes.redis_data.labels["topomare.test"], "mergin-ce-acceptance");
 assert.deepEqual(services.db.healthcheck.test, [
   "CMD-SHELL",
   'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"',

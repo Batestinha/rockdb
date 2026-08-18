@@ -445,6 +445,101 @@ function assertColumnChange(change, name, member, expected) {
   );
 }
 
+function assertSha(value, label) {
+  assert.match(value, /^[a-f0-9]{64}$/u, `${label} must be a lowercase SHA-256`);
+}
+
+async function verifyRestoredEvidence(http, namespace, scoutA, scoutB, reportPath) {
+  let evidence;
+  try {
+    evidence = JSON.parse(await readFile(reportPath, "utf8"));
+  } catch (error) {
+    throw new AcceptanceError("restore evidence report is unavailable or invalid", {
+      cause: error,
+    });
+  }
+  assert.equal(evidence.schemaVersion, 1, "restore evidence schema differs");
+  assertUuid(evidence.project?.id, "restored Mergin project ID");
+  assert.equal(evidence.project?.path, `${namespace}/${PROJECT_NAME}`);
+  assert.equal(evidence.project?.finalVersion, "v3");
+  assert.equal(evidence.attribution?.v1, scoutA.username);
+  assert.equal(evidence.attribution?.v2, scoutB.username);
+  assert.equal(evidence.attribution?.v3, scoutB.username);
+
+  for (const [member, label] of [
+    ["v1ManifestSha256", "v1 manifest"],
+    ["v2ManifestSha256", "v2 manifest"],
+    ["v3ManifestSha256", "v3 manifest"],
+    ["v2PhotoSha256", "v2 attachment"],
+  ]) {
+    assertSha(evidence.exactVersionProofs?.[member], label);
+  }
+  for (const [member, label] of [
+    ["v2GeopackageSha1", "v2 GeoPackage"],
+    ["v3GeopackageSha1", "v3 GeoPackage"],
+  ]) {
+    assert.match(
+      evidence.exactVersionProofs?.[member],
+      /^[a-f0-9]{40}$/u,
+      `${label} must be a lowercase SHA-1`,
+    );
+  }
+
+  const current = await projectSnapshot(http, scoutA.token, namespace, PROJECT_NAME);
+  assert.equal(current.id, evidence.project.id, "restored project UUID changed");
+  assert.equal(current.version, "v3", "restored project cursor changed");
+
+  for (const version of ["v1", "v2", "v3"]) {
+    const snapshot = await projectSnapshot(
+      http,
+      scoutA.token,
+      namespace,
+      PROJECT_NAME,
+      version,
+    );
+    const detail = await projectVersion(http, scoutA.token, evidence.project.id, version);
+    assert.equal(snapshot.id, evidence.project.id, `${version} project UUID changed`);
+    assertNoCompanion(snapshot, `restored ${version}`);
+    assert.equal(
+      manifestDigest(snapshot, detail),
+      evidence.exactVersionProofs[`${version}ManifestSha256`],
+      `${version} immutable manifest changed after restore`,
+    );
+  }
+
+  const [v2Gpkg, v2Photo, v3Gpkg] = await Promise.all([
+    rawProjectFile(http, scoutA.token, namespace, PROJECT_NAME, "v2", GEOPACKAGE_FILE),
+    rawProjectFile(http, scoutA.token, namespace, PROJECT_NAME, "v2", PHOTO_PATH),
+    rawProjectFile(http, scoutA.token, namespace, PROJECT_NAME, "v3", GEOPACKAGE_FILE),
+  ]);
+  assert.equal(sha1(v2Gpkg), evidence.exactVersionProofs.v2GeopackageSha1);
+  assert.equal(sha256(v2Photo), evidence.exactVersionProofs.v2PhotoSha256);
+  assert.equal(sha1(v3Gpkg), evidence.exactVersionProofs.v3GeopackageSha1);
+
+  const [v2Changes, v3Changes] = await Promise.all([
+    nativeChangeset(http, scoutA.token, namespace, PROJECT_NAME, "v2"),
+    nativeChangeset(http, scoutA.token, namespace, PROJECT_NAME, "v3"),
+  ]);
+  assert.deepEqual(
+    v2Changes,
+    evidence.nativeChangesets?.scouting,
+    "restored v2 native GeoDiff changed",
+  );
+  assert.deepEqual(
+    v3Changes,
+    evidence.nativeChangesets?.deletion,
+    "restored v3 native GeoDiff changed",
+  );
+  process.stdout.write(
+    `${JSON.stringify({
+      ok: true,
+      restored: true,
+      projectId: evidence.project.id,
+      finalVersion: current.version,
+    })}\n`,
+  );
+}
+
 async function prepareFixture(workRoot, fixtureRoot) {
   const scoutA = join(workRoot, "scout-a");
   const scoutB = join(workRoot, "scout-b");
@@ -478,11 +573,23 @@ async function main() {
   const scoutBPassword = requiredEnvironment("MERGIN_ACCEPTANCE_SCOUT_B_PASSWORD");
   const controlledWorkDirectory = requiredEnvironment("MERGIN_ACCEPTANCE_WORK_DIR");
   const reportPath = requiredEnvironment("MERGIN_ACCEPTANCE_REPORT_PATH");
+  const restoreReportPath = process.env.MERGIN_ACCEPTANCE_RESTORE_REPORT_PATH;
   if (!isAbsolute(controlledWorkDirectory)) {
     throw new AcceptanceError("MERGIN_ACCEPTANCE_WORK_DIR must be absolute");
   }
   if (!isAbsolute(reportPath)) {
     throw new AcceptanceError("MERGIN_ACCEPTANCE_REPORT_PATH must be absolute");
+  }
+  if (
+    restoreReportPath !== undefined &&
+    (restoreReportPath.length === 0 ||
+      restoreReportPath !== restoreReportPath.trim() ||
+      !isAbsolute(restoreReportPath) ||
+      /[\u0000-\u001f\u007f]/u.test(restoreReportPath))
+  ) {
+    throw new AcceptanceError(
+      "MERGIN_ACCEPTANCE_RESTORE_REPORT_PATH must be an absolute controlled path",
+    );
   }
   await mkdir(controlledWorkDirectory, { recursive: true });
   const workRoot = join(controlledWorkDirectory, "client");
@@ -522,6 +629,11 @@ async function main() {
     login(http, scoutBLogin, scoutBPassword, "scout B"),
   ]);
   assert.notEqual(scoutA.username, scoutB.username, "acceptance scouts resolved to one account");
+
+  if (restoreReportPath !== undefined) {
+    await verifyRestoredEvidence(http, namespace, scoutA, scoutB, restoreReportPath);
+    return;
+  }
 
   await http.request(`v1/project/${encodeURIComponent(namespace)}`, {
     method: "POST",
@@ -849,9 +961,9 @@ COMMIT;`,
     },
     nativeChangesets: {
       scoutingVersion: "v2",
-      scoutingTables: changesetV2.map(({ table, type }) => ({ table, type })),
+      scouting: changesetV2,
       deleteVersion: "v3",
-      deleteTables: changesetV3.map(({ table, type }) => ({ table, type })),
+      deletion: changesetV3,
     },
     stalePush: {
       submittedBaseVersion: "v1",

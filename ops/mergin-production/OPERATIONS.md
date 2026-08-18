@@ -94,6 +94,19 @@ Restore only into disposable isolated infrastructure first. Prove:
 - an exact replay returns the same batch and changed replay fails; and
 - no service connects to production during the rehearsal.
 
-Backup/restore tooling and this full rehearsal remain deployment gates for this
-milestone. Rollback is a coordinated release-and-snapshot restore, never a
-dual-write or legacy intake path.
+The disposable tooling is implemented below; repeating the full coordinated
+epoch against the reviewed production release remains a deployment gate.
+Rollback is a coordinated release-and-snapshot restore, never a dual-write or
+legacy intake path.
+
+The offline disposable implementation is exercised with:
+
+```bash
+MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL=1 ops/mergin-acceptance/run.sh
+```
+
+It is the executable minimum for quiescence, artifact checksums, empty-target
+restore, and historical byte verification. Production evidence must additionally
+bind the Topomare database and protected configuration from the same maintenance
+epoch; the disposable result must never be substituted for the production
+snapshot.
