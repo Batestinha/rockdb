@@ -9,6 +9,17 @@ services:
     # 2.3.0 has no durable recording acknowledgement and is not compatible
     # with the command-agent receipt boundary.
     image: ${TOPOMARE_DRAWPILE_SERVER_IMAGE:?set Topomare durable-sync server image}
+    # The custom image and its durable state are one fixed nonroot boundary.
+    # Do not inherit the generic stock-image target's configurable 1000:1000
+    # override or allow Compose to create a root-owned state directory.
+    user: "10001:10001"
+    volumes:
+      - type: bind
+        source: ${DRAWPILE_STATE_DIR:?set preowned Drawpile state root}
+        target: /home/drawpile
+        bind: { selinux: Z, create_host_path: false }
+    ulimits:
+      core: { soft: 0, hard: 0 }
 
   drawpile-command-agent:
     image: ${TOPOMARE_DRAWPILE_AGENT_IMAGE:?set command-agent image}

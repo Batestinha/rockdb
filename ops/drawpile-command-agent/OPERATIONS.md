@@ -52,20 +52,51 @@ evidence object with operation `probe`, status `succeeded`, and serverCapability
 | 7 | exact pinned Drawpile server PEM certificate | exact pinned Drawpile server PEM certificate |
 
 Readiness runs this probe through one coalesced subprocess at a time and returns
-503 unless STARTTLS, the certificate pin, and the fork-only greeting flag all
-match. It does not log in or host a session. Command success additionally
-requires the operator-only `topomare-durable-sync: synced-v1` response after
-verification; a probe alone is not a command durability receipt.
+503 unless STARTTLS, the certificate pin, and a fresh post-TLS nonce response
+attest the fork-only capability. A greeting flag alone is discovery and cannot
+make readiness green. The probe does not log in or host a session. Command
+success additionally requires the operator-only `topomare-durable-sync:
+synced-v1` response after verification; a probe alone is not a command
+durability receipt.
 
-The server defaults are part of the same boundary: `invites=false`,
-`forceNsfm=false`, `idleTimeLimit=0`, `allowIdleOverride=false`, and
-`unlistedHostPolicy=""`. The native verifier additionally requires every
-canonical session to be open, non-autotitled, non-NSFM, passwordless, without
-preserved chat, deputies, idle override, invites, or unlisted mode, while
-`persistent`, `authOnly`, `allowWeb`, and the derived operator password are
-present and reset threshold remains zero. Do not relax a server default and
+The server defaults are part of the same boundary: all of `allowGuests`,
+`allowGuestHosts`, `allowGuestWeb`, `allowGuestWebSession`, and
+`allowGuestWebHosts` are false, as are `invites`, `forceNsfm`, and
+`allowIdleOverride`; `idleTimeLimit=0` and `unlistedHostPolicy=""`. The one
+dedicated, unlocked `topomare-agent` account has exactly
+`HOST,PERSIST,WEBSESSION` and no moderator or administrator flag. Native checks
+that effective authority on every credentialed login. It additionally requires
+every canonical session to be open, non-autotitled, non-NSFM, passwordless,
+without preserved chat, deputies, idle override, invites, or unlisted mode,
+while `persistent`, `authOnly`, `allowWeb`, and the derived operator password
+are present and reset threshold remains zero. Do not relax a server default and
 rely on the native session override: both pre- and post-mutation checks are
 required.
+
+## Merged runtime readiness
+
+The custom server image declares `USER 10001:10001`; the overlay hard-pins the
+same process identity and replaces the generic stock target's configurable
+identity. Precreate `DRAWPILE_STATE_DIR` as a canonical non-symlink mode-0700
+directory owned by numeric `10001:10001`. Compose is forbidden from creating
+it. Do not run this overlay with a root-owned, `1000:1000`, shared, read-only,
+or separately restored state path.
+
+Provision or rotate the dedicated account through the private Drawpile
+administration API while the public route is closed, then run:
+
+```sh
+TOPOMARE_DRAWPILE_BASE_ENV_FILE=/absolute/ops/drawpile/.env \
+TOPOMARE_DRAWPILE_AGENT_ENV_FILE=/absolute/ops/drawpile-command-agent/.env \
+ops/drawpile-command-agent/scripts/readiness.sh
+```
+
+The check renders both Compose files together, compares the custom server and
+agent digest/user at model, image, and running-container layers, verifies the
+preowned bind from the host and as the server user, requires the agent's live
+capability-attested health status, and reads the private administration API to
+check all guest switches and the exact account flags. It is read-only and does
+not provision, repair, or weaken a partial deployment.
 
 Native success stdout is credential-free evidence only:
 `{schemaVersion:1,operation:"provision",status:"succeeded",drawpileSessionUlid,photoLayerId}`
@@ -115,8 +146,9 @@ only, not deployable provenance.
 Merge the command-agent overlay only with a
 `TOPOMARE_DRAWPILE_SERVER_IMAGE` immutable registry digest produced from the
 reviewed 2.3.0 fork. The overlay deliberately replaces `DRAWPILE_IMAGE`; the
-official stock digest is incompatible. Preserve and validate the custom server
-image's source-provenance record alongside the command-agent manifest, which
-binds the required runtime image and capability. Rotate or roll back the
-command agent, native companion, custom server image, and coordinated state
-epoch as one release.
+official stock digest and its configurable `1000:1000` runtime identity are
+incompatible. Preserve and validate the custom server image's source-provenance
+record alongside the command-agent manifest, which binds the required runtime
+image and capability. Rotate or roll back the command agent, native companion,
+custom server image, dedicated account, and coordinated state epoch as one
+release.

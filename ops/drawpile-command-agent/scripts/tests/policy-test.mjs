@@ -4,14 +4,33 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertRuntimeContract } from "../assert-runtime-contract.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const runtimeDir = resolve(scriptDir, "../..");
 const composePath = resolve(runtimeDir, "compose.yaml");
-const stubPath = resolve(runtimeDir, "tests/drawpile-stub.compose.yaml");
+const baseComposePath = resolve(runtimeDir, "../drawpile/compose.yaml");
 const environment = {
   ...process.env,
   COMPOSE_PROJECT_NAME: "topomare-drawpile-agent-policy",
+  DRAWPILE_IMAGE: `registry.test/stock-drawpile@sha256:${"9".repeat(64)}`,
+  DRAWPILE_DOMAIN: "rockdev.test.invalid",
+  DRAWPILE_ANNOUNCE_PORT: "443",
+  DRAWPILE_EXTAUTH_PAGE_URL: "https://rockdev.test.invalid/drawpile-auth/",
+  DRAWPILE_ADMIN_USER: "drawpile-policy-test",
+  DRAWPILE_ADMIN_PASSWORD: "a".repeat(64),
+  DRAWPILE_STATE_DIR: "/var/lib/topomare/drawpile",
+  // Deliberately retain the generic target's old values. The custom-server
+  // overlay must replace this configurable identity with exact 10001:10001.
+  DRAWPILE_RUNTIME_UID: "1000",
+  DRAWPILE_RUNTIME_GID: "1000",
+  DRAWPILE_INTERNAL_SUBNET: "172.29.0.0/24",
+  DRAWPILE_INTERNAL_GATEWAY: "172.29.0.1",
+  DRAWPILE_INTERNAL_IPV4: "172.29.0.2",
+  DRAWPILE_INTERNAL_BRIDGE_NAME: "br-dp-agent-test",
+  DRAWPILE_WEBSOCKET_LISTEN_PORT: "27751",
+  DRAWPILE_ADMIN_LISTEN_PORT: "27780",
+  DRAWPILE_NATIVE_LISTEN_PORT: "27750",
   TOPOMARE_DRAWPILE_AGENT_IMAGE: `registry.test/agent@sha256:${"1".repeat(64)}`,
   TOPOMARE_DRAWPILE_SERVER_IMAGE: `registry.test/drawpile-srv-durable-sync@sha256:${"2".repeat(64)}`,
   TOPOMARE_DRAWPILE_AGENT_STATE_ROOT: "/var/lib/topomare/drawpile-command-agent",
@@ -32,7 +51,7 @@ const environment = {
 };
 const model = JSON.parse(execFileSync(
   "docker",
-  ["compose", "-f", stubPath, "-f", composePath, "config", "--format", "json"],
+  ["compose", "-f", baseComposePath, "-f", composePath, "config", "--format", "json"],
   { env: environment, encoding: "utf8" },
 ));
 const service = model.services?.["drawpile-command-agent"];
@@ -55,8 +74,18 @@ if (
 ) {
   throw new Error("command-agent compose isolation policy drifted");
 }
-if (drawpileServer?.image !== environment.TOPOMARE_DRAWPILE_SERVER_IMAGE) {
-  throw new Error("command-agent overlay did not pin the durable-sync Drawpile server image");
+const serverVolumes = drawpileServer?.volumes ?? [];
+if (
+  drawpileServer?.image !== environment.TOPOMARE_DRAWPILE_SERVER_IMAGE ||
+  drawpileServer?.user !== "10001:10001" ||
+  drawpileServer?.ulimits?.core === undefined ||
+  serverVolumes.length !== 1 ||
+  serverVolumes[0]?.source !== environment.DRAWPILE_STATE_DIR ||
+  serverVolumes[0]?.target !== "/home/drawpile" ||
+  serverVolumes[0]?.read_only === true ||
+  serverVolumes[0]?.bind?.create_host_path !== false
+) {
+  throw new Error("merged custom-server image, user, or preowned state policy drifted");
 }
 const volumes = service.volumes ?? [];
 if (
@@ -93,6 +122,8 @@ const runningSmoke = await readFile(
   resolve(runtimeDir, "scripts/smoke-running-image.sh"),
   "utf8",
 );
+const readinessPath = resolve(runtimeDir, "scripts/readiness.sh");
+const readiness = await readFile(readinessPath, "utf8");
 const realNativeGate = await readFile(
   resolve(runtimeDir, "scripts/test-real-native-known-answer.sh"),
   "utf8",
@@ -115,7 +146,8 @@ if (
 }
 if (
   !drawpileComposeSource.includes("- --sessions\n      - /home/drawpile/sessions") ||
-  !composeSource.includes("TOPOMARE_DRAWPILE_SERVER_IMAGE")
+  !composeSource.includes("TOPOMARE_DRAWPILE_SERVER_IMAGE") ||
+  !composeSource.includes("create_host_path: false")
 ) {
   throw new Error("durable-sync server image or FiledHistory runtime seam drifted");
 }
@@ -128,6 +160,16 @@ if (
   /--env [^=]*(?:TOKEN|PASSWORD|SECRET)=[^/]/u.test(runningSmoke)
 ) {
   throw new Error("running image health-smoke policy drifted");
+}
+if (
+  ((await stat(readinessPath)).mode & 0o111) === 0 ||
+  !readiness.includes("assert-runtime-contract.mjs") ||
+  !readiness.includes('"${admin_url}/accounts"') ||
+  !readiness.includes("docker image inspect") ||
+  !readiness.includes("test -w /home/drawpile/sessions") ||
+  readiness.includes("--user ")
+) {
+  throw new Error("merged live readiness policy drifted");
 }
 if (
   !realNativeGate.includes("TOPOMARE_NATIVE_KNOWN_ANSWER_FILE") ||
@@ -147,6 +189,120 @@ if (
   !example.includes("TOPOMARE_DRAWPILE_SERVER_SOURCE_TREE=")
 ) {
   throw new Error("candidate image pins or decoder contract drifted");
+}
+
+const runtimeEvidence = {
+  expected: {
+    serverImage: environment.TOPOMARE_DRAWPILE_SERVER_IMAGE,
+    agentImage: environment.TOPOMARE_DRAWPILE_AGENT_IMAGE,
+    stateRoot: environment.DRAWPILE_STATE_DIR,
+    agentStateRoot: environment.TOPOMARE_DRAWPILE_AGENT_STATE_ROOT,
+  },
+  compose: model,
+  serverContainer: {
+    configImage: environment.TOPOMARE_DRAWPILE_SERVER_IMAGE,
+    configUser: "10001:10001",
+    runningImageId: `sha256:${"3".repeat(64)}`,
+    expectedImageId: `sha256:${"3".repeat(64)}`,
+    imageUser: "10001:10001",
+    mounts: [{
+      Type: "bind",
+      Source: environment.DRAWPILE_STATE_DIR,
+      Destination: "/home/drawpile",
+      RW: true,
+    }],
+    ulimits: [{ Name: "core", Soft: 0, Hard: 0 }],
+  },
+  agentContainer: {
+    configImage: environment.TOPOMARE_DRAWPILE_AGENT_IMAGE,
+    configUser: "10001:10001",
+    runningImageId: `sha256:${"4".repeat(64)}`,
+    expectedImageId: `sha256:${"4".repeat(64)}`,
+    imageUser: "10001:10001",
+    healthStatus: "healthy",
+  },
+  state: {
+    fileType: "directory",
+    symlink: false,
+    mode: "700",
+    uid: 10001,
+    gid: 10001,
+    writableFromServer: true,
+  },
+  serverSettings: {
+    allowGuests: false,
+    allowGuestHosts: false,
+    allowGuestWeb: false,
+    allowGuestWebSession: false,
+    allowGuestWebHosts: false,
+    invites: false,
+    forceNsfm: false,
+    idleTimeLimit: 0,
+    allowIdleOverride: false,
+    unlistedHostPolicy: "",
+  },
+  accounts: [{
+    id: 1,
+    username: "topomare-agent",
+    locked: false,
+    flags: "HOST,PERSIST,WEBSESSION",
+  }],
+  requiredServerCapability: "topomare-durable-sync-v1",
+};
+assertRuntimeContract(runtimeEvidence);
+
+function expectRuntimeRejection(label, mutate) {
+  const tampered = structuredClone(runtimeEvidence);
+  mutate(tampered);
+  let rejected = false;
+  try {
+    assertRuntimeContract(tampered);
+  } catch {
+    rejected = true;
+  }
+  if (!rejected) throw new Error(`runtime policy accepted ${label}`);
+}
+
+expectRuntimeRejection("the generic 1000:1000 server override", (evidence) => {
+  evidence.compose.services["drawpile-srv"].user = "1000:1000";
+});
+expectRuntimeRejection("a root-owned state directory", (evidence) => {
+  evidence.state.uid = 0;
+});
+expectRuntimeRejection("a shared durable state root", (evidence) => {
+  evidence.expected.agentStateRoot = evidence.expected.stateRoot;
+});
+expectRuntimeRejection("read-only durable state", (evidence) => {
+  evidence.state.writableFromServer = false;
+});
+expectRuntimeRejection("an over-privileged service account", (evidence) => {
+  evidence.accounts[0].flags = "HOST,MOD,PERSIST,WEBSESSION";
+});
+expectRuntimeRejection("an unpinned server image user", (evidence) => {
+  evidence.serverContainer.imageUser = "1000:1000";
+});
+expectRuntimeRejection("a stale running server image", (evidence) => {
+  evidence.serverContainer.runningImageId = `sha256:${"5".repeat(64)}`;
+});
+expectRuntimeRejection("a root command-agent image", (evidence) => {
+  evidence.agentContainer.imageUser = "";
+});
+expectRuntimeRejection("a stale running command-agent image", (evidence) => {
+  evidence.agentContainer.runningImageId = `sha256:${"6".repeat(64)}`;
+});
+expectRuntimeRejection("a greeting-only unhealthy agent", (evidence) => {
+  evidence.agentContainer.healthStatus = "unhealthy";
+});
+for (const key of [
+  "allowGuests",
+  "allowGuestHosts",
+  "allowGuestWeb",
+  "allowGuestWebSession",
+  "allowGuestWebHosts",
+]) {
+  expectRuntimeRejection(`${key}=true`, (evidence) => {
+    evidence.serverSettings[key] = true;
+  });
 }
 
 const manifestRoot = await mkdtemp(join(tmpdir(), "topomare-agent-manifest-policy-"));

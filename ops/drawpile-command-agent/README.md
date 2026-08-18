@@ -23,6 +23,11 @@ digest:
   `OPERATIONS.md`;
 - the combined image is rebuilt from that digest, its provenance manifest is
   sealed, and the Drawpile server certificate/account rotation rehearsal passes;
+- the merged Compose model and live readiness check prove that the custom
+  server image and process both run as `10001:10001`, its separately precreated
+  state root is mode `0700`, owned by `10001:10001`, and writable, and the sole
+  `topomare-agent` account binding has exactly `HOST,PERSIST,WEBSESSION`
+  authority;
 - a reviewed worker-facing network topology reaches only this HTTPS listener;
   attaching the current Drawpile server namespace to the worker network would
   also expose every non-loopback Drawpile listener and is not an accepted seam;
@@ -36,11 +41,13 @@ intentionally overrides the official image from `ops/drawpile/compose.yaml`;
 stock Drawpile 2.3.0 cannot acknowledge durable recording persistence and must
 not be used with this receipt boundary.
 
-The service must run as `10001:10001`, with a mode-0700 persistent state root
-and six distinct, non-symlink, owner-private files: service bearer token, HTTPS
-key, HTTPS certificate chain, internal Drawpile account password, operator-root
-secret, and the exact Drawpile server certificate. Secret values never belong
-in environment variables, command arguments, URLs, logs, or receipts.
+Both custom images and processes must run as `10001:10001`. The Drawpile server
+state root and the command-agent state root are distinct, precreated mode-0700
+directories owned by `10001:10001`. The agent also requires six distinct,
+non-symlink, owner-private files: service bearer token, HTTPS key, HTTPS
+certificate chain, internal Drawpile account password, operator-root secret,
+and the exact Drawpile server certificate. Secret values never belong in
+environment variables, command arguments, URLs, logs, or receipts.
 Core dumps are disabled for both Node and every inherited native process because
 their address spaces hold all six secrets and decoded protected pixels.
 
@@ -50,14 +57,34 @@ loopback-only. This candidate intentionally does not attach a worker-facing
 network. The final topology and Drawpile bind audit are a release gate, not an
 implicit compose change. The HTTPS certificate must authenticate both the
 worker-facing service name and `localhost` (used by the in-image TLS health
-check).
+check). The overlay deliberately replaces the generic stock target's
+configurable `1000:1000` server identity and volume with exact `10001:10001`
+and `create_host_path: false`; do not let Compose create or chown the server
+state root implicitly.
 
 `GET /healthz` is readiness, not a static process liveness assertion. It invokes
 the credential-free native `probe` operation over fd3 and fd7, completes TLS
-against the exact pinned certificate, and returns ready only after the server
-advertises `topomare-durable-sync-v1`. It returns 503 for the stock server,
-wrong certificate, missing listener, malformed native evidence, or probe
-timeout. The probe never receives the account password or operator root.
+against the exact pinned certificate, and returns ready only after a fresh
+post-TLS nonce challenge attests `topomare-durable-sync-v1`. It returns 503 for
+the stock server, wrong certificate, missing listener, malformed native
+evidence, or probe timeout. The probe never receives the account password or
+operator root.
+
+After the private administration API has applied the reviewed server policy and
+created the exact `topomare-agent` account, run the merged live check (it never
+creates or changes either):
+
+```sh
+TOPOMARE_DRAWPILE_BASE_ENV_FILE=/absolute/ops/drawpile/.env \
+TOPOMARE_DRAWPILE_AGENT_ENV_FILE=/absolute/ops/drawpile-command-agent/.env \
+ops/drawpile-command-agent/scripts/readiness.sh
+```
+
+It rejects the generic UID override, missing/non-private/wrong-owner/read-only
+state, any of the five guest switches, account flag drift, a non-healthy agent
+probe, and runtime/image/Compose identity disagreement. The administration
+credential is used only through a temporary mode-0600 curl configuration and
+is not included in readiness evidence.
 
 The checked known answer at
 `services/drawpile-command-agent/test/fixtures/native-contract-known-answer.json`
