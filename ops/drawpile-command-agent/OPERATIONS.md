@@ -57,6 +57,16 @@ match. It does not log in or host a session. Command success additionally
 requires the operator-only `topomare-durable-sync: synced-v1` response after
 verification; a probe alone is not a command durability receipt.
 
+The server defaults are part of the same boundary: `invites=false`,
+`forceNsfm=false`, `idleTimeLimit=0`, `allowIdleOverride=false`, and
+`unlistedHostPolicy=""`. The native verifier additionally requires every
+canonical session to be open, non-autotitled, non-NSFM, passwordless, without
+preserved chat, deputies, idle override, invites, or unlisted mode, while
+`persistent`, `authOnly`, `allowWeb`, and the derived operator password are
+present and reset threshold remains zero. Do not relax a server default and
+rely on the native session override: both pre- and post-mutation checks are
+required.
+
 Native success stdout is credential-free evidence only:
 `{schemaVersion:1,operation:"provision",status:"succeeded",drawpileSessionUlid,photoLayerId}`
 or `{schemaVersion:1,operation:"route-layer",status:"succeeded",drawpileLayerId}`.

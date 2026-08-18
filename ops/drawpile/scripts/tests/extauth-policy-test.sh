@@ -248,8 +248,9 @@ write_env() {
       'DRAWPILE_SESSION_COUNT_LIMIT=64' \
       'DRAWPILE_SESSION_USER_LIMIT=20' \
       'DRAWPILE_SESSION_SIZE_LIMIT=512mb' \
-      'DRAWPILE_IDLE_TIME_LIMIT=30d' \
       'DRAWPILE_LOG_PURGE_DAYS=30'
+    printf 'DRAWPILE_IDLE_TIME_LIMIT=%s\n' \
+      "$(value_or_override DRAWPILE_IDLE_TIME_LIMIT 0 "${override_name}" "${override_value}")"
   } >"${path}"
   chmod 0600 "${path}"
 }
@@ -317,6 +318,7 @@ expect_offline_failure runtime_gid_drift DRAWPILE_RUNTIME_GID '0'
 expect_offline_failure announce_port_drift DRAWPILE_ANNOUNCE_PORT '8443'
 expect_offline_failure native_port_drift DRAWPILE_NATIVE_LISTEN_PORT '27752'
 expect_offline_failure duplicate_ports DRAWPILE_ADMIN_LISTEN_PORT '27751'
+expect_offline_failure idle_policy_drift DRAWPILE_IDLE_TIME_LIMIT '30d'
 
 INSECURE_ENV="${TEST_DIR}/insecure-mode.env"
 write_env "${INSECURE_ENV}"
@@ -454,7 +456,7 @@ curl() {
           .sessionSizeLimit = 536870912 |
           .autoResetThreshold = 0 |
           .minimumAutoResetThreshold = 0 |
-          .idleTimeLimit = 2592000 |
+          .idleTimeLimit = 0 |
           .emptySessionLingerTime = 600
         ' <<<"${body}" >"${MOCK_SERVER_BODY_FILE}"
       else
@@ -641,11 +643,12 @@ jq -e --arg key "${TEST_PUBLIC_KEY}" '
   .allowGuests == false and .allowGuestHosts == false and
   .allowGuestWeb == false and .allowGuestWebSession == false and
   .allowGuestWebHosts == false and .customAvatars == false and
-  .enableGhosts == false and .invites == false and
+  .enableGhosts == false and .invites == false and .forceNsfm == false and
   .minimumProtocolVersion == "25.1" and
   .autoResetThreshold == 0 and .minimumAutoResetThreshold == 0 and
   (has("minimumAutoresetThreshold") | not) and
-  .sessionSizeLimit == 536870912 and .idleTimeLimit == 2592000 and
+  .sessionSizeLimit == 536870912 and .idleTimeLimit == 0 and
+  .allowIdleOverride == false and .unlistedHostPolicy == "" and
   .emptySessionLingerTime == 600 and .logpurgedays == 30
 ' "${MOCK_SERVER_BODY_FILE}" >/dev/null || \
   fail 'server configuration did not explicitly apply the complete normalized Drawpile 2.3.0 policy'

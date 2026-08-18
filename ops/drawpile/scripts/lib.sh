@@ -266,8 +266,8 @@ drawpile_validate_environment() {
   drawpile_validate_integer DRAWPILE_LOG_PURGE_DAYS 1 3650
   [[ "${DRAWPILE_SESSION_SIZE_LIMIT}" =~ ^[1-9][0-9]*(kb|mb|gb)$ ]] || \
     drawpile_die 'DRAWPILE_SESSION_SIZE_LIMIT must be a positive kb, mb, or gb value'
-  [[ "${DRAWPILE_IDLE_TIME_LIMIT}" =~ ^[1-9][0-9]*(m|h|d)$ ]] || \
-    drawpile_die 'DRAWPILE_IDLE_TIME_LIMIT must be a positive m, h, or d value'
+  [[ "${DRAWPILE_IDLE_TIME_LIMIT}" == '0' ]] || \
+    drawpile_die 'DRAWPILE_IDLE_TIME_LIMIT must remain zero for canonical sessions'
   [[ "${COMPOSE_PROJECT_NAME}" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || \
     drawpile_die 'COMPOSE_PROJECT_NAME has an invalid form'
   [[ "${DRAWPILE_INTERNAL_BRIDGE_NAME}" =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] || \
@@ -323,6 +323,7 @@ drawpile_security_policy_json() {
       customAvatars: false,
       enableGhosts: false,
       invites: false,
+      forceNsfm: false,
       minimumProtocolVersion: $protocol
     }'
 }
@@ -358,7 +359,7 @@ drawpile_server_settings_json() {
       passwordDependentWebSession: false,
       preferWebSockets: true,
       requireMatchingHost: true,
-      unlistedHostPolicy: "ALL",
+      unlistedHostPolicy: "",
       logpurgedays: $purge_days
     }'
 }
@@ -368,6 +369,10 @@ drawpile_parse_scaled_integer() {
   local value="$2"
   node -e '
     const [kind, value] = process.argv.slice(1);
+    if (kind === "time" && value === "0") {
+      process.stdout.write("0");
+      process.exit(0);
+    }
     const match = /^(\d+)(kb|mb|gb|m|h|d)$/.exec(value);
     if (!match) process.exit(1);
     const amount = Number(match[1]);
@@ -416,7 +421,7 @@ drawpile_expected_runtime_settings_json() {
       passwordDependentWebSession: false,
       preferWebSockets: true,
       requireMatchingHost: true,
-      unlistedHostPolicy: "ALL",
+      unlistedHostPolicy: "",
       logpurgedays: $purge_days
     }'
 }

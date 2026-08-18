@@ -85,6 +85,10 @@ for (const key of [
 }
 const dockerfile = await readFile(resolve(runtimeDir, "Dockerfile"), "utf8");
 const composeSource = await readFile(composePath, "utf8");
+const drawpileComposeSource = await readFile(
+  resolve(runtimeDir, "../drawpile/compose.yaml"),
+  "utf8",
+);
 const runningSmoke = await readFile(
   resolve(runtimeDir, "scripts/smoke-running-image.sh"),
   "utf8",
@@ -104,6 +108,12 @@ if (
   !composeSource.includes('user: "10001:10001"')
 ) {
   throw new Error("command-agent process lifetime policy drifted");
+}
+if (
+  !drawpileComposeSource.includes("- --sessions\n      - /home/drawpile/sessions") ||
+  !composeSource.includes("TOPOMARE_DRAWPILE_SERVER_IMAGE")
+) {
+  throw new Error("durable-sync server image or FiledHistory runtime seam drifted");
 }
 if (
   !runningSmoke.includes("--read-only") ||

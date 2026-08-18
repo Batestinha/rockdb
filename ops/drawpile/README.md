@@ -85,8 +85,10 @@ The server policy explicitly sets:
 - every external-auth elevation flag (`MOD`, `HOST`, `WEBHOST`, `WEBSESSION`,
   `PERSIST`, `BANEXEMPT`, and `GHOST`) to false;
 - every guest/browser-host/session switch to false;
-- custom and external-auth avatars to false; and
-- invites and ghosts to false.
+- custom and external-auth avatars to false;
+- invites, forced NSFM, ghosts, idle override, and automatic idle close to
+  false/zero; and
+- the unlisted-host policy to the empty value required by canonical sessions.
 
 Only the `WEB` token flag is honored. Session provisioning and administrative
 automation use separately controlled companion-service credentials; users do

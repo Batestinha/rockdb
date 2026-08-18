@@ -113,8 +113,9 @@ The health check proves:
 - one IPv4-only internal bridge and no container default route;
 - the public announcement host and port;
 - every managed server value, including external-auth, guest, elevation,
-  avatar, invite, limits, persistence, lookup, host, reset and log-retention
-  settings;
+  avatar, invite, forced-NSFM, zero-idle, no-idle-override,
+  empty-unlisted-host, limits, persistence, lookup, host, reset and
+  log-retention settings;
 - an empty Drawpile connected-user `/api/users` response (this endpoint is not
   an `/accounts` inventory and does not provision the companion account);
 - an unlocked, enabled, empty listing-server whitelist; and

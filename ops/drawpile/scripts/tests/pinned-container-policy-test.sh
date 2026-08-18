@@ -57,7 +57,7 @@ DRAWPILE_RULE_TEXT='No production data'
 DRAWPILE_SESSION_COUNT_LIMIT=64
 DRAWPILE_SESSION_USER_LIMIT=20
 DRAWPILE_SESSION_SIZE_LIMIT=512mb
-DRAWPILE_IDLE_TIME_LIMIT=30d
+DRAWPILE_IDLE_TIME_LIMIT=0
 DRAWPILE_LOG_PURGE_DAYS=30
 
 docker image inspect "${DRAWPILE_IMAGE}" >/dev/null 2>&1 || \
@@ -165,7 +165,9 @@ jq -e '
   .minimumAutoResetThreshold == 0 and
   .autoResetThreshold == 0 and
   .sessionSizeLimit == 536870912 and
-  .idleTimeLimit == 2592000 and
+  .idleTimeLimit == 0 and
+  .allowIdleOverride == false and .forceNsfm == false and
+  .unlistedHostPolicy == "" and .invites == false and
   .emptySessionLingerTime == 600 and
   .logpurgedays == 30
 ' <<<"${ACTUAL_SETTINGS}" >/dev/null || \
