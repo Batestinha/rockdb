@@ -100,14 +100,19 @@ receipt, rights declaration, and digest even when two edges reuse one byte-ident
 Catalog asset. The copy is necessarily an external side effect before the
 database checkpoint transaction. Request IDs and destination keys are therefore
 deterministic, so retrying the same import reconciles a completed copy instead of
-creating another object. If the database transaction still cannot commit, the
+creating another object. The gateway's concrete copy ledger uses the exact
+source request/receipt identity, re-verifies both namespaces on every replay,
+and retains request-only or object-without-receipt crash states for recovery.
+If the database transaction still cannot commit, the
 copy remains unreferenced: the Catalog object-store operator must inventory
 `catalog/sha256/` against `catalog.media_assets` and the immutable verification
 ledger, quarantine unmatched objects for the configured retention interval, and
 route physical removal through the audited media-retention workflow. An object
 listing alone must never be promoted into a Catalog checkpoint, and an unmatched
-object must never be deleted inline with an API failure. Deploying a concrete
-copy agent without that replay and inventory procedure remains a release gate.
+object must never be deleted inline with an API failure. The bounded copy-ledger
+inventory accepts optional database evidence for this classification but never
+discovers, promotes, quarantines, or deletes. Source producers and the physical
+release rehearsal remain independent gates.
 
 ## Migration and rollback
 

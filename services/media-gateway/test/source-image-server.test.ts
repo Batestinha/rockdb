@@ -21,6 +21,7 @@ const tokens = {
   mergin: "mergin-import-token-that-is-at-least-thirty-two-bytes",
   drawpile: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
   catalog: "catalog-source-read-token-that-is-at-least-thirty-two-bytes",
+  catalogCopy: "catalog-copy-token-that-is-at-least-thirty-two-bytes",
 } as const;
 
 afterEach(async () => {
@@ -64,6 +65,8 @@ async function fixture() {
     merginImportToken: tokens.mergin,
     drawpileExportWriteToken: tokens.drawpile,
     catalogSourceReadToken: tokens.catalog,
+    catalogCopyToken: tokens.catalogCopy,
+    catalogCopyVerifierId: "media-gateway-catalog-copy-test-v1",
     capabilityHmacKey: Buffer.alloc(32, 7),
     pixelDecoderSha256: pixelDecoderSha256(),
     maxUploadBytes: 1_000_000,
@@ -75,6 +78,7 @@ async function fixture() {
     maxConcurrentReads: 8,
     maxConcurrentSourceWrites: 2,
     maxConcurrentSourceReads: 4,
+    maxConcurrentCatalogCopies: 2,
   };
   const operationalErrors: string[] = [];
   const server = await createMediaGatewayServer({

@@ -78,11 +78,18 @@ class VerifiedGateway implements RockdevMediaGateway {
 
 class VerifiedCatalogImporter implements CatalogMediaObjectImporter {
   calls: CatalogMediaCopyRequestV1[] = [];
+  receipts = new Map<string, ReturnType<typeof CatalogMediaCopyReceiptV1Schema.parse>>();
+  requests = new Map<string, string>();
 
   constructor(private readonly corrupt = false) {}
 
   async copy(request: CatalogMediaCopyRequestV1) {
     this.calls.push(request);
+    const retainedRequest = this.requests.get(request.requestId);
+    if (retainedRequest !== undefined) {
+      if (retainedRequest !== canonicalJson(request)) throw new Error("copy request conflict");
+      return this.receipts.get(request.requestId)!;
+    }
     const source = request.source;
     const body = {
       schemaVersion: 1 as const,
@@ -105,10 +112,13 @@ class VerifiedCatalogImporter implements CatalogMediaObjectImporter {
       verifierId: "catalog-test-copy-v1",
       verifiedAt: new Date().toISOString(),
     };
-    return CatalogMediaCopyReceiptV1Schema.parse({
+    const receipt = CatalogMediaCopyReceiptV1Schema.parse({
       ...body,
       receiptSha256: digest(canonicalJson(body)),
     });
+    this.requests.set(request.requestId, canonicalJson(request));
+    this.receipts.set(request.requestId, receipt);
+    return receipt;
   }
 }
 
@@ -686,6 +696,8 @@ describe("Catalog-owned Rockdev topo media import", () => {
       `);
     }
     expect(orphanedCopyImporter.calls).toHaveLength(2);
+    const orphanedRequests = [...orphanedCopyImporter.calls];
+    const orphanedReceipts = new Map(orphanedCopyImporter.receipts);
     expect(
       (
         await pool.query<{ receipts: number; assets: number }>(
@@ -700,10 +712,12 @@ describe("Catalog-owned Rockdev topo media import", () => {
       ).rows[0],
     ).toEqual({ receipts: 0, assets: 0 });
 
-    const importer = new VerifiedCatalogImporter();
+    const importer = orphanedCopyImporter;
     const imports = new CatalogMediaImportService(servicePool, importer);
     const imported = await imports.importRockdevProposal(curatorId, fixture.proposalId, importRequest);
-    expect(importer.calls).toEqual(orphanedCopyImporter.calls);
+    expect(importer.calls).toHaveLength(4);
+    expect(importer.calls.slice(2)).toEqual(orphanedRequests);
+    expect(importer.receipts).toEqual(orphanedReceipts);
     expect(imported).toMatchObject({
       schemaVersion: 1,
       proposalId: fixture.proposalId,

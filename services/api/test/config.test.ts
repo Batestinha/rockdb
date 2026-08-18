@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -37,6 +37,8 @@ const baseEnvironment = {
     "https://climbing-ingest.example.ts.net",
   TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: "topomare-climbing-ingest",
   TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
+  TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+  TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: "/not-read-for-invalid-config",
 };
 
 describe("API configuration", () => {
@@ -224,6 +226,24 @@ describe("API configuration", () => {
     ).rejects.toThrow(/provided together/u);
   });
 
+  it("requires a private dedicated Catalog-copy client credential", async () => {
+    await expect(loadConfig({
+      ...baseEnvironment,
+      TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: undefined,
+    })).rejects.toThrow();
+    await expect(loadConfig({
+      ...baseEnvironment,
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE:
+        baseEnvironment.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE,
+    })).rejects.toThrow(/distinct token files/u);
+    await expect(loadConfig({
+      ...baseEnvironment,
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://other-media.test.invalid",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: "/not-read-for-invalid-config-2",
+    })).rejects.toThrow(/one exact media gateway/u);
+  });
+
   it("loads isolated browser, Drawpile signer, and protected-media boundaries", async () => {
     const directory = await mkdtemp(join(tmpdir(), "topomare-api-config-"));
     const hubSecretFile = join(directory, "hub-secret");
@@ -234,6 +254,7 @@ describe("API configuration", () => {
     const climbingIngestSecretFile = join(directory, "climbing-ingest-secret");
     const drawpileKeyFile = join(directory, "drawpile-private.pem");
     const mediaGatewayTokenFile = join(directory, "media-gateway-token");
+    const catalogCopyTokenFile = join(directory, "catalog-copy-token");
     const privateKey = generateKeyPairSync("ed25519").privateKey.export({
       format: "pem",
       type: "pkcs8",
@@ -248,6 +269,11 @@ describe("API configuration", () => {
         writeFile(climbingIngestSecretFile, "climbing-ingest-secret"),
         writeFile(drawpileKeyFile, privateKey),
         writeFile(mediaGatewayTokenFile, "media-gateway-token"),
+        writeFile(
+          catalogCopyTokenFile,
+          "catalog-copy-token-that-is-at-least-thirty-two-bytes",
+          { mode: 0o600 },
+        ),
       ]);
       const config = await loadConfig({
         ...baseEnvironment,
@@ -263,6 +289,9 @@ describe("API configuration", () => {
         TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
         TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: mediaGatewayTokenFile,
         TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: "2500",
+        TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+        TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: catalogCopyTokenFile,
+        TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS: "3500",
       });
 
       expect(config.webApplications.map((application) => application.applicationKey)).toEqual([
@@ -328,11 +357,41 @@ describe("API configuration", () => {
         serviceToken: "media-gateway-token",
         timeoutMs: 2_500,
       });
+      expect(config.catalogMediaGateway).toEqual({
+        origin: "https://media.test.invalid",
+        copyToken: "catalog-copy-token-that-is-at-least-thirty-two-bytes",
+        timeoutMs: 3_500,
+      });
       expect(config.piwigoProviderNamespace).toBe("piwigo-production");
       expect(config.wabpGalleryService).toEqual({
         providerNamespace: "wabp-production",
         oidcClientId: "topomare-wabp-gallery-service",
       });
+
+      await chmod(catalogCopyTokenFile, 0o644);
+      await expect(loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: hubSecretFile,
+        TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: gallerySecretFile,
+        TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile,
+        TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile,
+        TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: operatorConsoleSecretFile,
+        TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: climbingIngestSecretFile,
+        TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: catalogCopyTokenFile,
+      })).rejects.toThrow(/copy-token file could not be read/u);
+      await chmod(catalogCopyTokenFile, 0o600);
+      const catalogCopyTokenLink = join(directory, "catalog-copy-token-link");
+      await symlink(catalogCopyTokenFile, catalogCopyTokenLink);
+      await expect(loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: hubSecretFile,
+        TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: gallerySecretFile,
+        TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: catalogSecretFile,
+        TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: rockdevSecretFile,
+        TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: operatorConsoleSecretFile,
+        TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: climbingIngestSecretFile,
+        TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: catalogCopyTokenLink,
+      })).rejects.toThrow(/copy-token file could not be read/u);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

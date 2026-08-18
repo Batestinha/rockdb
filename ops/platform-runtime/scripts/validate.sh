@@ -86,6 +86,7 @@ operator_secrets=(
   TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE
+  TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE
   TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE
 )
 media_gateway_secrets=(
@@ -94,6 +95,7 @@ media_gateway_secrets=(
   TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE
+  TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE
 )
 media_retention_worker_secrets=(
@@ -170,7 +172,9 @@ media_retention_token="$(<"${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE
 media_mergin_token="$(<"${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE}")"
 media_drawpile_token="$(<"${TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE}")"
 media_catalog_token="$(<"${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE}")"
-for value in "${media_mergin_token}" "${media_drawpile_token}" "${media_catalog_token}"; do
+media_catalog_copy_token="$(<"${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE}")"
+for value in "${media_mergin_token}" "${media_drawpile_token}" "${media_catalog_token}" \
+  "${media_catalog_copy_token}"; do
   [[ "${value}" =~ ^[A-Za-z0-9._~-]{32,512}$ ]] ||
     platform_die "media gateway source authority token has an invalid format"
 done
@@ -180,10 +184,11 @@ media_authority_files=(
   "${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE}"
   "${TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE}"
   "${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE}"
+  "${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE}"
 )
 media_authority_values=(
   "${media_service_token}" "${media_retention_token}" "${media_mergin_token}"
-  "${media_drawpile_token}" "${media_catalog_token}"
+  "${media_drawpile_token}" "${media_catalog_token}" "${media_catalog_copy_token}"
 )
 for ((left = 0; left < ${#media_authority_files[@]}; left++)); do
   for ((right = left + 1; right < ${#media_authority_files[@]}; right++)); do
@@ -194,6 +199,12 @@ for ((left = 0; left < ${#media_authority_files[@]}; left++)); do
       platform_die "media gateway authorities require distinct files, inodes, and values"
   done
 done
+cmp --silent -- "${TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE}" \
+  "${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE}" ||
+  platform_die "the separately owned Catalog-copy token files differ"
+[[ "$(stat -c '%d:%i' -- "${TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE}")" != \
+   "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE}")" ]] ||
+  platform_die "Catalog-copy client and gateway token copies require separate private inodes"
 cmp --silent -- "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}" \
   "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}" ||
   platform_die "gateway-owned and worker-owned retention token files differ"
@@ -208,7 +219,7 @@ media_capability_key="$(<"${TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE}")"
 [[ "$(printf '%s' "${media_capability_key}" | base64 --decode | wc -c)" -eq 32 ]] ||
   platform_die "media gateway capability key must decode to exactly 32 bytes"
 unset media_service_token media_retention_token media_mergin_token media_drawpile_token \
-  media_catalog_token media_capability_key media_authority_files media_authority_values value \
+  media_catalog_token media_catalog_copy_token media_capability_key media_authority_files media_authority_values value \
   left right
 
 [[ "${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] ||
@@ -286,7 +297,8 @@ validate_exact_tailscale_origin "${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:-}"
    'https://climbing-ingest.tailnet-name.ts.net' ]] ||
   platform_die "climbing-ingest alternate still uses the example Tailscale hostname"
 
-for url_key in TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN TOPOMARE_ROCKDEV_MERGIN_URL \
+for url_key in TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN \
+  TOPOMARE_ROCKDEV_MERGIN_URL \
   TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE; do
   url="${!url_key:-}"
   [[ "${url}" == https://* && "${url}" != *example.invalid* && "${url}" != *.invalid* \
@@ -294,6 +306,12 @@ for url_key in TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN TOPOMARE_ROCKDEV_MERGIN_URL
     platform_die "${url_key} must be a non-reserved HTTPS URL"
 done
 unset url
+[[ "${TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN}" == \
+   "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN}" ]] ||
+  platform_die "Catalog-copy and protected-media clients must use one exact gateway origin"
+[[ "${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID:-}" =~ \
+   ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$ ]] ||
+  platform_die "Catalog-copy verifier ID has an invalid format"
 
 media_origin_hostname="$(node -e '
   const value = process.argv[1];
@@ -314,7 +332,8 @@ for numeric_contract in \
   TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS \
   TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS \
   TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES \
-  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS; do
+  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS \
+  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES; do
   [[ "${!numeric_contract:-}" =~ ^[1-9][0-9]*$ ]] ||
     platform_die "${numeric_contract} must be a positive integer"
 done
@@ -328,6 +347,8 @@ done
   platform_die "media gateway source-write concurrency exceeds the reviewed maximum"
 (( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS <= 32 )) ||
   platform_die "media gateway source-read concurrency exceeds the reviewed maximum"
+(( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES <= 16 )) ||
+  platform_die "media gateway Catalog-copy concurrency exceeds the reviewed maximum"
 
 for numeric_contract in \
   TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS \

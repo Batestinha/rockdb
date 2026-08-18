@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile } from "node:fs/promises";
 import {
   CLIMBING_INGEST_CANONICAL_ORIGIN,
   CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS,
@@ -12,6 +12,9 @@ import {
   UuidSchema,
   WABP_CONSOLE_CANONICAL_ORIGIN,
 } from "@topomare/contracts";
+import { z } from "zod";
+
+const ServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
 
 function isLoopbackDevelopmentUrl(url: URL): boolean {
   const hostname = url.hostname.toLowerCase();
@@ -157,6 +160,14 @@ const ConfigSchema = z
       .min(250)
       .max(30_000)
       .default(10_000),
+    TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: HttpOriginSchema,
+    TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: z.string().min(1),
+    TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(250)
+      .max(30_000)
+      .default(10_000),
     TOPOMARE_SESSION_IDLE_SECONDS: z.coerce.number().int().min(60).max(86_400).default(1_800),
     TOPOMARE_SESSION_ABSOLUTE_SECONDS: z.coerce
       .number()
@@ -190,6 +201,11 @@ export interface ApiConfig {
     serviceToken: string;
     timeoutMs: number;
   };
+  catalogMediaGateway: {
+    origin: string;
+    copyToken: string;
+    timeoutMs: number;
+  };
   sessionIdleSeconds: number;
   sessionAbsoluteSeconds: number;
 }
@@ -217,6 +233,36 @@ async function readSecret(path: string): Promise<string> {
     throw new Error(`secret file is empty: ${path}`);
   }
   return value;
+}
+
+async function readPrivateServiceToken(path: string): Promise<string> {
+  let handle;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const stat = await handle.stat();
+    const currentUid = process.getuid?.();
+    if (
+      !stat.isFile() ||
+      stat.size <= 0 ||
+      stat.size > 1_024 ||
+      (stat.mode & 0o077) !== 0 ||
+      (currentUid !== undefined && stat.uid !== currentUid)
+    ) {
+      throw new Error("invalid private token file");
+    }
+    const bytes = await handle.readFile({ encoding: "utf8" });
+    if (/\0|\r(?!\n$)|\n.+/su.test(bytes)) throw new Error("invalid private token file");
+    const value = bytes.endsWith("\r\n")
+      ? bytes.slice(0, -2)
+      : bytes.endsWith("\n")
+        ? bytes.slice(0, -1)
+        : bytes;
+    return ServiceTokenSchema.parse(value);
+  } catch {
+    throw new Error("Catalog media gateway copy-token file could not be read");
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
 }
 
 export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): Promise<ApiConfig> {
@@ -270,6 +316,12 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
     TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS:
       environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS,
+    TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN:
+      environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN,
+    TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE:
+      environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE,
+    TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS:
+      environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS,
     TOPOMARE_SESSION_IDLE_SECONDS: environment.TOPOMARE_SESSION_IDLE_SECONDS,
     TOPOMARE_SESSION_ABSOLUTE_SECONDS: environment.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   });
@@ -362,6 +414,22 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       "Rockdev protected-media gateway origin and token file must be provided together",
     );
   }
+  if (
+    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN !== undefined &&
+    new URL(parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN).origin !==
+      new URL(parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN).origin
+  ) {
+    throw new Error("protected-media and Catalog-copy clients must use one exact media gateway");
+  }
+  if (
+    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE ===
+      parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE
+  ) {
+    throw new Error("protected-media and Catalog-copy clients require distinct token files");
+  }
+  const catalogCopyToken = await readPrivateServiceToken(
+    parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE,
+  );
   const operatorConsoleClientSecret = await readSecret(
     parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE,
   );
@@ -467,6 +535,11 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
           },
         }
       : {}),
+    catalogMediaGateway: {
+      origin: new URL(parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN).origin,
+      copyToken: catalogCopyToken,
+      timeoutMs: parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS,
+    },
     sessionIdleSeconds: parsed.TOPOMARE_SESSION_IDLE_SECONDS,
     sessionAbsoluteSeconds: parsed.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   };

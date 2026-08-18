@@ -24,9 +24,11 @@ The two write authorities are independent:
 
 Each authority has its own private bearer-token file. A third, distinct
 `CATALOG_SOURCE_READ` token can read and inventory accepted sources but cannot
-write either kind. The existing protected-media API and retention credentials
-authorize none of these routes. All five gateway-authority token values, files,
-and inodes must be distinct. Separately owned client copies required by the
+write either kind. `CATALOG_COPY` invokes only destination-copy and bounded
+copy-inventory routes; it cannot invoke source-read directly. The existing
+protected-media API and retention credentials authorize none of these routes.
+All six gateway-authority token values, files, and inodes must be distinct.
+Separately owned client copies required by the
 protected-media API and retention workflow remain unchanged.
 
 Writers send a raw `application/octet-stream` body to the authority-specific
@@ -61,13 +63,13 @@ authority/request UUID with changed binding or bytes conflicts. The gateway
 removes only strictly named crash-temporary files; this namespace has no delete
 route.
 
-Catalog's future copy agent will use `POST /v1/source-images/read` with the exact
-receipt identity. The response is the reverified source bytes, never a storage
+Catalog's copy agent applies `POST /v1/source-images/read` semantics internally
+with the exact receipt identity. The result is reverified source bytes, never a storage
 path or credential. `POST /v1/source-images/inventory` accepts at most 25 exact
 request, receipt, or digest checks and reports `ABSENT`, `PRESENT`, `BYTES_ONLY`,
 or `VERIFIED` without changing state. Broad discovery, retention, database
-checkpoints, Mergin polling, Drawpile export production, and Catalog destination
-copying remain outside this primitive.
+checkpoints, Mergin polling, and Drawpile export production remain outside this
+primitive. Catalog destination copying is specified separately by ADR 0007.
 
 ## Environment contract
 
@@ -78,6 +80,7 @@ mode-0600 files through:
 TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE=/path/to/mergin-import-token
 TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE=/path/to/drawpile-export-write-token
 TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE=/path/to/catalog-source-read-token
+TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE=/path/to/catalog-copy-token
 TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES=2
 TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS=4
 ```

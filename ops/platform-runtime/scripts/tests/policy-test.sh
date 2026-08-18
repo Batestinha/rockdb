@@ -28,6 +28,7 @@ secret_names=(
   drawpile-signing-private.pem rockdev-media-gateway-token media-gateway-service-token
   media-gateway-retention-service-token media-gateway-mergin-import-token
   media-gateway-drawpile-export-write-token media-gateway-catalog-source-read-token
+  media-gateway-catalog-copy-token catalog-media-gateway-copy-token
   media-gateway-capability-hmac-key
   media-retention-database-password media-retention-database-url
   media-retention-gateway-token
@@ -40,12 +41,16 @@ cp -- "${secret_dir}/rockdev-media-gateway-token" \
   "${secret_dir}/media-gateway-service-token"
 cp -- "${secret_dir}/media-gateway-retention-service-token" \
   "${secret_dir}/media-retention-gateway-token"
+cp -- "${secret_dir}/media-gateway-catalog-copy-token" \
+  "${secret_dir}/catalog-media-gateway-copy-token"
 printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway-capability-hmac-key"
 chmod 0600 "${secret_dir}/media-gateway-service-token" \
   "${secret_dir}/media-gateway-retention-service-token" \
   "${secret_dir}/media-gateway-mergin-import-token" \
   "${secret_dir}/media-gateway-drawpile-export-write-token" \
   "${secret_dir}/media-gateway-catalog-source-read-token" \
+  "${secret_dir}/media-gateway-catalog-copy-token" \
+  "${secret_dir}/catalog-media-gateway-copy-token" \
   "${secret_dir}/media-gateway-capability-hmac-key"
 printf '%s\n' 'test-only-shared-keycloak-database-password-xxxxxxxxxxxxxxxxxxxxxxxx' \
   >"${secret_dir}/keycloak-database-password-init"
@@ -182,6 +187,11 @@ reuse_mergin_drawpile_source_token() {
     "s|^TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE=.*|TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE=${secret_dir}/media-gateway-mergin-import-token|" \
     "$1"
 }
+reuse_source_read_catalog_copy_token() {
+  sed -i \
+    "s|^TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE=.*|TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE=${secret_dir}/media-gateway-catalog-source-read-token|" \
+    "$1"
+}
 weaken_retention_lease() {
   sed -i \
     -e 's/^TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS=.*/TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS=30/' \
@@ -217,6 +227,7 @@ expect_validation_failure reserved-media-url replace_reserved_media_url
 expect_validation_failure shared-media-cookie-host reuse_rockdev_media_hostname
 expect_validation_failure excessive-media-upload-capacity exceed_media_upload_capacity
 expect_validation_failure shared-source-authority-token reuse_mergin_drawpile_source_token
+expect_validation_failure shared-source-read-copy-token reuse_source_read_catalog_copy_token
 expect_validation_failure weak-retention-lease weaken_retention_lease
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
@@ -248,6 +259,7 @@ grep -q 'target: /run/secrets/mergin-worker-database-password' <<<"${rendered}"
 grep -q 'target: /run/secrets/mergin-import-token' <<<"${rendered}"
 grep -q 'target: /run/secrets/drawpile-export-write-token' <<<"${rendered}"
 grep -q 'target: /run/secrets/catalog-source-read-token' <<<"${rendered}"
+grep -q 'target: /run/secrets/catalog-copy-token' <<<"${rendered}"
 grep -q 'target: /contracts/provision-service-database-roles.sql' <<<"${rendered}"
 grep -q 'target: /contracts/provision-service-database-roles.sh' <<<"${rendered}"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]]
@@ -259,6 +271,7 @@ docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" 
 node --input-type=module - "${compose_model}" <<'NODE'
 import { readFile } from "node:fs/promises";
 const model = JSON.parse(await readFile(process.argv[2], "utf8"));
+const api = model.services?.api;
 const worker = model.services?.["media-retention-worker"];
 const gateway = model.services?.["media-gateway"];
 const serviceRoleProvisioner = model.services?.["provision-service-database-roles"];
@@ -269,20 +282,27 @@ const expectedGatewayMounts = new Map([
   ["/run/secrets/mergin-import-token", true],
   ["/run/secrets/drawpile-export-write-token", true],
   ["/run/secrets/catalog-source-read-token", true],
+  ["/run/secrets/catalog-copy-token", true],
   ["/run/secrets/capability-hmac-key", true],
 ]);
 const gatewayVolumes = gateway?.volumes ?? [];
 const gatewayTargets = gatewayVolumes.map((volume) => volume.target);
-const gatewayMountsComply = gatewayVolumes.length === 7
-  && expectedGatewayMounts.size === 7
-  && new Set(gatewayTargets).size === 7
+const gatewayMountsComply = gatewayVolumes.length === 8
+  && expectedGatewayMounts.size === 8
+  && new Set(gatewayTargets).size === 8
   && gatewayVolumes.every((volume) => {
     if (!expectedGatewayMounts.has(volume.target)) return false;
     return volume.type === "bind"
       && (volume.read_only === true) === expectedGatewayMounts.get(volume.target)
       && volume.bind?.create_host_path === false;
   });
-if (!worker || !gateway
+const apiCatalogCopyMounts = (api?.volumes ?? [])
+  .filter((volume) => volume.target === "/run/secrets/catalog-copy-token");
+const apiCatalogCopyMountComplies = apiCatalogCopyMounts.length === 1
+  && apiCatalogCopyMounts[0].type === "bind"
+  && apiCatalogCopyMounts[0].read_only === true
+  && apiCatalogCopyMounts[0].bind?.create_host_path === false;
+if (!api || !worker || !gateway
   || !serviceRoleProvisioner || serviceRoleProvisioner.read_only !== true
   || serviceRoleProvisioner.privileged === true
   || serviceRoleProvisioner.ports !== undefined
@@ -303,9 +323,10 @@ if (!worker || !gateway
   || worker.volumes?.length !== 2
   || worker.volumes.some((volume) => volume.type !== "bind"
     || volume.read_only !== true || volume.bind?.create_host_path !== false)
+  || !apiCatalogCopyMountComplies
   || !gatewayMountsComply
   || JSON.stringify(model).includes("/var/run/docker.sock")) {
-  throw new Error("operator role provisioner, media retention worker, or gateway Compose isolation drifted");
+  throw new Error("operator role provisioner, API, retention worker, or gateway Compose isolation drifted");
 }
 NODE
 

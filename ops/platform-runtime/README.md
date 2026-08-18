@@ -27,6 +27,7 @@ host Caddy / Cloudflare Tunnel
 API + Keycloak -> private Postgres network
 API + Keycloak -> ordinary outbound network (restricted by the release firewall/proxy gate)
 API -> media gateway canonical HTTPS host through an exact host-gateway split-DNS entry
+API Catalog publisher -> the same gateway using a dedicated copy-only token
 retention worker -> private Postgres + the same exact HTTPS media-gateway route
 ```
 
@@ -216,6 +217,15 @@ dedicated API bridge source; public clients receive only `OPTIONS`/`PUT`
 `/v1/uploads/*/content` and `GET /v1/objects/*`. Those browser routes require
 their short-lived, method-bound capabilities. Gateway access logs must redact
 the entire query string because it contains those capabilities.
+
+Catalog media import calls only the bearer-protected
+`POST /v1/catalog-media/copies/:requestId` route. The gateway retains the exact
+request before requiring its deterministic source receipt, then copies into the
+separate `catalog/sha256/` namespace. The API-owned and gateway-owned copies of
+the Catalog-copy token have equal values but distinct private inodes; the
+Catalog source-read token is a different authority. The bounded
+`POST /v1/catalog-media/inventory` route is operator/API input only and performs
+no discovery or deletion. See [ADR 0007](../../docs/adr/0007-catalog-media-copy-ledger.md).
 
 Do not add an apex Piwigo fallback or legacy login/register proxy to this
 target. The atomic cutover either installs the new release and signed identity

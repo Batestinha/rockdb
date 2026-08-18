@@ -1,0 +1,560 @@
+import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import {
+  link,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  unlink,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  canonicalJson,
+  CatalogMediaCopyReceiptV1Schema,
+  CatalogMediaCopyRequestV1Schema,
+  type CatalogMediaCopyReceiptV1,
+  type CatalogMediaCopyRequestV1,
+} from "@topomare/contracts";
+import { z } from "zod";
+import { decodeImageEvidence } from "./decoder.js";
+import { MediaStoreError } from "./store.js";
+
+const UuidSchema = z.string().regex(
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+);
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
+const MAX_LEDGER_RECORD_BYTES = 65_536;
+const TEMPORARY_FILE_PATTERN =
+  /^\.tmp-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const REQUEST_FILE_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/u;
+const OBJECT_FILE_PATTERN = /^[a-f0-9]{64}$/u;
+
+export interface VerifiedCatalogSource {
+  bytes: Buffer;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  width: number;
+  height: number;
+  canonicalPixelSha256: string;
+  pixelDecoderSha256: string;
+}
+
+export type CatalogPhysicalObjectState =
+  | { state: "ABSENT" }
+  | { state: "PRESENT"; bytes: Buffer };
+
+function sha256(value: string | Buffer): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export function catalogMediaCopyRequestSha256(request: CatalogMediaCopyRequestV1): string {
+  return sha256(canonicalJson(CatalogMediaCopyRequestV1Schema.parse(request)));
+}
+
+export function catalogMediaCopyReceiptSha256(receipt: CatalogMediaCopyReceiptV1): string {
+  const parsed = CatalogMediaCopyReceiptV1Schema.parse(receipt);
+  const { receiptSha256: _receiptSha256, ...body } = parsed;
+  return sha256(canonicalJson(body));
+}
+
+export class CatalogMediaStore {
+  readonly #root: string;
+  readonly #requests: string;
+  readonly #receipts: string;
+  readonly #objects: string;
+  readonly #operations = new Map<string, Promise<void>>();
+
+  constructor(
+    private readonly dataRoot: string,
+    private readonly maximumObjectBytes: number,
+    private readonly maximumPixels: number,
+  ) {
+    this.#root = join(dataRoot, "catalog");
+    this.#requests = join(this.#root, "copy-requests");
+    this.#receipts = join(this.#root, "copy-receipts");
+    this.#objects = join(this.#root, "sha256");
+  }
+
+  async initialize(): Promise<void> {
+    await this.assertCanonicalDataRoot();
+    for (const path of [this.#root, this.#requests, this.#receipts, this.#objects]) {
+      await this.ensurePrivateDirectory(path);
+    }
+    await this.recoverAndValidateOwnedTree();
+  }
+
+  async assertReady(): Promise<void> {
+    await this.assertCanonicalDataRoot();
+    for (const path of [this.#root, this.#requests, this.#receipts, this.#objects]) {
+      await this.assertPrivateDirectory(path);
+    }
+  }
+
+  async withRequestLock<T>(requestIdInput: string, operation: () => Promise<T>): Promise<T> {
+    const requestId = UuidSchema.parse(requestIdInput);
+    const previous = this.#operations.get(requestId) ?? Promise.resolve();
+    let release = (): void => undefined;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#operations.set(requestId, current);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.#operations.get(requestId) === current) this.#operations.delete(requestId);
+    }
+  }
+
+  async prepareRequest(
+    requestInput: CatalogMediaCopyRequestV1,
+  ): Promise<CatalogMediaCopyRequestV1> {
+    const request = CatalogMediaCopyRequestV1Schema.parse(requestInput);
+    const requestBytes = this.jsonBytes(request);
+    const path = this.requestPath(request.requestId);
+    if (!(await this.writeAtomicExclusive(path, requestBytes))) {
+      await this.assertExactFile(path, requestBytes, MAX_LEDGER_RECORD_BYTES);
+    }
+    return request;
+  }
+
+  async readRequest(requestIdInput: string): Promise<CatalogMediaCopyRequestV1 | undefined> {
+    const requestId = UuidSchema.parse(requestIdInput);
+    try {
+      const request = CatalogMediaCopyRequestV1Schema.parse(
+        await this.readJson(this.requestPath(requestId), MAX_LEDGER_RECORD_BYTES),
+      );
+      if (request.requestId !== requestId) throw new MediaStoreError("corrupt");
+      return request;
+    } catch (error) {
+      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
+      if (error instanceof MediaStoreError) throw error;
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
+  async readReceipt(requestIdInput: string): Promise<CatalogMediaCopyReceiptV1 | undefined> {
+    const requestId = UuidSchema.parse(requestIdInput);
+    try {
+      const receipt = CatalogMediaCopyReceiptV1Schema.parse(
+        await this.readJson(this.receiptPath(requestId), MAX_LEDGER_RECORD_BYTES),
+      );
+      if (
+        receipt.requestId !== requestId ||
+        receipt.receiptSha256 !== catalogMediaCopyReceiptSha256(receipt)
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      return receipt;
+    } catch (error) {
+      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
+      if (error instanceof MediaStoreError) throw error;
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
+  async copyPrepared(
+    requestInput: CatalogMediaCopyRequestV1,
+    sourceInput: VerifiedCatalogSource,
+    verifierId: string,
+    now: () => Date = () => new Date(),
+  ): Promise<CatalogMediaCopyReceiptV1> {
+    const request = CatalogMediaCopyRequestV1Schema.parse(requestInput);
+    const source = this.parseSource(sourceInput);
+    return this.withRequestLock(request.requestId, async () => {
+      const retainedRequest = await this.readRequest(request.requestId);
+      if (!retainedRequest || canonicalJson(retainedRequest) !== canonicalJson(request)) {
+        throw new MediaStoreError(retainedRequest ? "conflict" : "corrupt");
+      }
+      this.assertSourceMatchesRequest(request, source);
+
+      const replay = await this.readReceipt(request.requestId);
+      if (replay) {
+        this.assertReceiptMatchesRequest(replay, request);
+        await this.assertDestinationMatchesReceipt(replay, source);
+        return replay;
+      }
+
+      const objectPath = this.objectPath(request.source.sha256);
+      await this.ensurePrivateDirectory(dirname(objectPath));
+      if (!(await this.writeAtomicExclusive(objectPath, source.bytes))) {
+        await this.assertExactFile(objectPath, source.bytes, this.maximumObjectBytes);
+      }
+
+      const body = {
+        schemaVersion: 1 as const,
+        requestId: request.requestId,
+        requestSha256: catalogMediaCopyRequestSha256(request),
+        catalogObjectKey:
+          `catalog/sha256/${request.source.sha256.slice(0, 2)}/${request.source.sha256}`,
+        sha256: request.source.sha256,
+        byteSize: source.bytes.length,
+        mimeType: source.mimeType,
+        width: source.width,
+        height: source.height,
+        canonicalPixelSha256: source.canonicalPixelSha256,
+        pixelDecoderSha256: source.pixelDecoderSha256,
+        verifierId,
+        verifiedAt: now().toISOString(),
+      };
+      const receipt = CatalogMediaCopyReceiptV1Schema.parse({
+        ...body,
+        receiptSha256: sha256(canonicalJson(body)),
+      });
+      await this.assertDestinationMatchesReceipt(receipt, source);
+      const receiptBytes = this.jsonBytes(receipt);
+      if (!(await this.writeAtomicExclusive(this.receiptPath(request.requestId), receiptBytes))) {
+        const existing = await this.readReceipt(request.requestId);
+        if (!existing || canonicalJson(existing) !== canonicalJson(receipt)) {
+          throw new MediaStoreError("corrupt");
+        }
+        return existing;
+      }
+      return receipt;
+    });
+  }
+
+  async inspectObject(sha256Input: string): Promise<CatalogPhysicalObjectState> {
+    const digest = Sha256Schema.parse(sha256Input);
+    const bytes = await this.readOptionalFile(this.objectPath(digest), this.maximumObjectBytes);
+    if (!bytes) return { state: "ABSENT" };
+    if (sha256(bytes) !== digest) throw new MediaStoreError("corrupt");
+    return { state: "PRESENT", bytes };
+  }
+
+  assertReceiptMatchesRequest(
+    receiptInput: CatalogMediaCopyReceiptV1,
+    requestInput: CatalogMediaCopyRequestV1,
+    verifierId?: string,
+  ): void {
+    const receipt = CatalogMediaCopyReceiptV1Schema.parse(receiptInput);
+    const request = CatalogMediaCopyRequestV1Schema.parse(requestInput);
+    if (
+      receipt.requestId !== request.requestId ||
+      receipt.requestSha256 !== catalogMediaCopyRequestSha256(request) ||
+      receipt.catalogObjectKey !==
+        `catalog/sha256/${request.source.sha256.slice(0, 2)}/${request.source.sha256}` ||
+      receipt.sha256 !== request.source.sha256 ||
+      receipt.byteSize !== request.source.byteSize ||
+      receipt.mimeType !== request.source.mimeType ||
+      (verifierId !== undefined && receipt.verifierId !== verifierId) ||
+      receipt.receiptSha256 !== catalogMediaCopyReceiptSha256(receipt) ||
+      (request.source.kind === "ROCKDEV_PHOTO" &&
+        (receipt.width !== request.source.width ||
+          receipt.height !== request.source.height ||
+          receipt.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
+          receipt.pixelDecoderSha256 !== request.source.pixelDecoderSha256))
+    ) {
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
+  private assertSourceMatchesRequest(
+    request: CatalogMediaCopyRequestV1,
+    source: VerifiedCatalogSource,
+  ): void {
+    if (
+      source.bytes.length <= 0 ||
+      source.bytes.length > this.maximumObjectBytes ||
+      source.bytes.length !== request.source.byteSize ||
+      sha256(source.bytes) !== request.source.sha256 ||
+      source.mimeType !== request.source.mimeType ||
+      (request.source.kind === "ROCKDEV_PHOTO" &&
+        (source.width !== request.source.width ||
+          source.height !== request.source.height ||
+          source.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
+          source.pixelDecoderSha256 !== request.source.pixelDecoderSha256))
+    ) {
+      throw new MediaStoreError("conflict");
+    }
+  }
+
+  private async assertDestinationMatchesReceipt(
+    receipt: CatalogMediaCopyReceiptV1,
+    source: VerifiedCatalogSource,
+  ): Promise<void> {
+    const state = await this.inspectObject(receipt.sha256);
+    let decoded;
+    if (state.state === "PRESENT") {
+      try {
+        decoded = await decodeImageEvidence(state.bytes, this.maximumPixels);
+      } catch {
+        throw new MediaStoreError("corrupt");
+      }
+    }
+    if (
+      state.state !== "PRESENT" ||
+      !decoded ||
+      !state.bytes.equals(source.bytes) ||
+      receipt.byteSize !== state.bytes.length ||
+      receipt.mimeType !== source.mimeType ||
+      receipt.width !== source.width ||
+      receipt.height !== source.height ||
+      receipt.canonicalPixelSha256 !== source.canonicalPixelSha256 ||
+      receipt.pixelDecoderSha256 !== source.pixelDecoderSha256 ||
+      decoded.mimeType !== receipt.mimeType ||
+      decoded.width !== receipt.width ||
+      decoded.height !== receipt.height ||
+      decoded.canonicalPixelSha256 !== receipt.canonicalPixelSha256 ||
+      decoded.pixelDecoderSha256 !== receipt.pixelDecoderSha256
+    ) {
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
+  private parseSource(input: VerifiedCatalogSource): VerifiedCatalogSource {
+    return z
+      .object({
+        bytes: z.instanceof(Buffer),
+        mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+        width: z.number().int().positive().max(2_147_483_647),
+        height: z.number().int().positive().max(2_147_483_647),
+        canonicalPixelSha256: Sha256Schema,
+        pixelDecoderSha256: Sha256Schema,
+      })
+      .strict()
+      .parse(input);
+  }
+
+  private requestPath(requestId: string): string {
+    return join(this.#requests, `${requestId}.json`);
+  }
+
+  private receiptPath(requestId: string): string {
+    return join(this.#receipts, `${requestId}.json`);
+  }
+
+  private objectPath(digest: string): string {
+    return join(this.#objects, digest.slice(0, 2), digest);
+  }
+
+  private jsonBytes(value: unknown): Buffer {
+    return Buffer.from(`${canonicalJson(value)}\n`, "utf8");
+  }
+
+  private async readJson(path: string, maximumBytes: number): Promise<unknown> {
+    const bytes = await this.readFile(path, maximumBytes);
+    try {
+      const value = JSON.parse(bytes.toString("utf8")) as unknown;
+      if (!bytes.equals(this.jsonBytes(value))) throw new Error("noncanonical JSON");
+      return value;
+    } catch {
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
+  private async readFile(path: string, maximumBytes: number): Promise<Buffer> {
+    let handle;
+    try {
+      handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const stat = await handle.stat();
+      const currentUid = process.getuid?.();
+      if (
+        !stat.isFile() ||
+        stat.size <= 0 ||
+        stat.size > maximumBytes ||
+        (stat.mode & 0o077) !== 0 ||
+        (currentUid !== undefined && stat.uid !== currentUid)
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      return await handle.readFile();
+    } catch (error) {
+      if (this.errorCode(error) === "ENOENT") throw new MediaStoreError("not_found");
+      throw error;
+    } finally {
+      await handle?.close().catch(() => undefined);
+    }
+  }
+
+  private async readOptionalFile(path: string, maximumBytes: number): Promise<Buffer | undefined> {
+    try {
+      return await this.readFile(path, maximumBytes);
+    } catch (error) {
+      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
+      throw error;
+    }
+  }
+
+  private async assertExactFile(path: string, expected: Buffer, maximumBytes: number): Promise<void> {
+    const actual = await this.readFile(path, maximumBytes);
+    if (!actual.equals(expected)) throw new MediaStoreError("conflict");
+  }
+
+  private async writeAtomicExclusive(path: string, bytes: Buffer): Promise<boolean> {
+    const temporaryPath = join(dirname(path), `.tmp-${randomUUID()}`);
+    let handle;
+    try {
+      handle = await open(
+        temporaryPath,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+        0o600,
+      );
+      await handle.writeFile(bytes);
+      await handle.sync();
+      await handle.close();
+      handle = undefined;
+      try {
+        await link(temporaryPath, path);
+        await this.syncDirectory(dirname(path));
+        return true;
+      } catch (error) {
+        if (this.errorCode(error) === "EEXIST") return false;
+        throw error;
+      }
+    } finally {
+      await handle?.close().catch(() => undefined);
+      let removed = false;
+      try {
+        await unlink(temporaryPath);
+        removed = true;
+      } catch (error) {
+        if (this.errorCode(error) !== "ENOENT") throw error;
+      }
+      if (removed) await this.syncDirectory(dirname(path));
+    }
+  }
+
+  private async assertCanonicalDataRoot(): Promise<void> {
+    const stat = await lstat(this.dataRoot).catch(() => undefined);
+    if (
+      !stat?.isDirectory() ||
+      stat.isSymbolicLink() ||
+      (await realpath(this.dataRoot)) !== this.dataRoot
+    ) {
+      throw new Error("media gateway data root must be an existing real directory");
+    }
+    await this.assertPrivateDirectory(this.dataRoot);
+  }
+
+  private async assertPrivateDirectory(path: string): Promise<void> {
+    const stat = await lstat(path);
+    const currentUid = process.getuid?.();
+    if (
+      !stat.isDirectory() ||
+      stat.isSymbolicLink() ||
+      (stat.mode & 0o077) !== 0 ||
+      (currentUid !== undefined && stat.uid !== currentUid)
+    ) {
+      throw new Error("media gateway Catalog storage directory is not private");
+    }
+  }
+
+  private async ensurePrivateDirectory(path: string): Promise<void> {
+    try {
+      await mkdir(path, { mode: 0o700 });
+    } catch (error) {
+      if (this.errorCode(error) !== "EEXIST") throw error;
+    }
+    await this.assertPrivateDirectory(path);
+    await this.syncDirectory(dirname(path));
+  }
+
+  private async recoverAndValidateOwnedTree(): Promise<void> {
+    await this.validateContainerDirectory(this.#root, [
+      "copy-requests",
+      "copy-receipts",
+      "sha256",
+    ]);
+    await this.validateLeafDirectory(this.#requests, REQUEST_FILE_PATTERN);
+    await this.validateLeafDirectory(this.#receipts, REQUEST_FILE_PATTERN);
+    await this.validatePrefixTree(this.#objects);
+  }
+
+  private async validateContainerDirectory(path: string, expectedNames: readonly string[]) {
+    const expected = new Set(expectedNames);
+    const seen = new Set<string>();
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      if (
+        !expected.has(entry.name) ||
+        seen.has(entry.name) ||
+        !entry.isDirectory() ||
+        entry.isSymbolicLink()
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      seen.add(entry.name);
+      await this.assertPrivateDirectory(join(path, entry.name));
+    }
+    if (seen.size !== expected.size) throw new MediaStoreError("corrupt");
+  }
+
+  private async validatePrefixTree(base: string): Promise<void> {
+    await this.removeTemporaryFiles(base);
+    for (const entry of await readdir(base, { withFileTypes: true })) {
+      if (!/^[a-f0-9]{2}$/u.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) {
+        throw new MediaStoreError("corrupt");
+      }
+      const prefixPath = join(base, entry.name);
+      await this.assertPrivateDirectory(prefixPath);
+      await this.validateLeafDirectory(prefixPath, OBJECT_FILE_PATTERN, entry.name);
+    }
+  }
+
+  private async validateLeafDirectory(
+    path: string,
+    pattern: RegExp,
+    expectedPrefix?: string,
+  ): Promise<void> {
+    await this.removeTemporaryFiles(path);
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      const name = entry.name.endsWith(".json") ? entry.name.slice(0, -5) : entry.name;
+      if (
+        !pattern.test(entry.name) ||
+        (expectedPrefix !== undefined && !name.startsWith(expectedPrefix)) ||
+        !entry.isFile() ||
+        entry.isSymbolicLink()
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      await this.assertPrivateFile(join(path, entry.name));
+    }
+  }
+
+  private async removeTemporaryFiles(path: string): Promise<void> {
+    let changed = false;
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      if (!TEMPORARY_FILE_PATTERN.test(entry.name)) continue;
+      const temporaryPath = join(path, entry.name);
+      await this.assertPrivateFile(temporaryPath, true);
+      await unlink(temporaryPath);
+      changed = true;
+    }
+    if (changed) await this.syncDirectory(path);
+  }
+
+  private async assertPrivateFile(path: string, exactMode = false): Promise<void> {
+    const stat = await lstat(path);
+    const currentUid = process.getuid?.();
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      (exactMode ? (stat.mode & 0o777) !== 0o600 : (stat.mode & 0o077) !== 0) ||
+      (currentUid !== undefined && stat.uid !== currentUid)
+    ) {
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
+  private async syncDirectory(path: string): Promise<void> {
+    let handle;
+    try {
+      handle = await open(
+        path,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      await handle.sync();
+    } finally {
+      await handle?.close().catch(() => undefined);
+    }
+  }
+
+  private errorCode(error: unknown): string | undefined {
+    return typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code)
+      : undefined;
+  }
+}

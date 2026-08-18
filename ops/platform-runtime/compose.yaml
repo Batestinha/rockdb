@@ -457,6 +457,9 @@ services:
       TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN:?set media gateway origin}
       TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: /run/secrets/rockdev-media-gateway-token
       TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS:-10000}
+      TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: ${TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN:?set Catalog media gateway origin}
+      TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: /run/secrets/catalog-copy-token
+      TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS: ${TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS:-10000}
       TOPOMARE_SESSION_IDLE_SECONDS: ${TOPOMARE_SESSION_IDLE_SECONDS:-1800}
       TOPOMARE_SESSION_ABSOLUTE_SECONDS: ${TOPOMARE_SESSION_ABSOLUTE_SECONDS:-43200}
     volumes:
@@ -510,6 +513,11 @@ services:
         target: /run/secrets/rockdev-media-gateway-token
         read_only: true
         bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE:?set API-owned Catalog copy token}
+        target: /run/secrets/catalog-copy-token
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
     ports:
       - 127.0.0.1:${TOPOMARE_API_LOOPBACK_PORT:?set API loopback port}:3200
     depends_on:
@@ -539,6 +547,8 @@ services:
       TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: /run/secrets/mergin-import-token
       TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: /run/secrets/drawpile-export-write-token
       TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: /run/secrets/catalog-source-read-token
+      TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE: /run/secrets/catalog-copy-token
+      TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID: ${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID:?set Catalog copy verifier ID}
       TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: /run/secrets/capability-hmac-key
       TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: ${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:?set reviewed decoder digest}
       TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_BYTES: ${TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_BYTES:-25000000}
@@ -550,6 +560,7 @@ services:
       TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS:-8}
       TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES:-2}
       TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS:-4}
+      TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES:-2}
       MALLOC_ARENA_MAX: "2"
     user: ${TOPOMARE_MEDIA_GATEWAY_UID:?set media gateway UID}:${TOPOMARE_MEDIA_GATEWAY_GID:?set media gateway GID}
     volumes:
@@ -580,6 +591,11 @@ services:
       - type: bind
         source: ${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE:?set Catalog source-read token}
         target: /run/secrets/catalog-source-read-token
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE:?set Catalog copy token}
+        target: /run/secrets/catalog-copy-token
         read_only: true
         bind: { selinux: z, create_host_path: false }
       - type: bind

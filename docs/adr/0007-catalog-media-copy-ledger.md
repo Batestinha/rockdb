@@ -1,0 +1,80 @@
+# ADR 0007: Catalog media copy ledger
+
+## Status
+
+Accepted for the Central release. Physical source production and release
+rehearsal remain separate gates.
+
+## Decision
+
+The media gateway owns a Catalog-only append-only content-addressed namespace
+under `catalog/sha256/<prefix>/<sha256>`. Catalog publication never points at
+the source-image namespace. Each copy is preceded by an immutable canonical
+`CatalogMediaCopyRequestV1` in `catalog/copy-requests/`; completion creates one
+immutable `CatalogMediaCopyReceiptV1` in `catalog/copy-receipts/`. Files are
+mode-private and published without overwrite through a synced temporary file,
+an exclusive hard link, and parent-directory synchronization.
+
+`POST /v1/catalog-media/copies/:requestId` requires the dedicated
+`CATALOG_COPY` bearer token. That token is distinct from the
+`CATALOG_SOURCE_READ` token and cannot call the source-read route. The copy
+handler internally applies the same exact receipt-bound source-read contract:
+it loads the canonical source request and receipt, verifies their binding,
+rehashes and re-decodes the retained source, copies it, then re-reads, rehashes,
+and independently re-decodes the destination before publishing the receipt.
+There is no filesystem fallback and no input path becomes a local path.
+
+The source identity is deterministic and is part of the producer handoff:
+
+- a `ROCKDEV_PHOTO` copy requires a `MERGIN_IMPORT` source request whose
+  request UUID is the protected-photo UUID;
+- a `DRAWPILE_TOPO_PNG` copy requires a `DRAWPILE_EXPORT_WRITE` source request
+  whose request UUID is the export-artifact UUID.
+
+The first rule covers the historical Mergin attachment intake targeted by the
+attachment reconciliation worker. It does not claim that direct browser
+uploads have a source-image receipt. The second rule does not create a Drawpile
+producer. Until those exact receipts exist, the copy request is durably retained
+but the operation fails closed with `catalog_source_receipt_required`.
+
+## Replay, crashes, and the database checkpoint
+
+The deterministic API request UUID survives a database failure after the
+external copy. An exact retry revalidates the source and destination and returns
+the byte-identical original receipt. Reusing the UUID with changed request
+content conflicts. Request-only and request-plus-object crash states resume;
+an object or receipt is never overwritten.
+
+Migration 022 needs no schema change for this replay. Its immutable
+`catalog.media_import_asset_verifications` row already stores the exact copy
+request, request digest, receipt, and receipt digest. The API can therefore
+checkpoint the stable gateway replay in a later transaction. A completed copy
+whose transaction never commits remains unreferenced and is not deleted by the
+request path.
+
+`POST /v1/catalog-media/inventory` accepts at most 25 exact copy requests. It
+classifies the corresponding source request, source receipt, copy request,
+copy receipt, and physical object. A caller may also provide the existing
+`catalog.media_assets` and `catalog.media_import_asset_verifications` evidence;
+the gateway reports whether it is absent, matching, conflicting, or not
+supplied. Inventory never discovers broadly, promotes an object, mutates a
+database, quarantines, or deletes.
+
+## Environment contract
+
+The API receives a private copy of the Catalog-copy token and the gateway
+receives a separately owned private copy with the same value. The deployment
+validator requires separate files and inodes. The gateway's source-read token
+has a different file, inode, and value.
+
+```text
+TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN=https://media.example.invalid
+TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE=/path/to/api-owned-copy-token
+TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS=10000
+TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE=/path/to/gateway-owned-copy-token
+TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID=media-gateway-catalog-copy-v1
+TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES=2
+```
+
+The origins and paths above are examples. Production values are deployment
+inputs and the two API media-gateway origins must identify one exact endpoint.

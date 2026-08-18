@@ -109,15 +109,9 @@ export async function registerSourceImageRoutes(options: SourceImageRouteOptions
     },
   }, async (request, reply) => {
     const input = SourceImageReadRequestV1Schema.parse(request.body);
-    const verified = await readCapacity.run(async () => {
-      const sourceRequest = await store.readRequest(input.authority, input.requestId);
-      const receipt = await store.readReceipt(input.authority, input.requestId);
-      if (!sourceRequest || !receipt) {
-        throw new GatewayHttpError(404, "source_receipt_not_found");
-      }
-      assertReadRequestMatchesReceipt(input, receipt);
-      return verifyStoredReceipt(store, sourceRequest, receipt, config.maxPixels);
-    });
+    const verified = await readCapacity.run(() =>
+      readReceiptBoundSourceImage(store, input, config.maxPixels),
+    );
     reply.header("content-type", verified.receipt.object.mimeType);
     reply.header("content-length", String(verified.bytes.length));
     reply.header("etag", `\"sha256-${verified.receipt.object.sha256}\"`);
@@ -267,7 +261,7 @@ function parseSourceRequestHeader(request: FastifyRequest): SourceImageWriteRequ
   return parsed;
 }
 
-async function verifyStoredReceipt(
+export async function verifyStoredReceipt(
   store: SourceImageStore,
   request: SourceImageWriteRequestV1,
   receipt: SourceImageReceiptV1,
@@ -301,7 +295,7 @@ async function verifyStoredReceipt(
   return { receipt, bytes };
 }
 
-function assertReadRequestMatchesReceipt(
+export function assertReadRequestMatchesReceipt(
   request: z.infer<typeof SourceImageReadRequestV1Schema>,
   receipt: SourceImageReceiptV1,
 ): void {
@@ -316,6 +310,21 @@ function assertReadRequestMatchesReceipt(
   ) {
     throw new GatewayHttpError(409, "source_receipt_conflict");
   }
+}
+
+export async function readReceiptBoundSourceImage(
+  store: SourceImageStore,
+  input: z.infer<typeof SourceImageReadRequestV1Schema>,
+  maximumPixels: number,
+): Promise<{ receipt: SourceImageReceiptV1; bytes: Buffer }> {
+  const request = SourceImageReadRequestV1Schema.parse(input);
+  const sourceRequest = await store.readRequest(request.authority, request.requestId);
+  const receipt = await store.readReceipt(request.authority, request.requestId);
+  if (!sourceRequest || !receipt) {
+    throw new GatewayHttpError(404, "source_receipt_not_found");
+  }
+  assertReadRequestMatchesReceipt(request, receipt);
+  return verifyStoredReceipt(store, sourceRequest, receipt, maximumPixels);
 }
 
 function inventoryObjectResult(

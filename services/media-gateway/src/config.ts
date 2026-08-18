@@ -6,6 +6,7 @@ import { pixelDecoderSha256, verifyPixelDecoderKnownAnswer } from "./decoder.js"
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const ServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
+const VerifierIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u);
 
 const OriginSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
@@ -36,6 +37,8 @@ const EnvironmentSchema = z
     TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: z.string().min(1),
+    TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE: z.string().min(1),
+    TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID: VerifierIdSchema,
     TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: Sha256Schema,
     TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_BYTES: z.coerce
@@ -92,6 +95,12 @@ const EnvironmentSchema = z
       .min(1)
       .max(32)
       .default(4),
+    TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(16)
+      .default(2),
   })
   .strict();
 
@@ -106,6 +115,8 @@ export interface MediaGatewayConfig {
   merginImportToken: string;
   drawpileExportWriteToken: string;
   catalogSourceReadToken: string;
+  catalogCopyToken: string;
+  catalogCopyVerifierId: string;
   capabilityHmacKey: Buffer;
   pixelDecoderSha256: string;
   maxUploadBytes: number;
@@ -117,6 +128,7 @@ export interface MediaGatewayConfig {
   maxConcurrentReads: number;
   maxConcurrentSourceWrites: number;
   maxConcurrentSourceReads: number;
+  maxConcurrentCatalogCopies: number;
 }
 
 async function readPrivateFile(path: string, maximumBytes: number): Promise<string> {
@@ -160,6 +172,10 @@ export async function loadMediaGatewayConfig(
       environment.TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE,
     TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE:
       environment.TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE,
+    TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE:
+      environment.TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE,
+    TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID:
+      environment.TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID,
     TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE:
       environment.TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE,
     TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:
@@ -181,6 +197,8 @@ export async function loadMediaGatewayConfig(
       environment.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES,
     TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS:
       environment.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS,
+    TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES:
+      environment.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES,
   });
   if (
     !isAbsolute(parsed.TOPOMARE_MEDIA_GATEWAY_DATA_ROOT) ||
@@ -202,6 +220,7 @@ export async function loadMediaGatewayConfig(
     merginImportTokenText,
     drawpileExportWriteTokenText,
     catalogSourceReadTokenText,
+    catalogCopyTokenText,
     hmacKeyText,
   ] = await Promise.all([
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE, 1_024),
@@ -209,6 +228,7 @@ export async function loadMediaGatewayConfig(
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE, 1_024),
+    readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE, 1_024),
   ]);
   const serviceToken = ServiceTokenSchema.parse(serviceTokenText);
@@ -216,6 +236,7 @@ export async function loadMediaGatewayConfig(
   const merginImportToken = ServiceTokenSchema.parse(merginImportTokenText);
   const drawpileExportWriteToken = ServiceTokenSchema.parse(drawpileExportWriteTokenText);
   const catalogSourceReadToken = ServiceTokenSchema.parse(catalogSourceReadTokenText);
+  const catalogCopyToken = ServiceTokenSchema.parse(catalogCopyTokenText);
   if (
     new Set([
       serviceToken,
@@ -223,7 +244,8 @@ export async function loadMediaGatewayConfig(
       merginImportToken,
       drawpileExportWriteToken,
       catalogSourceReadToken,
-    ]).size !== 5
+      catalogCopyToken,
+    ]).size !== 6
   ) {
     throw new Error("media gateway authorities require distinct service tokens");
   }
@@ -254,6 +276,8 @@ export async function loadMediaGatewayConfig(
     merginImportToken,
     drawpileExportWriteToken,
     catalogSourceReadToken,
+    catalogCopyToken,
+    catalogCopyVerifierId: parsed.TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID,
     capabilityHmacKey,
     pixelDecoderSha256: decoderDigest,
     maxUploadBytes: parsed.TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_BYTES,
@@ -268,5 +292,7 @@ export async function loadMediaGatewayConfig(
       parsed.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES,
     maxConcurrentSourceReads:
       parsed.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS,
+    maxConcurrentCatalogCopies:
+      parsed.TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES,
   };
 }

@@ -96,6 +96,7 @@ secret_names=(
   media-gateway-service-token media-gateway-retention-service-token
   media-gateway-mergin-import-token media-gateway-drawpile-export-write-token
   media-gateway-catalog-source-read-token
+  media-gateway-catalog-copy-token catalog-media-gateway-copy-token
   media-gateway-capability-hmac-key media-retention-database-password
   media-retention-database-url media-retention-gateway-token
 )
@@ -106,6 +107,8 @@ cp -- "${secret_dir}/rockdev-media-gateway-token" \
   "${secret_dir}/media-gateway-service-token"
 cp -- "${secret_dir}/media-gateway-retention-service-token" \
   "${secret_dir}/media-retention-gateway-token"
+cp -- "${secret_dir}/media-gateway-catalog-copy-token" \
+  "${secret_dir}/catalog-media-gateway-copy-token"
 printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway-capability-hmac-key"
 printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password"
 printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password-operator"
@@ -144,6 +147,7 @@ chown 10001:10001 "${secret_dir}/postgres-owner-password-operator" \
   "${secret_dir}/operator-console-oidc-client-secret" \
   "${secret_dir}/climbing-ingest-oidc-client-secret" \
   "${secret_dir}/drawpile-signing-private.pem" "${secret_dir}/rockdev-media-gateway-token" \
+  "${secret_dir}/catalog-media-gateway-copy-token" \
   "${secret_dir}/media-retention-database-password" \
   "${config_dir}/applications.json"
 chown 10002:10002 "${secret_dir}/media-gateway-service-token" \
@@ -151,6 +155,7 @@ chown 10002:10002 "${secret_dir}/media-gateway-service-token" \
   "${secret_dir}/media-gateway-mergin-import-token" \
   "${secret_dir}/media-gateway-drawpile-export-write-token" \
   "${secret_dir}/media-gateway-catalog-source-read-token" \
+  "${secret_dir}/media-gateway-catalog-copy-token" \
   "${secret_dir}/media-gateway-capability-hmac-key"
 chown 10003:10003 "${secret_dir}/media-retention-database-url" \
   "${secret_dir}/media-retention-gateway-token"

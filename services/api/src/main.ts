@@ -1,5 +1,6 @@
 import { OidcIdentityVerifier, OidcServiceIdentityVerifier } from "./auth.js";
 import { loadConfig } from "./config.js";
+import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
 import { createDatabasePool } from "./database.js";
 import {
   DrawpileExternalAuthService,
@@ -40,6 +41,11 @@ const rockdevMediaGateway = config.rockdevMediaGateway
       config.rockdevMediaGateway.timeoutMs,
     )
   : undefined;
+const catalogMediaObjectImporter = new HttpCatalogMediaObjectImporter(
+  config.catalogMediaGateway.origin,
+  config.catalogMediaGateway.copyToken,
+  config.catalogMediaGateway.timeoutMs,
+);
 const server = createServer({
   pool,
   catalogPool,
@@ -53,6 +59,7 @@ const server = createServer({
   galleryServiceIdentityVerifier,
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
   ...(rockdevMediaGateway ? { rockdevMediaGateway } : {}),
+  catalogMediaObjectImporter,
 });
 
 const shutdown = async (): Promise<void> => {
