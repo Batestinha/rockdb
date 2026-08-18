@@ -108,8 +108,9 @@ loopback forwarder. The gate must:
 3. run dry-run, apply, check for a private native-v0 project with two distinct
    UUID-derived accounts and writer/reader memberships;
 4. rerun apply and prove account/project/membership/audit counts are unchanged;
-5. push one version as each account and prove the immutable CE authors are the
-   exact projected usernames;
+5. push one version as the writer and prove its immutable CE author is the
+   exact projected username; authenticate and download as the reader, then
+   prove CE rejects that reader's push without creating another version;
 6. revoke one membership and disable its account with reasons, prove its login
    fails and the other account still syncs, then disable the project and prove
    polling cannot advance;

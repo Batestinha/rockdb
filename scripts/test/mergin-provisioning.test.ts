@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -110,6 +110,20 @@ function member(): unknown {
 }
 
 describe("Mergin provisioning manifest and credentials", () => {
+  it("keeps the disposable gate aligned with CE reader least privilege", async () => {
+    const provisioningGuide = (
+      await readFile(
+        new URL("../../ops/mergin-production/PROVISIONING.md", import.meta.url),
+        "utf8",
+      )
+    ).replace(/\s+/gu, " ");
+
+    expect(provisioningGuide).not.toContain("push one version as each account");
+    expect(provisioningGuide).toMatch(
+      /push one version as the writer.*authenticate and download as the reader.*rejects that reader's push without creating another version/u,
+    );
+  });
+
   it("derives the opaque provider identity only from the canonical UUID", () => {
     expect(accountUsername).toBe("tm-91000000000040008000000000000002");
     expect(accountEmail).toBe("tm-91000000000040008000000000000002@example.com");
