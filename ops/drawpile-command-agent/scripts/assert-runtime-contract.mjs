@@ -160,12 +160,25 @@ export function assertRuntimeContract(evidence) {
   if (
     state?.fileType !== "directory" ||
     state?.symlink !== false ||
+    state?.canonicalPath !== expected.stateRoot ||
     state?.mode !== "700" ||
     state?.uid !== 10001 ||
     state?.gid !== 10001 ||
     state?.writableFromServer !== true
   ) {
     fail("Drawpile durable state is not preowned, private, and writable");
+  }
+  const sessions = state.sessions;
+  if (
+    sessions?.fileType !== "directory" ||
+    sessions?.symlink !== false ||
+    sessions?.canonicalPath !== `${expected.stateRoot}/sessions` ||
+    sessions?.mode !== "700" ||
+    sessions?.uid !== 10001 ||
+    sessions?.gid !== 10001 ||
+    sessions?.writableFromServer !== true
+  ) {
+    fail("file-backed sessions path is not exact, contained, private, and writable");
   }
 
   const settings = evidence.serverSettings;

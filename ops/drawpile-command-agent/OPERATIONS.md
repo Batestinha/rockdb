@@ -82,6 +82,12 @@ directory owned by numeric `10001:10001`. Compose is forbidden from creating
 it. Do not run this overlay with a root-owned, `1000:1000`, shared, read-only,
 or separately restored state path.
 
+Precreate its exact `sessions` child with mode `0700` and owner
+`10001:10001`. Both host paths must be canonical non-symlink directories and
+`realpath -e "$DRAWPILE_STATE_DIR/sessions"` must equal exactly
+`$DRAWPILE_STATE_DIR/sessions`. A symlink or nested mount can place recordings
+outside the reviewed durability epoch and is terminal deployment drift.
+
 Provision or rotate the dedicated account through the private Drawpile
 administration API while the public route is closed, then run:
 
@@ -93,10 +99,11 @@ ops/drawpile-command-agent/scripts/readiness.sh
 
 The check renders both Compose files together, compares the custom server and
 agent digest/user at model, image, and running-container layers, verifies the
-preowned bind from the host and as the server user, requires the agent's live
-capability-attested health status, and reads the private administration API to
-check all guest switches and the exact account flags. It is read-only and does
-not provision, repair, or weaken a partial deployment.
+preowned bind and exact contained sessions child from the host and as the
+server user, requires the agent's live capability-attested health status, and
+reads the private administration API to check all guest switches and the exact
+account flags. It is read-only and does not provision, chmod, repair, or weaken
+a partial deployment.
 
 Native success stdout is credential-free evidence only:
 `{schemaVersion:1,operation:"provision",status:"succeeded",drawpileSessionUlid,photoLayerId}`

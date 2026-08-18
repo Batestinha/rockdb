@@ -175,7 +175,8 @@ if (
   !realNativeGate.includes("TOPOMARE_NATIVE_KNOWN_ANSWER_FILE") ||
   !realNativeGate.includes("TOPOMARE_NATIVE_KNOWN_ANSWER_GENERATOR") ||
   !realNativeGate.includes("native-contract-known-answer.json") ||
-  !realNativeGate.includes("dist/write-native-known-answer.js")
+  !realNativeGate.includes("dist/write-native-known-answer.js") ||
+  !realNativeGate.includes("native-durability.integration.sh")
 ) {
   throw new Error("real-native outer known-answer gate drifted");
 }
@@ -224,10 +225,20 @@ const runtimeEvidence = {
   state: {
     fileType: "directory",
     symlink: false,
+    canonicalPath: environment.DRAWPILE_STATE_DIR,
     mode: "700",
     uid: 10001,
     gid: 10001,
     writableFromServer: true,
+    sessions: {
+      fileType: "directory",
+      symlink: false,
+      canonicalPath: `${environment.DRAWPILE_STATE_DIR}/sessions`,
+      mode: "700",
+      uid: 10001,
+      gid: 10001,
+      writableFromServer: true,
+    },
   },
   serverSettings: {
     allowGuests: false,
@@ -274,6 +285,13 @@ expectRuntimeRejection("a shared durable state root", (evidence) => {
 });
 expectRuntimeRejection("read-only durable state", (evidence) => {
   evidence.state.writableFromServer = false;
+});
+expectRuntimeRejection("a sessions symlink escape", (evidence) => {
+  evidence.state.sessions.symlink = true;
+  evidence.state.sessions.canonicalPath = "/tmp/escaped-sessions";
+});
+expectRuntimeRejection("a public sessions directory", (evidence) => {
+  evidence.state.sessions.mode = "755";
 });
 expectRuntimeRejection("an over-privileged service account", (evidence) => {
   evidence.accounts[0].flags = "HOST,MOD,PERSIST,WEBSESSION";

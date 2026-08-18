@@ -16,8 +16,10 @@ known_answer_generator="${repository_root}/services/drawpile-command-agent/dist/
 
 [[ "${native_integration_script}" == /* && \
    -f "${native_integration_script}" && -x "${native_integration_script}" && \
-   ! -L "${native_integration_script}" ]] || {
-  printf 'real-native integration script must be an absolute executable non-symlink file\n' >&2
+   ! -L "${native_integration_script}" && \
+   "${native_integration_script##*/}" == 'native-durability.integration.sh' ]] || {
+  printf '%s\n' \
+    'real-native integration script must be the absolute executable non-symlink native-durability.integration.sh' >&2
   exit 64
 }
 

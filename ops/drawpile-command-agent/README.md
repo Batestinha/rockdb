@@ -62,6 +62,11 @@ configurable `1000:1000` server identity and volume with exact `10001:10001`
 and `create_host_path: false`; do not let Compose create or chown the server
 state root implicitly.
 
+Precreate `${DRAWPILE_STATE_DIR}/sessions` with the same exact mode and owner.
+Both paths must already be canonical non-symlink directories, and `sessions`
+must resolve to that exact child of the reviewed bind. Neither a symlink to
+another persistent path nor an ephemeral path can satisfy durable readiness.
+
 `GET /healthz` is readiness, not a static process liveness assertion. It invokes
 the credential-free native `probe` operation over fd3 and fd7, completes TLS
 against the exact pinned certificate, and returns ready only after a fresh
@@ -81,10 +86,11 @@ ops/drawpile-command-agent/scripts/readiness.sh
 ```
 
 It rejects the generic UID override, missing/non-private/wrong-owner/read-only
-state, any of the five guest switches, account flag drift, a non-healthy agent
-probe, and runtime/image/Compose identity disagreement. The administration
-credential is used only through a temporary mode-0600 curl configuration and
-is not included in readiness evidence.
+state or sessions, a sessions symlink/canonical escape, any of the five guest
+switches, account flag drift, a non-healthy agent probe, and
+runtime/image/Compose identity disagreement. The administration credential is
+used only through a temporary mode-0600 curl configuration and is not included
+in readiness evidence.
 
 The checked known answer at
 `services/drawpile-command-agent/test/fixtures/native-contract-known-answer.json`
@@ -100,18 +106,21 @@ npm run native:known-answer --workspace @topomare/drawpile-command-agent -- \
 The definitive cross-repository gate is executable, not a fake-runner parser:
 
 ```sh
-TOPOMARE_NATIVE_INTEGRATION_SCRIPT=/absolute/native-repo/pkg/topomare-command-agent/tests/native-provision.integration.sh \
-TOPOMARE_DRAWPILE_SERVER_IMAGE=registry.example.invalid/topomare/drawpile-srv-durable-sync@sha256:... \
-TOPOMARE_DRAWPILE_NATIVE_IMAGE=registry.example.invalid/topomare/drawpile-native@sha256:... \
+TOPOMARE_NATIVE_INTEGRATION_SCRIPT=/absolute/native-repo/pkg/topomare-command-agent/tests/native-durability.integration.sh \
 ops/drawpile-command-agent/scripts/test-real-native-known-answer.sh
 ```
 
 The wrapper first proves the checked fixture equals the current outer generator.
-The native integration then consumes probe fd3, provision fd3, and provision
-fd6 byte-for-byte, invokes that same generator again with the live provision
-ULID and PHOTO layer ID, and consumes the regenerated route fd3. It must include
-the custom server's SIGKILL/remove/recreate durability and memory-only negative
-cases; a unit fake or hand-edited `jq` envelope is not this gate.
+It accepts only the frozen native repository's
+`native-durability.integration.sh`, not the lower-level provision script. That
+wrapper builds and runs server tests, a hook-enabled native image across every
+crash cutpoint, and a hooks-off/IPO-on production image. Both native runs
+consume probe fd3, provision fd3, and provision fd6 byte-for-byte, invoke the
+same central generator again with the live provision ULID and PHOTO layer ID,
+and consume the regenerated route fd3. They include the custom server's
+SIGKILL/remove/recreate durability, degraded-storage, and memory-only negative
+cases; a unit fake, one raw provision run, or hand-edited `jq` envelope is not
+this gate.
 
 The blocked build provenance records both the immutable native companion image
 used to assemble the agent and the immutable custom Drawpile server image

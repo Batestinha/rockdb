@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for command_name in curl docker jq mktemp node stat truncate; do
+for command_name in curl docker jq mktemp node realpath stat truncate; do
   command -v "${command_name}" >/dev/null 2>&1 || \
     die "required command is unavailable: ${command_name}"
 done
@@ -65,6 +65,15 @@ done
 [[ "${DRAWPILE_STATE_DIR}" == /* && "${DRAWPILE_STATE_DIR}" != '/' && \
    -d "${DRAWPILE_STATE_DIR}" && ! -L "${DRAWPILE_STATE_DIR}" ]] || \
   die 'Drawpile state root must be one precreated absolute non-symlink directory'
+state_canonical="$(realpath -e -- "${DRAWPILE_STATE_DIR}")"
+[[ "${state_canonical}" == "${DRAWPILE_STATE_DIR}" ]] || \
+  die 'Drawpile state root must already be its exact canonical path'
+sessions_path="${DRAWPILE_STATE_DIR}/sessions"
+[[ -d "${sessions_path}" && ! -L "${sessions_path}" ]] || \
+  die 'file-backed sessions must be one precreated non-symlink directory'
+sessions_canonical="$(realpath -e -- "${sessions_path}")"
+[[ "${sessions_canonical}" == "${state_canonical}/sessions" ]] || \
+  die 'file-backed sessions canonical path escaped the reviewed state root'
 
 curl_config="$(mktemp "${TMPDIR:-/tmp}/topomare-drawpile-agent-readiness.XXXXXXXX")"
 chmod 0600 "${curl_config}"
@@ -118,10 +127,22 @@ state_file_type="$(stat -c '%F' "${DRAWPILE_STATE_DIR}")"
 state_mode="$(stat -c '%a' "${DRAWPILE_STATE_DIR}")"
 state_uid="$(stat -c '%u' "${DRAWPILE_STATE_DIR}")"
 state_gid="$(stat -c '%g' "${DRAWPILE_STATE_DIR}")"
+sessions_file_type="$(stat -c '%F' "${sessions_path}")"
+sessions_mode="$(stat -c '%a' "${sessions_path}")"
+sessions_uid="$(stat -c '%u' "${sessions_path}")"
+sessions_gid="$(stat -c '%g' "${sessions_path}")"
 state_writable=false
+sessions_writable=false
 if docker exec "${server_container}" sh -ec \
-  'test -w /home/drawpile && test -d /home/drawpile/sessions && test -w /home/drawpile/sessions'; then
+  'test -w /home/drawpile && test -d /home/drawpile/sessions &&
+   test ! -L /home/drawpile/sessions &&
+   test "$(stat -c "%a:%u:%g" /home/drawpile/sessions)" = "700:10001:10001"'; then
   state_writable=true
+fi
+if docker exec "${server_container}" sh -ec \
+  'test -d /home/drawpile/sessions && test ! -L /home/drawpile/sessions &&
+   test -w /home/drawpile/sessions'; then
+  sessions_writable=true
 fi
 
 admin_url="http://${DRAWPILE_INTERNAL_IPV4}:${DRAWPILE_ADMIN_LISTEN_PORT}/api"
@@ -150,10 +171,17 @@ evidence="$(jq -cn \
   --arg agentImageUser "${agent_image_user}" \
   --arg agentHealth "${agent_health}" \
   --arg stateFileType "${state_file_type}" \
+  --arg stateCanonical "${state_canonical}" \
   --arg stateMode "${state_mode}" \
   --argjson stateUid "${state_uid}" \
   --argjson stateGid "${state_gid}" \
   --argjson stateWritable "${state_writable}" \
+  --arg sessionsFileType "${sessions_file_type}" \
+  --arg sessionsCanonical "${sessions_canonical}" \
+  --arg sessionsMode "${sessions_mode}" \
+  --argjson sessionsUid "${sessions_uid}" \
+  --argjson sessionsGid "${sessions_gid}" \
+  --argjson sessionsWritable "${sessions_writable}" \
   --argjson serverSettings "${server_settings}" \
   --argjson accounts "${accounts}" \
   '{
@@ -166,8 +194,12 @@ evidence="$(jq -cn \
     agentContainer:{configImage:$agentConfigImage,configUser:$agentConfigUser,
       runningImageId:$agentRunningImageId,expectedImageId:$agentExpectedImageId,
       imageUser:$agentImageUser,healthStatus:$agentHealth},
-    state:{fileType:$stateFileType,symlink:false,mode:$stateMode,uid:$stateUid,
-      gid:$stateGid,writableFromServer:$stateWritable},
+    state:{fileType:$stateFileType,symlink:false,canonicalPath:$stateCanonical,
+      mode:$stateMode,uid:$stateUid,gid:$stateGid,
+      writableFromServer:$stateWritable,
+      sessions:{fileType:$sessionsFileType,symlink:false,
+        canonicalPath:$sessionsCanonical,mode:$sessionsMode,uid:$sessionsUid,
+        gid:$sessionsGid,writableFromServer:$sessionsWritable}},
     serverSettings:$serverSettings,
     accounts:$accounts,
     requiredServerCapability:"topomare-durable-sync-v1"
