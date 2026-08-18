@@ -275,10 +275,17 @@ export class SourceImageStore {
 
   async inspectObject(sha256Input: string): Promise<SourceImageObjectState> {
     const digest = Sha256Schema.parse(sha256Input);
-    const [metadataBytes, objectBytes] = await Promise.all([
-      this.readOptionalFile(this.objectMetadataPath(digest), MAX_LEDGER_RECORD_BYTES),
-      this.readOptionalFile(this.objectPath(digest), this.maximumObjectBytes),
-    ]);
+    // Object bytes are durably published before metadata. Preserve that order
+    // while observing the two files so a concurrent first publication cannot
+    // be misread as metadata-without-bytes corruption.
+    const metadataBytes = await this.readOptionalFile(
+      this.objectMetadataPath(digest),
+      MAX_LEDGER_RECORD_BYTES,
+    );
+    const objectBytes = await this.readOptionalFile(
+      this.objectPath(digest),
+      this.maximumObjectBytes,
+    );
     if (!metadataBytes && !objectBytes) return { state: "ABSENT" };
     if (!metadataBytes && objectBytes) {
       if (sha256(objectBytes) !== digest) throw new MediaStoreError("corrupt");
@@ -472,7 +479,10 @@ export class SourceImageStore {
     }
   }
 
-  private async readOptionalFile(path: string, maximumBytes: number): Promise<Buffer | undefined> {
+  protected async readOptionalFile(
+    path: string,
+    maximumBytes: number,
+  ): Promise<Buffer | undefined> {
     try {
       return await this.readFile(path, maximumBytes);
     } catch (error) {

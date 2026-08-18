@@ -262,6 +262,26 @@ const model = JSON.parse(await readFile(process.argv[2], "utf8"));
 const worker = model.services?.["media-retention-worker"];
 const gateway = model.services?.["media-gateway"];
 const serviceRoleProvisioner = model.services?.["provision-service-database-roles"];
+const expectedGatewayMounts = new Map([
+  ["/data", false],
+  ["/run/secrets/service-token", true],
+  ["/run/secrets/retention-service-token", true],
+  ["/run/secrets/mergin-import-token", true],
+  ["/run/secrets/drawpile-export-write-token", true],
+  ["/run/secrets/catalog-source-read-token", true],
+  ["/run/secrets/capability-hmac-key", true],
+]);
+const gatewayVolumes = gateway?.volumes ?? [];
+const gatewayTargets = gatewayVolumes.map((volume) => volume.target);
+const gatewayMountsComply = gatewayVolumes.length === 7
+  && expectedGatewayMounts.size === 7
+  && new Set(gatewayTargets).size === 7
+  && gatewayVolumes.every((volume) => {
+    if (!expectedGatewayMounts.has(volume.target)) return false;
+    return volume.type === "bind"
+      && (volume.read_only === true) === expectedGatewayMounts.get(volume.target)
+      && volume.bind?.create_host_path === false;
+  });
 if (!worker || !gateway
   || !serviceRoleProvisioner || serviceRoleProvisioner.read_only !== true
   || serviceRoleProvisioner.privileged === true
@@ -283,7 +303,7 @@ if (!worker || !gateway
   || worker.volumes?.length !== 2
   || worker.volumes.some((volume) => volume.type !== "bind"
     || volume.read_only !== true || volume.bind?.create_host_path !== false)
-  || gateway.volumes?.length !== 4
+  || !gatewayMountsComply
   || JSON.stringify(model).includes("/var/run/docker.sock")) {
   throw new Error("operator role provisioner, media retention worker, or gateway Compose isolation drifted");
 }

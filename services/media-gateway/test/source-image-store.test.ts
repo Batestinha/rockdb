@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { canonicalJson, type SourceImageWriteRequestV1 } from "@topomare/contracts";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
@@ -150,6 +150,50 @@ describe("source image filesystem ledger", () => {
       () => new Date("2026-08-18T13:00:00.000Z"),
     )).resolves.toEqual(recovered);
     expect(initial.object.sha256).toBe(recovered.object.sha256);
+  });
+
+  it("observes concurrent first publication without a false corrupt inventory state", async () => {
+    const { root, bytes, sha256, request, evidence } = await fixture();
+    let metadataReadStartedResolve = (): void => undefined;
+    const metadataReadStarted = new Promise<void>((resolve) => {
+      metadataReadStartedResolve = resolve;
+    });
+    let continueMetadataReadResolve = (): void => undefined;
+    const continueMetadataRead = new Promise<void>((resolve) => {
+      continueMetadataReadResolve = resolve;
+    });
+
+    class DelayedInventoryStore extends SourceImageStore {
+      #delayFirstMetadataRead = true;
+
+      protected override async readOptionalFile(
+        path: string,
+        maximumBytes: number,
+      ): Promise<Buffer | undefined> {
+        if (
+          this.#delayFirstMetadataRead &&
+          path.includes(`${sep}object-metadata${sep}`)
+        ) {
+          this.#delayFirstMetadataRead = false;
+          metadataReadStartedResolve();
+          await continueMetadataRead;
+        }
+        return super.readOptionalFile(path, maximumBytes);
+      }
+    }
+
+    const store = new DelayedInventoryStore(root, 1_000_000);
+    await store.initialize();
+    const inventory = store.inspectObject(sha256);
+    await metadataReadStarted;
+    const receipt = await store.put(request, bytes, evidence);
+    const inventoryExpectation = expect(inventory).resolves.toMatchObject({
+      state: "VERIFIED",
+      object: receipt.object,
+      bytes,
+    });
+    continueMetadataReadResolve();
+    await inventoryExpectation;
   });
 
   it("conflicts on a retained request with changed binding or bytes", async () => {
