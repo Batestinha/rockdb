@@ -536,6 +536,9 @@ services:
       TOPOMARE_MEDIA_GATEWAY_DATA_ROOT: /data
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: /run/secrets/service-token
       TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: /run/secrets/retention-service-token
+      TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: /run/secrets/mergin-import-token
+      TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: /run/secrets/drawpile-export-write-token
+      TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: /run/secrets/catalog-source-read-token
       TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: /run/secrets/capability-hmac-key
       TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: ${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:?set reviewed decoder digest}
       TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_BYTES: ${TOPOMARE_MEDIA_GATEWAY_MAX_UPLOAD_BYTES:-25000000}
@@ -545,6 +548,8 @@ services:
       TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS:-4}
       TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS:-2}
       TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS:-8}
+      TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES:-2}
+      TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS: ${TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS:-4}
       MALLOC_ARENA_MAX: "2"
     user: ${TOPOMARE_MEDIA_GATEWAY_UID:?set media gateway UID}:${TOPOMARE_MEDIA_GATEWAY_GID:?set media gateway GID}
     volumes:
@@ -560,6 +565,21 @@ services:
       - type: bind
         source: ${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE:?set gateway-owned retention token}
         target: /run/secrets/retention-service-token
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE:?set Mergin source-write token}
+        target: /run/secrets/mergin-import-token
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE:?set Drawpile source-write token}
+        target: /run/secrets/drawpile-export-write-token
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE:?set Catalog source-read token}
+        target: /run/secrets/catalog-source-read-token
         read_only: true
         bind: { selinux: z, create_host_path: false }
       - type: bind

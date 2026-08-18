@@ -34,6 +34,9 @@ async function fixture() {
     dataRoot,
     serviceToken,
     retentionServiceToken: "retention-service-token-that-is-at-least-thirty-two-bytes",
+    merginImportToken: "mergin-import-token-that-is-at-least-thirty-two-bytes",
+    drawpileExportWriteToken: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
+    catalogSourceReadToken: "catalog-source-token-that-is-at-least-thirty-two-bytes",
     capabilityHmacKey: Buffer.alloc(32, 7),
     pixelDecoderSha256: pixelDecoderSha256(),
     maxUploadBytes: 1_000_000,
@@ -43,6 +46,8 @@ async function fixture() {
     maxConcurrentFinalizations: 2,
     maxConcurrentUploads: 4,
     maxConcurrentReads: 8,
+    maxConcurrentSourceWrites: 2,
+    maxConcurrentSourceReads: 4,
   };
   const server = await createMediaGatewayServer({ config, now: () => now });
   return { server, config, bytes, sha256, dataRoot };

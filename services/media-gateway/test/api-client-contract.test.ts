@@ -46,6 +46,9 @@ describe("Rockdev API client to protected-media gateway contract", () => {
       dataRoot: root,
       serviceToken,
       retentionServiceToken: "retention-service-token-that-is-at-least-thirty-two-bytes",
+      merginImportToken: "mergin-import-token-that-is-at-least-thirty-two-bytes",
+      drawpileExportWriteToken: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
+      catalogSourceReadToken: "catalog-source-token-that-is-at-least-thirty-two-bytes",
       capabilityHmacKey: Buffer.alloc(32, 7),
       pixelDecoderSha256: pixelDecoderSha256(),
       maxUploadBytes: 1_000_000,
@@ -55,6 +58,8 @@ describe("Rockdev API client to protected-media gateway contract", () => {
       maxConcurrentFinalizations: 2,
       maxConcurrentUploads: 4,
       maxConcurrentReads: 8,
+      maxConcurrentSourceWrites: 2,
+      maxConcurrentSourceReads: 4,
     };
     const now = new Date("2026-08-17T18:00:00.000Z");
     const server = await createMediaGatewayServer({ config, now: () => now });

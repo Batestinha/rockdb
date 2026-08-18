@@ -94,6 +94,8 @@ secret_names=(
   operator-console-oidc-client-secret climbing-ingest-oidc-client-secret
   drawpile-signing-private.pem rockdev-media-gateway-token
   media-gateway-service-token media-gateway-retention-service-token
+  media-gateway-mergin-import-token media-gateway-drawpile-export-write-token
+  media-gateway-catalog-source-read-token
   media-gateway-capability-hmac-key media-retention-database-password
   media-retention-database-url media-retention-gateway-token
 )
@@ -146,6 +148,9 @@ chown 10001:10001 "${secret_dir}/postgres-owner-password-operator" \
   "${config_dir}/applications.json"
 chown 10002:10002 "${secret_dir}/media-gateway-service-token" \
   "${secret_dir}/media-gateway-retention-service-token" \
+  "${secret_dir}/media-gateway-mergin-import-token" \
+  "${secret_dir}/media-gateway-drawpile-export-write-token" \
+  "${secret_dir}/media-gateway-catalog-source-read-token" \
   "${secret_dir}/media-gateway-capability-hmac-key"
 chown 10003:10003 "${secret_dir}/media-retention-database-url" \
   "${secret_dir}/media-retention-gateway-token"

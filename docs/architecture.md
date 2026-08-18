@@ -86,6 +86,13 @@ background contract transactionally; from then on deletion is administrator
 only and the background blob remains referenced. Every semantic line queues one
 idempotent, separately mapped Drawpile layer command.
 
+The same gateway also owns a physically separate, append-only source-image CAS
+for historical Mergin attachments and verified Drawpile export artifacts. The
+two producer credentials and the Catalog source-read credential are mutually
+distinct. Canonical requests and receipts make interrupted writes replayable;
+Catalog reads rehash and re-decode the retained source before copying it into
+its own namespace. Source objects are not eligible for protected-media cleanup.
+
 Catalog publication never points at Rockdev or Drawpile object keys. A curator
 first requests verified copies into the Catalog content-addressed namespace;
 each proposal/topo/role edge retains the exact canonical copy request, verifier

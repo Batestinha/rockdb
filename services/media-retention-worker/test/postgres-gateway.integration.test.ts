@@ -193,6 +193,9 @@ integrationDescribe("real PostgreSQL and protected-media gateway retention recov
       dataRoot: root,
       serviceToken: "api-integration-token-xxxxxxxxxxxxxxxxxxxxxx",
       retentionServiceToken: retentionToken,
+      merginImportToken: "mergin-import-token-that-is-at-least-thirty-two-bytes",
+      drawpileExportWriteToken: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
+      catalogSourceReadToken: "catalog-source-token-that-is-at-least-thirty-two-bytes",
       capabilityHmacKey: Buffer.alloc(32, 1),
       pixelDecoderSha256: pixelDecoderSha256(),
       maxUploadBytes: 1_000_000,
@@ -202,6 +205,8 @@ integrationDescribe("real PostgreSQL and protected-media gateway retention recov
       maxConcurrentFinalizations: 1,
       maxConcurrentUploads: 1,
       maxConcurrentReads: 1,
+      maxConcurrentSourceWrites: 1,
+      maxConcurrentSourceReads: 1,
     };
 
     const firstServer = await createMediaGatewayServer({ config, store });

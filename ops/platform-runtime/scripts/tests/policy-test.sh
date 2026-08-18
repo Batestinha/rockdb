@@ -26,7 +26,9 @@ secret_names=(
   rockdev-oidc-client-secret operator-console-oidc-client-secret climbing-ingest-oidc-client-secret
   wabp-gallery-service-oidc-client-secret piwigo-gallery-callback-oidc-client-secret
   drawpile-signing-private.pem rockdev-media-gateway-token media-gateway-service-token
-  media-gateway-retention-service-token media-gateway-capability-hmac-key
+  media-gateway-retention-service-token media-gateway-mergin-import-token
+  media-gateway-drawpile-export-write-token media-gateway-catalog-source-read-token
+  media-gateway-capability-hmac-key
   media-retention-database-password media-retention-database-url
   media-retention-gateway-token
 )
@@ -41,6 +43,9 @@ cp -- "${secret_dir}/media-gateway-retention-service-token" \
 printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway-capability-hmac-key"
 chmod 0600 "${secret_dir}/media-gateway-service-token" \
   "${secret_dir}/media-gateway-retention-service-token" \
+  "${secret_dir}/media-gateway-mergin-import-token" \
+  "${secret_dir}/media-gateway-drawpile-export-write-token" \
+  "${secret_dir}/media-gateway-catalog-source-read-token" \
   "${secret_dir}/media-gateway-capability-hmac-key"
 printf '%s\n' 'test-only-shared-keycloak-database-password-xxxxxxxxxxxxxxxxxxxxxxxx' \
   >"${secret_dir}/keycloak-database-password-init"
@@ -172,6 +177,11 @@ exceed_media_upload_capacity() {
     's/^TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS=.*/TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS=33/' \
     "$1"
 }
+reuse_mergin_drawpile_source_token() {
+  sed -i \
+    "s|^TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE=.*|TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE=${secret_dir}/media-gateway-mergin-import-token|" \
+    "$1"
+}
 weaken_retention_lease() {
   sed -i \
     -e 's/^TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS=.*/TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS=30/' \
@@ -206,6 +216,7 @@ expect_validation_failure placeholder-owner replace_placeholder_owner
 expect_validation_failure reserved-media-url replace_reserved_media_url
 expect_validation_failure shared-media-cookie-host reuse_rockdev_media_hostname
 expect_validation_failure excessive-media-upload-capacity exceed_media_upload_capacity
+expect_validation_failure shared-source-authority-token reuse_mergin_drawpile_source_token
 expect_validation_failure weak-retention-lease weaken_retention_lease
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
@@ -234,6 +245,9 @@ grep -q 'TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: https://climbing-ingest.revi
 grep -q 'target: /run/secrets/climbing-ingest-oidc-client-secret' <<<"${rendered}"
 grep -q 'target: /run/secrets/catalog-database-url' <<<"${rendered}"
 grep -q 'target: /run/secrets/mergin-worker-database-password' <<<"${rendered}"
+grep -q 'target: /run/secrets/mergin-import-token' <<<"${rendered}"
+grep -q 'target: /run/secrets/drawpile-export-write-token' <<<"${rendered}"
+grep -q 'target: /run/secrets/catalog-source-read-token' <<<"${rendered}"
 grep -q 'target: /contracts/provision-service-database-roles.sql' <<<"${rendered}"
 grep -q 'target: /contracts/provision-service-database-roles.sh' <<<"${rendered}"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]]

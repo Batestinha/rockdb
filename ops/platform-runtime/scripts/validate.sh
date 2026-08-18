@@ -91,6 +91,9 @@ operator_secrets=(
 media_gateway_secrets=(
   TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE
+  TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE
+  TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE
+  TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE
 )
 media_retention_worker_secrets=(
@@ -164,12 +167,33 @@ media_service_token="$(<"${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}")"
 media_retention_token="$(<"${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}")"
 [[ "${media_retention_token}" =~ ^[A-Za-z0-9._~-]{32,512}$ ]] ||
   platform_die "media gateway retention token has an invalid format"
-[[ "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}" != \
-   "${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}" \
-   && "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}")" != \
-      "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}")" \
-   && "${media_retention_token}" != "${media_service_token}" ]] ||
-  platform_die "media gateway API and retention credentials must be distinct files and values"
+media_mergin_token="$(<"${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE}")"
+media_drawpile_token="$(<"${TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE}")"
+media_catalog_token="$(<"${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE}")"
+for value in "${media_mergin_token}" "${media_drawpile_token}" "${media_catalog_token}"; do
+  [[ "${value}" =~ ^[A-Za-z0-9._~-]{32,512}$ ]] ||
+    platform_die "media gateway source authority token has an invalid format"
+done
+media_authority_files=(
+  "${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}"
+  "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}"
+  "${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE}"
+  "${TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE}"
+  "${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE}"
+)
+media_authority_values=(
+  "${media_service_token}" "${media_retention_token}" "${media_mergin_token}"
+  "${media_drawpile_token}" "${media_catalog_token}"
+)
+for ((left = 0; left < ${#media_authority_files[@]}; left++)); do
+  for ((right = left + 1; right < ${#media_authority_files[@]}; right++)); do
+    [[ "${media_authority_files[left]}" != "${media_authority_files[right]}" \
+       && "$(stat -c '%d:%i' -- "${media_authority_files[left]}")" != \
+          "$(stat -c '%d:%i' -- "${media_authority_files[right]}")" \
+       && "${media_authority_values[left]}" != "${media_authority_values[right]}" ]] ||
+      platform_die "media gateway authorities require distinct files, inodes, and values"
+  done
+done
 cmp --silent -- "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}" \
   "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}" ||
   platform_die "gateway-owned and worker-owned retention token files differ"
@@ -183,7 +207,9 @@ media_capability_key="$(<"${TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE}")"
   platform_die "media gateway capability key must be canonical base64 for 32 bytes"
 [[ "$(printf '%s' "${media_capability_key}" | base64 --decode | wc -c)" -eq 32 ]] ||
   platform_die "media gateway capability key must decode to exactly 32 bytes"
-unset media_service_token media_retention_token media_capability_key
+unset media_service_token media_retention_token media_mergin_token media_drawpile_token \
+  media_catalog_token media_capability_key media_authority_files media_authority_values value \
+  left right
 
 [[ "${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] ||
   platform_die "media gateway decoder digest must be lowercase SHA-256"
@@ -286,7 +312,9 @@ unset media_origin_hostname
 for numeric_contract in \
   TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS \
   TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS \
-  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS; do
+  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS \
+  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES \
+  TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS; do
   [[ "${!numeric_contract:-}" =~ ^[1-9][0-9]*$ ]] ||
     platform_die "${numeric_contract} must be a positive integer"
 done
@@ -296,6 +324,10 @@ done
   platform_die "media gateway finalization concurrency exceeds the reviewed maximum"
 (( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_READS <= 64 )) ||
   platform_die "media gateway read concurrency exceeds the reviewed maximum"
+(( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES <= 16 )) ||
+  platform_die "media gateway source-write concurrency exceeds the reviewed maximum"
+(( TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_READS <= 32 )) ||
+  platform_die "media gateway source-read concurrency exceeds the reviewed maximum"
 
 for numeric_contract in \
   TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS \

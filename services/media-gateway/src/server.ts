@@ -12,6 +12,7 @@ import Fastify, {
 import { z, ZodError } from "zod";
 import { capabilityMac, constantTimeTextEqual } from "./capability.js";
 import type { MediaGatewayConfig } from "./config.js";
+import { GatewayHttpError } from "./http-error.js";
 import {
   decodeImageEvidence,
   pixelDecoderSha256,
@@ -25,6 +26,8 @@ import {
   type RejectedUploadRecord,
   type UploadAuthorizationRecord,
 } from "./store.js";
+import { registerSourceImageRoutes } from "./source-image-routes.js";
+import { SourceImageStore } from "./source-image-store.js";
 
 const UuidSchema = z.string().uuid();
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -101,16 +104,6 @@ const uploadHeaderNames = [
 ];
 const JSON_BODY_LIMIT = 16_384;
 
-class GatewayHttpError extends Error {
-  constructor(
-    readonly statusCode: number,
-    readonly code: string,
-    readonly detail?: Readonly<Record<string, unknown>>,
-  ) {
-    super(code);
-  }
-}
-
 function terminalRejectionError(receipt: RejectedUploadRecord): GatewayHttpError {
   return new GatewayHttpError(422, receipt.reason, {
     rejectionReceipt: receipt,
@@ -160,6 +153,7 @@ function finalizedResponse(record: FinalizedUploadRecord) {
 export interface MediaGatewayServerOptions {
   config: MediaGatewayConfig;
   store?: MediaStore;
+  sourceImageStore?: SourceImageStore;
   now?: () => Date;
   reportOperationalError?: (code: string) => void;
 }
@@ -169,6 +163,8 @@ export async function createMediaGatewayServer(
 ): Promise<FastifyInstance> {
   const { config } = options;
   const store = options.store ?? new MediaStore(config.dataRoot, config.maxUploadBytes);
+  const sourceImageStore =
+    options.sourceImageStore ?? new SourceImageStore(config.dataRoot, config.maxUploadBytes);
   const now = options.now ?? (() => new Date());
   const reportOperationalError = options.reportOperationalError ?? ((code: string) => {
     process.stderr.write(`media-gateway operational error: ${code}\n`);
@@ -187,6 +183,7 @@ export async function createMediaGatewayServer(
   const uploadPermitReleases = new WeakMap<FastifyRequest, () => void>();
   await verifyPixelDecoderKnownAnswer();
   await store.initialize();
+  await sourceImageStore.initialize();
 
   const server = Fastify({
     logger: false,
@@ -195,6 +192,11 @@ export async function createMediaGatewayServer(
   });
   server.addContentTypeParser(
     acceptedUploadTypes,
+    { parseAs: "buffer", bodyLimit: config.maxUploadBytes },
+    (_request, body, done) => done(null, body),
+  );
+  server.addContentTypeParser(
+    "application/octet-stream",
     { parseAs: "buffer", bodyLimit: config.maxUploadBytes },
     (_request, body, done) => done(null, body),
   );
@@ -217,6 +219,7 @@ export async function createMediaGatewayServer(
   server.get("/ready", async (_request, reply) => {
     try {
       await store.assertReady();
+      await sourceImageStore.assertReady();
       if (pixelDecoderSha256() !== config.pixelDecoderSha256) throw new Error("decoder drift");
       return { status: "ready", pixelDecoderSha256: config.pixelDecoderSha256 };
     } catch {
@@ -230,6 +233,13 @@ export async function createMediaGatewayServer(
       requireServiceAuthorization(request, config.serviceToken);
     },
   };
+
+  await registerSourceImageRoutes({
+    server,
+    config,
+    store: sourceImageStore,
+    now,
+  });
 
   server.post("/v1/upload-authorizations", serviceRouteOptions, async (request, reply) => {
     const input = AuthorizeUploadRequestSchema.parse(request.body);

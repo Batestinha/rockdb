@@ -24,6 +24,9 @@ describe("media gateway configuration", () => {
     temporaryDirectories.push(directory);
     const tokenFile = await privateFile(directory, "token", "T".repeat(48));
     const retentionTokenFile = await privateFile(directory, "retention-token", "R".repeat(48));
+    const merginTokenFile = await privateFile(directory, "mergin-token", "M".repeat(48));
+    const drawpileTokenFile = await privateFile(directory, "drawpile-token", "D".repeat(48));
+    const catalogTokenFile = await privateFile(directory, "catalog-token", "C".repeat(48));
     const keyFile = await privateFile(directory, "key", randomBytes(32).toString("base64"));
     await expect(loadMediaGatewayConfig({
       PATH: "/usr/bin",
@@ -33,6 +36,9 @@ describe("media gateway configuration", () => {
       TOPOMARE_MEDIA_GATEWAY_DATA_ROOT: directory,
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: tokenFile,
       TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: retentionTokenFile,
+      TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: merginTokenFile,
+      TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: drawpileTokenFile,
+      TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: catalogTokenFile,
       TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: keyFile,
       TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
     })).resolves.toMatchObject({
@@ -40,6 +46,8 @@ describe("media gateway configuration", () => {
       rockdevOrigin: "https://rockdev.test.invalid",
       pixelDecoderSha256: pixelDecoderSha256(),
       maxUploadBytes: 25_000_000,
+      maxConcurrentSourceWrites: 2,
+      maxConcurrentSourceReads: 4,
     });
   });
 
@@ -48,6 +56,9 @@ describe("media gateway configuration", () => {
     temporaryDirectories.push(directory);
     const tokenFile = await privateFile(directory, "token", "T".repeat(48));
     const retentionTokenFile = await privateFile(directory, "retention-token", "R".repeat(48));
+    const merginTokenFile = await privateFile(directory, "mergin-token", "M".repeat(48));
+    const drawpileTokenFile = await privateFile(directory, "drawpile-token", "D".repeat(48));
+    const catalogTokenFile = await privateFile(directory, "catalog-token", "C".repeat(48));
     const keyFile = await privateFile(directory, "key", randomBytes(32).toString("base64"));
     const base = {
       TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN: "https://media.test.invalid",
@@ -55,6 +66,9 @@ describe("media gateway configuration", () => {
       TOPOMARE_MEDIA_GATEWAY_DATA_ROOT: directory,
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: tokenFile,
       TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: retentionTokenFile,
+      TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: merginTokenFile,
+      TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: drawpileTokenFile,
+      TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: catalogTokenFile,
       TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: keyFile,
       TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
     };
@@ -73,7 +87,11 @@ describe("media gateway configuration", () => {
     await expect(loadMediaGatewayConfig({
       ...base,
       TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: tokenFile,
-    })).rejects.toThrow(/different service tokens/u);
+    })).rejects.toThrow(/distinct service tokens/u);
+    await expect(loadMediaGatewayConfig({
+      ...base,
+      TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: merginTokenFile,
+    })).rejects.toThrow(/distinct service tokens/u);
 
     await chmod(tokenFile, 0o644);
     await expect(loadMediaGatewayConfig(base)).rejects.toThrow(/could not be read/u);
@@ -83,6 +101,10 @@ describe("media gateway configuration", () => {
     await expect(loadMediaGatewayConfig({
       ...base,
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: linkPath,
+    })).rejects.toThrow(/could not be read/u);
+    await expect(loadMediaGatewayConfig({
+      ...base,
+      TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: linkPath,
     })).rejects.toThrow(/could not be read/u);
   });
 });
