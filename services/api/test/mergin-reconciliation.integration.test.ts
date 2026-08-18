@@ -791,32 +791,45 @@ describe("Mergin reconciliation", () => {
       code: "field_schema_version_mismatch",
     });
 
-    await pool.query(
-      `
-        UPDATE rockdev.mergin_account_projections
-        SET active = false, revoked_at = clock_timestamp()
-        WHERE user_id = $1
-      `,
-      [project.userId],
-    );
-    project.transport.finalVersion = version(project, { projectVersion: 2, changes: [] });
-    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
-      MerginReconciliationError
-    >({ code: "mergin_author_not_linked" });
-    await pool.query(
-      `
-        UPDATE rockdev.mergin_account_projections
-        SET active = true, revoked_at = NULL
-        WHERE user_id = $1
-      `,
-      [project.userId],
-    );
-
     project.transport.finalVersion = version(project, {
       projectVersion: 2,
       changes: [],
       author: "not-linked-to-this-project",
     });
+    await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
+      MerginReconciliationError
+    >({ code: "mergin_author_not_linked" });
+
+    await pool.query(
+      `
+        INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+        SELECT $1, role_row.id, 'mergin-author-retirement-integration', $1
+        FROM iam.roles AS role_row
+        WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin'
+      `,
+      [project.userId],
+    );
+    await pool.query(
+      `SELECT rockdev.revoke_mergin_project_membership(
+         $1::text, $2::uuid, $2::uuid, 'integration author access retired'::text
+       )`,
+      [project.projectId, project.userId],
+    );
+    await pool.query(
+      `SELECT rockdev.disable_mergin_account_projection(
+         $1::uuid, $1::uuid, 'integration Mergin account retired'::text
+       )`,
+      [project.userId],
+    );
+    await pool.query(
+      `
+        DELETE FROM iam.role_grants
+        WHERE principal_id = $1 AND source = 'mergin-author-retirement-integration'
+      `,
+      [project.userId],
+    );
+
+    project.transport.finalVersion = version(project, { projectVersion: 2, changes: [] });
     await expect(project.service.reconcileNext(project.projectId)).rejects.toMatchObject<
       MerginReconciliationError
     >({ code: "mergin_author_not_linked" });
