@@ -86,26 +86,42 @@ export const MerginBoulderPayloadSchema = z
   .strict();
 export type MerginBoulderPayload = z.infer<typeof MerginBoulderPayloadSchema>;
 
+const PROJECT_RELATIVE_ATTACHMENT_PATH_MESSAGE =
+  "expected a normalized project-relative attachment path";
+
+export const ProjectRelativeAttachmentPathSchema = z
+  .string()
+  .min(1)
+  .max(1_000)
+  .refine(
+    (path) =>
+      path === path.trim() &&
+      !/[\u0000-\u001f\u007f-\u009f]/u.test(path) &&
+      !path.includes(":") &&
+      !path.startsWith("/") &&
+      !path.startsWith("\\") &&
+      !path.includes("\\") &&
+      !path.includes("?") &&
+      !path.includes("#") &&
+      !/%[0-9A-Fa-f]{2}/u.test(path) &&
+      path
+        .split("/")
+        .every((segment) => segment !== "" && segment !== "." && segment !== ".."),
+    PROJECT_RELATIVE_ATTACHMENT_PATH_MESSAGE,
+  );
+export type ProjectRelativeAttachmentPath = z.infer<
+  typeof ProjectRelativeAttachmentPathSchema
+>;
+
 export const MerginPhotoPayloadSchema = z
   .object({
     boulderFeatureId: UuidSchema,
-    relativePath: z
-      .string()
-      .trim()
-      .min(1)
-      .max(1_000)
-      .refine(
-        (path) =>
-          !path.startsWith("/") &&
-          !path.includes("\\") &&
-          path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".."),
-        "expected a normalized project-relative attachment path",
-      ),
-    sha256: Sha256Schema,
-    byteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    mimeType: RockdevProtectedPhotoMimeTypeSchema,
-    width: z.number().int().positive().max(2_147_483_647),
-    height: z.number().int().positive().max(2_147_483_647),
+    relativePath: ProjectRelativeAttachmentPathSchema,
+    sha256: Sha256Schema.optional(),
+    byteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    mimeType: RockdevProtectedPhotoMimeTypeSchema.optional(),
+    width: z.number().int().positive().max(2_147_483_647).optional(),
+    height: z.number().int().positive().max(2_147_483_647).optional(),
     capturedAt: IsoDateTimeSchema,
   })
   .strict();

@@ -43,20 +43,31 @@ Rockdev-to-Catalog submission capability.
 
 [`project/rockdev-field-v1.sql`](project/rockdev-field-v1.sql) is the exact
 extractor schema. It contains areas, development sites, boulders, and untrusted
-photo-submission metadata. The extractor validates every domain column,
-GeoPackage metadata, WGS84 point encoding, stable UUID, source hash, GeoDiff
-row identity, and configured row/byte limit before returning changes.
+photo-submission evidence. It uses the GeoPackage 1.3 header and core metadata
+shape exercised by the CE acceptance lane. The extractor validates every
+domain column, GeoPackage metadata, WGS84 point encoding, stable UUID, source
+hash, GeoDiff row identity, and configured row/byte limit before returning
+changes.
 
 [`project/rockdev-field-v1.qgs`](project/rockdev-field-v1.qgs) is the reviewed
 static project for that schema. It fixes four project-relative GeoPackage
 layers, UUID-based area/site/boulder/photo relations, create-only UUID and
 timestamp defaults, Rockdev-compatible form constraints, and a relative-path
 photo attachment widget. `fid` is never a domain or relation identity. The
-photo form captures every declaration consumed by the extractor: attachment
-path, SHA-256, byte size, media type, pixel dimensions, and capture time.
-Those values remain untrusted declarations. Stock QGIS does not compute a file
-byte SHA-256 for this form, so the attachment importer must still download and
-verify the immutable historical bytes before protected import.
+stock-client submission contract requires only the stable UUID, boulder UUID,
+normalized project-relative attachment path, and capture time. SHA-256, byte
+size, media type, and pixel dimensions are nullable, independently optional,
+untrusted hints; the form never requires an operator to invent them. The
+historical attachment importer must download the exact immutable bytes and
+derive all five authoritative facts before protected import. A state change
+likewise requires the operator to replace the transition reason and explicitly
+advance the observed timestamp; neither field mutates silently on update.
+
+This static artifact intentionally precedes attachment-verification migration
+026. Until that migration and its historical-byte worker are present, the
+current reconciliation schema cannot persist a hintless submission safely and
+quarantines it before any database write. Do not enable polling against this
+field schema in that intermediate state.
 
 [`project/client-support-matrix.json`](project/client-support-matrix.json)
 pins the exact desktop/plugin and Android client candidates. Its state is
@@ -80,13 +91,15 @@ node --disable-warning=ExperimentalWarning \
 
 The validator materializes the SQL into a temporary GeoPackage, proves the
 exact table/column/foreign-key/geometry contract, checks all project forms and
-relations, rejects macros and external/legacy sources, and enforces
-create-only defaults. A project-file-only Mergin version therefore has no
+relations, rejects macros, external form initialization, and external/legacy
+sources, and enforces exact create-only defaults and form constraints. A
+project-file-only Mergin version therefore has no
 project-configured path that mutates a domain row; the sequential worker must
 consume it as the attributed configuration-only domain no-op defined in ADR
 0003. Physical desktop/mobile behavior remains a release gate. Do not register
-or enable a production `rockdev-field-v1` project until the manual pass and the
-other gates in `OPERATIONS.md` are complete.
+or enable a production `rockdev-field-v1` project until migration 026, its
+historical-byte worker, the manual pass, and the other gates in `OPERATIONS.md`
+are complete.
 
 ## Assemble without deployment
 
@@ -126,7 +139,8 @@ startup cannot accidentally begin Rockdev reconciliation.
 The detailed runbook is in [OPERATIONS.md](OPERATIONS.md). In summary:
 
 1. rehearse and verify a coordinated backup/restore epoch;
-2. apply all Topomare migrations, including migration 020;
+2. apply all Topomare migrations, including attachment-verification migration
+   026;
 3. initialize CE only against a new, verified-empty Mergin database and data
    directory;
 4. provision the dedicated Mergin reader and field accounts;

@@ -31,13 +31,14 @@ afterEach(async () => {
 
 async function createGeoPackage(
   mutate?: (database: DatabaseSync) => void,
+  sourceSchemaSql = schemaSql,
 ): Promise<Uint8Array> {
   const workspace = await mkdtemp(join(tmpdir(), "topomare-field-extractor-test-"));
   workspaces.push(workspace);
   const path = join(workspace, "rockdev.gpkg");
   const database = new DatabaseSync(path);
   try {
-    database.exec(schemaSql);
+    database.exec(sourceSchemaSql);
     database.prepare(
       `INSERT INTO areas (id, parent_area_id, name, observed_at) VALUES (?, NULL, ?, ?)`,
     ).run(AREA_ID, "North sector", "2026-08-17T09:00:00.000Z");
@@ -176,6 +177,30 @@ describe("Rockdev field-v1 GeoPackage extractor", () => {
     });
   });
 
+  it("extracts a stock-client photo without optional declaration hints", async () => {
+    const bytes = await createGeoPackage((database) => {
+      database.prepare(
+        `
+          UPDATE photo_submissions
+          SET sha256 = NULL, byte_size = NULL, mime_type = NULL, width = NULL, height = NULL
+          WHERE id = ?
+        `,
+      ).run(PHOTO_ID);
+    });
+    const result = await createRockdevFieldV1GeoPackageExtractor()(extractionInput(bytes));
+
+    expect(result.changes).toContainEqual({
+      operation: "UPSERT",
+      entityKind: "PHOTO_SUBMISSION",
+      featureId: PHOTO_ID,
+      payload: {
+        boulderFeatureId: BOULDER_ID,
+        relativePath: `photos/${PHOTO_ID}.jpg`,
+        capturedAt: "2026-08-17T09:03:00.000Z",
+      },
+    });
+  });
+
   it("uses native row identity to extract only exact updated and deleted features", async () => {
     const bytes = await createGeoPackage((database) => {
       database.prepare(
@@ -269,6 +294,27 @@ describe("Rockdev field-v1 GeoPackage extractor", () => {
     await expect(createRockdevFieldV1GeoPackageExtractor()(extractionInput(bytes))).rejects.toMatchObject({
       code,
     });
+  });
+
+  it("rejects a GeoPackage that does not declare GeoPackage 1.3", async () => {
+    const bytes = await createGeoPackage((database) => database.exec("PRAGMA user_version = 1"));
+
+    await expect(
+      createRockdevFieldV1GeoPackageExtractor()(extractionInput(bytes)),
+    ).rejects.toMatchObject({ code: "geopackage_header_mismatch" });
+  });
+
+  it("rejects GeoPackage 1.3 core-column type drift", async () => {
+    const driftedSchemaSql = schemaSql.replace(
+      "last_change DATETIME NOT NULL",
+      "last_change TEXT NOT NULL",
+    );
+    expect(driftedSchemaSql).not.toBe(schemaSql);
+    const bytes = await createGeoPackage(undefined, driftedSchemaSql);
+
+    await expect(
+      createRockdevFieldV1GeoPackageExtractor()(extractionInput(bytes)),
+    ).rejects.toMatchObject({ code: "geopackage_schema_drift" });
   });
 
   it("rejects unexplained native changes, digest drift, and an unsupported registered schema", async () => {

@@ -1,5 +1,5 @@
 PRAGMA application_id = 1196444487;
-PRAGMA user_version = 1;
+PRAGMA user_version = 10300;
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = DELETE;
 
@@ -33,7 +33,7 @@ CREATE TABLE gpkg_contents (
   data_type TEXT NOT NULL,
   identifier TEXT UNIQUE,
   description TEXT NOT NULL DEFAULT '',
-  last_change TEXT NOT NULL,
+  last_change DATETIME NOT NULL,
   min_x DOUBLE,
   min_y DOUBLE,
   max_x DOUBLE,
@@ -92,7 +92,7 @@ CREATE TABLE development_sites (
   geom POINT NOT NULL,
   FOREIGN KEY (area_id) REFERENCES areas (id) ON DELETE RESTRICT,
   CHECK (
-    (site_state = 'SCOUTED' AND potential BETWEEN 1 AND 3)
+    (site_state = 'SCOUTED' AND potential IS NOT NULL AND potential BETWEEN 1 AND 3)
     OR (site_state <> 'SCOUTED' AND potential IS NULL)
   )
 );
@@ -111,12 +111,35 @@ CREATE TABLE photo_submissions (
   fid INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
   boulder_id TEXT NOT NULL,
-  relative_path TEXT NOT NULL UNIQUE,
-  sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
-  byte_size INTEGER NOT NULL CHECK (byte_size > 0),
-  mime_type TEXT NOT NULL,
-  width INTEGER NOT NULL CHECK (width > 0),
-  height INTEGER NOT NULL CHECK (height > 0),
+  relative_path TEXT NOT NULL UNIQUE CHECK (
+    relative_path = trim(relative_path)
+    AND length(relative_path) BETWEEN 1 AND 1000
+    AND substr(relative_path, 1, 1) <> '/'
+    AND instr(relative_path, '\') = 0
+    AND instr(relative_path, ':') = 0
+    AND instr(relative_path, '?') = 0
+    AND instr(relative_path, '#') = 0
+    AND instr(relative_path, '//') = 0
+    AND instr(relative_path, char(0)) = 0
+    AND instr('/' || relative_path || '/', '/./') = 0
+    AND instr('/' || relative_path || '/', '/../') = 0
+    AND relative_path NOT GLOB '*%[0-9A-Fa-f][0-9A-Fa-f]*'
+    AND relative_path NOT GLOB (
+      '*[' || char(1) || '-' || char(31) || char(127) || '-' || char(159) || ']*'
+    )
+  ),
+  sha256 TEXT CHECK (
+    sha256 IS NULL
+    OR (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*')
+  ),
+  byte_size INTEGER CHECK (
+    byte_size IS NULL OR byte_size BETWEEN 1 AND 9007199254740991
+  ),
+  mime_type TEXT CHECK (
+    mime_type IS NULL OR mime_type IN ('image/jpeg', 'image/png', 'image/webp')
+  ),
+  width INTEGER CHECK (width IS NULL OR width BETWEEN 1 AND 2147483647),
+  height INTEGER CHECK (height IS NULL OR height BETWEEN 1 AND 2147483647),
   captured_at TEXT NOT NULL,
   FOREIGN KEY (boulder_id) REFERENCES boulders (id) ON DELETE RESTRICT
 );

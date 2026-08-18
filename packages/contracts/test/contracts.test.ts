@@ -19,6 +19,8 @@ import {
   IdentityLedgerImportReportV1Schema,
   IdentityMigrationLedgerV2Schema,
   MerginChangesetEnvelopeV1Schema,
+  MerginPhotoPayloadSchema,
+  ProjectRelativeAttachmentPathSchema,
   RockdevLineCreateRequestSchema,
   RockdevDrawingExportRequestSchema,
   RockdevPhotoDeleteRequestSchema,
@@ -511,6 +513,57 @@ describe("Mergin intake contract", () => {
         ],
       }).success,
     ).toBe(false);
+  });
+
+  it("accepts the stock-client photo core while keeping declarations optional", () => {
+    const payload = {
+      boulderFeatureId: siteId,
+      relativePath: "photos/018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b.jpg",
+      capturedAt: "2026-08-16T10:00:00+00:00",
+    };
+
+    expect(MerginPhotoPayloadSchema.parse(payload)).toEqual(payload);
+    expect(
+      MerginPhotoPayloadSchema.parse({ ...payload, mimeType: "image/jpeg" }),
+    ).toEqual({ ...payload, mimeType: "image/jpeg" });
+    expect(
+      MerginPhotoPayloadSchema.safeParse({
+        ...payload,
+        sha256: "a".repeat(64),
+        byteSize: 12_345,
+        mimeType: "image/jpeg",
+        width: 1600,
+        height: 1200,
+      }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    " photos/image.jpg",
+    "photos/image.jpg ",
+    "/photos/image.jpg",
+    "\\\\server\\share\\image.jpg",
+    "photos\\image.jpg",
+    "photos//image.jpg",
+    "./photos/image.jpg",
+    "photos/./image.jpg",
+    "../photos/image.jpg",
+    "photos/../image.jpg",
+    "file:/tmp/image.jpg",
+    "https://example.test/image.jpg",
+    "C:/photos/image.jpg",
+    "C:photos/image.jpg",
+    "photos/image:variant.jpg",
+    "photos/%2e%2e/image.jpg",
+    "photos/%2Fetc/image.jpg",
+    "photos/%5cwindows/image.jpg",
+    "photos/%252e%252e/image.jpg",
+    "photos/image.jpg?download=1",
+    "photos/image.jpg#fragment",
+    "photos/image\u0000.jpg",
+    "photos/image\u0085.jpg",
+  ])("rejects unsafe or non-normalized attachment path %j", (relativePath) => {
+    expect(ProjectRelativeAttachmentPathSchema.safeParse(relativePath).success).toBe(false);
   });
 });
 

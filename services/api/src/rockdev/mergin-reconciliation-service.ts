@@ -1238,6 +1238,27 @@ export class MerginReconciliationService {
     change: MerginPhotoUpsert,
   ): Promise<void> {
     this.requirePermission(permissions, "rockdev.photo.add");
+    // These declarations are untrusted client hints. This migration-boundary guard is removed
+    // only when migration 026 gives the verifier an authoritative nullable-hint persistence path.
+    const {
+      sha256: submittedSha256,
+      byteSize: submittedByteSize,
+      mimeType: submittedMimeType,
+      width: submittedWidth,
+      height: submittedHeight,
+    } = change.payload;
+    if (
+      submittedSha256 === undefined ||
+      submittedByteSize === undefined ||
+      submittedMimeType === undefined ||
+      submittedWidth === undefined ||
+      submittedHeight === undefined
+    ) {
+      throw new ChangeQuarantineError(
+        "photo_attachment_schema_upgrade_required",
+        "Photo submissions without all five optional client hints are quarantined until migration 026 installs authoritative attachment persistence; no NULL is written to the current NOT NULL Central schema",
+      );
+    }
     const existing = await client.query<PhotoSubmissionRow>(
       `
         SELECT submission.id, submission.boulder_id, submission.relative_path,
@@ -1268,7 +1289,7 @@ export class MerginReconciliationService {
       photo?.protected === true &&
       (photo.boulder_id !== boulderId ||
         photo.relative_path !== change.payload.relativePath ||
-        photo.submitted_sha256 !== change.payload.sha256 ||
+        photo.submitted_sha256 !== submittedSha256 ||
         photo.captured_at.getTime() !== new Date(change.payload.capturedAt).getTime());
     if (protectedContentChanged) {
       throw new ChangeQuarantineError(
@@ -1293,7 +1314,7 @@ export class MerginReconciliationService {
           photoId,
           boulderId,
           change.payload.relativePath,
-          change.payload.sha256,
+          submittedSha256,
           finalVersion.projectVersion,
           change.payload.capturedAt,
         ],
@@ -1311,7 +1332,7 @@ export class MerginReconciliationService {
           photoId,
           boulderId,
           change.payload.relativePath,
-          change.payload.sha256,
+          submittedSha256,
           actorUserId,
           change.featureId,
           finalVersion.projectVersion,
@@ -1348,11 +1369,11 @@ export class MerginReconciliationService {
             providerNamespace: project.provider_namespace,
             projectPath: project.project_path,
             relativePath: change.payload.relativePath,
-            expectedSha256: change.payload.sha256,
-            expectedByteSize: change.payload.byteSize,
-            expectedMimeType: change.payload.mimeType,
-            expectedWidth: change.payload.width,
-            expectedHeight: change.payload.height,
+            expectedSha256: submittedSha256,
+            expectedByteSize: submittedByteSize,
+            expectedMimeType: submittedMimeType,
+            expectedWidth: submittedWidth,
+            expectedHeight: submittedHeight,
             uploaderUserId: actorUserId,
           }),
         ],

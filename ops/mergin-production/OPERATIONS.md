@@ -23,6 +23,10 @@ epoch before performing a state-changing step.
   authored versions are consumed.
 - The production QGIS project uses exactly `rockdev-field-v1` and has completed
   supported desktop and mobile/offline acceptance.
+- Attachment-verification migration 026 is applied and the reviewed worker can
+  derive authoritative SHA-256, byte size, media type, width, and height from
+  exact historical attachment bytes. Before that migration, hintless photo
+  submissions deliberately quarantine before any current-schema write.
 
 ## First initialization
 
@@ -92,26 +96,34 @@ opaque Topomare IDs in redacted evidence. Then perform, in order:
    than `fid`.
 2. With the exact Android arm64 Mergin mobile `2026.3.2` artifact and digest in
    the matrix, download the project, go offline, create/edit the same hierarchy,
-   capture JPEG/PNG/WebP evidence as applicable, enter every declared metadata
-   field, return online, and sync. Confirm the attachment and its GeoPackage row
-   land in one immutable version.
+   and capture JPEG/PNG/WebP evidence as applicable. Leave all five untrusted
+   byte-fact hints empty for at least one capture; optionally populate any
+   independently known hints for a second. Return online and sync. Confirm the
+   attachment and its GeoPackage row land in one immutable version without
+   requiring freehand SHA-256, size, media type, or dimensions.
 3. Download each historical attachment, independently compute its byte length,
-   SHA-256, media type, and decoded dimensions, and compare all five facts with
-   both the immutable manifest and the row declaration. A mismatch fails the
-   release; it is never corrected by trusting or rewriting the declaration.
+   SHA-256, media type, and decoded dimensions. Prove the migration-026 worker
+   persists those derived values as the authoritative facts. Compare an
+   optional hint only when it was supplied; a mismatch fails the lane and is
+   never corrected by trusting or rewriting the hint.
 4. Exercise two separately linked field actors offline from the same baseline.
    Prove the supported concurrent-edit result, stale-client rejection,
    retry/rebase UX, sequential author attribution, and stable relations after
    synchronization. Do not accept blended or fallback authorship.
-5. Disable one projected account centrally and prove new download/sync attempts
+5. Change a site's state and prove the form rejects a missing or retained
+   transition reason and a retained or earlier observed timestamp. Supply a new
+   nonempty reason and later observed timestamp, sync, and confirm both become
+   the accepted state-event evidence without an update-time default changing
+   either value silently.
+6. Disable one projected account centrally and prove new download/sync attempts
    fail while prior immutable version attribution and the other actor remain
    intact. Do not rename, recycle, or share the account.
-6. Record the current `rockdev.gpkg` manifest digest, change and save only a
+7. Record the current `rockdev.gpkg` manifest digest, change and save only a
    harmless QGIS display/configuration setting, and sync it. Prove the new
    version changes the project file but not the GeoPackage digest or GeoDiff;
    then prove the worker advances exactly once with an attributed domain no-op
    and no accepted/quarantined domain changes.
-7. Complete every template observation, attach redacted version IDs/digests and
+8. Complete every template observation, attach redacted version IDs/digests and
    failure/retry evidence, and obtain the named release decision. A follow-up
    reviewed release commit may mark the exact matrix accepted only from this
    evidence; this static milestone itself remains `NOT_RUN`.
@@ -121,6 +133,12 @@ physical desktop/mobile pass, live CE account behavior, attachment byte import,
 or the coordinated production restore rehearsal.
 
 ## Enabling intake
+
+Do not start the polling profile until migration 026 is applied and its exact
+historical-attachment verifier/importer has passed the byte-derivation lane
+above. The parser accepts nullable hints so stock clients can synchronize, but
+the migration-free reconciliation guard intentionally quarantines them rather
+than attempting a NULL write into the current Central schema.
 
 Before enabling polling, query the registered project and record its immutable
 local ID, provider namespace, upstream UUID, path, schema version, registrar,

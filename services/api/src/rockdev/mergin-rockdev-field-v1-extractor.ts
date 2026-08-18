@@ -21,9 +21,16 @@ export const ROCKDEV_FIELD_SCHEMA_V1 = "rockdev-field-v1" as const;
 const DEFAULT_MAX_FEATURE_ROWS = 10_000;
 const MAX_FEATURE_ROWS = 10_000;
 const EXPECTED_APPLICATION_ID = 1_196_444_487;
+const EXPECTED_USER_VERSION = 10_300;
 
 type SqliteRow = Record<string, SQLOutputValue>;
 type DomainTableName = "areas" | "development_sites" | "boulders" | "photo_submissions";
+type RequiredTableName =
+  | DomainTableName
+  | "gpkg_contents"
+  | "gpkg_geometry_columns"
+  | "gpkg_spatial_ref_sys"
+  | "topomare_field_schema";
 
 interface ExpectedColumn {
   name: string;
@@ -74,7 +81,35 @@ const ENTITY_KIND_BY_TABLE = {
   photo_submissions: "PHOTO_SUBMISSION",
 } as const;
 
-const EXPECTED_COLUMNS: Record<DomainTableName | "topomare_field_schema", ExpectedColumn[]> = {
+const EXPECTED_COLUMNS: Record<RequiredTableName, ExpectedColumn[]> = {
+  gpkg_spatial_ref_sys: [
+    { name: "srs_name", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "srs_id", type: "INTEGER", notNull: true, primaryKey: 1 },
+    { name: "organization", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "organization_coordsys_id", type: "INTEGER", notNull: true, primaryKey: 0 },
+    { name: "definition", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "description", type: "TEXT", notNull: false, primaryKey: 0 },
+  ],
+  gpkg_contents: [
+    { name: "table_name", type: "TEXT", notNull: true, primaryKey: 1 },
+    { name: "data_type", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "identifier", type: "TEXT", notNull: false, primaryKey: 0 },
+    { name: "description", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "last_change", type: "DATETIME", notNull: true, primaryKey: 0 },
+    { name: "min_x", type: "DOUBLE", notNull: false, primaryKey: 0 },
+    { name: "min_y", type: "DOUBLE", notNull: false, primaryKey: 0 },
+    { name: "max_x", type: "DOUBLE", notNull: false, primaryKey: 0 },
+    { name: "max_y", type: "DOUBLE", notNull: false, primaryKey: 0 },
+    { name: "srs_id", type: "INTEGER", notNull: false, primaryKey: 0 },
+  ],
+  gpkg_geometry_columns: [
+    { name: "table_name", type: "TEXT", notNull: true, primaryKey: 1 },
+    { name: "column_name", type: "TEXT", notNull: true, primaryKey: 2 },
+    { name: "geometry_type_name", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "srs_id", type: "INTEGER", notNull: true, primaryKey: 0 },
+    { name: "z", type: "TINYINT", notNull: true, primaryKey: 0 },
+    { name: "m", type: "TINYINT", notNull: true, primaryKey: 0 },
+  ],
   topomare_field_schema: [
     { name: "singleton", type: "INTEGER", notNull: false, primaryKey: 1 },
     { name: "schema_version", type: "TEXT", notNull: true, primaryKey: 0 },
@@ -110,11 +145,11 @@ const EXPECTED_COLUMNS: Record<DomainTableName | "topomare_field_schema", Expect
     { name: "id", type: "TEXT", notNull: true, primaryKey: 0 },
     { name: "boulder_id", type: "TEXT", notNull: true, primaryKey: 0 },
     { name: "relative_path", type: "TEXT", notNull: true, primaryKey: 0 },
-    { name: "sha256", type: "TEXT", notNull: true, primaryKey: 0 },
-    { name: "byte_size", type: "INTEGER", notNull: true, primaryKey: 0 },
-    { name: "mime_type", type: "TEXT", notNull: true, primaryKey: 0 },
-    { name: "width", type: "INTEGER", notNull: true, primaryKey: 0 },
-    { name: "height", type: "INTEGER", notNull: true, primaryKey: 0 },
+    { name: "sha256", type: "TEXT", notNull: false, primaryKey: 0 },
+    { name: "byte_size", type: "INTEGER", notNull: false, primaryKey: 0 },
+    { name: "mime_type", type: "TEXT", notNull: false, primaryKey: 0 },
+    { name: "width", type: "INTEGER", notNull: false, primaryKey: 0 },
+    { name: "height", type: "INTEGER", notNull: false, primaryKey: 0 },
     { name: "captured_at", type: "TEXT", notNull: true, primaryKey: 0 },
   ],
 };
@@ -221,6 +256,8 @@ function validateGeoPackage(database: DatabaseSync): void {
 
   const applicationId = scalarNumber(database, "PRAGMA application_id", "application_id");
   if (applicationId !== EXPECTED_APPLICATION_ID) fail("geopackage_header_mismatch");
+  const userVersion = scalarNumber(database, "PRAGMA user_version", "user_version");
+  if (userVersion !== EXPECTED_USER_VERSION) fail("geopackage_header_mismatch");
   const integrity = database.prepare("PRAGMA integrity_check(1)").get() as SqliteRow | undefined;
   if (integrity?.integrity_check !== "ok") fail("geopackage_integrity_check_failed");
   if ((database.prepare("PRAGMA foreign_key_check").all() as SqliteRow[]).length !== 0) {
@@ -436,7 +473,12 @@ function rowToChange(tableName: DomainTableName, row: SqliteRow): MerginFeatureC
       };
       break;
     }
-    case "photo_submissions":
+    case "photo_submissions": {
+      const sha256 = optionalString(row, "sha256");
+      const byteSize = optionalNumber(row, "byte_size");
+      const mimeType = optionalString(row, "mime_type");
+      const width = optionalNumber(row, "width");
+      const height = optionalNumber(row, "height");
       candidate = {
         operation: "UPSERT",
         entityKind: "PHOTO_SUBMISSION",
@@ -444,15 +486,16 @@ function rowToChange(tableName: DomainTableName, row: SqliteRow): MerginFeatureC
         payload: {
           boulderFeatureId: parseUuid(requiredString(row, "boulder_id")),
           relativePath: requiredString(row, "relative_path"),
-          sha256: requiredString(row, "sha256"),
-          byteSize: requiredNumber(row, "byte_size"),
-          mimeType: requiredString(row, "mime_type"),
-          width: requiredNumber(row, "width"),
-          height: requiredNumber(row, "height"),
+          ...(sha256 === null ? {} : { sha256 }),
+          ...(byteSize === null ? {} : { byteSize }),
+          ...(mimeType === null ? {} : { mimeType }),
+          ...(width === null ? {} : { width }),
+          ...(height === null ? {} : { height }),
           capturedAt: requiredString(row, "captured_at"),
         },
       };
       break;
+    }
   }
 
   const parsed = MerginFeatureChangeSchema.safeParse(candidate);

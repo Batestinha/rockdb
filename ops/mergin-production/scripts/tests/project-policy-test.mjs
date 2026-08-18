@@ -47,6 +47,60 @@ mutateAndReject(
   "defaults must never apply on update",
 );
 mutateAndReject(
+  "blank stable UUID default",
+  "project/rockdev-field-v1.qgs",
+  (value) => value.replace(
+    'expression="uuid(&apos;WithoutBraces&apos;)"',
+    'expression=""',
+  ),
+  "areas default expressions or create-only flags drifted",
+);
+mutateAndReject(
+  "disabled UUID constraint flags",
+  "project/rockdev-field-v1.qgs",
+  (value) => value.replace(
+    '<constraint field="id" constraints="7" notnull_strength="1" unique_strength="1" exp_strength="1"/>',
+    '<constraint field="id" constraints="0" notnull_strength="0" unique_strength="0" exp_strength="0"/>',
+  ),
+  "areas constraint flags or strengths drifted",
+);
+mutateAndReject(
+  "removed attachment escape constraint",
+  "project/rockdev-field-v1.qgs",
+  (value) => value.replace(
+    ' AND NOT regexp_match(&quot;relative_path&quot;, &apos;%[0-9A-Fa-f]{2}&apos;)',
+    "",
+  ),
+  "photo_submissions constraint expressions drifted",
+);
+mutateAndReject(
+  "stale transition reason constraint",
+  "project/rockdev-field-v1.qgs",
+  (value) => value.replace(
+    " AND coalesce(current_value(&apos;transition_reason&apos;), &apos;&apos;) &lt;&gt; coalesce(attribute(@feature, &apos;transition_reason&apos;), &apos;&apos;)",
+    "",
+  ),
+  "development_sites constraint expressions drifted",
+);
+mutateAndReject(
+  "external form init code source",
+  "project/rockdev-field-v1.qgs",
+  (value) => value.replace(
+    "<editforminitcodesource>0</editforminitcodesource>",
+    "<editforminitcodesource>2</editforminitcodesource>",
+  ),
+  "<editforminitcodesource> policy drifted",
+);
+mutateAndReject(
+  "external form init path",
+  "project/rockdev-field-v1.qgs",
+  (value) => value.replace(
+    "<editforminitfilepath></editforminitfilepath>",
+    "<editforminitfilepath>forms/init.py</editforminitfilepath>",
+  ),
+  "<editforminitfilepath> policy drifted",
+);
+mutateAndReject(
   "absolute attachment paths",
   "project/rockdev-field-v1.qgs",
   (value) => value.replace(
@@ -75,6 +129,57 @@ mutateAndReject(
   "project/rockdev-field-v1.sql",
   (value) => value.replace("COMMIT;", "CREATE TABLE legacy_shadow (id TEXT);\n\nCOMMIT;"),
   "second/legacy ledger",
+);
+mutateAndReject(
+  "GeoPackage version downgrade",
+  "project/rockdev-field-v1.sql",
+  (value) => value.replace("PRAGMA user_version = 10300;", "PRAGMA user_version = 1;"),
+  "GeoPackage user_version must encode GeoPackage 1.3 as 10300",
+);
+mutateAndReject(
+  "GeoPackage last_change affinity drift",
+  "project/rockdev-field-v1.sql",
+  (value) => value.replace("last_change DATETIME NOT NULL", "last_change TEXT NOT NULL"),
+  "gpkg_contents SQL columns drifted",
+);
+mutateAndReject(
+  "field schema marker shape drift",
+  "project/rockdev-field-v1.sql",
+  (value) => value.replace("schema_version TEXT NOT NULL CHECK", "schema_version VARCHAR NOT NULL CHECK"),
+  "topomare_field_schema SQL columns drifted",
+);
+mutateAndReject(
+  "field schema marker check removal",
+  "project/rockdev-field-v1.sql",
+  (value) => value.replace(
+    "schema_version TEXT NOT NULL CHECK (schema_version = 'rockdev-field-v1')",
+    "schema_version TEXT NOT NULL",
+  ),
+  "topomare_field_schema CHECK semantics drifted",
+);
+mutateAndReject(
+  "stable ID uniqueness removal",
+  "project/rockdev-field-v1.sql",
+  (value) => value.replace("id TEXT NOT NULL UNIQUE", "id TEXT NOT NULL"),
+  "areas.id UNIQUE semantics drifted",
+);
+mutateAndReject(
+  "attachment URI check removal",
+  "project/rockdev-field-v1.sql",
+  (value) => value.replace("    AND instr(relative_path, ':') = 0\n", ""),
+  "photo_submissions relative-path CHECK accepts",
+);
+mutateAndReject(
+  "required client SHA hint",
+  "project/rockdev-field-v1.sql",
+  (value) => value.replace("  sha256 TEXT CHECK (", "  sha256 TEXT NOT NULL CHECK ("),
+  "photo_submissions SQL columns drifted",
+);
+mutateAndReject(
+  "scouted-potential check weakening",
+  "project/rockdev-field-v1.sql",
+  (value) => value.replace(" AND potential IS NOT NULL", ""),
+  "development_sites potential/state CHECK drifted",
 );
 mutateAndReject(
   "fabricated manual pass",
