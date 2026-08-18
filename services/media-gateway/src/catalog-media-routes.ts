@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  CatalogMediaCopyRequestIdSchema,
   CatalogMediaCopyReceiptV1Schema,
   CatalogMediaCopyRequestV1Schema,
   SourceImageReadRequestV1Schema,
@@ -28,7 +29,7 @@ import { SourceImageStore } from "./source-image-store.js";
 import { MediaStoreError } from "./store.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
-const CopyPathSchema = z.object({ requestId: z.string().uuid() }).strict();
+const CopyPathSchema = z.object({ requestId: CatalogMediaCopyRequestIdSchema }).strict();
 const InventoryStateSchema = z.enum(["ABSENT", "MATCH", "CONFLICT", "CORRUPT"]);
 const DatabaseStateSchema = z.enum(["NOT_SUPPLIED", "ABSENT", "MATCH", "CONFLICT"]);
 

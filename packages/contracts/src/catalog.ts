@@ -169,6 +169,9 @@ const RightsStatementSchema = z.string().trim().min(1).max(2_000);
 const CatalogObjectKeySchema = z
   .string()
   .regex(/^catalog\/sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u);
+const SourceCasObjectKeySchema = z
+  .string()
+  .regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u);
 const SourceObjectKeySchema = z
   .string()
   .min(1)
@@ -189,10 +192,15 @@ export const CatalogMediaAssetKindSchema = z.enum([
 ]);
 export type CatalogMediaAssetKind = z.infer<typeof CatalogMediaAssetKindSchema>;
 
+export const CatalogMediaCopyRequestIdSchema = z.string().regex(
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+  "Catalog media copy request ID must be one canonical lowercase UUID v1-v8",
+);
+
 export const CatalogMediaCopyRequestV1Schema = z
   .object({
     schemaVersion: z.literal(1),
-    requestId: UuidSchema,
+    requestId: CatalogMediaCopyRequestIdSchema,
     proposalId: UuidSchema,
     topoLocalRef: NonEmptyIdentifierSchema,
     source: z.discriminatedUnion("kind", [
@@ -217,7 +225,7 @@ export const CatalogMediaCopyRequestV1Schema = z
           drawingDocumentId: UuidSchema,
           drawingExportBundleId: UuidSchema,
           exportArtifactId: UuidSchema,
-          objectKey: SourceObjectKeySchema,
+          objectKey: SourceCasObjectKeySchema,
           sha256: Sha256Schema,
           byteSize: SafeByteSizeSchema,
           mimeType: z.literal("image/png"),
@@ -228,13 +236,26 @@ export const CatalogMediaCopyRequestV1Schema = z
         .strict(),
     ]),
   })
-  .strict();
+  .strict()
+  .superRefine((request, context) => {
+    if (
+      request.source.kind === "DRAWPILE_TOPO_PNG" &&
+      request.source.objectKey !==
+        `sha256/${request.source.sha256.slice(0, 2)}/${request.source.sha256}`
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["source", "objectKey"],
+        message: "Drawpile PNG source object key must be derived from its byte digest",
+      });
+    }
+  });
 export type CatalogMediaCopyRequestV1 = z.infer<typeof CatalogMediaCopyRequestV1Schema>;
 
 export const CatalogMediaCopyReceiptV1Schema = z
   .object({
     schemaVersion: z.literal(1),
-    requestId: UuidSchema,
+    requestId: CatalogMediaCopyRequestIdSchema,
     requestSha256: Sha256Schema,
     catalogObjectKey: CatalogObjectKeySchema,
     sha256: Sha256Schema,

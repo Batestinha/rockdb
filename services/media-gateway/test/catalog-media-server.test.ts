@@ -1,5 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdtemp, mkdir, rm, stat, unlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  readdir,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -140,6 +149,23 @@ function copyCall(request: CatalogMediaCopyRequestV1) {
 }
 
 describe("Catalog destination copy boundary", () => {
+  it("rejects uppercase, nil, and v9 copy UUIDs before creating a request record", async () => {
+    const { server, dataRoot, copyRequest } = await fixture();
+    for (const requestId of [
+      "018FD3DD-7F55-7C33-B2C7-66C6F7F14D30",
+      "00000000-0000-0000-0000-000000000000",
+      "018fd3dd-7f55-9c33-b2c7-66c6f7f14d30",
+    ]) {
+      const response = await server.inject({
+        ...copyCall({ ...copyRequest, requestId }),
+        url: `/v1/catalog-media/copies/${requestId}`,
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ error: "invalid_request" });
+    }
+    await expect(readdir(join(dataRoot, "catalog", "copy-requests"))).resolves.toEqual([]);
+  });
+
   it("persists, copies, verifies, replays after a DB-side failure, and inventories DB evidence", async () => {
     const { server, dataRoot, bytes, digest, copyRequest } = await fixture();
     expect((await server.inject({
@@ -282,7 +308,7 @@ describe("Catalog destination copy boundary", () => {
   });
 
   it("copies an exactly bound Drawpile receipt and rejects changed export evidence", async () => {
-    const { server, bytes, digest } = await fixture();
+    const { server, dataRoot, bytes, digest } = await fixture();
     const drawingDocumentId = randomUUID();
     const drawingExportBundleId = randomUUID();
     const exportArtifactId = randomUUID();
@@ -370,6 +396,22 @@ describe("Catalog destination copy boundary", () => {
     expect(inventory.json()).toMatchObject({
       results: [{ sourceRequest: "CONFLICT", classification: "CONFLICT" }],
     });
+
+    const noncanonical = structuredClone(copyRequest);
+    noncanonical.requestId = randomUUID();
+    if (noncanonical.source.kind !== "DRAWPILE_TOPO_PNG") {
+      throw new Error("unexpected source kind");
+    }
+    noncanonical.source.objectKey = "exports/topo.png";
+    const rejected = await server.inject(copyCall(noncanonical));
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json()).toEqual({ error: "invalid_request" });
+    await expect(stat(join(
+      dataRoot,
+      "catalog",
+      "copy-requests",
+      `${noncanonical.requestId}.json`,
+    ))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("refuses replay when the completed physical object is missing or corrupt", async () => {

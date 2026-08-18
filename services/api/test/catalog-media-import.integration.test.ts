@@ -385,7 +385,7 @@ async function createSubmittedTopoProposal() {
       randomUUID(), bundleId, `exports/${bundleId}/raw.dprec`, rawSha,
       randomUUID(), `exports/${bundleId}/filtered.dprec`, filteredSha,
       randomUUID(), `exports/${bundleId}/denied.json`, deniedAuditSha,
-      pngArtifactId, `exports/${bundleId}/topo.png`, pngSha256,
+      pngArtifactId, `sha256/${pngSha256.slice(0, 2)}/${pngSha256}`, pngSha256,
     ],
   );
   await pool.query(

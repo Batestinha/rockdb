@@ -37,13 +37,24 @@ uploads have a source-image receipt. The second rule does not create a Drawpile
 producer. Until those exact receipts exist, the copy request is durably retained
 but the operation fails closed with `catalog_source_receipt_required`.
 
+A `DRAWPILE_TOPO_PNG` request accepts only the canonical source-CAS key
+`sha256/<first-two-digest-characters>/<sha256>`, exactly matching its artifact
+digest. The API rejects a noncanonical database value before invoking the copy
+boundary and does not normalize it, so migration 022's exact request equality
+is preserved. Migration 027 must preflight all existing
+`rockdev.drawing_export_artifacts` rows of kind `PNG`, fail on any noncanonical
+row, and enforce this digest-derived key constraint before the importer is
+enabled. It must not rewrite immutable artifact evidence in place.
+
 ## Replay, crashes, and the database checkpoint
 
 The deterministic API request UUID survives a database failure after the
 external copy. An exact retry revalidates the source and destination and returns
 the byte-identical original receipt. Reusing the UUID with changed request
-content conflicts. Request-only and request-plus-object crash states resume;
-an object or receipt is never overwritten.
+content conflicts. Copy request IDs use canonical lowercase UUID text with
+versions 1 through 8; uppercase, nil, and unsupported versions are rejected
+before any ledger record is created. Request-only and request-plus-object crash
+states resume; an object or receipt is never overwritten.
 
 Migration 022 needs no schema change for this replay. Its immutable
 `catalog.media_import_asset_verifications` row already stores the exact copy

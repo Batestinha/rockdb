@@ -194,6 +194,49 @@ describe("catalog proposal contract", () => {
         source: { ...request.source, objectKey: "exports//topo.png" },
       }).success,
     ).toBe(false);
+    const drawpileRequest = {
+      schemaVersion: 1 as const,
+      requestId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d38",
+      proposalId: request.proposalId,
+      topoLocalRef: request.topoLocalRef,
+      source: {
+        kind: "DRAWPILE_TOPO_PNG" as const,
+        drawingDocumentId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d39",
+        drawingExportBundleId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d3a",
+        exportArtifactId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d3b",
+        objectKey: `sha256/aa/${"a".repeat(64)}`,
+        sha256: "a".repeat(64),
+        byteSize: 100,
+        mimeType: "image/png" as const,
+        exportBundleSha256: "b".repeat(64),
+        exportManifestSha256: "c".repeat(64),
+        lineMappingSha256: "d".repeat(64),
+      },
+    };
+    expect(CatalogMediaCopyRequestV1Schema.safeParse(drawpileRequest).success).toBe(true);
+    expect(CatalogMediaCopyRequestV1Schema.safeParse({
+      ...drawpileRequest,
+      requestId: "018fd3dd-7f55-8c33-b2c7-66c6f7f14d38",
+    }).success).toBe(true);
+    for (const objectKey of [
+      "exports/topo.png",
+      `sha256/ff/${"a".repeat(64)}`,
+    ]) {
+      expect(CatalogMediaCopyRequestV1Schema.safeParse({
+        ...drawpileRequest,
+        source: { ...drawpileRequest.source, objectKey },
+      }).success).toBe(false);
+    }
+    for (const requestId of [
+      "018FD3DD-7F55-7C33-B2C7-66C6F7F14D38",
+      "00000000-0000-0000-0000-000000000000",
+      "018fd3dd-7f55-9c33-b2c7-66c6f7f14d38",
+    ]) {
+      expect(CatalogMediaCopyRequestV1Schema.safeParse({
+        ...drawpileRequest,
+        requestId,
+      }).success).toBe(false);
+    }
     const receipt = {
       schemaVersion: 1 as const,
       requestId: request.requestId,

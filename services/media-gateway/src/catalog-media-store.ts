@@ -12,6 +12,7 @@ import {
 import { dirname, join } from "node:path";
 import {
   canonicalJson,
+  CatalogMediaCopyRequestIdSchema,
   CatalogMediaCopyReceiptV1Schema,
   CatalogMediaCopyRequestV1Schema,
   type CatalogMediaCopyReceiptV1,
@@ -21,9 +22,6 @@ import { z } from "zod";
 import { decodeImageEvidence } from "./decoder.js";
 import { MediaStoreError } from "./store.js";
 
-const UuidSchema = z.string().regex(
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-);
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const MAX_LEDGER_RECORD_BYTES = 65_536;
 const TEMPORARY_FILE_PATTERN =
@@ -93,7 +91,7 @@ export class CatalogMediaStore {
   }
 
   async withRequestLock<T>(requestIdInput: string, operation: () => Promise<T>): Promise<T> {
-    const requestId = UuidSchema.parse(requestIdInput);
+    const requestId = CatalogMediaCopyRequestIdSchema.parse(requestIdInput);
     const previous = this.#operations.get(requestId) ?? Promise.resolve();
     let release = (): void => undefined;
     const current = new Promise<void>((resolve) => {
@@ -113,6 +111,7 @@ export class CatalogMediaStore {
     requestInput: CatalogMediaCopyRequestV1,
   ): Promise<CatalogMediaCopyRequestV1> {
     const request = CatalogMediaCopyRequestV1Schema.parse(requestInput);
+    CatalogMediaCopyRequestIdSchema.parse(request.requestId);
     const requestBytes = this.jsonBytes(request);
     const path = this.requestPath(request.requestId);
     if (!(await this.writeAtomicExclusive(path, requestBytes))) {
@@ -122,7 +121,7 @@ export class CatalogMediaStore {
   }
 
   async readRequest(requestIdInput: string): Promise<CatalogMediaCopyRequestV1 | undefined> {
-    const requestId = UuidSchema.parse(requestIdInput);
+    const requestId = CatalogMediaCopyRequestIdSchema.parse(requestIdInput);
     try {
       const request = CatalogMediaCopyRequestV1Schema.parse(
         await this.readJson(this.requestPath(requestId), MAX_LEDGER_RECORD_BYTES),
@@ -137,7 +136,7 @@ export class CatalogMediaStore {
   }
 
   async readReceipt(requestIdInput: string): Promise<CatalogMediaCopyReceiptV1 | undefined> {
-    const requestId = UuidSchema.parse(requestIdInput);
+    const requestId = CatalogMediaCopyRequestIdSchema.parse(requestIdInput);
     try {
       const receipt = CatalogMediaCopyReceiptV1Schema.parse(
         await this.readJson(this.receiptPath(requestId), MAX_LEDGER_RECORD_BYTES),

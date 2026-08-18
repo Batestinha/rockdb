@@ -812,6 +812,14 @@ export class CatalogMediaImportService {
           `topo ${change.localRef} export artifact is not an exact PNG`,
         );
       }
+      const expectedExportObjectKey =
+        `sha256/${source.export_artifact_sha256.slice(0, 2)}/${source.export_artifact_sha256}`;
+      if (source.export_object_key !== expectedExportObjectKey) {
+        throw new CatalogMediaImportError(
+          "source_evidence_invalid",
+          `topo ${change.localRef} export artifact is not in the canonical source CAS`,
+        );
+      }
       const lineResult = await database.query<SourceLineRow>(
         `
           SELECT line.id AS line_id,
