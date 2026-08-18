@@ -244,6 +244,7 @@ describe("Drawpile external authentication", () => {
     expect(() =>
       createServer({
         pool,
+        catalogPool: pool,
         drawpileExternalAuth: auth,
         identityVerifier: { verify: async () => ({ issuer, subject: allowedSubject }) },
         oidcIssuer: issuer,
@@ -260,6 +261,7 @@ describe("Drawpile external authentication", () => {
 
     const server = createServer({
       pool,
+      catalogPool: pool,
       drawpileExternalAuth: auth,
       identityVerifier: {
         verify: async (token) => {
@@ -272,6 +274,7 @@ describe("Drawpile external authentication", () => {
     });
     const unconfigured = createServer({
       pool,
+      catalogPool: pool,
       identityVerifier: { verify: async () => ({ issuer, subject: allowedSubject }) },
     });
     try {
@@ -387,6 +390,7 @@ describe("Drawpile external authentication", () => {
     );
     const server = createServer({
       pool,
+      catalogPool: pool,
       drawpileExternalAuth: auth,
       identityVerifier: { verify: async () => Promise.reject(new Error("unused")) },
       oidcIssuer: issuer,

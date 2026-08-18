@@ -12,10 +12,11 @@ epoch before performing a state-changing step.
 - The reviewed HTTPS gateway routes the configured public Mergin origin only to
   `127.0.0.1:$MERGIN_HTTP_LOOPBACK_PORT` and preserves the required Mergin API
   methods and bodies.
-- The Topomare runtime database role can read registered Mergin projects and
-  account links and can select/insert/update Rockdev intake, quarantine,
-  outbox, audit, and poll-evidence rows. It cannot mutate IAM identities or
-  catalog publication tables directly.
+- The dedicated `topomare_mergin_worker` database login can read only the IAM
+  and Rockdev rows needed for registered-project reconciliation and can mutate
+  only intake, quarantine, accepted-observation, outbox, audit, and poll
+  evidence. It cannot read promotion snapshots, mutate Catalog or IAM, or
+  execute the sealed Rockdev-to-Catalog submission function.
 - A dedicated CE reader account exists with only the project access needed for
   registered projects. Its JSON secret contains exactly `login` and
   `password`. Mergin usernames are linked to opaque Topomare user IDs before

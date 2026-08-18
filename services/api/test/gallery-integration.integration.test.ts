@@ -213,6 +213,7 @@ afterAll(async () => {
 function configuredServer() {
   return createServer({
     pool,
+    catalogPool: pool,
     identityVerifier: {
       verify: async (token) => {
         if (token === allowed.subject) return { issuer, subject: allowed.subject };
@@ -359,12 +360,14 @@ describe("Piwigo browser session projection", () => {
   it("keeps the route absent without the paired gallery configuration", async () => {
     expect(() => createServer({
       pool,
+      catalogPool: pool,
       identityVerifier: { verify: async () => Promise.reject(new Error("unused")) },
       piwigoProviderNamespace: providerNamespace,
     })).toThrow(/requires a Gallery browser or service integration/u);
 
     const server = createServer({
       pool,
+      catalogPool: pool,
       identityVerifier: { verify: async () => Promise.reject(new Error("unused")) },
     });
     try {

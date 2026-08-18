@@ -10,6 +10,7 @@ import { HttpRockdevMediaGateway } from "./rockdev/media-gateway.js";
 
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
+const catalogPool = createDatabasePool(config.catalogDatabaseUrl);
 const identityVerifier = new OidcIdentityVerifier(config.oidcIssuer, config.oidcAudience);
 const galleryServiceIdentityVerifier = new OidcServiceIdentityVerifier(
   config.oidcIssuer,
@@ -41,6 +42,7 @@ const rockdevMediaGateway = config.rockdevMediaGateway
   : undefined;
 const server = createServer({
   pool,
+  catalogPool,
   identityVerifier,
   oidcIssuer: config.oidcIssuer,
   webApplications: config.webApplications,
@@ -55,7 +57,7 @@ const server = createServer({
 
 const shutdown = async (): Promise<void> => {
   await server.close();
-  await pool.end();
+  await Promise.all([pool.end(), catalogPool.end()]);
 };
 
 process.on("SIGINT", () => void shutdown());

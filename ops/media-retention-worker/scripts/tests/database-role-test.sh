@@ -22,17 +22,22 @@ trap cleanup EXIT
 
 owner_password='retention-role-owner-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 runtime_password='retention-role-runtime-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+catalog_password='retention-role-catalog-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+mergin_password='retention-role-mergin-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
 keycloak_password='retention-role-keycloak-xxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 worker_password_1='retention-role-worker-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 worker_password_2='retention-role-worker-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
 activity_password='retention-role-activity-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'
 printf '%s\n' "${owner_password}" >"${test_dir}/owner"
 printf '%s\n' "${runtime_password}" >"${test_dir}/runtime"
+printf '%s\n' "${catalog_password}" >"${test_dir}/catalog"
+printf '%s\n' "${mergin_password}" >"${test_dir}/mergin"
 printf '%s\n' "${keycloak_password}" >"${test_dir}/keycloak"
 printf '%s\n' "${worker_password_1}" >"${test_dir}/worker-password"
 cp -- "${repository_root}/ops/platform-runtime/postgres-init.sh" \
   "${test_dir}/postgres-init.sh"
-chmod 0644 "${test_dir}/owner" "${test_dir}/runtime" "${test_dir}/keycloak" \
+chmod 0644 "${test_dir}/owner" "${test_dir}/runtime" "${test_dir}/catalog" \
+  "${test_dir}/mergin" "${test_dir}/keycloak" \
   "${test_dir}/postgres-init.sh"
 chmod 0600 "${test_dir}/worker-password"
 
@@ -43,9 +48,13 @@ docker run --detach --name "${test_name}" \
   --env POSTGRES_USER=topomare_owner \
   --env POSTGRES_PASSWORD_FILE=/run/secrets/owner \
   --env TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE=/run/secrets/runtime \
+  --env TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE=/run/secrets/catalog \
+  --env TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE=/run/secrets/mergin \
   --env TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_FILE=/run/secrets/keycloak \
   --volume "${test_dir}/owner:/run/secrets/owner:ro,z" \
   --volume "${test_dir}/runtime:/run/secrets/runtime:ro,z" \
+  --volume "${test_dir}/catalog:/run/secrets/catalog:ro,z" \
+  --volume "${test_dir}/mergin:/run/secrets/mergin:ro,z" \
   --volume "${test_dir}/keycloak:/run/secrets/keycloak:ro,z" \
   --volume "${test_dir}/postgres-init.sh:/docker-entrypoint-initdb.d/010-topomare-roles.sh:ro,z" \
   "${image}" >/dev/null

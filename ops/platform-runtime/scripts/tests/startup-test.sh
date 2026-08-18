@@ -29,6 +29,8 @@ cleanup() {
   fi
   if command -v restorecon >/dev/null 2>&1; then
     restorecon -F -- "${runtime_dir}/postgres-init.sh" \
+      "${runtime_dir}/provision-service-database-roles.sql" \
+      "${runtime_dir}/scripts/provision-service-database-roles.sh" \
       "${runtime_dir}/provision-runtime-access.sql" >/dev/null 2>&1 || true
   fi
   find "${test_dir}" -depth -delete
@@ -79,11 +81,15 @@ runtime_compose() {
 mkdir -m 0700 -- "${secret_dir}" "${generated_dir}" "${config_dir}"
 owner_password='startup-owner-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 runtime_password='startup-runtime-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+catalog_password='startup-catalog-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+mergin_password='startup-mergin-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 keycloak_password='startup-keycloak-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 secret_names=(
   postgres-owner-password postgres-owner-password-operator runtime-database-password
+  catalog-database-password
+  mergin-worker-database-password
   keycloak-database-password-init keycloak-database-password-runtime owner-database-url
-  runtime-database-url keycloak-bootstrap-admin-password hub-oidc-client-secret
+  runtime-database-url catalog-database-url keycloak-bootstrap-admin-password hub-oidc-client-secret
   gallery-oidc-client-secret catalog-oidc-client-secret rockdev-oidc-client-secret
   operator-console-oidc-client-secret climbing-ingest-oidc-client-secret
   drawpile-signing-private.pem rockdev-media-gateway-token
@@ -102,12 +108,16 @@ printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway
 printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password"
 printf '%s\n' "${owner_password}" >"${secret_dir}/postgres-owner-password-operator"
 printf '%s\n' "${runtime_password}" >"${secret_dir}/runtime-database-password"
+printf '%s\n' "${catalog_password}" >"${secret_dir}/catalog-database-password"
+printf '%s\n' "${mergin_password}" >"${secret_dir}/mergin-worker-database-password"
 printf '%s\n' "${keycloak_password}" >"${secret_dir}/keycloak-database-password-init"
 printf '%s\n' "${keycloak_password}" >"${secret_dir}/keycloak-database-password-runtime"
 printf 'postgresql://topomare_owner:%s@database:5432/topomare\n' "${owner_password}" \
   >"${secret_dir}/owner-database-url"
 printf 'postgresql://topomare_runtime:%s@database:5432/topomare\n' "${runtime_password}" \
   >"${secret_dir}/runtime-database-url"
+printf 'postgresql://topomare_catalog_publisher:%s@database:5432/topomare\n' \
+  "${catalog_password}" >"${secret_dir}/catalog-database-url"
 retention_password='startup-retention-password-xxxxxxxxxxxxxxxxxxxxxxxxxx'
 printf '%s\n' "${retention_password}" >"${secret_dir}/media-retention-database-password"
 printf 'postgresql://topomare_media_retention_worker:%s@database:5432/topomare?sslmode=require\n' \
@@ -118,12 +128,15 @@ chmod 0600 "${secret_dir}"/* "${generated_dir}/topomare-realm.json" \
   "${config_dir}/applications.json"
 chown 999:999 "${secret_dir}/postgres-owner-password" \
   "${secret_dir}/runtime-database-password" \
+  "${secret_dir}/catalog-database-password" \
+  "${secret_dir}/mergin-worker-database-password" \
   "${secret_dir}/keycloak-database-password-init"
 chown 1000:1000 "${secret_dir}/keycloak-database-password-runtime" \
   "${secret_dir}/keycloak-bootstrap-admin-password" \
   "${generated_dir}/topomare-realm.json"
 chown 10001:10001 "${secret_dir}/postgres-owner-password-operator" \
   "${secret_dir}/owner-database-url" "${secret_dir}/runtime-database-url" \
+  "${secret_dir}/catalog-database-url" \
   "${secret_dir}/hub-oidc-client-secret" "${secret_dir}/gallery-oidc-client-secret" \
   "${secret_dir}/catalog-oidc-client-secret" "${secret_dir}/rockdev-oidc-client-secret" \
   "${secret_dir}/operator-console-oidc-client-secret" \
@@ -220,6 +233,7 @@ fi
 runtime_compose up --detach database >/dev/null
 wait_for_database
 
+runtime_compose --profile operator run --rm provision-service-database-roles >/dev/null
 runtime_compose --profile operator run --rm migrate >/dev/null
 runtime_compose --profile operator run --rm provision-runtime-access >/dev/null
 
@@ -227,9 +241,29 @@ actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/comp
   exec --no-TTY --env "PGPASSWORD=${runtime_password}" database \
   psql --username topomare_runtime --dbname topomare --tuples-only --no-align \
   --set ON_ERROR_STOP=1 --command \
-  "SELECT current_user, to_regclass('iam.users') IS NOT NULL, to_regclass('catalog.publication_proposals') IS NOT NULL, has_table_privilege(current_user, 'catalog.publication_proposals', 'INSERT');")"
-[[ "${actual}" == 'topomare_runtime|t|t|t' ]] || {
+  "SELECT current_user, to_regclass('iam.users') IS NOT NULL, to_regclass('catalog.publication_proposals') IS NOT NULL, NOT has_table_privilege(current_user, 'catalog.publication_proposals', 'INSERT'), has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE');")"
+[[ "${actual}" == 'topomare_runtime|t|t|t|t' ]] || {
   printf 'migrated runtime-access contract is unavailable: %s\n' "${actual}" >&2
+  exit 1
+}
+
+actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+  exec --no-TTY --env "PGPASSWORD=${catalog_password}" database \
+  psql --username topomare_catalog_publisher --dbname topomare --tuples-only --no-align \
+  --set ON_ERROR_STOP=1 --command \
+  "SELECT current_user, has_table_privilege(current_user, 'catalog.publication_proposals', 'INSERT'), NOT has_table_privilege(current_user, 'rockdev.development_sites', 'UPDATE'), NOT has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE');")"
+[[ "${actual}" == 'topomare_catalog_publisher|t|t|t' ]] || {
+  printf 'migrated Catalog publication contract is unavailable: %s\n' "${actual}" >&2
+  exit 1
+}
+
+actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+  exec --no-TTY --env "PGPASSWORD=${mergin_password}" database \
+  psql --username topomare_mergin_worker --dbname topomare --tuples-only --no-align \
+  --set ON_ERROR_STOP=1 --command \
+  "SELECT current_user, has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'INSERT'), NOT has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'UPDATE'), has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'finalized_at', 'UPDATE'), NOT has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'worker_instance_id', 'UPDATE'), NOT has_schema_privilege(current_user, 'catalog', 'USAGE'), NOT has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE');")"
+[[ "${actual}" == 'topomare_mergin_worker|t|t|t|t|t|t' ]] || {
+  printf 'migrated Mergin worker contract is unavailable: %s\n' "${actual}" >&2
   exit 1
 }
 

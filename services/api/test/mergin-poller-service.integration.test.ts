@@ -16,6 +16,10 @@ const { Pool } = pg;
 const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("TOPOMARE_TEST_DATABASE_URL is required for integration tests");
 const pool = new Pool({ connectionString: databaseUrl });
+const serviceDatabaseUrl = process.env.TOPOMARE_MERGIN_TEST_DATABASE_URL ?? databaseUrl;
+const servicePool = serviceDatabaseUrl === databaseUrl
+  ? pool
+  : new Pool({ connectionString: serviceDatabaseUrl });
 
 const compatibility = {
   product: "Mergin Maps Server",
@@ -97,7 +101,7 @@ async function createProject(): Promise<TestProject> {
     username,
     transport,
     reconciler: new MerginReconciliationService(
-      pool,
+      servicePool,
       new MerginCe2025_7_3Adapter(transport),
     ),
   };
@@ -141,7 +145,7 @@ function nativeV1(project: TestProject, changes: unknown[]): unknown {
 }
 
 function poller(project: TestProject, input?: { backoffMs?: number }): MerginPollerService {
-  return new MerginPollerService(pool, project.reconciler, {
+  return new MerginPollerService(servicePool, project.reconciler, {
     providerNamespace: project.providerNamespace,
     workerInstanceId: "integration.worker-1",
     maxProjectsPerCycle: 10,
@@ -152,6 +156,7 @@ function poller(project: TestProject, input?: { backoffMs?: number }): MerginPol
 }
 
 afterAll(async () => {
+  if (servicePool !== pool) await servicePool.end();
   await pool.end();
 });
 

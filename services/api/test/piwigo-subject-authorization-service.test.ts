@@ -167,6 +167,7 @@ describe("Piwigo subject authorization service", () => {
     };
     const server = createServer({
       pool: pool as never,
+      catalogPool: pool as never,
       identityVerifier: { verify: vi.fn(async () => ({ issuer: "human", subject: "human" })) },
       galleryServiceIdentityVerifier: {
         verify: vi.fn(async (token: string) => {

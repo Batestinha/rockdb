@@ -547,6 +547,7 @@ describe("protected photo policy", () => {
     const routePhoto = await createPhoto(2, "3", "4");
     const server = createServer({
       pool,
+      catalogPool: pool,
       identityVerifier: {
         verify: async () => ({
           issuer: "https://accounts.test.invalid/realms/topomare",
@@ -660,6 +661,7 @@ describe("host-only browser sessions", () => {
 
     const server = createServer({
       pool,
+      catalogPool: pool,
       identityVerifier: { verify: async () => Promise.reject(new Error("unused")) },
       oidcIssuer: "https://accounts.test.invalid/realms/topomare",
       webApplications: [
@@ -819,6 +821,7 @@ describe("host-only browser sessions", () => {
 
     const server = createServer({
       pool,
+      catalogPool: pool,
       identityVerifier: { verify: async () => Promise.reject(new Error("unused")) },
       oidcIssuer: "https://accounts.test.invalid/realms/topomare",
       webApplications: [
@@ -868,6 +871,7 @@ describe("host-only browser sessions", () => {
     );
     const server = createServer({
       pool,
+      catalogPool: pool,
       identityVerifier: { verify: async () => Promise.reject(new Error("unused")) },
       oidcIssuer: "https://accounts.test.invalid/realms/topomare",
       webApplications: [

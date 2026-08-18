@@ -17,7 +17,11 @@ commit and one versioned deployment manifest:
    the temporary master administrator is deleted, the bootstrap secret is
    retired, a named permanent administrator has strong MFA, and live realm
    state is reconciled against the create-only import declaration;
-4. the API runtime role is non-owner/non-superuser and cannot mutate identity
+4. the API runtime, Catalog publisher, and Mergin worker roles are independent,
+   non-owner/non-superuser logins; runtime has zero direct Catalog DML,
+   publisher has no IAM/Rockdev DML, Mergin cannot read promotion snapshots or
+   invoke the sealed submission bridge, and Mergin has no IAM DML or
+   operator/promotion-field update privilege; none can mutate identity
    migration receipts or provider projections;
 5. the reviewed application registry enables only actually deployed services;
 6. the media gateway, Mergin intake, Drawpile external auth/client/agent, Piwigo
@@ -44,8 +48,12 @@ destinations. The Compose network by itself is not an egress allowlist.
    Rockdev cutover preflights.
 3. Record one capture-epoch manifest and take coordinated snapshots. Do not
    snapshot one component and let writes resume before the rest are captured.
-4. Start only Postgres. Run `migrate`, then `provision-runtime-access`, then
-   `reconcile-applications`. Review every receipt.
+4. Start only Postgres. Run `provision-service-database-roles` first so existing
+   clusters create/adopt the exact runtime, Catalog publisher, and Mergin worker
+   logins and rotate them from the mounted credentials. Then run `migrate`,
+   `provision-runtime-access`, and `reconcile-applications`, in that order.
+   Review every receipt. Keep application and worker processes stopped until
+   the role rotator has terminated stale sessions and the grants are complete.
 5. Start Keycloak/API/web behind loopback, run `smoke.sh`, and run authenticated
    browser/API negative tests through a local exact-Host gateway route.
 6. Apply the already-approved signed identity ledger through the dedicated

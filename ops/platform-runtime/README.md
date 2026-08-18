@@ -36,11 +36,20 @@ Static containers, the API, and the gateway root filesystem are read-only,
 capability-free,
 and have `no-new-privileges`. No service mounts the Docker socket.
 
-Postgres initializes three distinct roles: owner/migrator,
-`topomare_runtime`, and `topomare_keycloak`. The API receives only the runtime
-URL. Migration and application-registry jobs are explicit `operator` profile
-one-shots. The runtime grant contract makes the signed identity ledger and its
-Piwigo/WABP projections read-only to the API.
+Postgres initializes distinct owner/migrator, API runtime, Catalog publisher,
+Mergin intake worker, and Keycloak roles. The API receives separate
+`topomare_runtime` and `topomare_catalog_publisher` URLs: only the latter pool
+can write Catalog proposal/review/publication/media-import state. Rockdev's one
+atomic submission path is a sealed-snapshot function executable only by the API
+runtime. The independently deployed Mergin worker uses
+`topomare_mergin_worker`, which cannot read promotion snapshots, access Catalog,
+or execute that function. It receives only the exact reconciliation/poller
+update columns and one owner-defined read-lock function for the Rockdev
+application enabled flag, plus the pure immutable naming helper referenced by
+the Rockdev outbox shape constraint; it receives no IAM DML. Migration and
+application-registry jobs remain
+explicit `operator` profile one-shots, and identity-ledger projections remain
+read-only to every runtime service role.
 
 Climbing-ingest remains an externally packaged application, but Central owns
 its identity boundary. Central registers one dedicated confidential client for
@@ -134,6 +143,8 @@ Do this with no public gateway route:
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh up -d database
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh --profile operator run --rm provision-service-database-roles
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh --profile operator run --rm migrate
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh --profile operator run --rm provision-runtime-access
@@ -155,7 +166,12 @@ TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/smoke.sh
 ```
 
-The one-use database initialization described above precedes this sequence.
+The one-use database initialization described above precedes this sequence on
+a first install only. The dedicated service-role one-shot is required on both
+first install and upgrade: it safely creates/adopts the three exact service
+logins on an existing cluster, rotates their credentials, removes role
+memberships and role/per-database settings, and terminates sessions using old
+passwords. It does not initialize PGDATA or grant application-table access.
 The order is intentional: normal startup cannot initialize PGDATA, new
 application code never starts against an unmigrated schema, and the runtime
 role is not used for DDL or registry reconciliation.

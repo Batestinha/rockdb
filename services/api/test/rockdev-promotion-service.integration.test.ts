@@ -4,6 +4,7 @@ import pg, { type PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AccessService } from "../src/access-service.js";
 import { CatalogProposalService } from "../src/catalog-proposal-service.js";
+import { RockdevCatalogProposalBoundary } from "../src/rockdev/catalog-proposal-boundary.js";
 import { RockdevPhotoService } from "../src/rockdev/photo-service.js";
 import {
   RockdevPromotionError,
@@ -62,12 +63,13 @@ async function createDevelopingSite(name: string) {
   return { sites, photos, site: developing.site };
 }
 
-class FailAfterCatalogInsert extends CatalogProposalService {
-  override async submitInTransaction(
+class FailAfterCatalogInsert extends RockdevCatalogProposalBoundary {
+  override async submitSealedSnapshot(
     client: PoolClient,
-    envelope: CatalogProposalEnvelopeV1,
+    snapshotId: string,
+    expectedPayloadSha256: string,
   ) {
-    await super.submitInTransaction(client, envelope);
+    await super.submitSealedSnapshot(client, snapshotId, expectedPayloadSha256);
     throw new Error("simulated failure after Catalog proposal insert");
   }
 }
@@ -99,6 +101,7 @@ describe("Rockdev immutable catalog promotion", () => {
     const sourceRecordId = randomUUID();
     const server = createServer({
       pool,
+      catalogPool: pool,
       identityVerifier: {
         async verify() {
           return { issuer: oidcIssuer, subject: oidcSubject };
@@ -309,7 +312,7 @@ describe("Rockdev immutable catalog promotion", () => {
     const service = new RockdevPromotionService(
       pool,
       access,
-      new FailAfterCatalogInsert(pool),
+      new FailAfterCatalogInsert(),
     );
     const readiness = await service.readiness(curatorId, site.id);
     const snapshot = await service.createSnapshot(curatorId, site.id, {

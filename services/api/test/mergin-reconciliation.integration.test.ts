@@ -22,6 +22,10 @@ if (!databaseUrl) {
 }
 
 const pool = new Pool({ connectionString: databaseUrl });
+const serviceDatabaseUrl = process.env.TOPOMARE_MERGIN_TEST_DATABASE_URL ?? databaseUrl;
+const servicePool = serviceDatabaseUrl === databaseUrl
+  ? pool
+  : new Pool({ connectionString: serviceDatabaseUrl });
 
 class FakeMerginTransport implements MerginCeNetworkTransport {
   compatibility: unknown = {
@@ -99,7 +103,7 @@ async function createTestProject(): Promise<TestProject> {
     [userId],
   );
   const service = new MerginReconciliationService(
-    pool,
+    servicePool,
     new MerginCe2025_7_3Adapter(transport),
   );
   transport.finalVersion = {
@@ -188,6 +192,7 @@ function version(
 }
 
 afterAll(async () => {
+  if (servicePool !== pool) await servicePool.end();
   await pool.end();
 });
 
@@ -612,7 +617,7 @@ describe("Mergin reconciliation", () => {
     project.transport.beforeVersionReturn = beforeVersionReturn;
     conflictingTransport.beforeVersionReturn = beforeVersionReturn;
     const conflictingService = new MerginReconciliationService(
-      pool,
+      servicePool,
       new MerginCe2025_7_3Adapter(conflictingTransport),
     );
 

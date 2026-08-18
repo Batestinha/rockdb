@@ -67,6 +67,8 @@ fi
 
 postgres_secrets=(
   TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE
+  TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE
+  TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE
   TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE
 )
 keycloak_secrets=(
@@ -76,6 +78,7 @@ keycloak_secrets=(
 operator_secrets=(
   TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE
   TOPOMARE_OWNER_DATABASE_URL_FILE TOPOMARE_RUNTIME_DATABASE_URL_FILE
+  TOPOMARE_CATALOG_DATABASE_URL_FILE
   TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE
   TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE
@@ -133,6 +136,24 @@ cmp --silent -- "${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE}" \
 cmp --silent -- "${TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE}" \
   "${TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE}" ||
   platform_die "the separately owned Postgres owner password files differ"
+runtime_database_password="$(<"${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}")"
+catalog_database_password="$(<"${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE}")"
+mergin_database_password="$(<"${TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE}")"
+[[ "${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}" != \
+   "${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE}" \
+   && "$(stat -c '%d:%i' -- "${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}")" != \
+      "$(stat -c '%d:%i' -- "${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE}")" \
+   && "${runtime_database_password}" != "${catalog_database_password}" \
+   && "${runtime_database_password}" != "${mergin_database_password}" \
+   && "${catalog_database_password}" != "${mergin_database_password}" \
+   && "$(stat -c '%d:%i' -- "${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}")" != \
+      "$(stat -c '%d:%i' -- "${TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE}")" \
+   && "$(stat -c '%d:%i' -- "${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE}")" != \
+      "$(stat -c '%d:%i' -- "${TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE}")" \
+   && "$(stat -c '%d:%i' -- "${TOPOMARE_RUNTIME_DATABASE_URL_FILE}")" != \
+      "$(stat -c '%d:%i' -- "${TOPOMARE_CATALOG_DATABASE_URL_FILE}")" ]] ||
+  platform_die "runtime, Catalog publication, and Mergin worker credentials must be distinct files and values"
+unset runtime_database_password catalog_database_password mergin_database_password
 cmp --silent -- "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE}" \
   "${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}" ||
   platform_die "the separately owned media gateway service-token files differ"
@@ -203,6 +224,8 @@ fi
 for password_file in \
   "${TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE}" \
   "${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}" \
+  "${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE}" \
+  "${TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE}" \
   "${TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE}" \
   "${TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE}"; do
   password="$(<"${password_file}")"
@@ -360,8 +383,11 @@ registry_sha="$(node "${platform_runtime_dir}/scripts/validate-release-inputs.mj
   "${registry}" \
   "${TOPOMARE_OWNER_DATABASE_URL_FILE}" \
   "${TOPOMARE_RUNTIME_DATABASE_URL_FILE}" \
+  "${TOPOMARE_CATALOG_DATABASE_URL_FILE}" \
   "${TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE}" \
   "${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE}" \
+  "${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE}" \
+  "${TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE}" \
   "${TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE}" \
   "${TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE}")"
 

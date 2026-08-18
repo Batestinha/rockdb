@@ -186,6 +186,7 @@ const RockdevSiteListQuerySchema = z
 
 export function createServer(input: {
   pool: DatabasePool;
+  catalogPool: DatabasePool;
   identityVerifier: IdentityVerifier;
   oidcIssuer?: string;
   webApplications?: WebApplicationConfig[];
@@ -284,12 +285,12 @@ export function createServer(input: {
           input.piwigoProviderNamespace,
         )
       : undefined;
-  const proposals = new CatalogProposalService(input.pool);
-  const proposalReviews = new CatalogProposalReviewService(input.pool);
-  const publications = new CatalogPublicationService(input.pool);
+  const proposals = new CatalogProposalService(input.catalogPool);
+  const proposalReviews = new CatalogProposalReviewService(input.catalogPool);
+  const publications = new CatalogPublicationService(input.catalogPool);
   const catalogRead = new CatalogReadService(input.pool);
   const catalogMediaImports = new CatalogMediaImportService(
-    input.pool,
+    input.catalogPool,
     input.catalogMediaObjectImporter,
     access,
   );
@@ -299,7 +300,7 @@ export function createServer(input: {
     input.rockdevMediaGateway,
   );
   const rockdevSites = new RockdevSiteService(input.pool, access);
-  const rockdevPromotions = new RockdevPromotionService(input.pool, access, proposals);
+  const rockdevPromotions = new RockdevPromotionService(input.pool, access);
 
   const requireCsrf = async (request: Parameters<typeof requirePrincipal>[0], reply: Parameters<typeof requirePrincipal>[1]) => {
     const principal = requireResolvedPrincipal(request);
@@ -477,18 +478,141 @@ export function createServer(input: {
   server.get("/ready", async (_request, reply) => {
     reply.header("cache-control", "no-store");
     try {
-      const result = await input.pool.query<{
-        hub_registered: boolean;
-        catalog_ready: boolean;
-        rockdev_ready: boolean;
-      }>(`
-        SELECT
-          EXISTS (SELECT 1 FROM iam.applications WHERE key = 'hub') AS hub_registered,
-          to_regclass('catalog.publication_proposals') IS NOT NULL AS catalog_ready,
-          to_regclass('rockdev.development_sites') IS NOT NULL AS rockdev_ready
-      `);
-      const state = result.rows[0];
-      if (!state?.hub_registered || !state.catalog_ready || !state.rockdev_ready) {
+      const [runtimeResult, catalogResult] = await Promise.all([
+        input.pool.query<{
+          runtime_authority_ready: boolean;
+          hub_registered: boolean;
+          catalog_ready: boolean;
+          rockdev_ready: boolean;
+        }>(`
+          SELECT
+            current_user = 'topomare_runtime'
+              AND NOT EXISTS (
+                SELECT 1 FROM pg_tables
+                WHERE schemaname = 'catalog'
+                  AND (
+                    has_table_privilege(
+                      current_user,
+                      quote_ident(schemaname) || '.' || quote_ident(tablename),
+                      'INSERT'
+                    )
+                    OR has_table_privilege(
+                      current_user,
+                      quote_ident(schemaname) || '.' || quote_ident(tablename),
+                      'UPDATE'
+                    )
+                    OR has_table_privilege(
+                      current_user,
+                      quote_ident(schemaname) || '.' || quote_ident(tablename),
+                      'DELETE'
+                    )
+                    OR has_table_privilege(
+                      current_user,
+                      quote_ident(schemaname) || '.' || quote_ident(tablename),
+                      'TRUNCATE'
+                    )
+                    OR EXISTS (
+                      SELECT 1
+                      FROM pg_attribute AS attribute
+                      WHERE attribute.attrelid = (
+                          quote_ident(schemaname) || '.' || quote_ident(tablename)
+                        )::regclass
+                        AND attribute.attnum > 0
+                        AND NOT attribute.attisdropped
+                        AND (
+                          has_column_privilege(
+                            current_user, attribute.attrelid, attribute.attname, 'INSERT'
+                          )
+                          OR has_column_privilege(
+                            current_user, attribute.attrelid, attribute.attname, 'UPDATE'
+                          )
+                        )
+                    )
+                  )
+              )
+              AND coalesce(has_function_privilege(
+                current_user,
+                to_regprocedure('catalog.submit_sealed_rockdev_proposal(uuid,text)'),
+                'EXECUTE'
+              ), false) AS runtime_authority_ready,
+            EXISTS (SELECT 1 FROM iam.applications WHERE key = 'hub') AS hub_registered,
+            to_regclass('catalog.publication_proposals') IS NOT NULL AS catalog_ready,
+            to_regclass('rockdev.development_sites') IS NOT NULL AS rockdev_ready
+        `),
+        input.catalogPool.query<{
+          catalog_authority_ready: boolean;
+        }>(`
+          SELECT
+            current_user = 'topomare_catalog_publisher'
+              AND coalesce(has_table_privilege(
+                current_user,
+                to_regclass('catalog.publication_proposals'),
+                'INSERT'
+              ), false)
+              AND coalesce(has_table_privilege(
+                current_user,
+                to_regclass('catalog.publication_proposals'),
+                'UPDATE'
+              ), false)
+              AND NOT EXISTS (
+                SELECT 1 FROM pg_tables
+                WHERE schemaname IN ('iam', 'rockdev')
+                  AND (
+                    has_table_privilege(
+                      current_user,
+                      quote_ident(schemaname) || '.' || quote_ident(tablename),
+                      'INSERT'
+                    )
+                    OR has_table_privilege(
+                      current_user,
+                      quote_ident(schemaname) || '.' || quote_ident(tablename),
+                      'UPDATE'
+                    )
+                    OR has_table_privilege(
+                      current_user,
+                      quote_ident(schemaname) || '.' || quote_ident(tablename),
+                      'DELETE'
+                    )
+                    OR has_table_privilege(
+                      current_user,
+                      quote_ident(schemaname) || '.' || quote_ident(tablename),
+                      'TRUNCATE'
+                    )
+                    OR EXISTS (
+                      SELECT 1
+                      FROM pg_attribute AS attribute
+                      WHERE attribute.attrelid = (
+                          quote_ident(schemaname) || '.' || quote_ident(tablename)
+                        )::regclass
+                        AND attribute.attnum > 0
+                        AND NOT attribute.attisdropped
+                        AND (
+                          has_column_privilege(
+                            current_user, attribute.attrelid, attribute.attname, 'INSERT'
+                          )
+                          OR has_column_privilege(
+                            current_user, attribute.attrelid, attribute.attname, 'UPDATE'
+                          )
+                        )
+                    )
+                  )
+              )
+              AND NOT coalesce(has_function_privilege(
+                current_user,
+                to_regprocedure('catalog.submit_sealed_rockdev_proposal(uuid,text)'),
+                'EXECUTE'
+              ), false) AS catalog_authority_ready
+        `),
+      ]);
+      const runtimeState = runtimeResult.rows[0];
+      const catalogState = catalogResult.rows[0];
+      if (
+        !runtimeState?.runtime_authority_ready ||
+        !runtimeState.hub_registered ||
+        !runtimeState.catalog_ready ||
+        !runtimeState.rockdev_ready ||
+        !catalogState?.catalog_authority_ready
+      ) {
         return reply.code(503).send({ status: "not_ready" });
       }
       return { status: "ready" };

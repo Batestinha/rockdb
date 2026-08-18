@@ -462,22 +462,10 @@ export class MerginReconciliationService {
   }
 
   private async assertRockdevApplicationEnabled(client?: PoolClient): Promise<void> {
-    const result = client
-      ? await client.query<{ enabled: boolean }>(
-          `
-            SELECT enabled
-            FROM iam.applications
-            WHERE key = 'rockdev'
-            FOR SHARE
-          `,
-        )
-      : await this.pool.query<{ enabled: boolean }>(
-          `
-            SELECT enabled
-            FROM iam.applications
-            WHERE key = 'rockdev'
-          `,
-        );
+    const executor = client ?? this.pool;
+    const result = await executor.query<{ enabled: boolean }>(
+      `SELECT iam.rockdev_mergin_intake_is_enabled() AS enabled`,
+    );
     if (result.rows[0]?.enabled !== true) {
       throw new MerginReconciliationError(
         "rockdev_application_disabled",

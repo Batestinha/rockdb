@@ -24,10 +24,19 @@ contract. A `rockdev.curate` user first reviews readiness for one exact site
 aggregate revision and visibility. Rockdev then stores and seals an immutable
 snapshot containing its hierarchy, accepted protected-photo evidence, verified
 Drawpile exports, and the derived `CatalogProposalEnvelopeV1`. Submission reads
-that envelope back from the sealed snapshot and calls the catalog proposal
-service inside the same transaction that records the Rockdev submission,
-promotion event, audit event, and outbox message. The public generic proposal
+that envelope back from the sealed snapshot and invokes one Catalog-owned
+`SECURITY DEFINER` function inside the same transaction that records the
+Rockdev submission, promotion event, audit event, and outbox message. The
+function accepts only a snapshot ID and exact derived-envelope digest,
+revalidates immutable snapshot identity, current aggregate revision, review
+event, and curator grant, and derives the Catalog row itself. The API runtime
+has no direct Catalog DML; Mergin uses a separate login with neither Catalog
+access nor execute privilege on this function. The public generic proposal
 route is ingestion-only and rejects caller-authored Rockdev envelopes.
+
+All other proposal, review, publication, and media-import writes use the
+dedicated `topomare_catalog_publisher` login. That login has exact Catalog and
+audit grants but no IAM or Rockdev DML.
 
 ## Consequences
 

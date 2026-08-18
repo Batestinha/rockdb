@@ -16,6 +16,8 @@ services:
       POSTGRES_USER: topomare_owner
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres-owner-password
       TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE: /run/secrets/runtime-database-password
+      TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE: /run/secrets/catalog-database-password
+      TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE: /run/secrets/mergin-worker-database-password
       TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_FILE: /run/secrets/keycloak-database-password-init
     user: ${TOPOMARE_POSTGRES_UID:?set Postgres UID}:${TOPOMARE_POSTGRES_GID:?set Postgres GID}
     volumes:
@@ -38,6 +40,16 @@ services:
       - type: bind
         source: ${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE:?set runtime password file}
         target: /run/secrets/runtime-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE:?set Catalog publication password file}
+        target: /run/secrets/catalog-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE:?set Mergin worker password file}
+        target: /run/secrets/mergin-worker-database-password
         read_only: true
         bind: { selinux: z, create_host_path: false }
       - type: bind
@@ -73,6 +85,8 @@ services:
       POSTGRES_USER: topomare_owner
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres-owner-password
       TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE: /run/secrets/runtime-database-password
+      TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE: /run/secrets/catalog-database-password
+      TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE: /run/secrets/mergin-worker-database-password
       TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_FILE: /run/secrets/keycloak-database-password-init
     user: ${TOPOMARE_POSTGRES_UID:?set Postgres UID}:${TOPOMARE_POSTGRES_GID:?set Postgres GID}
     volumes:
@@ -93,6 +107,16 @@ services:
       - type: bind
         source: ${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE:?set runtime password file}
         target: /run/secrets/runtime-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE:?set Catalog publication password file}
+        target: /run/secrets/catalog-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE:?set Mergin worker password file}
+        target: /run/secrets/mergin-worker-database-password
         read_only: true
         bind: { selinux: z, create_host_path: false }
       - type: bind
@@ -238,6 +262,65 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  provision-service-database-roles:
+    image: ${TOPOMARE_POSTGRES_IMAGE:?set TOPOMARE_POSTGRES_IMAGE}
+    profiles: [operator]
+    entrypoint: ["/bin/bash", "-euc"]
+    command:
+      - exec /bin/bash /contracts/provision-service-database-roles.sh
+    environment:
+      TOPOMARE_DATABASE_HOST: database
+      TOPOMARE_DATABASE_PORT: "5432"
+      TOPOMARE_DATABASE_NAME: topomare
+      TOPOMARE_DATABASE_OWNER: topomare_owner
+      TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE: /run/secrets/postgres-owner-password
+      TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE: /run/secrets/runtime-database-password
+      TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE: /run/secrets/catalog-database-password
+      TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE: /run/secrets/mergin-worker-database-password
+      TOPOMARE_SERVICE_DATABASE_ROLES_CONTRACT_FILE: /contracts/provision-service-database-roles.sql
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE:?set owner password file}
+        target: /run/secrets/postgres-owner-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE:?set runtime password file}
+        target: /run/secrets/runtime-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE:?set Catalog publication password file}
+        target: /run/secrets/catalog-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE:?set Mergin worker password file}
+        target: /run/secrets/mergin-worker-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ./scripts/provision-service-database-roles.sh
+        target: /contracts/provision-service-database-roles.sh
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ./provision-service-database-roles.sql
+        target: /contracts/provision-service-database-roles.sql
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    depends_on:
+      database: { condition: service_healthy }
+    user: ${TOPOMARE_POSTGRES_UID:?set Postgres UID}:${TOPOMARE_POSTGRES_GID:?set Postgres GID}
+    networks: [backend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    mem_limit: 512m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
   migrate:
     image: ${TOPOMARE_OPERATOR_IMAGE:?set operator image}
     profiles: [operator]
@@ -337,6 +420,7 @@ services:
     command:
       - |
         export TOPOMARE_DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        export TOPOMARE_CATALOG_DATABASE_URL="$$(cat /run/secrets/catalog-database-url)"
         exec node services/api/dist/main.js
     environment: &api-environment
       TOPOMARE_HTTP_HOST: 0.0.0.0
@@ -379,6 +463,11 @@ services:
       - type: bind
         source: ${TOPOMARE_RUNTIME_DATABASE_URL_FILE:?set runtime DB URL file}
         target: /run/secrets/runtime-database-url
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_CATALOG_DATABASE_URL_FILE:?set Catalog publication DB URL file}
+        target: /run/secrets/catalog-database-url
         read_only: true
         bind: { selinux: z, create_host_path: false }
       - type: bind

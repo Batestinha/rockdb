@@ -97,9 +97,27 @@ const ClimbingIngestTailscaleOriginSchema = ClimbingIngestOriginSchema.superRefi
   },
 );
 
+const PostgresDatabaseUrlSchema = z.string().url().superRefine((value, context) => {
+  const url = new URL(value);
+  if (
+    url.protocol !== "postgresql:" ||
+    !url.username ||
+    !url.password ||
+    !url.hostname ||
+    url.pathname === "/" ||
+    url.hash
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "database URL must be one complete canonical PostgreSQL credential",
+    });
+  }
+});
+
 const ConfigSchema = z
   .object({
-    TOPOMARE_DATABASE_URL: z.string().url(),
+    TOPOMARE_DATABASE_URL: PostgresDatabaseUrlSchema,
+    TOPOMARE_CATALOG_DATABASE_URL: PostgresDatabaseUrlSchema,
     TOPOMARE_HTTP_HOST: z.string().min(1).default("127.0.0.1"),
     TOPOMARE_HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3200),
     TOPOMARE_OIDC_ISSUER: OidcIssuerSchema,
@@ -151,6 +169,7 @@ const ConfigSchema = z
 
 export interface ApiConfig {
   databaseUrl: string;
+  catalogDatabaseUrl: string;
   httpHost: string;
   httpPort: number;
   oidcIssuer: string;
@@ -203,6 +222,7 @@ async function readSecret(path: string): Promise<string> {
 export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): Promise<ApiConfig> {
   const parsed = ConfigSchema.parse({
     TOPOMARE_DATABASE_URL: environment.TOPOMARE_DATABASE_URL,
+    TOPOMARE_CATALOG_DATABASE_URL: environment.TOPOMARE_CATALOG_DATABASE_URL,
     TOPOMARE_HTTP_HOST: environment.TOPOMARE_HTTP_HOST,
     TOPOMARE_HTTP_PORT: environment.TOPOMARE_HTTP_PORT,
     TOPOMARE_OIDC_ISSUER: environment.TOPOMARE_OIDC_ISSUER,
@@ -253,6 +273,28 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     TOPOMARE_SESSION_IDLE_SECONDS: environment.TOPOMARE_SESSION_IDLE_SECONDS,
     TOPOMARE_SESSION_ABSOLUTE_SECONDS: environment.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   });
+  const runtimeDatabaseUrl = new URL(parsed.TOPOMARE_DATABASE_URL);
+  const catalogDatabaseUrl = new URL(parsed.TOPOMARE_CATALOG_DATABASE_URL);
+  if (
+    runtimeDatabaseUrl.username !== "topomare_runtime" ||
+    catalogDatabaseUrl.username !== "topomare_catalog_publisher"
+  ) {
+    throw new Error(
+      "API database URLs must use the exact runtime and Catalog publisher roles",
+    );
+  }
+  if (
+    decodeURIComponent(runtimeDatabaseUrl.password) ===
+      decodeURIComponent(catalogDatabaseUrl.password) ||
+    runtimeDatabaseUrl.hostname !== catalogDatabaseUrl.hostname ||
+    runtimeDatabaseUrl.port !== catalogDatabaseUrl.port ||
+    runtimeDatabaseUrl.pathname !== catalogDatabaseUrl.pathname ||
+    runtimeDatabaseUrl.search !== catalogDatabaseUrl.search
+  ) {
+    throw new Error(
+      "API runtime and Catalog publisher URLs must use distinct credentials on one exact database endpoint",
+    );
+  }
 
   if (parsed.TOPOMARE_SESSION_IDLE_SECONDS > parsed.TOPOMARE_SESSION_ABSOLUTE_SECONDS) {
     throw new Error("TOPOMARE_SESSION_IDLE_SECONDS cannot exceed the absolute session lifetime");
@@ -335,7 +377,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   } as const;
 
   return {
-    databaseUrl: parsed.TOPOMARE_DATABASE_URL,
+    databaseUrl: runtimeDatabaseUrl.href,
+    catalogDatabaseUrl: catalogDatabaseUrl.href,
     httpHost: parsed.TOPOMARE_HTTP_HOST,
     httpPort: parsed.TOPOMARE_HTTP_PORT,
     oidcIssuer: new URL(parsed.TOPOMARE_OIDC_ISSUER).href.replace(/\/$/u, ""),

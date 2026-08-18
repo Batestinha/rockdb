@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 
 const baseEnvironment = {
-  TOPOMARE_DATABASE_URL: "postgresql://platform:secret@database.test.invalid/topomare",
+  TOPOMARE_DATABASE_URL: "postgresql://topomare_runtime:runtime-secret@database.test.invalid/topomare",
+  TOPOMARE_CATALOG_DATABASE_URL:
+    "postgresql://topomare_catalog_publisher:catalog-secret@database.test.invalid/topomare",
   TOPOMARE_OIDC_ISSUER: "https://accounts.test.invalid/realms/topomare",
   TOPOMARE_OIDC_AUDIENCE: "topomare-api",
   TOPOMARE_HUB_ORIGIN: "https://topomare.test",
@@ -38,6 +40,44 @@ const baseEnvironment = {
 };
 
 describe("API configuration", () => {
+  it("requires distinct exact-role credentials on one exact database endpoint", async () => {
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_DATABASE_URL:
+          "postgresql://topomare_catalog_publisher:runtime-secret@database.test.invalid/topomare",
+      }),
+    ).rejects.toThrow(/exact runtime and Catalog publisher roles/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_CATALOG_DATABASE_URL:
+          "postgresql://topomare_runtime:catalog-secret@database.test.invalid/topomare",
+      }),
+    ).rejects.toThrow(/exact runtime and Catalog publisher roles/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_CATALOG_DATABASE_URL:
+          "postgresql://topomare_catalog_publisher:runtime-secret@database.test.invalid/topomare",
+      }),
+    ).rejects.toThrow(/distinct credentials/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_CATALOG_DATABASE_URL:
+          "postgresql://topomare_catalog_publisher:catalog-secret@other-database.test.invalid/topomare",
+      }),
+    ).rejects.toThrow(/one exact database endpoint/u);
+    await expect(
+      loadConfig({
+        ...baseEnvironment,
+        TOPOMARE_CATALOG_DATABASE_URL:
+          "postgresql://topomare_catalog_publisher:catalog-secret@database.test.invalid/other",
+      }),
+    ).rejects.toThrow(/one exact database endpoint/u);
+  });
+
   it("rejects application origins with paths", async () => {
     await expect(
       loadConfig({ ...baseEnvironment, TOPOMARE_HUB_ORIGIN: "https://topomare.test/hub" }),
@@ -235,6 +275,9 @@ describe("API configuration", () => {
         "climbing-ingest",
         "climbing-ingest",
       ]);
+      expect(config.catalogDatabaseUrl).toBe(
+        "postgresql://topomare_catalog_publisher:catalog-secret@database.test.invalid/topomare",
+      );
       expect(config.webApplications.slice(-4)).toEqual([
         {
           applicationKey: "operator-console",

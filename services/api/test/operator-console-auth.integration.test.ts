@@ -46,6 +46,7 @@ const webApplications: WebApplicationConfig[] = [
 const pool = new Pool({ connectionString: databaseUrl });
 const server = createServer({
   pool,
+  catalogPool: pool,
   identityVerifier: {
     verify: async (token) => {
       if (token !== "owner-bearer") throw new Error("invalid test bearer");

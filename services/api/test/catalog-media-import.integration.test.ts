@@ -29,11 +29,11 @@ import { RockdevSiteService } from "../src/rockdev/site-service.js";
 const { Pool } = pg;
 const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("TOPOMARE_TEST_DATABASE_URL is required");
-const runtimeDatabaseUrl = process.env.TOPOMARE_RUNTIME_TEST_DATABASE_URL;
+const catalogDatabaseUrl = process.env.TOPOMARE_CATALOG_TEST_DATABASE_URL;
 
 const pool = new Pool({ connectionString: databaseUrl });
-const servicePool = runtimeDatabaseUrl
-  ? new Pool({ connectionString: runtimeDatabaseUrl })
+const servicePool = catalogDatabaseUrl
+  ? new Pool({ connectionString: catalogDatabaseUrl })
   : pool;
 const curatorId = randomUUID();
 const deniedId = randomUUID();

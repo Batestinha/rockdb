@@ -29,8 +29,8 @@ for name in flask-secret bearer-salt email-salt password-salt; do
   printf 'test-only-%s-%s\n' "${name}" "$(printf 'f%.0s' {1..64})" >"${secret_dir}/${name}"
 done
 printf '%s\n' \
-  'postgresql://topomare_runtime:test-only-password@database:5432/topomare' \
-  >"${secret_dir}/topomare-runtime-database-url"
+  'postgresql://topomare_mergin_worker:test-only-password@database:5432/topomare' \
+  >"${secret_dir}/topomare-mergin-worker-database-url"
 printf '%s\n' \
   '{"login":"test-reader","password":"test-only-reader-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}' \
   >"${secret_dir}/reader-credential.json"
@@ -55,6 +55,23 @@ sed \
 chmod 0600 "${env_file}"
 
 TOPOMARE_MERGIN_ENV_FILE="${env_file}" "${runtime_dir}/scripts/validate.sh" >/dev/null
+
+wrong_database_url="${secret_dir}/wrong-runtime-database-url"
+wrong_env="${test_dir}/wrong-runtime.env"
+printf '%s\n' \
+  'postgresql://topomare_runtime:test-only-password@database:5432/topomare' \
+  >"${wrong_database_url}"
+chmod 0600 "${wrong_database_url}"
+sed \
+  "s|^TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE=.*|TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE=${wrong_database_url}|" \
+  "${env_file}" >"${wrong_env}"
+chmod 0600 "${wrong_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${wrong_env}" "${runtime_dir}/scripts/validate.sh" \
+  >/dev/null 2>&1; then
+  echo 'validator accepted the shared API runtime database login' >&2
+  exit 1
+fi
+
 docker compose --env-file "${env_file}" --file "${runtime_dir}/compose.yaml" \
   --profile operator --profile polling config --format json >"${rendered_file}"
 

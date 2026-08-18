@@ -366,6 +366,7 @@ describe("Catalog proposal review HTTP boundary", () => {
     );
     const server = createServer({
       pool,
+      catalogPool: pool,
       oidcIssuer: issuer,
       webApplications: [{
         applicationKey: "catalog",

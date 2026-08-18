@@ -54,6 +54,7 @@ const webApplications: WebApplicationConfig[] = [
 
 const server = createServer({
   pool,
+  catalogPool: pool,
   identityVerifier: {
     verify: async (token) => {
       switch (token) {

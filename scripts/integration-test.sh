@@ -84,6 +84,9 @@ docker compose --project-name "$project_name" -f compose.test.yaml exec -T datab
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/023_audited_media_retention.sql
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username topomare_test --dbname topomare_test --no-psqlrc \
+  < db/tests/024_catalog_authority_boundary.sql
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --dry-run
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --check
 TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration

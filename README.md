@@ -36,7 +36,8 @@ The repository currently contains the identity and permission ledger,
 authenticated hub/catalog foundations, canonical catalog publication,
 Rockdev map/hierarchy and state-transition workflow, intake/drawing ledgers,
 direct boulder, protected-photo, transactionally frozen topo workflows,
-immutable curator-reviewed Rockdev-to-Catalog proposal submission, and a
+immutable curator-reviewed Rockdev-to-Catalog proposal submission with an
+enforced API/Catalog/Mergin database-role split, and a
 separate capability-authenticated protected-media gateway. The gateway, strict
 Drawpile provisioning/layer contracts, crash-safe Drawpile outbox worker,
 durable HTTPS command-agent candidate, and database reconciliation ledger are

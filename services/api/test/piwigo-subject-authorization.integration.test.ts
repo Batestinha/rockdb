@@ -140,6 +140,7 @@ function subjectRequest(
 function configuredServer() {
   return createServer({
     pool,
+    catalogPool: pool,
     identityVerifier: {
       verify: async () => ({ issuer, subject: "ordinary-human-subject" }),
     },

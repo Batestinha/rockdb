@@ -7,8 +7,11 @@ const [
   registryPath,
   ownerUrlPath,
   runtimeUrlPath,
+  catalogUrlPath,
   ownerPasswordPath,
   runtimePasswordPath,
+  catalogPasswordPath,
+  merginPasswordPath,
   retentionUrlPath,
   retentionPasswordPath,
 ] = process.argv.slice(2);
@@ -16,29 +19,47 @@ if (
   !registryPath ||
   !ownerUrlPath ||
   !runtimeUrlPath ||
+  !catalogUrlPath ||
   !ownerPasswordPath ||
   !runtimePasswordPath ||
+  !catalogPasswordPath ||
+  !merginPasswordPath ||
   !retentionUrlPath ||
   !retentionPasswordPath ||
-  process.argv.length !== 9
+  process.argv.length !== 12
 ) {
   throw new Error(
-    "usage: validate-release-inputs.mjs <registry> <owner-url> <runtime-url> <owner-password> <runtime-password> <retention-url> <retention-password>",
+    "usage: validate-release-inputs.mjs <registry> <owner-url> <runtime-url> <catalog-url> <owner-password> <runtime-password> <catalog-password> <mergin-password> <retention-url> <retention-password>",
   );
 }
 
 const ownerPassword = (await readFile(ownerPasswordPath, "utf8")).trimEnd();
 const runtimePassword = (await readFile(runtimePasswordPath, "utf8")).trimEnd();
+const catalogPassword = (await readFile(catalogPasswordPath, "utf8")).trimEnd();
+const merginPassword = (await readFile(merginPasswordPath, "utf8")).trimEnd();
 const retentionPassword = (await readFile(retentionPasswordPath, "utf8")).trimEnd();
 await assertDatabaseUrl(ownerUrlPath, "topomare_owner", ownerPassword);
 await assertDatabaseUrl(runtimeUrlPath, "topomare_runtime", runtimePassword);
+await assertDatabaseUrl(
+  catalogUrlPath,
+  "topomare_catalog_publisher",
+  catalogPassword,
+);
 await assertDatabaseUrl(
   retentionUrlPath,
   "topomare_media_retention_worker",
   retentionPassword,
   "?sslmode=require",
 );
-if (new Set([ownerPassword, runtimePassword, retentionPassword]).size !== 3) {
+if (
+  new Set([
+    ownerPassword,
+    runtimePassword,
+    catalogPassword,
+    merginPassword,
+    retentionPassword,
+  ]).size !== 5
+) {
   throw new Error("database roles require independent credentials");
 }
 

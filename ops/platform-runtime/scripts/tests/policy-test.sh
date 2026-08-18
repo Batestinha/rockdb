@@ -17,9 +17,11 @@ mkdir -m 0700 -- "${secret_dir}" "${generated_dir}" "${data_dir}" \
   "${media_data_dir}" "${config_dir}"
 
 secret_names=(
-  postgres-owner-password postgres-owner-password-operator runtime-database-password keycloak-database-password-init
+  postgres-owner-password postgres-owner-password-operator runtime-database-password
+  catalog-database-password keycloak-database-password-init
+  mergin-worker-database-password
   keycloak-database-password-runtime
-  owner-database-url runtime-database-url keycloak-bootstrap-admin-password
+  owner-database-url runtime-database-url catalog-database-url keycloak-bootstrap-admin-password
   hub-oidc-client-secret gallery-oidc-client-secret catalog-oidc-client-secret
   rockdev-oidc-client-secret operator-console-oidc-client-secret climbing-ingest-oidc-client-secret
   wabp-gallery-service-oidc-client-secret piwigo-gallery-callback-oidc-client-secret
@@ -48,14 +50,18 @@ cp -- "${secret_dir}/postgres-owner-password" \
   "${secret_dir}/postgres-owner-password-operator"
 owner_fixture_password="$(<"${secret_dir}/postgres-owner-password")"
 runtime_fixture_password="$(<"${secret_dir}/runtime-database-password")"
+catalog_fixture_password="$(<"${secret_dir}/catalog-database-password")"
 retention_fixture_password="$(<"${secret_dir}/media-retention-database-password")"
 printf 'postgresql://topomare_owner:%s@database:5432/topomare\n' "${owner_fixture_password}" \
   >"${secret_dir}/owner-database-url"
 printf 'postgresql://topomare_runtime:%s@database:5432/topomare\n' "${runtime_fixture_password}" \
   >"${secret_dir}/runtime-database-url"
+printf 'postgresql://topomare_catalog_publisher:%s@database:5432/topomare\n' \
+  "${catalog_fixture_password}" >"${secret_dir}/catalog-database-url"
 printf 'postgresql://topomare_media_retention_worker:%s@database:5432/topomare?sslmode=require\n' \
   "${retention_fixture_password}" >"${secret_dir}/media-retention-database-url"
-chmod 0600 "${secret_dir}/owner-database-url" "${secret_dir}/runtime-database-url"
+chmod 0600 "${secret_dir}/owner-database-url" "${secret_dir}/runtime-database-url" \
+  "${secret_dir}/catalog-database-url"
 
 cp -- "${runtime_dir}/../../ops/application-registry/applications.example.json" \
   "${config_dir}/applications.json"
@@ -183,6 +189,17 @@ restore_climbing_ingest_tailscale_placeholder() {
     's|^TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=.*|TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://climbing-ingest.tailnet-name.ts.net|' \
     "$1"
 }
+reuse_runtime_catalog_credentials() {
+  sed -i \
+    -e "s|^TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE=.*|TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE=${secret_dir}/runtime-database-password|" \
+    -e "s|^TOPOMARE_CATALOG_DATABASE_URL_FILE=.*|TOPOMARE_CATALOG_DATABASE_URL_FILE=${secret_dir}/runtime-database-url|" \
+    "$1"
+}
+reuse_runtime_mergin_password() {
+  sed -i \
+    "s|^TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE=.*|TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE=${secret_dir}/runtime-database-password|" \
+    "$1"
+}
 
 expect_validation_failure reserved-image replace_reserved_image
 expect_validation_failure placeholder-owner replace_placeholder_owner
@@ -193,6 +210,8 @@ expect_validation_failure weak-retention-lease weaken_retention_lease
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
 expect_validation_failure climbing-ingest-placeholder restore_climbing_ingest_tailscale_placeholder
+expect_validation_failure shared-runtime-catalog-credentials reuse_runtime_catalog_credentials
+expect_validation_failure shared-runtime-mergin-password reuse_runtime_mergin_password
 
 printf '\n' >>"${generated_dir}/topomare-realm.json"
 if TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
@@ -213,6 +232,10 @@ grep -q 'media.topomare.de=host-gateway' <<<"${rendered}"
 grep -q 'TOPOMARE_CLIMBING_INGEST_ORIGIN: https://ingest.topomare.de' <<<"${rendered}"
 grep -q 'TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: https://climbing-ingest.reviewed-tailnet.ts.net' <<<"${rendered}"
 grep -q 'target: /run/secrets/climbing-ingest-oidc-client-secret' <<<"${rendered}"
+grep -q 'target: /run/secrets/catalog-database-url' <<<"${rendered}"
+grep -q 'target: /run/secrets/mergin-worker-database-password' <<<"${rendered}"
+grep -q 'target: /contracts/provision-service-database-roles.sql' <<<"${rendered}"
+grep -q 'target: /contracts/provision-service-database-roles.sh' <<<"${rendered}"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]]
 [[ "${rendered}" != *'published: "5432"'* ]]
 
@@ -224,7 +247,19 @@ import { readFile } from "node:fs/promises";
 const model = JSON.parse(await readFile(process.argv[2], "utf8"));
 const worker = model.services?.["media-retention-worker"];
 const gateway = model.services?.["media-gateway"];
+const serviceRoleProvisioner = model.services?.["provision-service-database-roles"];
 if (!worker || !gateway
+  || !serviceRoleProvisioner || serviceRoleProvisioner.read_only !== true
+  || serviceRoleProvisioner.privileged === true
+  || serviceRoleProvisioner.ports !== undefined
+  || serviceRoleProvisioner.pids_limit !== 128
+  || serviceRoleProvisioner.mem_limit !== "536870912"
+  || serviceRoleProvisioner.cap_drop?.join(",") !== "ALL"
+  || !serviceRoleProvisioner.security_opt?.includes("no-new-privileges:true")
+  || Object.keys(serviceRoleProvisioner.networks ?? {}).join(",") !== "backend"
+  || serviceRoleProvisioner.volumes?.length !== 6
+  || serviceRoleProvisioner.volumes.some((volume) => volume.type !== "bind"
+    || volume.read_only !== true || volume.bind?.create_host_path !== false)
   || worker.read_only !== true || worker.privileged === true
   || worker.ports !== undefined || worker.expose !== undefined
   || worker.pids_limit !== 128 || worker.mem_limit !== "536870912"
@@ -236,7 +271,7 @@ if (!worker || !gateway
     || volume.read_only !== true || volume.bind?.create_host_path !== false)
   || gateway.volumes?.length !== 4
   || JSON.stringify(model).includes("/var/run/docker.sock")) {
-  throw new Error("media retention worker or gateway Compose isolation drifted");
+  throw new Error("operator role provisioner, media retention worker, or gateway Compose isolation drifted");
 }
 NODE
 

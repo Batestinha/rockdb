@@ -35,6 +35,10 @@ normal native evidence but remain quarantined by reconciliation for curator
 review. A crash after an intake commit but before attempt finalization is
 recovered from that exact batch.
 
+The worker authenticates to Topomare only as `topomare_mergin_worker`. That
+login is separate from the API runtime and has no Catalog schema access or
+Rockdev-to-Catalog submission capability.
+
 ## Field schema
 
 [`project/rockdev-field-v1.sql`](project/rockdev-field-v1.sql) is the exact

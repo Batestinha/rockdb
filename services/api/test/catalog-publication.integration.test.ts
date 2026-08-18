@@ -518,6 +518,7 @@ describe("catalog publication HTTP boundary", () => {
 
     const server = createServer({
       pool,
+      catalogPool: pool,
       oidcIssuer,
       webApplications: [
         {

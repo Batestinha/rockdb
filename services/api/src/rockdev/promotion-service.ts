@@ -25,11 +25,12 @@ import {
 } from "@topomare/contracts";
 import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
-import {
-  CatalogProposalService,
-  ProposalConflictError,
-} from "../catalog-proposal-service.js";
 import type { DatabasePool } from "../database.js";
+import {
+  RockdevCatalogProposalBoundary,
+  RockdevCatalogProposalConflictError,
+  type RockdevCatalogProposalSubmitter,
+} from "./catalog-proposal-boundary.js";
 
 type Visibility = "PRIVATE" | "MEMBERS" | "PUBLIC";
 type PromotionState = "READY_FOR_REVIEW" | "SUBMITTED" | "CHANGES_REQUESTED" | "PUBLISHED";
@@ -543,15 +544,15 @@ export function derivePromotionSnapshot(input: {
 
 export class RockdevPromotionService {
   readonly #access: AccessService;
-  readonly #catalogProposals: CatalogProposalService;
+  readonly #catalogProposals: RockdevCatalogProposalSubmitter;
 
   constructor(
     private readonly pool: DatabasePool,
     access?: AccessService,
-    catalogProposals?: CatalogProposalService,
+    catalogProposals?: RockdevCatalogProposalSubmitter,
   ) {
     this.#access = access ?? new AccessService(pool);
-    this.#catalogProposals = catalogProposals ?? new CatalogProposalService(pool);
+    this.#catalogProposals = catalogProposals ?? new RockdevCatalogProposalBoundary();
   }
 
   async readiness(
@@ -775,12 +776,13 @@ export class RockdevPromotionService {
 
       let stored;
       try {
-        stored = await this.#catalogProposals.submitInTransaction(
+        stored = await this.#catalogProposals.submitSealedSnapshot(
           client,
-          snapshot.envelope,
+          snapshotId,
+          digest(snapshot.envelope),
         );
       } catch (error) {
-        if (error instanceof ProposalConflictError) {
+        if (error instanceof RockdevCatalogProposalConflictError) {
           throw new RockdevPromotionError(
             "idempotency_conflict",
             "Catalog proposal identity conflicts with another payload",

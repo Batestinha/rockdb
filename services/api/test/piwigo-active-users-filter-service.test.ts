@@ -169,12 +169,14 @@ describe("Piwigo active-user filter service", () => {
   });
 
   it("returns one generic no-store HTTP error for database and access uncertainty", async () => {
+    const pool = {
+      query: vi.fn(async () => {
+        throw new Error("database unavailable");
+      }),
+    };
     const server = createServer({
-      pool: {
-        query: vi.fn(async () => {
-          throw new Error("database unavailable");
-        }),
-      } as never,
+      pool: pool as never,
+      catalogPool: pool as never,
       identityVerifier: {
         verify: vi.fn(async () => ({ issuer: "human", subject: "human" })),
       },

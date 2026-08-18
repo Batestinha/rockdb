@@ -63,8 +63,8 @@ for name in flask-secret bearer-salt email-salt password-salt; do
   random_hex >"${secret_dir}/${name}"
 done
 printf '%s\n' \
-  'postgresql://topomare_runtime:test-only-password@database:5432/topomare' \
-  >"${secret_dir}/topomare-runtime-database-url"
+  'postgresql://topomare_mergin_worker:test-only-password@database:5432/topomare' \
+  >"${secret_dir}/topomare-mergin-worker-database-url"
 printf '%s\n' \
   "{\"login\":\"smoke-reader\",\"password\":\"$(random_hex)\"}" \
   >"${secret_dir}/reader-credential.json"
@@ -81,7 +81,7 @@ sudo chown 901:901 \
   "${secret_dir}/password-salt" \
   "${secret_dir}/redis-password.backend"
 sudo chown 10001:10001 \
-  "${secret_dir}/topomare-runtime-database-url" \
+  "${secret_dir}/topomare-mergin-worker-database-url" \
   "${secret_dir}/reader-credential.json"
 
 host_port="$(node --input-type=module -e '

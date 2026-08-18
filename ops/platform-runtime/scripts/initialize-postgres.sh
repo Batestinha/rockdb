@@ -11,6 +11,8 @@ platform_load_env
 
 [[ "${EUID}" -eq 0 ]] || platform_die "production database initialization requires the deployment root"
 for key in TOPOMARE_POSTGRES_OWNER_PASSWORD_FILE TOPOMARE_RUNTIME_DATABASE_PASSWORD_FILE \
+  TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE \
+  TOPOMARE_MERGIN_WORKER_DATABASE_PASSWORD_FILE \
   TOPOMARE_KEYCLOAK_DATABASE_PASSWORD_INIT_FILE; do
   platform_require_secret_file "${!key:-}" "${TOPOMARE_POSTGRES_UID}"
 done

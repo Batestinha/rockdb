@@ -140,9 +140,12 @@ node --input-type=module - \
   "${TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE}" "${MERGIN_READER_CREDENTIAL_FILE}" <<'NODE'
 import { readFileSync } from "node:fs";
 const databaseUrl = new URL(readFileSync(process.argv[2], "utf8").trim());
-if (!["postgres:", "postgresql:"].includes(databaseUrl.protocol) ||
-    !databaseUrl.username || !databaseUrl.password || !databaseUrl.hostname || !databaseUrl.pathname.slice(1)) {
-  throw new Error("worker database URL secret is not an explicit PostgreSQL runtime URL");
+if (databaseUrl.protocol !== "postgresql:" ||
+    databaseUrl.username !== "topomare_mergin_worker" ||
+    !databaseUrl.password || databaseUrl.hostname !== "database" ||
+    databaseUrl.port !== "5432" || databaseUrl.pathname !== "/topomare" ||
+    databaseUrl.search || databaseUrl.hash) {
+  throw new Error("worker database URL must use only the dedicated topomare_mergin_worker login");
 }
 const credential = JSON.parse(readFileSync(process.argv[3], "utf8"));
 if (Object.keys(credential).sort().join(",") !== "login,password" ||

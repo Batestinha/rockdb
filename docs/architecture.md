@@ -40,7 +40,15 @@ one visibility; the initial promotion event seals the snapshot's protected
 blob and verified-export evidence links. Catalog submission must echo that
 revision, visibility, and snapshot SHA-256. If any Rockdev child changes after
 review, submission fails and a new snapshot is required. Rockdev submits only
-through the catalog proposal service and never writes published catalog tables.
+through a Catalog-owned sealed-snapshot database function in the same
+transaction as its receipt; the ordinary API role has zero direct Catalog DML.
+Proposal review/publication/media import use a dedicated Catalog publisher
+pool, while Mergin uses a separate intake-only login with no Catalog access or
+submission-function privilege. Its reconciliation writes are limited to the
+named intake/cursor columns; the only IAM lock capability is a no-argument
+owner-defined function for the exact Rockdev application enabled flag. The
+worker can also execute the pure immutable naming helper required by the
+Rockdev outbox shape constraint; that helper reads and mutates no state.
 
 The Rockdev hierarchy is a working view of sites, boulders, protected photos,
 and Drawpile line records. It is intentionally separate from Catalog's
