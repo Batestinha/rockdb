@@ -46,6 +46,80 @@ Account and project provisioning is deliberately a separate, audited operator
 step. This milestone does not automate deletion, rename, shared accounts, or
 credential fallback.
 
+## Project assembly and client acceptance
+
+Run the offline project validator from the exact release commit before creating
+any upstream project:
+
+```bash
+node --disable-warning=ExperimentalWarning \
+  ops/mergin-production/scripts/validate-project.mjs
+node --disable-warning=ExperimentalWarning \
+  ops/mergin-production/scripts/tests/project-policy-test.mjs
+```
+
+In a new protected, empty release workspace, copy `rockdev-field-v1.qgs`,
+materialize `rockdev.gpkg` from `rockdev-field-v1.sql`, and record SHA-256
+digests for both. The equivalent explicit assembly is:
+
+```bash
+umask 077
+install -m 0600 ops/mergin-production/project/rockdev-field-v1.qgs \
+  /approved/empty/release-workspace/rockdev-field-v1.qgs
+sqlite3 -bail /approved/empty/release-workspace/rockdev.gpkg \
+  < ops/mergin-production/project/rockdev-field-v1.sql
+sha256sum /approved/empty/release-workspace/rockdev-field-v1.qgs \
+  /approved/empty/release-workspace/rockdev.gpkg
+```
+
+Resolve and inspect the exact approved path before running these commands; the
+workspace must not be an existing Mergin checkout or any deployed data volume.
+Do not add fixture rows, rename a layer, add a companion payload, or point a
+layer outside that workspace. The QGIS project intentionally stores attachment
+paths relative to the project root. The GeoPackage contains only untrusted
+field observations; it has no Catalog or canonical Rockdev write path.
+
+Use exactly the `NOT_ACCEPTED` candidates in
+`project/client-support-matrix.json`. Record the operating-system build and
+device model in a protected copy of
+`project/manual-client-acceptance.template.json`; retain only actor labels and
+opaque Topomare IDs in redacted evidence. Then perform, in order:
+
+1. With QGIS Desktop `4.2.1` and Mergin plugin `2026.5.0`, open the materialized
+   project without repair warnings. Create and sync an area, development site,
+   boulder, and photo row through the configured relation forms. Confirm all
+   four stable IDs are lowercase UUIDs and every relation uses those IDs rather
+   than `fid`.
+2. With the exact Android arm64 Mergin mobile `2026.3.2` artifact and digest in
+   the matrix, download the project, go offline, create/edit the same hierarchy,
+   capture JPEG/PNG/WebP evidence as applicable, enter every declared metadata
+   field, return online, and sync. Confirm the attachment and its GeoPackage row
+   land in one immutable version.
+3. Download each historical attachment, independently compute its byte length,
+   SHA-256, media type, and decoded dimensions, and compare all five facts with
+   both the immutable manifest and the row declaration. A mismatch fails the
+   release; it is never corrected by trusting or rewriting the declaration.
+4. Exercise two separately linked field actors offline from the same baseline.
+   Prove the supported concurrent-edit result, stale-client rejection,
+   retry/rebase UX, sequential author attribution, and stable relations after
+   synchronization. Do not accept blended or fallback authorship.
+5. Disable one projected account centrally and prove new download/sync attempts
+   fail while prior immutable version attribution and the other actor remain
+   intact. Do not rename, recycle, or share the account.
+6. Record the current `rockdev.gpkg` manifest digest, change and save only a
+   harmless QGIS display/configuration setting, and sync it. Prove the new
+   version changes the project file but not the GeoPackage digest or GeoDiff;
+   then prove the worker advances exactly once with an attributed domain no-op
+   and no accepted/quarantined domain changes.
+7. Complete every template observation, attach redacted version IDs/digests and
+   failure/retry evidence, and obtain the named release decision. A follow-up
+   reviewed release commit may mark the exact matrix accepted only from this
+   evidence; this static milestone itself remains `NOT_RUN`.
+
+This procedure is manual by design. The static checks do not substitute for a
+physical desktop/mobile pass, live CE account behavior, attachment byte import,
+or the coordinated production restore rehearsal.
+
 ## Enabling intake
 
 Before enabling polling, query the registered project and record its immutable

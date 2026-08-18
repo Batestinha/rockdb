@@ -19,8 +19,9 @@ require_value() {
   [[ -n "${!name:-}" ]] || die "${name} is required"
 }
 
-require_command docker
 require_command node
+node --disable-warning=ExperimentalWarning "${runtime_dir}/scripts/validate-project.mjs" >/dev/null
+require_command docker
 require_command stat
 require_command readlink
 docker compose version >/dev/null 2>&1 || die 'Docker Compose v2 is required'

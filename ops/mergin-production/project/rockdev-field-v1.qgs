@@ -1,0 +1,168 @@
+<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>
+<qgis version="4.2.1" projectname="Topomare Rockdev field v1">
+  <homePath path=""/>
+  <title>Topomare Rockdev field v1</title>
+  <projectCrs>
+    <spatialrefsys nativeFormat="Wkt">
+      <wkt>GEOGCRS[&quot;WGS 84&quot;,DATUM[&quot;World Geodetic System 1984&quot;,ELLIPSOID[&quot;WGS 84&quot;,6378137,298.257223563,LENGTHUNIT[&quot;metre&quot;,1]]],PRIMEM[&quot;Greenwich&quot;,0,ANGLEUNIT[&quot;degree&quot;,0.0174532925199433]],CS[ellipsoidal,2],AXIS[&quot;geodetic latitude (Lat)&quot;,north,ORDER[1],ANGLEUNIT[&quot;degree&quot;,0.0174532925199433]],AXIS[&quot;geodetic longitude (Lon)&quot;,east,ORDER[2],ANGLEUNIT[&quot;degree&quot;,0.0174532925199433]],ID[&quot;EPSG&quot;,4326]]</wkt>
+      <authid>EPSG:4326</authid>
+      <description>WGS 84</description>
+      <projectionacronym>longlat</projectionacronym>
+      <ellipsoidacronym>EPSG:7030</ellipsoidacronym>
+      <geographicflag>true</geographicflag>
+    </spatialrefsys>
+  </projectCrs>
+  <layer-tree-group checked="Qt::Checked" expanded="1" name="">
+    <layer-tree-layer checked="Qt::Checked" expanded="1" id="development_sites_rockdev_field_v1" name="Development sites" source="./rockdev.gpkg|layername=development_sites" providerKey="ogr"/>
+    <layer-tree-layer checked="Qt::Checked" expanded="1" id="areas_rockdev_field_v1" name="Areas" source="./rockdev.gpkg|layername=areas" providerKey="ogr"/>
+    <layer-tree-layer checked="Qt::Checked" expanded="1" id="boulders_rockdev_field_v1" name="Boulders" source="./rockdev.gpkg|layername=boulders" providerKey="ogr"/>
+    <layer-tree-layer checked="Qt::Checked" expanded="1" id="photo_submissions_rockdev_field_v1" name="Photo submissions" source="./rockdev.gpkg|layername=photo_submissions" providerKey="ogr"/>
+  </layer-tree-group>
+  <relations>
+    <relation strength="Association" referencingLayer="areas_rockdev_field_v1" referencedLayer="areas_rockdev_field_v1" name="Sub-areas" id="areas_parent">
+      <fieldRef referencingField="parent_area_id" referencedField="id"/>
+    </relation>
+    <relation strength="Association" referencingLayer="development_sites_rockdev_field_v1" referencedLayer="areas_rockdev_field_v1" name="Development sites" id="sites_area">
+      <fieldRef referencingField="area_id" referencedField="id"/>
+    </relation>
+    <relation strength="Association" referencingLayer="boulders_rockdev_field_v1" referencedLayer="development_sites_rockdev_field_v1" name="Boulders" id="boulders_site">
+      <fieldRef referencingField="site_id" referencedField="id"/>
+    </relation>
+    <relation strength="Association" referencingLayer="photo_submissions_rockdev_field_v1" referencedLayer="boulders_rockdev_field_v1" name="Photos" id="photos_boulder">
+      <fieldRef referencingField="boulder_id" referencedField="id"/>
+    </relation>
+  </relations>
+  <projectlayers>
+    <maplayer type="vector" geometry="NoGeometry" readOnly="0" autoRefreshTime="0" autoRefreshMode="Disabled">
+      <id>areas_rockdev_field_v1</id>
+      <datasource>./rockdev.gpkg|layername=areas</datasource>
+      <layername>Areas</layername>
+      <provider encoding="UTF-8">ogr</provider>
+      <fieldConfiguration>
+        <field name="fid" configurationFlags="None"><editWidget type="TextEdit"><config><Option/></config></editWidget></field>
+        <field name="id" configurationFlags="None"><editWidget type="UuidGenerator"><config><Option/></config></editWidget></field>
+        <field name="parent_area_id" configurationFlags="None"><editWidget type="RelationReference"><config><Option type="Map"><Option name="AllowAddFeatures" value="true" type="bool"/><Option name="AllowNULL" value="true" type="bool"/><Option name="MapIdentification" value="false" type="bool"/><Option name="ReadOnly" value="false" type="bool"/><Option name="Relation" value="areas_parent" type="QString"/><Option name="ShowOpenFormButton" value="true" type="bool"/></Option></config></editWidget></field>
+        <field name="name" configurationFlags="None"><editWidget type="TextEdit"><config><Option type="Map"><Option name="IsMultiline" value="false" type="bool"/><Option name="UseHtml" value="false" type="bool"/></Option></config></editWidget></field>
+        <field name="observed_at" configurationFlags="None"><editWidget type="DateTime"><config><Option type="Map"><Option name="allow_null" value="false" type="bool"/><Option name="calendar_popup" value="true" type="bool"/><Option name="display_format" value="yyyy-MM-dd HH:mm:ss t" type="QString"/><Option name="field_format" value="yyyy-MM-ddTHH:mm:ss.zzzttt" type="QString"/><Option name="field_format_overwrite" value="true" type="bool"/><Option name="field_iso_format" value="false" type="bool"/></Option></config></editWidget></field>
+      </fieldConfiguration>
+      <aliases>
+        <alias field="fid" index="0" name="Internal row ID"/><alias field="id" index="1" name="Stable area UUID"/><alias field="parent_area_id" index="2" name="Parent area"/><alias field="name" index="3" name="Area name"/><alias field="observed_at" index="4" name="Observed at"/>
+      </aliases>
+      <defaults>
+        <default field="fid" expression="" applyOnUpdate="0"/>
+        <default field="id" expression="uuid(&apos;WithoutBraces&apos;)" applyOnUpdate="0"/>
+        <default field="parent_area_id" expression="" applyOnUpdate="0"/>
+        <default field="name" expression="" applyOnUpdate="0"/>
+        <default field="observed_at" expression="format_date(now(), &apos;yyyy-MM-ddTHH:mm:ss.zzzttt&apos;)" applyOnUpdate="0"/>
+      </defaults>
+      <constraints>
+        <constraint field="fid" constraints="3" notnull_strength="1" unique_strength="1" exp_strength="0"/>
+        <constraint field="id" constraints="7" notnull_strength="1" unique_strength="1" exp_strength="1"/>
+        <constraint field="parent_area_id" constraints="4" notnull_strength="0" unique_strength="0" exp_strength="1"/>
+        <constraint field="name" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/>
+        <constraint field="observed_at" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/>
+      </constraints>
+      <constraintExpressions>
+        <constraint field="fid" exp="" desc=""/>
+        <constraint field="id" exp="regexp_match(&quot;id&quot;, &apos;^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$&apos;)" desc="Use a lowercase RFC 4122 UUID without braces."/>
+        <constraint field="parent_area_id" exp="&quot;parent_area_id&quot; IS NULL OR regexp_match(&quot;parent_area_id&quot;, &apos;^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$&apos;)" desc="Choose a stable parent-area UUID, never a FID."/>
+        <constraint field="name" exp="&quot;name&quot; = trim(&quot;name&quot;) AND length(&quot;name&quot;) BETWEEN 1 AND 240" desc="Enter 1 to 240 characters without outer whitespace."/>
+        <constraint field="observed_at" exp="regexp_match(&quot;observed_at&quot;, &apos;^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})$&apos;)" desc="Use an ISO 8601 timestamp with an explicit UTC offset."/>
+      </constraintExpressions>
+      <editform tolerant="1"></editform><editforminit></editforminit><editforminitcodesource>0</editforminitcodesource><editforminitfilepath></editforminitfilepath><editforminitcode><![CDATA[]]></editforminitcode>
+      <featformsuppress>0</featformsuppress><editorlayout>generatedlayout</editorlayout>
+      <editable><field name="fid" editable="0"/><field name="id" editable="0"/><field name="parent_area_id" editable="1"/><field name="name" editable="1"/><field name="observed_at" editable="1"/></editable>
+      <widgets><widget name="areas_parent"><config type="Map"><Option name="nm-rel" value="" type="QString"/></config></widget><widget name="sites_area"><config type="Map"><Option name="nm-rel" value="" type="QString"/></config></widget></widgets>
+      <previewExpression>coalesce(&quot;name&quot;, &quot;id&quot;)</previewExpression>
+    </maplayer>
+    <maplayer type="vector" geometry="Point" readOnly="0" autoRefreshTime="0" autoRefreshMode="Disabled">
+      <id>development_sites_rockdev_field_v1</id>
+      <datasource>./rockdev.gpkg|layername=development_sites</datasource>
+      <layername>Development sites</layername>
+      <srs><spatialrefsys nativeFormat="Wkt"><authid>EPSG:4326</authid><description>WGS 84</description><projectionacronym>longlat</projectionacronym><ellipsoidacronym>EPSG:7030</ellipsoidacronym><geographicflag>true</geographicflag></spatialrefsys></srs>
+      <provider encoding="UTF-8">ogr</provider>
+      <fieldConfiguration>
+        <field name="fid" configurationFlags="None"><editWidget type="TextEdit"><config><Option/></config></editWidget></field>
+        <field name="id" configurationFlags="None"><editWidget type="UuidGenerator"><config><Option/></config></editWidget></field>
+        <field name="area_id" configurationFlags="None"><editWidget type="RelationReference"><config><Option type="Map"><Option name="AllowAddFeatures" value="true" type="bool"/><Option name="AllowNULL" value="true" type="bool"/><Option name="MapIdentification" value="false" type="bool"/><Option name="ReadOnly" value="false" type="bool"/><Option name="Relation" value="sites_area" type="QString"/><Option name="ShowOpenFormButton" value="true" type="bool"/></Option></config></editWidget></field>
+        <field name="name" configurationFlags="None"><editWidget type="TextEdit"><config><Option type="Map"><Option name="IsMultiline" value="false" type="bool"/><Option name="UseHtml" value="false" type="bool"/></Option></config></editWidget></field>
+        <field name="site_state" configurationFlags="None"><editWidget type="ValueMap"><config><Option type="Map"><Option name="map" type="List"><Option type="Map"><Option name="Potential — unvisited" value="POTENTIAL_UNVISITED" type="QString"/></Option><Option type="Map"><Option name="Scouted" value="SCOUTED" type="QString"/></Option><Option type="Map"><Option name="Busted" value="BUSTED" type="QString"/></Option><Option type="Map"><Option name="Development started" value="DEVELOPMENT_STARTED" type="QString"/></Option><Option type="Map"><Option name="Development advanced" value="DEVELOPMENT_ADVANCED" type="QString"/></Option></Option></Option></config></editWidget></field>
+        <field name="potential" configurationFlags="None"><editWidget type="Range"><config><Option type="Map"><Option name="AllowNull" value="true" type="bool"/><Option name="Min" value="1" type="int"/><Option name="Max" value="3" type="int"/><Option name="Step" value="1" type="int"/></Option></config></editWidget></field>
+        <field name="transition_reason" configurationFlags="None"><editWidget type="TextEdit"><config><Option type="Map"><Option name="IsMultiline" value="true" type="bool"/><Option name="UseHtml" value="false" type="bool"/></Option></config></editWidget></field>
+        <field name="observed_at" configurationFlags="None"><editWidget type="DateTime"><config><Option type="Map"><Option name="allow_null" value="false" type="bool"/><Option name="calendar_popup" value="true" type="bool"/><Option name="display_format" value="yyyy-MM-dd HH:mm:ss t" type="QString"/><Option name="field_format" value="yyyy-MM-ddTHH:mm:ss.zzzttt" type="QString"/><Option name="field_format_overwrite" value="true" type="bool"/><Option name="field_iso_format" value="false" type="bool"/></Option></config></editWidget></field>
+      </fieldConfiguration>
+      <aliases>
+        <alias field="fid" index="0" name="Internal row ID"/><alias field="id" index="1" name="Stable site UUID"/><alias field="area_id" index="2" name="Area"/><alias field="name" index="3" name="Site name"/><alias field="site_state" index="4" name="State"/><alias field="potential" index="5" name="Potential (1–3, scouted only)"/><alias field="transition_reason" index="6" name="Transition reason"/><alias field="observed_at" index="7" name="Observed at"/>
+      </aliases>
+      <defaults>
+        <default field="fid" expression="" applyOnUpdate="0"/><default field="id" expression="uuid(&apos;WithoutBraces&apos;)" applyOnUpdate="0"/><default field="area_id" expression="" applyOnUpdate="0"/><default field="name" expression="" applyOnUpdate="0"/><default field="site_state" expression="&apos;POTENTIAL_UNVISITED&apos;" applyOnUpdate="0"/><default field="potential" expression="" applyOnUpdate="0"/><default field="transition_reason" expression="" applyOnUpdate="0"/><default field="observed_at" expression="format_date(now(), &apos;yyyy-MM-ddTHH:mm:ss.zzzttt&apos;)" applyOnUpdate="0"/>
+      </defaults>
+      <constraints>
+        <constraint field="fid" constraints="3" notnull_strength="1" unique_strength="1" exp_strength="0"/><constraint field="id" constraints="7" notnull_strength="1" unique_strength="1" exp_strength="1"/><constraint field="area_id" constraints="4" notnull_strength="0" unique_strength="0" exp_strength="1"/><constraint field="name" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="site_state" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="potential" constraints="4" notnull_strength="0" unique_strength="0" exp_strength="1"/><constraint field="transition_reason" constraints="4" notnull_strength="0" unique_strength="0" exp_strength="1"/><constraint field="observed_at" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/>
+      </constraints>
+      <constraintExpressions>
+        <constraint field="fid" exp="" desc=""/><constraint field="id" exp="regexp_match(&quot;id&quot;, &apos;^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$&apos;)" desc="Use a lowercase RFC 4122 UUID without braces."/><constraint field="area_id" exp="&quot;area_id&quot; IS NULL OR regexp_match(&quot;area_id&quot;, &apos;^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$&apos;)" desc="Choose a stable area UUID, never a FID."/><constraint field="name" exp="&quot;name&quot; = trim(&quot;name&quot;) AND length(&quot;name&quot;) BETWEEN 1 AND 240" desc="Enter 1 to 240 characters without outer whitespace."/><constraint field="site_state" exp="array_contains(array(&apos;POTENTIAL_UNVISITED&apos;,&apos;SCOUTED&apos;,&apos;BUSTED&apos;,&apos;DEVELOPMENT_STARTED&apos;,&apos;DEVELOPMENT_ADVANCED&apos;), &quot;site_state&quot;)" desc="Choose a declared Rockdev state."/><constraint field="potential" exp="(&quot;site_state&quot; = &apos;SCOUTED&apos; AND &quot;potential&quot; BETWEEN 1 AND 3) OR (&quot;site_state&quot; &lt;&gt; &apos;SCOUTED&apos; AND &quot;potential&quot; IS NULL)" desc="Potential is required only for SCOUTED and must be 1 to 3."/><constraint field="transition_reason" exp="&quot;transition_reason&quot; IS NULL OR (&quot;transition_reason&quot; = trim(&quot;transition_reason&quot;) AND length(&quot;transition_reason&quot;) BETWEEN 1 AND 2000)" desc="If present, enter at most 2000 characters without outer whitespace."/><constraint field="observed_at" exp="regexp_match(&quot;observed_at&quot;, &apos;^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})$&apos;)" desc="Use an ISO 8601 timestamp with an explicit UTC offset."/>
+      </constraintExpressions>
+      <editform tolerant="1"></editform><editforminit></editforminit><editforminitcodesource>0</editforminitcodesource><editforminitfilepath></editforminitfilepath><editforminitcode><![CDATA[]]></editforminitcode>
+      <featformsuppress>0</featformsuppress><editorlayout>generatedlayout</editorlayout>
+      <editable><field name="fid" editable="0"/><field name="id" editable="0"/><field name="area_id" editable="1"/><field name="name" editable="1"/><field name="site_state" editable="1"/><field name="potential" editable="1"/><field name="transition_reason" editable="1"/><field name="observed_at" editable="1"/></editable>
+      <widgets><widget name="boulders_site"><config type="Map"><Option name="nm-rel" value="" type="QString"/></config></widget></widgets>
+      <previewExpression>coalesce(&quot;name&quot;, &quot;id&quot;)</previewExpression>
+    </maplayer>
+    <maplayer type="vector" geometry="NoGeometry" readOnly="0" autoRefreshTime="0" autoRefreshMode="Disabled">
+      <id>boulders_rockdev_field_v1</id>
+      <datasource>./rockdev.gpkg|layername=boulders</datasource>
+      <layername>Boulders</layername>
+      <provider encoding="UTF-8">ogr</provider>
+      <fieldConfiguration>
+        <field name="fid" configurationFlags="None"><editWidget type="TextEdit"><config><Option/></config></editWidget></field>
+        <field name="id" configurationFlags="None"><editWidget type="UuidGenerator"><config><Option/></config></editWidget></field>
+        <field name="site_id" configurationFlags="None"><editWidget type="RelationReference"><config><Option type="Map"><Option name="AllowAddFeatures" value="false" type="bool"/><Option name="AllowNULL" value="false" type="bool"/><Option name="MapIdentification" value="false" type="bool"/><Option name="ReadOnly" value="false" type="bool"/><Option name="Relation" value="boulders_site" type="QString"/><Option name="ShowOpenFormButton" value="true" type="bool"/></Option></config></editWidget></field>
+        <field name="name" configurationFlags="None"><editWidget type="TextEdit"><config><Option type="Map"><Option name="IsMultiline" value="false" type="bool"/><Option name="UseHtml" value="false" type="bool"/></Option></config></editWidget></field>
+        <field name="notes" configurationFlags="None"><editWidget type="TextEdit"><config><Option type="Map"><Option name="IsMultiline" value="true" type="bool"/><Option name="UseHtml" value="false" type="bool"/></Option></config></editWidget></field>
+        <field name="observed_at" configurationFlags="None"><editWidget type="DateTime"><config><Option type="Map"><Option name="allow_null" value="false" type="bool"/><Option name="calendar_popup" value="true" type="bool"/><Option name="display_format" value="yyyy-MM-dd HH:mm:ss t" type="QString"/><Option name="field_format" value="yyyy-MM-ddTHH:mm:ss.zzzttt" type="QString"/><Option name="field_format_overwrite" value="true" type="bool"/><Option name="field_iso_format" value="false" type="bool"/></Option></config></editWidget></field>
+      </fieldConfiguration>
+      <aliases><alias field="fid" index="0" name="Internal row ID"/><alias field="id" index="1" name="Stable boulder UUID"/><alias field="site_id" index="2" name="Development site"/><alias field="name" index="3" name="Boulder name"/><alias field="notes" index="4" name="Notes"/><alias field="observed_at" index="5" name="Observed at"/></aliases>
+      <defaults><default field="fid" expression="" applyOnUpdate="0"/><default field="id" expression="uuid(&apos;WithoutBraces&apos;)" applyOnUpdate="0"/><default field="site_id" expression="" applyOnUpdate="0"/><default field="name" expression="" applyOnUpdate="0"/><default field="notes" expression="" applyOnUpdate="0"/><default field="observed_at" expression="format_date(now(), &apos;yyyy-MM-ddTHH:mm:ss.zzzttt&apos;)" applyOnUpdate="0"/></defaults>
+      <constraints><constraint field="fid" constraints="3" notnull_strength="1" unique_strength="1" exp_strength="0"/><constraint field="id" constraints="7" notnull_strength="1" unique_strength="1" exp_strength="1"/><constraint field="site_id" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="name" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="notes" constraints="4" notnull_strength="0" unique_strength="0" exp_strength="1"/><constraint field="observed_at" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/></constraints>
+      <constraintExpressions><constraint field="fid" exp="" desc=""/><constraint field="id" exp="regexp_match(&quot;id&quot;, &apos;^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$&apos;)" desc="Use a lowercase RFC 4122 UUID without braces."/><constraint field="site_id" exp="regexp_match(&quot;site_id&quot;, &apos;^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$&apos;)" desc="Choose a stable site UUID, never a FID."/><constraint field="name" exp="&quot;name&quot; = trim(&quot;name&quot;) AND length(&quot;name&quot;) BETWEEN 1 AND 240" desc="Enter 1 to 240 characters without outer whitespace."/><constraint field="notes" exp="&quot;notes&quot; IS NULL OR length(trim(&quot;notes&quot;)) &lt;= 10000" desc="Enter at most 10000 characters."/><constraint field="observed_at" exp="regexp_match(&quot;observed_at&quot;, &apos;^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})$&apos;)" desc="Use an ISO 8601 timestamp with an explicit UTC offset."/></constraintExpressions>
+      <editform tolerant="1"></editform><editforminit></editforminit><editforminitcodesource>0</editforminitcodesource><editforminitfilepath></editforminitfilepath><editforminitcode><![CDATA[]]></editforminitcode>
+      <featformsuppress>0</featformsuppress><editorlayout>generatedlayout</editorlayout>
+      <editable><field name="fid" editable="0"/><field name="id" editable="0"/><field name="site_id" editable="1"/><field name="name" editable="1"/><field name="notes" editable="1"/><field name="observed_at" editable="1"/></editable>
+      <widgets><widget name="photos_boulder"><config type="Map"><Option name="nm-rel" value="" type="QString"/></config></widget></widgets>
+      <previewExpression>coalesce(&quot;name&quot;, &quot;id&quot;)</previewExpression>
+    </maplayer>
+    <maplayer type="vector" geometry="NoGeometry" readOnly="0" autoRefreshTime="0" autoRefreshMode="Disabled">
+      <id>photo_submissions_rockdev_field_v1</id>
+      <datasource>./rockdev.gpkg|layername=photo_submissions</datasource>
+      <layername>Photo submissions</layername>
+      <provider encoding="UTF-8">ogr</provider>
+      <fieldConfiguration>
+        <field name="fid" configurationFlags="None"><editWidget type="TextEdit"><config><Option/></config></editWidget></field>
+        <field name="id" configurationFlags="None"><editWidget type="UuidGenerator"><config><Option/></config></editWidget></field>
+        <field name="boulder_id" configurationFlags="None"><editWidget type="RelationReference"><config><Option type="Map"><Option name="AllowAddFeatures" value="false" type="bool"/><Option name="AllowNULL" value="false" type="bool"/><Option name="MapIdentification" value="false" type="bool"/><Option name="ReadOnly" value="false" type="bool"/><Option name="Relation" value="photos_boulder" type="QString"/><Option name="ShowOpenFormButton" value="true" type="bool"/></Option></config></editWidget></field>
+        <field name="relative_path" configurationFlags="None"><editWidget type="ExternalResource"><config><Option type="Map"><Option name="DocumentViewer" value="1" type="int"/><Option name="DocumentViewerHeight" value="240" type="int"/><Option name="DocumentViewerWidth" value="320" type="int"/><Option name="FileWidget" value="true" type="bool"/><Option name="FileWidgetButton" value="true" type="bool"/><Option name="FileWidgetFilter" value="Images (*.jpg *.jpeg *.png *.webp)" type="QString"/><Option name="RelativeStorage" value="1" type="int"/><Option name="StorageMode" value="0" type="int"/><Option name="StorageType" value="" type="QString"/><Option name="UseLink" value="false" type="bool"/></Option></config></editWidget></field>
+        <field name="sha256" configurationFlags="None"><editWidget type="TextEdit"><config><Option type="Map"><Option name="IsMultiline" value="false" type="bool"/><Option name="UseHtml" value="false" type="bool"/></Option></config></editWidget></field>
+        <field name="byte_size" configurationFlags="None"><editWidget type="Range"><config><Option type="Map"><Option name="AllowNull" value="false" type="bool"/><Option name="Min" value="1" type="qlonglong"/><Option name="Max" value="9007199254740991" type="qlonglong"/><Option name="Step" value="1" type="qlonglong"/></Option></config></editWidget></field>
+        <field name="mime_type" configurationFlags="None"><editWidget type="ValueMap"><config><Option type="Map"><Option name="map" type="List"><Option type="Map"><Option name="JPEG" value="image/jpeg" type="QString"/></Option><Option type="Map"><Option name="PNG" value="image/png" type="QString"/></Option><Option type="Map"><Option name="WebP" value="image/webp" type="QString"/></Option></Option></Option></config></editWidget></field>
+        <field name="width" configurationFlags="None"><editWidget type="Range"><config><Option type="Map"><Option name="AllowNull" value="false" type="bool"/><Option name="Min" value="1" type="int"/><Option name="Max" value="2147483647" type="int"/><Option name="Step" value="1" type="int"/></Option></config></editWidget></field>
+        <field name="height" configurationFlags="None"><editWidget type="Range"><config><Option type="Map"><Option name="AllowNull" value="false" type="bool"/><Option name="Min" value="1" type="int"/><Option name="Max" value="2147483647" type="int"/><Option name="Step" value="1" type="int"/></Option></config></editWidget></field>
+        <field name="captured_at" configurationFlags="None"><editWidget type="DateTime"><config><Option type="Map"><Option name="allow_null" value="false" type="bool"/><Option name="calendar_popup" value="true" type="bool"/><Option name="display_format" value="yyyy-MM-dd HH:mm:ss t" type="QString"/><Option name="field_format" value="yyyy-MM-ddTHH:mm:ss.zzzttt" type="QString"/><Option name="field_format_overwrite" value="true" type="bool"/><Option name="field_iso_format" value="false" type="bool"/></Option></config></editWidget></field>
+      </fieldConfiguration>
+      <aliases><alias field="fid" index="0" name="Internal row ID"/><alias field="id" index="1" name="Stable photo UUID"/><alias field="boulder_id" index="2" name="Boulder"/><alias field="relative_path" index="3" name="Photo attachment"/><alias field="sha256" index="4" name="Declared file SHA-256"/><alias field="byte_size" index="5" name="Declared byte size"/><alias field="mime_type" index="6" name="Declared media type"/><alias field="width" index="7" name="Declared pixel width"/><alias field="height" index="8" name="Declared pixel height"/><alias field="captured_at" index="9" name="Captured at"/></aliases>
+      <defaults><default field="fid" expression="" applyOnUpdate="0"/><default field="id" expression="uuid(&apos;WithoutBraces&apos;)" applyOnUpdate="0"/><default field="boulder_id" expression="" applyOnUpdate="0"/><default field="relative_path" expression="" applyOnUpdate="0"/><default field="sha256" expression="" applyOnUpdate="0"/><default field="byte_size" expression="" applyOnUpdate="0"/><default field="mime_type" expression="" applyOnUpdate="0"/><default field="width" expression="" applyOnUpdate="0"/><default field="height" expression="" applyOnUpdate="0"/><default field="captured_at" expression="format_date(now(), &apos;yyyy-MM-ddTHH:mm:ss.zzzttt&apos;)" applyOnUpdate="0"/></defaults>
+      <constraints><constraint field="fid" constraints="3" notnull_strength="1" unique_strength="1" exp_strength="0"/><constraint field="id" constraints="7" notnull_strength="1" unique_strength="1" exp_strength="1"/><constraint field="boulder_id" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="relative_path" constraints="7" notnull_strength="1" unique_strength="1" exp_strength="1"/><constraint field="sha256" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="byte_size" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="mime_type" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="width" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="height" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/><constraint field="captured_at" constraints="5" notnull_strength="1" unique_strength="0" exp_strength="1"/></constraints>
+      <constraintExpressions><constraint field="fid" exp="" desc=""/><constraint field="id" exp="regexp_match(&quot;id&quot;, &apos;^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$&apos;)" desc="Use a lowercase RFC 4122 UUID without braces."/><constraint field="boulder_id" exp="regexp_match(&quot;boulder_id&quot;, &apos;^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$&apos;)" desc="Choose a stable boulder UUID, never a FID."/><constraint field="relative_path" exp="&quot;relative_path&quot; = trim(&quot;relative_path&quot;) AND length(&quot;relative_path&quot;) BETWEEN 1 AND 1000 AND left(&quot;relative_path&quot;, 1) &lt;&gt; &apos;/&apos; AND strpos(&quot;relative_path&quot;, &apos;\\&apos;) = 0 AND strpos(&quot;relative_path&quot;, &apos;//&apos;) = 0 AND NOT regexp_match(&quot;relative_path&quot;, &apos;(^|/)[.]{1,2}(/|$)&apos;)" desc="Use one normalized path relative to the project; absolute and traversal paths are rejected."/><constraint field="sha256" exp="regexp_match(&quot;sha256&quot;, &apos;^[0-9a-f]{64}$&apos;)" desc="Enter the declared lowercase SHA-256; Rockdev verifies it against downloaded bytes."/><constraint field="byte_size" exp="&quot;byte_size&quot; BETWEEN 1 AND 9007199254740991" desc="Enter the declared positive byte size; Rockdev verifies it against downloaded bytes."/><constraint field="mime_type" exp="array_contains(array(&apos;image/jpeg&apos;,&apos;image/png&apos;,&apos;image/webp&apos;), &quot;mime_type&quot;)" desc="Choose a declared protected-photo media type."/><constraint field="width" exp="&quot;width&quot; BETWEEN 1 AND 2147483647" desc="Enter the declared positive pixel width."/><constraint field="height" exp="&quot;height&quot; BETWEEN 1 AND 2147483647" desc="Enter the declared positive pixel height."/><constraint field="captured_at" exp="regexp_match(&quot;captured_at&quot;, &apos;^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})$&apos;)" desc="Use an ISO 8601 timestamp with an explicit UTC offset."/></constraintExpressions>
+      <editform tolerant="1"></editform><editforminit></editforminit><editforminitcodesource>0</editforminitcodesource><editforminitfilepath></editforminitfilepath><editforminitcode><![CDATA[]]></editforminitcode>
+      <featformsuppress>0</featformsuppress><editorlayout>generatedlayout</editorlayout>
+      <editable><field name="fid" editable="0"/><field name="id" editable="0"/><field name="boulder_id" editable="1"/><field name="relative_path" editable="1"/><field name="sha256" editable="1"/><field name="byte_size" editable="1"/><field name="mime_type" editable="1"/><field name="width" editable="1"/><field name="height" editable="1"/><field name="captured_at" editable="1"/></editable>
+      <widgets/>
+      <previewExpression>coalesce(&quot;relative_path&quot;, &quot;id&quot;)</previewExpression>
+    </maplayer>
+  </projectlayers>
+  <layerorder><layer id="development_sites_rockdev_field_v1"/><layer id="areas_rockdev_field_v1"/><layer id="boulders_rockdev_field_v1"/><layer id="photo_submissions_rockdev_field_v1"/></layerorder>
+  <properties>
+    <Paths><Absolute type="bool">false</Absolute></Paths>
+    <Mergin><PhotoQuality type="int">0</PhotoQuality><Snapping type="int">1</Snapping></Mergin>
+  </properties>
+</qgis>

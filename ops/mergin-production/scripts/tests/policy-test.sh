@@ -3,6 +3,8 @@ set -Eeuo pipefail
 umask 077
 
 runtime_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+node --disable-warning=ExperimentalWarning \
+  "${runtime_dir}/scripts/tests/project-policy-test.mjs" >/dev/null
 test_dir="$(mktemp -d /tmp/topomare-mergin-production-policy.XXXXXX)"
 cleanup() { rm -rf -- "${test_dir}"; }
 trap cleanup EXIT

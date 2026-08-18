@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "topomare.mergin-manual-client-acceptance.v1",
+  "fieldSchemaVersion": "rockdev-field-v1",
+  "status": "NOT_RUN",
+  "startedAt": null,
+  "completedAt": null,
+  "releaseCommit": null,
+  "projectArtifactSha256": null,
+  "geoPackageSha256": null,
+  "upstreamProjectId": null,
+  "upstreamProjectPath": null,
+  "baselineProjectVersion": null,
+  "finalProjectVersion": null,
+  "environment": {
+    "serverImage": "lutraconsulting/merginmaps-backend:2025.7.3@sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40",
+    "serverReportedVersion": "2025.6.2",
+    "serverBuildHash": "8e650d6ba51695ba3071b0a7ed34e864e1773aa8",
+    "desktop": {
+      "platform": "Ubuntu 24.04 LTS x86_64",
+      "platformBuild": null,
+      "qgisVersion": "4.2.1",
+      "merginPluginVersion": "2026.5.0"
+    },
+    "mobile": {
+      "platform": "Android API 36 arm64-v8a",
+      "platformBuild": null,
+      "deviceModel": null,
+      "merginMobileVersion": "2026.3.2",
+      "artifactSha256": "913efaa01273acb2afc28dde90099a876bfd672bdfdddc145e793fbaf18d8241"
+    }
+  },
+  "actors": [
+    {
+      "label": "field_actor_a",
+      "opaqueTopomareUserId": null,
+      "accountProjectionEvidence": null
+    },
+    {
+      "label": "field_actor_b",
+      "opaqueTopomareUserId": null,
+      "accountProjectionEvidence": null
+    },
+    {
+      "label": "rockdev_administrator",
+      "opaqueTopomareUserId": null,
+      "accountProjectionEvidence": null
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "desktop-form-and-relation-round-trip",
+      "status": "NOT_RUN",
+      "evidence": null,
+      "notes": null
+    },
+    {
+      "id": "mobile-offline-form-and-attachment-round-trip",
+      "status": "NOT_RUN",
+      "evidence": null,
+      "notes": null
+    },
+    {
+      "id": "two-actor-offline-concurrency",
+      "status": "NOT_RUN",
+      "evidence": null,
+      "notes": null
+    },
+    {
+      "id": "stale-client-retry-and-rebase",
+      "status": "NOT_RUN",
+      "evidence": null,
+      "notes": null
+    },
+    {
+      "id": "attachment-manifest-and-byte-verification",
+      "status": "NOT_RUN",
+      "evidence": null,
+      "notes": null
+    },
+    {
+      "id": "disabled-account-denial",
+      "status": "NOT_RUN",
+      "evidence": null,
+      "notes": null
+    },
+    {
+      "id": "configuration-only-domain-no-op",
+      "status": "NOT_RUN",
+      "evidence": null,
+      "notes": null
+    }
+  ],
+  "requiredObservations": {
+    "stableUuidRelationsSurviveSync": null,
+    "fidValuesAreNeverUsedAsDomainIdentity": null,
+    "photoManifestAndDownloadedBytesMatch": null,
+    "photoMetadataIsTreatedAsUntrustedUntilVerified": null,
+    "configurationOnlyVersionLeavesRockdevGpkgDigestUnchanged": null,
+    "configurationOnlyVersionAdvancesAsAttributedDomainNoOp": null,
+    "noCompanionOrLegacyPayloadExists": null,
+    "noMerginClientWritesCatalogOrCanonicalRockdevState": null
+  },
+  "redaction": {
+    "containsOnlyActorLabelsAndOpaqueIds": true,
+    "containsNoLoginMaterial": true,
+    "containsNoPrivateOriginOrDeviceIdentifier": true,
+    "rawDiagnosticFilesStoredOutsideRepository": true
+  },
+  "decision": {
+    "approvedBy": null,
+    "approvedAt": null,
+    "result": "NOT_RUN",
+    "exceptions": []
+  }
+}

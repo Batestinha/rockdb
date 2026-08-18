@@ -47,11 +47,46 @@ photo-submission metadata. The extractor validates every domain column,
 GeoPackage metadata, WGS84 point encoding, stable UUID, source hash, GeoDiff
 row identity, and configured row/byte limit before returning changes.
 
-This SQL is a schema fixture, not the completed reviewed QGIS/mobile project.
-Form widgets, attachment capture behavior, offline conflict UX, and supported
-desktop/mobile client acceptance remain release gates. Do not register a
-production project with `field_schema_version = 'rockdev-field-v1'` until the
-reviewed project generated from this schema has passed those gates.
+[`project/rockdev-field-v1.qgs`](project/rockdev-field-v1.qgs) is the reviewed
+static project for that schema. It fixes four project-relative GeoPackage
+layers, UUID-based area/site/boulder/photo relations, create-only UUID and
+timestamp defaults, Rockdev-compatible form constraints, and a relative-path
+photo attachment widget. `fid` is never a domain or relation identity. The
+photo form captures every declaration consumed by the extractor: attachment
+path, SHA-256, byte size, media type, pixel dimensions, and capture time.
+Those values remain untrusted declarations. Stock QGIS does not compute a file
+byte SHA-256 for this form, so the attachment importer must still download and
+verify the immutable historical bytes before protected import.
+
+[`project/client-support-matrix.json`](project/client-support-matrix.json)
+pins the exact desktop/plugin and Android client candidates. Its state is
+deliberately `NOT_ACCEPTED`. The repository contains no claim that QGIS or a
+physical mobile device has opened, edited, synchronized, conflicted, or retried
+this project. Copy
+[`project/manual-client-acceptance.template.json`](project/manual-client-acceptance.template.json)
+to the protected release evidence store and populate only its redacted slots
+during that pass; do not put login material, private origins, or raw diagnostics
+in the repository.
+
+The static artifact is checked without Docker, network access, or a live Mergin
+account:
+
+```bash
+node --disable-warning=ExperimentalWarning \
+  ops/mergin-production/scripts/validate-project.mjs
+node --disable-warning=ExperimentalWarning \
+  ops/mergin-production/scripts/tests/project-policy-test.mjs
+```
+
+The validator materializes the SQL into a temporary GeoPackage, proves the
+exact table/column/foreign-key/geometry contract, checks all project forms and
+relations, rejects macros and external/legacy sources, and enforces
+create-only defaults. A project-file-only Mergin version therefore has no
+project-configured path that mutates a domain row; the sequential worker must
+consume it as the attributed configuration-only domain no-op defined in ADR
+0003. Physical desktop/mobile behavior remains a release gate. Do not register
+or enable a production `rockdev-field-v1` project until the manual pass and the
+other gates in `OPERATIONS.md` are complete.
 
 ## Assemble without deployment
 
