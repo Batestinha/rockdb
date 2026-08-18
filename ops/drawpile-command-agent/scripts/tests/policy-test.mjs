@@ -93,6 +93,10 @@ const runningSmoke = await readFile(
   resolve(runtimeDir, "scripts/smoke-running-image.sh"),
   "utf8",
 );
+const realNativeGate = await readFile(
+  resolve(runtimeDir, "scripts/test-real-native-known-answer.sh"),
+  "utf8",
+);
 if (
   !dockerfile.includes("USER 10001:10001") ||
   !dockerfile.includes("HEALTHCHECK") ||
@@ -119,10 +123,19 @@ if (
   !runningSmoke.includes("--read-only") ||
   !runningSmoke.includes("--cap-drop ALL") ||
   !runningSmoke.includes("--ulimit core=0:0") ||
-  !runningSmoke.includes("dist/healthcheck.js") ||
+  !runningSmoke.includes("topomare-durable-sync-v1") ||
+  !runningSmoke.includes('minVersion: "TLSv1.3"') ||
   /--env [^=]*(?:TOKEN|PASSWORD|SECRET)=[^/]/u.test(runningSmoke)
 ) {
   throw new Error("running image health-smoke policy drifted");
+}
+if (
+  !realNativeGate.includes("TOPOMARE_NATIVE_KNOWN_ANSWER_FILE") ||
+  !realNativeGate.includes("TOPOMARE_NATIVE_KNOWN_ANSWER_GENERATOR") ||
+  !realNativeGate.includes("native-contract-known-answer.json") ||
+  !realNativeGate.includes("dist/write-native-known-answer.js")
+) {
+  throw new Error("real-native outer known-answer gate drifted");
 }
 const example = await readFile(resolve(runtimeDir, ".env.example"), "utf8");
 if (

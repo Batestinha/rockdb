@@ -83,18 +83,58 @@ docker run --detach --name "${container}" --user 10001:10001 \
   "${image}" >/dev/null
 
 for _attempt in $(seq 1 30); do
-  if docker exec "${container}" node --disable-warning=ExperimentalWarning \
-    services/drawpile-command-agent/dist/healthcheck.js; then
+  if docker exec --interactive "${container}" node --input-type=module - <<'NODE'
+import { readFileSync } from "node:fs";
+import { request } from "node:https";
+
+const certificate = readFileSync("/bundle/secrets/tls-certificate");
+try {
+  const result = await new Promise((resolve, reject) => {
+    const probe = request({
+      host: "127.0.0.1",
+      port: 59443,
+      path: "/healthz",
+      method: "GET",
+      ca: certificate,
+      servername: "localhost",
+      minVersion: "TLSv1.3",
+      timeout: 2_000,
+      agent: false,
+    }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      response.once("error", reject);
+      response.once("end", () => resolve({
+        status: response.statusCode,
+        body: Buffer.concat(chunks).toString("utf8"),
+      }));
+    });
+    probe.once("timeout", () => probe.destroy());
+    probe.once("error", reject);
+    probe.end();
+  });
+  if (
+    result.status !== 503 ||
+    result.body !==
+      '{"status":"not_ready","requiredServerCapability":"topomare-durable-sync-v1"}'
+  ) {
+    process.exitCode = 1;
+  }
+} catch {
+  process.exitCode = 1;
+}
+NODE
+  then
     [[ "$(docker inspect --format '{{.State.Running}}' "${container}")" == true ]] || {
-      echo 'command-agent exited after its health check' >&2
+      echo 'command-agent exited after its readiness check' >&2
       exit 1
     }
-    printf 'combined image HTTPS startup and TLS health smoke passed\n'
+    printf 'combined image HTTPS startup and fail-closed readiness smoke passed\n'
     exit 0
   fi
   sleep 1
 done
 
-echo 'combined image did not become healthy' >&2
+echo 'combined image did not expose exact fail-closed readiness' >&2
 docker logs "${container}" >&2 || true
 exit 1

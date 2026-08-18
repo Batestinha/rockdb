@@ -70,6 +70,22 @@ npm run native:known-answer --workspace @topomare/drawpile-command-agent -- \
   SESSION_ULID PHOTO_LAYER_ID ROUTE_LAYER_ID
 ```
 
+The definitive cross-repository gate is executable, not a fake-runner parser:
+
+```sh
+TOPOMARE_NATIVE_INTEGRATION_SCRIPT=/absolute/native-repo/pkg/topomare-command-agent/tests/native-provision.integration.sh \
+TOPOMARE_DRAWPILE_SERVER_IMAGE=registry.example.invalid/topomare/drawpile-srv-durable-sync@sha256:... \
+TOPOMARE_DRAWPILE_NATIVE_IMAGE=registry.example.invalid/topomare/drawpile-native@sha256:... \
+ops/drawpile-command-agent/scripts/test-real-native-known-answer.sh
+```
+
+The wrapper first proves the checked fixture equals the current outer generator.
+The native integration then consumes probe fd3, provision fd3, and provision
+fd6 byte-for-byte, invokes that same generator again with the live provision
+ULID and PHOTO layer ID, and consumes the regenerated route fd3. It must include
+the custom server's SIGKILL/remove/recreate durability and memory-only negative
+cases; a unit fake or hand-edited `jq` envelope is not this gate.
+
 The blocked build provenance records both the immutable native companion image
 used to assemble the agent and the immutable custom Drawpile server image
 required at runtime. The custom server image must have separate provenance that
@@ -78,5 +94,8 @@ continue to identify release `2.3.0` only under that fork/image binding.
 
 `scripts/smoke-image.sh` checks the nonroot combined Node/native image and
 `scripts/smoke-running-image.sh` starts it read-only with disposable
-owner-private file secrets, then exercises the TLS 1.3 health endpoint. Both
-use `TOPOMARE_DRAWPILE_AGENT_SMOKE_IMAGE`; neither sends a Drawpile command.
+owner-private file secrets and no Drawpile listener, then proves the TLS 1.3
+readiness endpoint fails closed with the exact 503 capability response. The
+cross-repository real-native known-answer gate is the positive readiness and
+mutation test. Both smoke scripts use `TOPOMARE_DRAWPILE_AGENT_SMOKE_IMAGE`;
+neither sends a Drawpile command.
