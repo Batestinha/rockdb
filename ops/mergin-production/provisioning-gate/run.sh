@@ -782,7 +782,8 @@ NODE
 }
 
 run_driver() {
-  local mode="$1" label="$2" partial="${evidence_dir}/${label}.json.partial"
+  local mode="$1" label="$2" partial
+  partial="${evidence_dir}/${label}.json.partial"
   "${tsx}" "${driver_file}" "${mode}" >"${partial}"
   validate_json_mode "${partial}" "${mode}" any
   mv -- "${partial}" "${evidence_dir}/${label}.json"
@@ -799,7 +800,8 @@ run_provision() {
 }
 
 capture_initial_counts() {
-  local output_path="$1" partial="${output_path}.partial"
+  local output_path="$1" partial
+  partial="${output_path}.partial"
   docker container exec "${topomare_database_id}" \
     psql --no-psqlrc --username topomare_owner --dbname topomare \
       --tuples-only --no-align --set=ON_ERROR_STOP=1 \

@@ -76,6 +76,14 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(wrapper, /write_manifest "\$\{revoked_manifest\}" active revoked active/u);
   assert.match(wrapper, /write_manifest "\$\{disabled_account_manifest\}" disabled revoked active/u);
   assert.match(wrapper, /write_manifest "\$\{disabled_project_manifest\}" disabled revoked disabled/u);
+  assert.match(
+    wrapper,
+    /run_driver\(\) \{\n\s+local mode="\$1" label="\$2" partial\n\s+partial="\$\{evidence_dir\}\/\$\{label\}\.json\.partial"/u,
+  );
+  assert.match(
+    wrapper,
+    /capture_initial_counts\(\) \{\n\s+local output_path="\$1" partial\n\s+partial="\$\{output_path\}\.partial"/u,
+  );
   assert.match(wrapper, /node "\$\{publish_report\}" "\$\{report_file\}" "\$\{report_path\}"/u);
   assert.match(wrapper, /git -C "\$\{checkout_root\}" archive --format=tar "\$\{commit_sha\}"/u);
   assert.match(
