@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MapAttribution } from "../src/MapAttribution.js";
@@ -9,7 +10,7 @@ import {
 describe("Rockdev OpenStreetMap presentation policy", () => {
   it("links the exact visible credit to the OpenStreetMap copyright page", () => {
     const markup = renderToStaticMarkup(
-      <MapAttribution credit="© OpenStreetMap contributors" />,
+      createElement(MapAttribution, { credit: "© OpenStreetMap contributors" }),
     );
 
     expect(markup).toContain(`href="${OPENSTREETMAP_COPYRIGHT_URL}"`);
