@@ -135,8 +135,10 @@ The report path is optional, absolute, and must not already exist. When set,
 it must be outside the checkout; the gate creates it exactly once with mode
 `0600` and never follows or overwrites an existing destination. The runner
 executes from a private, non-writable archive of the captured Git commit plus
-the lock-verified copied dependency graph, and aborts if the original checkout
-changes before final attestation. The gate must:
+an integrity-checked `npm ci --offline --ignore-scripts` install from the
+archived lock plus the explicit snapshot-local contracts build (never from the
+checkout's `node_modules`), and aborts if the original checkout changes before
+final attestation. The gate must:
 
 1. migrate an empty Topomare database through 025 and create one active
    Rockdev administrator plus two ordinary Topomare users;

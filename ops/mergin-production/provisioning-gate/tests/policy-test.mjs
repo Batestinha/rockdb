@@ -78,12 +78,68 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(wrapper, /write_manifest "\$\{disabled_project_manifest\}" disabled revoked disabled/u);
   assert.match(wrapper, /node "\$\{publish_report\}" "\$\{report_file\}" "\$\{report_path\}"/u);
   assert.match(wrapper, /git -C "\$\{checkout_root\}" archive --format=tar "\$\{commit_sha\}"/u);
-  assert.match(wrapper, /cp --archive --reflink=auto "\$\{checkout_root\}\/node_modules"/u);
-  assert.match(wrapper, /dependency graph contains a link outside the immutable snapshot/u);
-  assert.match(wrapper, /npm --prefix "\$\{source_snapshot\}" ls --all --ignore-scripts/u);
-  assert.match(wrapper, /chmod --recursive u-w,go-rwx "\$\{source_snapshot\}"/u);
-  assert.equal(wrapper.match(/assert_checkout_unchanged \|\| die/gu)?.length, 2);
+  assert.doesNotMatch(wrapper, /cp[^\n]*checkout_root[^\n]*node_modules/u);
+  assert.match(
+    wrapper,
+    /npm --prefix "\$\{stage_one_snapshot\}" ci \\\n+\s*--offline --ignore-scripts --no-audit --no-fund/u,
+  );
+  assert.match(
+    wrapper,
+    /\.\/node_modules\/\.bin\/tsc -p packages\/contracts\/tsconfig\.json --pretty false/u,
+  );
+  assert.match(wrapper, /offline dependency graph contains a link outside the archived snapshot/u);
+  assert.match(wrapper, /chmod --recursive a-w "\$\{stage_one_snapshot\}"/u);
+  assert.match(wrapper, /exec env \\\n+\s*TOPOMARE_MERGIN_GATE_INTERNAL_STAGE='archived-v1'/u);
+  for (const inherited of [
+    "TEST_ROOT",
+    "CHECKOUT_ROOT",
+    "COMMIT_SHA",
+    "COMMIT_TREE",
+    "PACKAGE_LOCK_SHA256",
+  ]) {
+    assert.match(wrapper, new RegExp(`TOPOMARE_MERGIN_GATE_STAGE_${inherited}=`, "u"));
+  }
+  assert.match(wrapper, /archived gate cannot be invoked outside its exact private snapshot/u);
+  assert.match(wrapper, /repo_root="\$\{source_snapshot\}"/u);
+  assert.match(wrapper, /unset[\s\\\n]+BASH_ENV[\s\S]*NODE_OPTIONS NODE_PATH/u);
+  const stageTwoIndex = wrapper.indexOf("[[ \"${internal_stage}\" == 'archived-v1' ]]");
+  const snapshotCwdIndex = wrapper.indexOf('cd -- "${repo_root}"', stageTwoIndex);
+  const stageTwoExternalCheckIndex = wrapper.indexOf("docker compose version", stageTwoIndex);
+  assert.ok(
+    stageTwoIndex >= 0 &&
+      snapshotCwdIndex > stageTwoIndex &&
+      stageTwoExternalCheckIndex > snapshotCwdIndex,
+  );
+  assert.equal(wrapper.match(/assert_checkout_unchanged \|\| die/gu)?.length, 1);
   assert.match(wrapper, /checkoutReverifiedClean: true/u);
+  const archiveIndex = wrapper.indexOf('archive --format=tar "${commit_sha}"');
+  const lockHashIndex = wrapper.indexOf('package_lock_sha256="$(sha256sum');
+  const offlineInstallIndex = wrapper.indexOf('npm --prefix "${stage_one_snapshot}" ci');
+  const contractsBuildIndex = wrapper.indexOf(
+    "./node_modules/.bin/tsc -p packages/contracts/tsconfig.json --pretty false",
+  );
+  const unchangedLockIndex = wrapper.indexOf("offline dependency materialization changed");
+  const linkCheckIndex = wrapper.indexOf("offline dependency graph contains a link");
+  const freezeIndex = wrapper.indexOf('chmod --recursive a-w "${stage_one_snapshot}"');
+  const execIndex = wrapper.indexOf("TOPOMARE_MERGIN_GATE_INTERNAL_STAGE='archived-v1'");
+  assert.ok(
+    archiveIndex >= 0 &&
+      lockHashIndex > archiveIndex &&
+      offlineInstallIndex > lockHashIndex &&
+      contractsBuildIndex > offlineInstallIndex &&
+      unchangedLockIndex > contractsBuildIndex &&
+      linkCheckIndex > unchangedLockIndex &&
+      freezeIndex > linkCheckIndex &&
+      execIndex > freezeIndex,
+  );
+  const teardownIndex = wrapper.lastIndexOf("teardown_resources");
+  const finalAttestationIndex = wrapper.lastIndexOf("assert_checkout_unchanged || die");
+  const reportFinalizeIndex = wrapper.lastIndexOf('mv -- "${report_file}.partial"');
+  assert.ok(
+    teardownIndex >= 0 &&
+      finalAttestationIndex > teardownIndex &&
+      reportFinalizeIndex > finalAttestationIndex,
+  );
   assert.match(wrapper, /topomare\.gate\.run/u);
   assert.doesNotMatch(wrapper, /down\s+--volumes|--remove-orphans/u);
   assert.match(compose, /internal: true/u);
@@ -103,6 +159,19 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(reportPublisher, /constants\.O_NOFOLLOW/u);
   assert.match(reportPublisher, /fchmodSync\(destinationDescriptor, 0o600\)/u);
   assert.doesNotMatch(compose, /^\s*ports:/mu);
+});
+
+test("the live wrapper rejects an unguarded archived-stage invocation", async () => {
+  const result = spawnSync(fileURLToPath(wrapperPath), [], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH ?? "",
+      TOPOMARE_MERGIN_GATE_INTERNAL_STAGE: "archived-v1",
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /archived gate received an invalid private root/u);
+  assert.doesNotMatch(result.stderr, /Docker|Compose/u);
 });
 
 test("retained reports are created once with mode 0600 and never overwrite", async () => {
