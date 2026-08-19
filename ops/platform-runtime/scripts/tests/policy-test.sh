@@ -142,6 +142,11 @@ for required_smoke in \
     exit 1
   }
 done
+grep -Fq -- '--format '\''{{.Id}}{{"\t"}}{{.Size}}{{"\t"}}{{.Config.User}}'\''' \
+  "${build_images}" || {
+  printf '%s\n' 'platform image result rows do not use real tab delimiters' >&2
+  exit 1
+}
 
 ghcr_build_images=(
   'ghcr.io/batestinha/topomare-api:1.0.0-precutover.2'

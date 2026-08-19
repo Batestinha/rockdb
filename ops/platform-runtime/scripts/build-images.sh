@@ -63,7 +63,7 @@ for specification in \
   [[ "${tag}" =~ ^[a-z0-9][a-z0-9./_-]*:[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ||
     platform_die "invalid local build tag: ${tag}"
   docker buildx build "${common_args[@]}" --target "${target}" --tag "${tag}" --load "${repository_root}"
-  image_result="$(docker image inspect --format '{{.Id}}\t{{.Size}}\t{{.Config.User}}' "${tag}")"
+  image_result="$(docker image inspect --format '{{.Id}}{{"\t"}}{{.Size}}{{"\t"}}{{.Config.User}}' "${tag}")"
   printf '%s\t%s\t%s\n' "${target}" "${tag}" "${image_result}" >>"${results}"
   [[ "${target}" != api ]] || api_tag="${tag}"
   [[ "${target}" != media-gateway ]] || media_gateway_tag="${tag}"
