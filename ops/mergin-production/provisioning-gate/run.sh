@@ -139,11 +139,9 @@ run_stage_one() {
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     TMPDIR="${stage_one_test_root}/tmp" \
     NPM_CONFIG_CACHE="${stage_one_test_root}/npm-cache" \
-    NPM_CONFIG_GLOBALCONFIG="${npm_global_config}" \
     NPM_CONFIG_NODE_OPTIONS='' \
     NPM_CONFIG_PREFIX="${stage_one_test_root}/npm-prefix" \
     NPM_CONFIG_SCRIPT_SHELL=/bin/sh \
-    NPM_CONFIG_USERCONFIG="${npm_user_config}" \
     MERGIN_PROVISIONING_GATE_REPORT_PATH="${MERGIN_PROVISIONING_GATE_REPORT_PATH:-}" \
     TOPOMARE_MERGIN_GATE_POSTGIS_IMAGE="${TOPOMARE_MERGIN_GATE_POSTGIS_IMAGE:-}" \
     TOPOMARE_MERGIN_GATE_INTERNAL_STAGE='archived-v1' \
@@ -151,6 +149,8 @@ run_stage_one() {
     TOPOMARE_MERGIN_GATE_STAGE_CHECKOUT_ROOT="${checkout_root}" \
     TOPOMARE_MERGIN_GATE_STAGE_COMMIT_SHA="${commit_sha}" \
     TOPOMARE_MERGIN_GATE_STAGE_COMMIT_TREE="${commit_tree}" \
+    TOPOMARE_MERGIN_GATE_STAGE_NPM_GLOBALCONFIG="${npm_global_config}" \
+    TOPOMARE_MERGIN_GATE_STAGE_NPM_USERCONFIG="${npm_user_config}" \
     TOPOMARE_MERGIN_GATE_STAGE_PACKAGE_LOCK_SHA256="${package_lock_sha256}" \
     "${stage_two_script}"
   die 'could not execute the archived stage-two gate wrapper'
@@ -166,6 +166,8 @@ test_root="${TOPOMARE_MERGIN_GATE_STAGE_TEST_ROOT:-}"
 checkout_root="${TOPOMARE_MERGIN_GATE_STAGE_CHECKOUT_ROOT:-}"
 commit_sha="${TOPOMARE_MERGIN_GATE_STAGE_COMMIT_SHA:-}"
 commit_tree="${TOPOMARE_MERGIN_GATE_STAGE_COMMIT_TREE:-}"
+npm_global_config="${TOPOMARE_MERGIN_GATE_STAGE_NPM_GLOBALCONFIG:-}"
+npm_user_config="${TOPOMARE_MERGIN_GATE_STAGE_NPM_USERCONFIG:-}"
 package_lock_sha256="${TOPOMARE_MERGIN_GATE_STAGE_PACKAGE_LOCK_SHA256:-}"
 unset \
   TOPOMARE_MERGIN_GATE_INTERNAL_STAGE \
@@ -173,6 +175,8 @@ unset \
   TOPOMARE_MERGIN_GATE_STAGE_CHECKOUT_ROOT \
   TOPOMARE_MERGIN_GATE_STAGE_COMMIT_SHA \
   TOPOMARE_MERGIN_GATE_STAGE_COMMIT_TREE \
+  TOPOMARE_MERGIN_GATE_STAGE_NPM_GLOBALCONFIG \
+  TOPOMARE_MERGIN_GATE_STAGE_NPM_USERCONFIG \
   TOPOMARE_MERGIN_GATE_STAGE_PACKAGE_LOCK_SHA256
 
 [[ "${test_root}" =~ ^/tmp/topomare-mergin-provisioning-gate\.[A-Za-z0-9]{8}$ ]] ||
@@ -180,16 +184,18 @@ unset \
 [[ -d "${test_root}" && ! -L "${test_root}" && -O "${test_root}" ]] &&
   [[ "$(stat -c '%a' "${test_root}")" == '700' ]] ||
   die 'the archived gate private root has an invalid identity'
-[[ "${NPM_CONFIG_USERCONFIG:-}" == "${test_root}/npm-user.conf" ]] &&
-  [[ "${NPM_CONFIG_GLOBALCONFIG:-}" == "${test_root}/npm-global.conf" ]] &&
-  [[ "${NPM_CONFIG_USERCONFIG}" != "${NPM_CONFIG_GLOBALCONFIG}" ]] ||
+[[ "${npm_user_config}" == "${test_root}/npm-user.conf" ]] &&
+  [[ "${npm_global_config}" == "${test_root}/npm-global.conf" ]] &&
+  [[ "${npm_user_config}" != "${npm_global_config}" ]] ||
   die 'the archived gate received invalid npm config paths'
-for npm_config_file in "${NPM_CONFIG_USERCONFIG}" "${NPM_CONFIG_GLOBALCONFIG}"; do
+for npm_config_file in "${npm_user_config}" "${npm_global_config}"; do
   [[ -f "${npm_config_file}" && ! -L "${npm_config_file}" && -O "${npm_config_file}" ]] &&
     [[ "$(stat -c '%a' "${npm_config_file}")" == '400' ]] &&
     [[ ! -s "${npm_config_file}" ]] ||
     die 'the archived gate npm config identity is invalid'
 done
+export NPM_CONFIG_USERCONFIG="${npm_user_config}"
+export NPM_CONFIG_GLOBALCONFIG="${npm_global_config}"
 source_snapshot="${test_root}/source"
 repo_root="${source_snapshot}"
 script_dir="${repo_root}/ops/mergin-production/provisioning-gate"
