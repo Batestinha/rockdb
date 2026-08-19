@@ -100,22 +100,29 @@ describe("effective access", () => {
       }),
     ).toMatchObject({ allowed: true, reason: "ALLOWED" });
 
-    await pool.query(
+    const override = await pool.query<{ id: string }>(
       `
         INSERT INTO iam.permission_overrides (
           principal_id, application_key, permission_key, effect, source, created_by
         ) VALUES ($1, 'rockdev', 'rockdev.view', 'DENY', 'integration-test', $1)
+        RETURNING id
       `,
       [userId],
     );
 
-    expect(
-      await access.check({
-        userId,
-        applicationKey: "rockdev",
-        permissionKey: "rockdev.view",
-      }),
-    ).toMatchObject({ allowed: false, reason: "EXPLICIT_DENY" });
+    try {
+      expect(
+        await access.check({
+          userId,
+          applicationKey: "rockdev",
+          permissionKey: "rockdev.view",
+        }),
+      ).toMatchObject({ allowed: false, reason: "EXPLICIT_DENY" });
+    } finally {
+      await pool.query("DELETE FROM iam.permission_overrides WHERE id = $1::uuid", [
+        override.rows[0]!.id,
+      ]);
+    }
   });
 });
 

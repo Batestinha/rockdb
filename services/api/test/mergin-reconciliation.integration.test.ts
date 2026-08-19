@@ -950,19 +950,33 @@ describe("Mergin reconciliation", () => {
       native_changeset_sha256: "11".padStart(64, "0"),
     });
 
-    const applied = await pool.query<{ accepted: string; protected: string }>(
+    const applied = await pool.query<{
+      accepted: string;
+      noncanonical_payload_hashes: string;
+      protected: string;
+    }>(
       `
         SELECT
           (SELECT count(*)::text FROM rockdev.accepted_events AS event
            JOIN rockdev.intake_batches AS batch ON batch.id = event.intake_batch_id
            WHERE batch.project_id = $1) AS accepted,
+          (SELECT count(*)::text FROM rockdev.accepted_events AS event
+           JOIN rockdev.intake_batches AS batch ON batch.id = event.intake_batch_id
+           WHERE batch.project_id = $1
+             AND event.payload_sha256
+                 <> catalog.canonical_json_sha256(event.payload))
+            AS noncanonical_payload_hashes,
           (SELECT count(*)::text FROM rockdev.protected_photos AS photo
            JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
            WHERE submission.source_project_id = $1) AS protected
       `,
       [project.projectId],
     );
-    expect(applied.rows[0]).toEqual({ accepted: "4", protected: "0" });
+    expect(applied.rows[0]).toEqual({
+      accepted: "4",
+      noncanonical_payload_hashes: "0",
+      protected: "0",
+    });
 
     const photo = await pool.query<{
       uploader_user_id: string;

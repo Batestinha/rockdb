@@ -1410,13 +1410,15 @@ export class MerginReconciliationService {
       entityType,
       entityId,
     );
+    // Keep the bind text-typed so the digest covers the exact canonical JSON
+    // string, not PostgreSQL's whitespace-bearing jsonb display format.
     const event = await client.query<{ id: string }>(
       `
         INSERT INTO rockdev.accepted_events (
           intake_batch_id, entity_type, entity_id, event_type, event_version,
           payload, payload_sha256, actor_user_id, occurred_at
         ) VALUES (
-          $1, $2, $3, $4, $5, $6::jsonb,
+          $1, $2, $3, $4, $5, ($6::text)::jsonb,
           encode(digest(convert_to($6::text, 'UTF8'), 'sha256'), 'hex'), $7, $8
         )
         RETURNING id
