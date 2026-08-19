@@ -13,6 +13,9 @@ identity_runtime_role="topomare_runtime_contract_test"
 identity_importer_database_url="postgresql://${identity_importer_role}:local-test-only-identity-importer@127.0.0.1:${database_port}/${identity_role_database_name}"
 identity_runtime_database_url="postgresql://${identity_runtime_role}:local-test-only-runtime@127.0.0.1:${database_port}/${identity_role_database_name}"
 postgres_image="${TOPOMARE_POSTGRES_IMAGE:-postgis/postgis:16-3.4}"
+drawpile_role_test_image="${TOPOMARE_DRAWPILE_ROLE_TEST_IMAGE:-${postgres_image}}"
+media_retention_role_test_image="${TOPOMARE_MEDIA_RETENTION_ROLE_TEST_IMAGE:-${postgres_image}}"
+mergin_attachment_role_test_image="${TOPOMARE_MERGIN_ATTACHMENT_ROLE_TEST_IMAGE:-${postgres_image}}"
 
 cleanup() {
   TOPOMARE_POSTGRES_IMAGE="$postgres_image" \
@@ -127,6 +130,9 @@ TOPOMARE_IDENTITY_CUTOVER_ADMIN_DATABASE_URL="$identity_role_admin_database_url"
   TOPOMARE_IDENTITY_ROLE_CONTRACT_TEST_DISPOSABLE=1 \
   ./ops/identity-cutover/tests/database-role-contract-test.sh
 ./ops/piwigo-mariadb-reader-test/run.sh
-./ops/drawpile-worker/scripts/tests/database-role-test.sh
-./ops/media-retention-worker/scripts/tests/database-role-test.sh
-./ops/mergin-attachment-worker/scripts/tests/database-role-test.sh
+TOPOMARE_DRAWPILE_ROLE_TEST_IMAGE="${drawpile_role_test_image}" \
+  ./ops/drawpile-worker/scripts/tests/database-role-test.sh
+TOPOMARE_MEDIA_RETENTION_ROLE_TEST_IMAGE="${media_retention_role_test_image}" \
+  ./ops/media-retention-worker/scripts/tests/database-role-test.sh
+TOPOMARE_MERGIN_ATTACHMENT_ROLE_TEST_IMAGE="${mergin_attachment_role_test_image}" \
+  ./ops/mergin-attachment-worker/scripts/tests/database-role-test.sh

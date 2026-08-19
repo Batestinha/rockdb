@@ -449,6 +449,7 @@ actual="$(docker exec -e "PGPASSWORD=${mergin_password}" "${test_name}" \
              AND NOT has_table_privilege(current_user, 'audit.events', 'SELECT,UPDATE,DELETE,TRUNCATE'),
            has_function_privilege(current_user, 'iam.rockdev_mergin_intake_is_enabled()', 'EXECUTE')
              AND has_function_privilege(current_user, 'rockdev.drawpile_route_layer_name(text,text)', 'EXECUTE')
+             AND has_function_privilege(current_user, 'rockdev.enqueue_mergin_attachment_import(uuid,uuid,bigint)', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'rockdev.bump_site_aggregate_revision(uuid)', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'rockdev.bump_site_for_child_change()', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'rockdev.bump_sites_for_area_change()', 'EXECUTE')
