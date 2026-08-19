@@ -3,6 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 import type { RockdevMapTileConfig } from "./config.js";
+import { ROCKDEV_TILE_LAYER_OPTIONS } from "./map-policy.js";
 
 const stateColors: Record<RockdevSiteState, string> = {
   POTENTIAL_UNVISITED: "#1677ff",
@@ -42,7 +43,7 @@ export function SiteMap({
     if (!container.current) return;
     const instance = L.map(container.current, { zoomControl: true }).setView([39.4, -8.2], 7);
     if (tileConfig) {
-      L.tileLayer(tileConfig.urlTemplate, { maxZoom: 20 }).addTo(instance);
+      L.tileLayer(tileConfig.urlTemplate, ROCKDEV_TILE_LAYER_OPTIONS).addTo(instance);
     }
     const markerLayer = L.layerGroup().addTo(instance);
     instance.on("click", (event: L.LeafletMouseEvent) => {

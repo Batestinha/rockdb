@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { RockdevMapTileConfig } from "./config.js";
+import { MapAttribution } from "./MapAttribution.js";
 import { createSite, loadSites, transitionSite } from "./site-api.js";
 import { SiteMap } from "./SiteMap.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
@@ -340,7 +341,7 @@ export function RockdevWorkspace({
                   });
                 }}
               />
-              {tileConfig ? <Typography.Text className="map-attribution" type="secondary">{tileConfig.attribution}</Typography.Text> : null}
+              {tileConfig ? <MapAttribution credit={tileConfig.attribution} /> : null}
             </>
           ) : null}
           {page && view === "HIERARCHY" ? (
