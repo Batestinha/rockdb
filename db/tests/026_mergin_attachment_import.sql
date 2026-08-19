@@ -195,26 +195,27 @@ INSERT INTO rockdev.intake_batches (
 
 INSERT INTO rockdev.development_sites (
   id, name, location, current_state, current_state_version,
-  source_feature_id, current_source_version, created_by, source_project_id
+  source_kind, source_feature_id, current_source_version, created_by,
+  source_project_id
 ) VALUES (
   'a6300000-0000-4000-8000-000000000001', 'Attachment test site',
   ST_SetSRID(ST_MakePoint(-9.1, 38.7), 4326),
   'POTENTIAL_UNVISITED', 1,
-  'a6310000-0000-4000-8000-000000000001', 1,
+  'MERGIN', 'a6310000-0000-4000-8000-000000000001', 1,
   'a6000000-0000-4000-8000-000000000002', 'attachment-test-project'
 );
 INSERT INTO rockdev.boulders (
-  id, site_id, name, source_feature_id, current_source_version,
+  id, site_id, name, source_kind, source_feature_id, current_source_version,
   created_by, source_project_id
 ) VALUES (
   'a6400000-0000-4000-8000-000000000001',
   'a6300000-0000-4000-8000-000000000001', 'Attachment test boulder',
-  'a6410000-0000-4000-8000-000000000001', 1,
+  'MERGIN', 'a6410000-0000-4000-8000-000000000001', 1,
   'a6000000-0000-4000-8000-000000000002', 'attachment-test-project'
 ), (
   'a6400000-0000-4000-8000-000000000002',
   'a6300000-0000-4000-8000-000000000001', 'Attachment test alternate boulder',
-  'a6410000-0000-4000-8000-000000000002', 1,
+  'MERGIN', 'a6410000-0000-4000-8000-000000000002', 1,
   'a6000000-0000-4000-8000-000000000002', 'attachment-test-project'
 );
 
