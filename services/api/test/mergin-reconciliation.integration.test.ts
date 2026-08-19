@@ -687,22 +687,21 @@ describe("Mergin reconciliation", () => {
         projectPath: `field/${randomUUID()}`,
       },
     ];
-    const conflictingLocalLedgers = await Promise.all(
-      conflictingLocalProjects.map((project) =>
-        prepareActiveMerginLedgerFixture(pool, {
-          providerNamespace: project.providerNamespace,
-          workspaceName: "field",
-          actorUserId: registrarUserId,
-          projects: [{
-            projectId: conflictingLocalProjectId,
-            upstreamProjectId: project.upstreamProjectId,
-            projectPath: project.projectPath,
-            fieldSchemaVersion: "rockdev-qgis-v1",
-            creatorUpstreamUserId: 71,
-          }],
-        }),
-      ),
-    );
+    const conflictingLocalLedgers = [];
+    for (const project of conflictingLocalProjects) {
+      conflictingLocalLedgers.push(await prepareActiveMerginLedgerFixture(pool, {
+        providerNamespace: project.providerNamespace,
+        workspaceName: "field",
+        actorUserId: registrarUserId,
+        projects: [{
+          projectId: conflictingLocalProjectId,
+          upstreamProjectId: project.upstreamProjectId,
+          projectPath: project.projectPath,
+          fieldSchemaVersion: "rockdev-qgis-v1",
+          creatorUpstreamUserId: 71,
+        }],
+      }));
+    }
     const conflictingLocalRegistrations = await Promise.allSettled([
       registration.register({
         ...exactRequest,
