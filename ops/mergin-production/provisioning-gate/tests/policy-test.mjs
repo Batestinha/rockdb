@@ -35,6 +35,11 @@ test("the provisioning gate keeps CE audit and worker authorities separate", asy
   assert.match(source, /allAccounts\.size, 3/u);
   assert.match(source, /MERGIN_GATE_WORKER_DATABASE_CREDENTIAL_FILE/u);
   assert.match(source, /current_user: "topomare_mergin_worker"/u);
+  assert.match(
+    source,
+    /SELECT requested_version::text, outcome::text, error_kind, error_code/u,
+  );
+  assert.match(source, /baseline poll attempts: \$\{JSON\.stringify\(result\.attempts\)\}/u);
   assert.doesNotMatch(source, /SELECT 3::text AS expected_ce_user_count/u);
 });
 

@@ -426,6 +426,17 @@ async function readPollState(pool) {
   return result.rows[0];
 }
 
+async function readPollAttemptEvidence(pool) {
+  const result = await pool.query(
+    `SELECT requested_version::text, outcome::text, error_kind, error_code
+     FROM rockdev.mergin_poll_attempts
+     WHERE project_id = $1
+     ORDER BY started_at, id`,
+    [config.localProjectId],
+  );
+  return result.rows;
+}
+
 async function runRealPoller(databaseUrl, writerCredential) {
   const pool = createDatabasePool(databaseUrl);
   try {
@@ -455,7 +466,8 @@ async function runRealPoller(databaseUrl, writerCredential) {
     const before = await readPollState(pool);
     const cycle = await poller.runCycle(randomUUID());
     const after = await readPollState(pool);
-    return { pool, before, cycle, after };
+    const attempts = await readPollAttemptEvidence(pool);
+    return { pool, before, cycle, after, attempts };
   } catch (error) {
     await pool.end();
     throw error;
@@ -518,7 +530,11 @@ async function baselinePoll(input) {
     assert.equal(result.cycle.selectedProjects, 1);
     assert.equal(result.cycle.projectResults.length, 1);
     assert.equal(result.cycle.projectResults[0]?.projectId, config.localProjectId);
-    assert.equal(result.cycle.projectResults[0]?.status, "UP_TO_DATE");
+    assert.equal(
+      result.cycle.projectResults[0]?.status,
+      "UP_TO_DATE",
+      `baseline poll attempts: ${JSON.stringify(result.attempts)}`,
+    );
     assert.equal(result.after.cursor, "0");
     assert.equal(Number(result.after.batches), Number(result.before.batches) + 1);
     assert.equal(Number(result.after.attempts), Number(result.before.attempts) + 2);
@@ -541,6 +557,7 @@ async function baselinePoll(input) {
       before: result.before,
       cycle: result.cycle,
       after: result.after,
+      attempts: result.attempts,
       nativeV0: baseline.rows[0],
     };
   } finally {
