@@ -266,15 +266,23 @@ SELECT rockdev.enqueue_mergin_attachment_import(
   :attachment_source_event_id
 ) AS attachment_import_id \gset
 
+SELECT set_config(
+  'rockdev_test.attachment_import_id', :'attachment_import_id', true
+);
+SELECT set_config(
+  'rockdev_test.attachment_source_event_id', :'attachment_source_event_id', true
+);
+
 DO $test$
 DECLARE
   request rockdev.mergin_attachment_imports%ROWTYPE;
 BEGIN
   SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
-  WHERE id = :'attachment_import_id';
+  WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
   IF request.state <> 'PENDING'
      OR request.id = request.photo_submission_id
-     OR request.source_accepted_event_id <> :attachment_source_event_id
+     OR request.source_accepted_event_id <>
+          current_setting('rockdev_test.attachment_source_event_id')::bigint
      OR request.source_boulder_id <> 'a6400000-0000-4000-8000-000000000001'
      OR request.source_boulder_feature_id <> 'a6410000-0000-4000-8000-000000000001'
      OR request.relative_path <> 'photos/attachment-one.png'
@@ -305,11 +313,16 @@ SELECT rockdev.claim_mergin_attachment_import(
 ) AS attachment_claim \gset
 SELECT (:'attachment_claim'::jsonb ->> 'leaseToken') AS attachment_lease_token \gset
 
+SELECT set_config(
+  'rockdev_test.attachment_lease_token', :'attachment_lease_token', true
+);
+
 DO $test$
 BEGIN
   BEGIN
     PERFORM rockdev.stage_mergin_attachment_import(
-      :'attachment_import_id', :'attachment_lease_token',
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_lease_token')::uuid,
       jsonb_build_object(
         'schemaVersion', 1, 'versionCreatedAt', 'infinity',
         'manifestFileChangeKind', 'UPDATED',
@@ -322,7 +335,7 @@ BEGIN
       ),
       jsonb_build_object(
         'schemaVersion', 1, 'authority', 'MERGIN_IMPORT',
-        'requestId', :'attachment_import_id'::uuid,
+        'requestId', current_setting('rockdev_test.attachment_import_id')::uuid,
         'sourceBinding', jsonb_build_object(
           'schemaVersion', 1, 'kind', 'MERGIN_ATTACHMENT',
           'providerNamespace', 'attachment-test-provider',
@@ -346,7 +359,8 @@ BEGIN
   END;
   IF EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = :'attachment_import_id' AND gateway_request IS NOT NULL
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
+      AND gateway_request IS NOT NULL
   ) THEN
     RAISE EXCEPTION 'invalid staged timestamp mutated durable evidence';
   END IF;
@@ -368,7 +382,7 @@ DECLARE
   );
   gateway_request jsonb := jsonb_build_object(
     'schemaVersion', 1, 'authority', 'MERGIN_IMPORT',
-    'requestId', :'attachment_import_id'::uuid,
+    'requestId', current_setting('rockdev_test.attachment_import_id')::uuid,
     'sourceBinding', jsonb_build_object(
       'schemaVersion', 1, 'kind', 'MERGIN_ATTACHMENT',
       'providerNamespace', 'attachment-test-provider',
@@ -390,7 +404,8 @@ BEGIN
       evidence, '{manifestFileChangeKind}', '"UNCHANGED"'::jsonb
     );
     PERFORM rockdev.stage_mergin_attachment_import(
-      :'attachment_import_id', :'attachment_lease_token',
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_lease_token')::uuid,
       candidate_evidence, gateway_request
     );
     RAISE EXCEPTION 'UNCHANGED attachment evidence was accepted';
@@ -406,7 +421,8 @@ BEGIN
       evidence, '{previousManifestFileSha1}', 'null'::jsonb
     );
     PERFORM rockdev.stage_mergin_attachment_import(
-      :'attachment_import_id', :'attachment_lease_token',
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_lease_token')::uuid,
       candidate_evidence, gateway_request
     );
     RAISE EXCEPTION 'UPDATED attachment evidence with a null prior SHA1 was accepted';
@@ -422,7 +438,8 @@ BEGIN
       evidence, '{previousManifestFileSha1}', to_jsonb(repeat('A', 40))
     );
     PERFORM rockdev.stage_mergin_attachment_import(
-      :'attachment_import_id', :'attachment_lease_token',
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_lease_token')::uuid,
       candidate_evidence, gateway_request
     );
     RAISE EXCEPTION 'uppercase prior attachment SHA1 was accepted';
@@ -444,7 +461,8 @@ BEGIN
   );
   BEGIN
     PERFORM rockdev.stage_mergin_attachment_import(
-      :'attachment_import_id', :'attachment_lease_token',
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_lease_token')::uuid,
       evidence, candidate_gateway_request
     );
     RAISE EXCEPTION 'initial gateway change-kind mismatch was accepted';
@@ -462,7 +480,8 @@ BEGIN
   );
   BEGIN
     PERFORM rockdev.stage_mergin_attachment_import(
-      :'attachment_import_id', :'attachment_lease_token',
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_lease_token')::uuid,
       evidence, candidate_gateway_request
     );
     RAISE EXCEPTION 'initial gateway prior-SHA1 mismatch was accepted';
@@ -475,7 +494,8 @@ BEGIN
 
   IF EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = :'attachment_import_id' AND gateway_request IS NOT NULL
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
+      AND gateway_request IS NOT NULL
   ) THEN
     RAISE EXCEPTION 'invalid provenance attempts mutated the unstaged request';
   END IF;
@@ -532,7 +552,7 @@ DECLARE
 BEGIN
   SELECT * INTO STRICT request
   FROM rockdev.mergin_attachment_imports
-  WHERE id = :'attachment_import_id';
+  WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
   IF request.manifest_file_change_kind <> 'ADDED'
      OR request.previous_manifest_file_sha1 IS NOT NULL
      OR request.manifest_file_sha1 <> repeat('6', 40)
@@ -556,7 +576,8 @@ BEGIN
     RAISE EXCEPTION 'ADDED provenance was not persisted with an explicit null prior SHA1';
   END IF;
   IF NOT rockdev.stage_mergin_attachment_import(
-    request.id, :'attachment_lease_token', exact_evidence,
+    request.id, current_setting('rockdev_test.attachment_lease_token')::uuid,
+    exact_evidence,
     request.gateway_request
   ) THEN
     RAISE EXCEPTION 'exact ADDED staged evidence did not replay';
@@ -564,7 +585,7 @@ BEGIN
 
   BEGIN
     PERFORM rockdev.stage_mergin_attachment_import(
-      request.id, :'attachment_lease_token',
+      request.id, current_setting('rockdev_test.attachment_lease_token')::uuid,
       exact_evidence - 'previousManifestFileSha1', request.gateway_request
     );
     RAISE EXCEPTION 'staged evidence without the explicit prior-SHA1 key was accepted';
@@ -580,7 +601,8 @@ BEGIN
       'previousManifestFileSha1', repeat('5', 40)
     );
     PERFORM rockdev.stage_mergin_attachment_import(
-      request.id, :'attachment_lease_token', conflicting_evidence,
+      request.id, current_setting('rockdev_test.attachment_lease_token')::uuid,
+      conflicting_evidence,
       request.gateway_request
     );
     RAISE EXCEPTION 'ADDED evidence with a prior SHA1 was accepted';
@@ -597,7 +619,8 @@ BEGIN
       'previousManifestFileSha1', repeat('6', 40)
     );
     PERFORM rockdev.stage_mergin_attachment_import(
-      request.id, :'attachment_lease_token', conflicting_evidence,
+      request.id, current_setting('rockdev_test.attachment_lease_token')::uuid,
+      conflicting_evidence,
       request.gateway_request
     );
     RAISE EXCEPTION 'UPDATED evidence with an unchanged prior SHA1 was accepted';
@@ -613,7 +636,8 @@ BEGIN
       'manifestFileChangeKind', 'UPDATED'
     );
     PERFORM rockdev.stage_mergin_attachment_import(
-      request.id, :'attachment_lease_token', conflicting_evidence,
+      request.id, current_setting('rockdev_test.attachment_lease_token')::uuid,
+      conflicting_evidence,
       request.gateway_request
     );
     RAISE EXCEPTION 'UPDATED evidence with a null prior SHA1 was accepted';
@@ -639,7 +663,8 @@ BEGIN
   );
   BEGIN
     PERFORM rockdev.stage_mergin_attachment_import(
-      request.id, :'attachment_lease_token', conflicting_evidence,
+      request.id, current_setting('rockdev_test.attachment_lease_token')::uuid,
+      conflicting_evidence,
       conflicting_gateway_request
     );
     RAISE EXCEPTION 'changed staged provenance replay was accepted';
@@ -681,13 +706,19 @@ SELECT rockdev.claim_mergin_attachment_import(
 SELECT (:'attachment_staged_recovery_claim'::jsonb ->> 'leaseToken')
   AS attachment_staged_recovery_lease_token \gset
 
+SELECT set_config(
+  'rockdev_test.attachment_staged_recovery_claim',
+  :'attachment_staged_recovery_claim', true
+);
+
 DO $test$
 DECLARE
-  staged_claim jsonb := :'attachment_staged_recovery_claim'::jsonb;
+  staged_claim jsonb :=
+    current_setting('rockdev_test.attachment_staged_recovery_claim')::jsonb;
   request rockdev.mergin_attachment_imports%ROWTYPE;
 BEGIN
   SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
-  WHERE id = :'attachment_import_id';
+  WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
   IF (staged_claim ->> 'attempt')::integer <> 10
      OR staged_claim -> 'stagedRequest' IS DISTINCT FROM request.gateway_request
      OR staged_claim -> 'sourceReceipt' <> 'null'::jsonb
@@ -710,7 +741,7 @@ DO $test$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = :'attachment_import_id'
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
       AND state = 'RETRY_WAIT'
       AND failure_attempts = 5
       AND gateway_request IS NOT NULL
@@ -733,13 +764,22 @@ SELECT rockdev.claim_mergin_attachment_import(
 SELECT (:'attachment_publish_claim'::jsonb ->> 'leaseToken')
   AS attachment_publish_lease_token \gset
 
+SELECT set_config(
+  'rockdev_test.attachment_publish_claim', :'attachment_publish_claim', true
+);
+SELECT set_config(
+  'rockdev_test.attachment_publish_lease_token',
+  :'attachment_publish_lease_token', true
+);
+
 DO $test$
 DECLARE
-  publish_claim jsonb := :'attachment_publish_claim'::jsonb;
+  publish_claim jsonb :=
+    current_setting('rockdev_test.attachment_publish_claim')::jsonb;
   request rockdev.mergin_attachment_imports%ROWTYPE;
 BEGIN
   SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
-  WHERE id = :'attachment_import_id';
+  WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
   IF (publish_claim ->> 'attempt')::integer <> 10
      OR publish_claim -> 'stagedRequest' IS DISTINCT FROM request.gateway_request
      OR publish_claim -> 'sourceReceipt' <> 'null'::jsonb
@@ -781,13 +821,18 @@ WITH request AS (
 )
 SELECT value AS attachment_source_receipt FROM receipt \gset
 
+SELECT set_config(
+  'rockdev_test.attachment_source_receipt', :'attachment_source_receipt', true
+);
+
 DO $test$
 DECLARE
   invalid_body jsonb;
   invalid_receipt jsonb;
 BEGIN
   invalid_body := jsonb_set(
-    :'attachment_source_receipt'::jsonb - 'receiptSha256',
+    current_setting('rockdev_test.attachment_source_receipt')::jsonb -
+      'receiptSha256',
     '{object,verifiedAt}', '"infinity"'::jsonb
   );
   invalid_receipt := invalid_body || jsonb_build_object(
@@ -795,7 +840,9 @@ BEGIN
   );
   BEGIN
     PERFORM rockdev.bind_mergin_attachment_source_receipt(
-      :'attachment_import_id', :'attachment_publish_lease_token', invalid_receipt
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_publish_lease_token')::uuid,
+      invalid_receipt
     );
     RAISE EXCEPTION 'non-finite source verifiedAt was accepted';
   EXCEPTION WHEN OTHERS THEN
@@ -816,14 +863,15 @@ DO $test$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = :'attachment_import_id' AND state = 'PUBLISHING'
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
+      AND state = 'PUBLISHING'
       AND source_gateway_receipt IS NOT NULL
       AND promotion_intent IS NULL
       AND protected_gateway_receipt IS NULL
       AND completed_at IS NULL
   ) OR EXISTS (
     SELECT 1 FROM rockdev.protected_photos
-    WHERE id = :'attachment_import_id'
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
   ) THEN
     RAISE EXCEPTION 'stable source receipt was not durably bound before promotion intent';
   END IF;
@@ -834,15 +882,22 @@ SELECT rockdev.begin_mergin_attachment_promotion(
   :'attachment_import_id', :'attachment_publish_lease_token'
 ) AS attachment_promotion_intent \gset
 
+SELECT set_config(
+  'rockdev_test.attachment_promotion_intent', :'attachment_promotion_intent', true
+);
+
 DO $test$
 DECLARE
   request rockdev.mergin_attachment_imports%ROWTYPE;
 BEGIN
   SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
-  WHERE id = :'attachment_import_id';
-  IF request.promotion_intent IS DISTINCT FROM :'attachment_promotion_intent'::jsonb
+  WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
+  IF request.promotion_intent IS DISTINCT FROM
+       current_setting('rockdev_test.attachment_promotion_intent')::jsonb
      OR request.promotion_intent_sha256 IS DISTINCT FROM
-       catalog.canonical_json_sha256(:'attachment_promotion_intent'::jsonb)
+       catalog.canonical_json_sha256(
+         current_setting('rockdev_test.attachment_promotion_intent')::jsonb
+       )
      OR request.protected_gateway_receipt IS NOT NULL
      OR request.promotion_rejection IS NOT NULL THEN
     RAISE EXCEPTION 'promotion intent was not durably bound before gateway effect';
@@ -883,9 +938,15 @@ WITH request AS (
 )
 SELECT value AS attachment_protected_receipt FROM receipt \gset
 
+SELECT set_config(
+  'rockdev_test.attachment_protected_receipt',
+  :'attachment_protected_receipt', true
+);
+
 DO $test$
 DECLARE
-  valid_receipt jsonb := :'attachment_protected_receipt'::jsonb;
+  valid_receipt jsonb :=
+    current_setting('rockdev_test.attachment_protected_receipt')::jsonb;
   malformed_body jsonb;
   malformed_receipt jsonb;
 BEGIN
@@ -898,7 +959,9 @@ BEGIN
   );
   BEGIN
     PERFORM rockdev.bind_mergin_attachment_protected_receipt(
-      :'attachment_import_id', :'attachment_publish_lease_token', malformed_receipt
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_publish_lease_token')::uuid,
+      malformed_receipt
     );
     RAISE EXCEPTION 'missing protected receipt field was accepted';
   EXCEPTION WHEN OTHERS THEN
@@ -909,7 +972,8 @@ BEGIN
   END;
   IF EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = :'attachment_import_id' AND protected_gateway_receipt IS NOT NULL
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
+      AND protected_gateway_receipt IS NOT NULL
   ) THEN
     RAISE EXCEPTION 'malformed protected receipt mutated durable state';
   END IF;
@@ -931,14 +995,16 @@ DECLARE
 BEGIN
   SELECT to_jsonb(request) INTO STRICT before_row
   FROM rockdev.mergin_attachment_imports AS request
-  WHERE id = :'attachment_import_id';
+  WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
   SELECT count(*) INTO before_event_count
   FROM rockdev.mergin_attachment_import_events
-  WHERE import_id = :'attachment_import_id';
+  WHERE import_id = current_setting('rockdev_test.attachment_import_id')::uuid;
 
   BEGIN
     PERFORM rockdev.fail_mergin_attachment_import(
-      :'attachment_import_id', :'attachment_publish_lease_token', 'gateway_unavailable'
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_publish_lease_token')::uuid,
+      'gateway_unavailable'
     );
     RAISE EXCEPTION 'receipt-bound failure regression was accepted';
   EXCEPTION WHEN OTHERS THEN
@@ -956,7 +1022,9 @@ BEGIN
   ]::rockdev.mergin_attachment_quarantine_code[] LOOP
     BEGIN
       PERFORM rockdev.quarantine_mergin_attachment_import(
-        :'attachment_import_id', :'attachment_publish_lease_token', quarantine_code,
+        current_setting('rockdev_test.attachment_import_id')::uuid,
+        current_setting('rockdev_test.attachment_publish_lease_token')::uuid,
+        quarantine_code,
         jsonb_build_object('schemaVersion', 1, 'test', quarantine_code)
       );
       RAISE EXCEPTION 'receipt-bound quarantine regression was accepted';
@@ -970,10 +1038,10 @@ BEGIN
 
   SELECT to_jsonb(request) INTO STRICT after_row
   FROM rockdev.mergin_attachment_imports AS request
-  WHERE id = :'attachment_import_id';
+  WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
   SELECT count(*) INTO after_event_count
   FROM rockdev.mergin_attachment_import_events
-  WHERE import_id = :'attachment_import_id';
+  WHERE import_id = current_setting('rockdev_test.attachment_import_id')::uuid;
   IF after_row IS DISTINCT FROM before_row
      OR after_event_count <> before_event_count THEN
     RAISE EXCEPTION 'receipt-bound regression attempts mutated durable state';
@@ -1057,16 +1125,17 @@ BEGIN
       );
 
       PERFORM rockdev.resolve_mergin_attachment_import(
-        :'attachment_import_id', :'attachment_publish_lease_token'
+        current_setting('rockdev_test.attachment_import_id')::uuid,
+        current_setting('rockdev_test.attachment_publish_lease_token')::uuid
       );
       IF NOT EXISTS (
         SELECT 1 FROM rockdev.mergin_attachment_imports
-        WHERE id = :'attachment_import_id'
+        WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
           AND state = 'QUARANTINED'
           AND quarantine_code = 'storage_binding_conflict'
       ) OR EXISTS (
         SELECT 1 FROM rockdev.protected_photos
-        WHERE id = :'attachment_import_id'
+        WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
       ) THEN
         RAISE EXCEPTION 'reviewed cleanup state % was not terminally classified',
           cleanup_state;
@@ -1081,12 +1150,12 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = :'attachment_import_id'
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
       AND state = 'PUBLISHING'
       AND protected_gateway_receipt IS NOT NULL
   ) OR EXISTS (
     SELECT 1 FROM rockdev.protected_photos
-    WHERE id = :'attachment_import_id'
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
   ) THEN
     RAISE EXCEPTION 'cleanup-state probes did not roll back exactly';
   END IF;
@@ -1149,11 +1218,12 @@ BEGIN
       );
 
       PERFORM rockdev.resolve_mergin_attachment_import(
-        :'attachment_import_id', :'attachment_publish_lease_token'
+        current_setting('rockdev_test.attachment_import_id')::uuid,
+        current_setting('rockdev_test.attachment_publish_lease_token')::uuid
       );
       IF NOT EXISTS (
         SELECT 1 FROM rockdev.mergin_attachment_imports
-        WHERE id = :'attachment_import_id'
+        WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
           AND state = 'STALE'
           AND quarantine_code IS NULL
           AND terminal_evidence ->> 'cleanupRequestId' = cleanup_id::text
@@ -1276,12 +1346,13 @@ BEGIN
         WHERE id = 'a6600000-0000-4000-8000-000000000001';
 
         PERFORM rockdev.resolve_mergin_attachment_import(
-          :'attachment_import_id', :'attachment_publish_lease_token'
+          current_setting('rockdev_test.attachment_import_id')::uuid,
+          current_setting('rockdev_test.attachment_publish_lease_token')::uuid
         );
         IF source_stale THEN
           IF NOT EXISTS (
             SELECT 1 FROM rockdev.mergin_attachment_imports
-            WHERE id = :'attachment_import_id'
+            WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
               AND state = 'STALE'
               AND quarantine_code IS NULL
               AND terminal_evidence ->> 'cleanupRequestId' = cleanup_id::text
@@ -1291,7 +1362,7 @@ BEGIN
           END IF;
         ELSIF NOT EXISTS (
           SELECT 1 FROM rockdev.mergin_attachment_imports
-          WHERE id = :'attachment_import_id'
+          WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
             AND state = 'QUARANTINED'
             AND quarantine_code = 'storage_binding_conflict'
         ) THEN
@@ -1354,11 +1425,12 @@ BEGIN
   UPDATE rockdev.media_blobs SET purged_at = terminal_time
   WHERE id = 'a6600000-0000-4000-8000-000000000001';
   PERFORM rockdev.resolve_mergin_attachment_import(
-    :'attachment_import_id', :'attachment_publish_lease_token'
+    current_setting('rockdev_test.attachment_import_id')::uuid,
+    current_setting('rockdev_test.attachment_publish_lease_token')::uuid
   );
   IF NOT EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = :'attachment_import_id'
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
       AND state = 'QUARANTINED'
       AND quarantine_code = 'storage_binding_conflict'
   ) THEN
@@ -1386,13 +1458,22 @@ SELECT rockdev.claim_mergin_attachment_import(
 SELECT (:'attachment_completion_claim'::jsonb ->> 'leaseToken')
   AS attachment_completion_lease_token \gset
 
+SELECT set_config(
+  'rockdev_test.attachment_completion_claim', :'attachment_completion_claim', true
+);
+SELECT set_config(
+  'rockdev_test.attachment_completion_lease_token',
+  :'attachment_completion_lease_token', true
+);
+
 DO $test$
 DECLARE
-  completion_claim jsonb := :'attachment_completion_claim'::jsonb;
+  completion_claim jsonb :=
+    current_setting('rockdev_test.attachment_completion_claim')::jsonb;
   request rockdev.mergin_attachment_imports%ROWTYPE;
 BEGIN
   SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
-  WHERE id = :'attachment_import_id';
+  WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
   IF completion_claim -> 'sourceReceipt' IS DISTINCT FROM request.source_gateway_receipt
      OR completion_claim -> 'stagedRequest' IS DISTINCT FROM request.gateway_request
      OR completion_claim -> 'promotionIntent' IS DISTINCT FROM request.promotion_intent
@@ -1403,7 +1484,9 @@ BEGIN
      OR (completion_claim ->> 'attempt')::integer <> 10
      OR request.claim_attempts <> 10
      OR request.active_lease_token IS DISTINCT FROM
-          :'attachment_completion_lease_token'::uuid
+          current_setting(
+            'rockdev_test.attachment_completion_lease_token'
+          )::uuid
      OR request.state <> 'PUBLISHING' THEN
     RAISE EXCEPTION 'receipt-bound attempt-10 completion claim was not exact';
   END IF;
@@ -1414,7 +1497,8 @@ DO $test$
 BEGIN
   BEGIN
     PERFORM rockdev.resolve_mergin_attachment_import(
-      :'attachment_import_id', :'attachment_publish_lease_token'
+      current_setting('rockdev_test.attachment_import_id')::uuid,
+      current_setting('rockdev_test.attachment_publish_lease_token')::uuid
     );
     RAISE EXCEPTION 'stale pre-reclaim completion lease was accepted';
   EXCEPTION WHEN OTHERS THEN
@@ -1440,7 +1524,7 @@ BEGIN
     FROM rockdev.mergin_attachment_imports AS request
     JOIN rockdev.protected_photos AS photo ON photo.id = request.id
     JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
-    WHERE request.id = :'attachment_import_id'
+    WHERE request.id = current_setting('rockdev_test.attachment_import_id')::uuid
       AND request.state = 'COMPLETED'
       AND photo.submission_id = request.photo_submission_id
       AND photo.canonical_pixel_sha256 = repeat('8', 64)
@@ -1453,13 +1537,15 @@ BEGIN
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_import_events
-    WHERE import_id = :'attachment_import_id' AND event_kind = 'REPLAYED'
+    WHERE import_id = current_setting('rockdev_test.attachment_import_id')::uuid
+      AND event_kind = 'REPLAYED'
   ) THEN
     RAISE EXCEPTION 'completed exact replay was not retained';
   END IF;
   BEGIN
     UPDATE rockdev.mergin_attachment_import_events SET detail = '{}'::jsonb
-    WHERE import_id = :'attachment_import_id' AND event_kind = 'COMPLETED';
+    WHERE import_id = current_setting('rockdev_test.attachment_import_id')::uuid
+      AND event_kind = 'COMPLETED';
     RAISE EXCEPTION 'immutable attachment event was rewritten';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM = 'immutable attachment event was rewritten'
@@ -1470,7 +1556,7 @@ BEGIN
   BEGIN
     UPDATE rockdev.mergin_attachment_imports
     SET source_binding = '{}'::jsonb
-    WHERE id = :'attachment_import_id';
+    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid;
     RAISE EXCEPTION 'terminal attachment source binding was rewritten';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM = 'terminal attachment source binding was rewritten'
@@ -2117,6 +2203,7 @@ SELECT rockdev.enqueue_mergin_attachment_import(
   'a6500000-0000-4000-8000-000000000002',
   'a6200000-0000-4000-8000-000000000001', :stale_source_event_id
 ) AS stale_import_id \gset
+SELECT set_config('rockdev_test.stale_import_id', :'stale_import_id', true);
 UPDATE rockdev.photo_submissions
 SET boulder_id = 'a6400000-0000-4000-8000-000000000002'
 WHERE id = 'a6500000-0000-4000-8000-000000000002';
@@ -2130,7 +2217,8 @@ BEGIN
   );
   IF unexpected_claim IS NOT NULL OR NOT EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = :'stale_import_id' AND state = 'STALE'
+    WHERE id = current_setting('rockdev_test.stale_import_id')::uuid
+      AND state = 'STALE'
       AND terminal_evidence ->> 'reason' =
           'source_event_row_path_no_longer_current'
   ) THEN
