@@ -1,0 +1,149 @@
+:root {
+  color-scheme: dark;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  background: #0c1513;
+  color: #f3f5e9;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 75% 12%, rgb(213 155 73 / 18%), transparent 28rem),
+    radial-gradient(circle at 18% 88%, rgb(70 133 109 / 20%), transparent 32rem),
+    #0c1513;
+}
+
+.shell {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: clamp(1.5rem, 5vw, 5rem);
+}
+
+.hero {
+  width: min(100%, 48rem);
+  padding: clamp(2rem, 7vw, 5.5rem);
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 2rem;
+  background: rgb(14 29 25 / 82%);
+  box-shadow: 0 2rem 7rem rgb(0 0 0 / 35%);
+  backdrop-filter: blur(0.75rem);
+}
+
+.mark {
+  display: flex;
+  align-items: end;
+  height: 3.5rem;
+  gap: 0.35rem;
+  margin-bottom: 2rem;
+}
+
+.mark span {
+  display: block;
+  width: 0.72rem;
+  border-radius: 99rem;
+  background: #dcaa5c;
+}
+
+.mark span:nth-child(1) {
+  height: 48%;
+}
+
+.mark span:nth-child(2) {
+  height: 100%;
+}
+
+.mark span:nth-child(3) {
+  height: 72%;
+}
+
+.eyebrow {
+  margin: 0 0 0.85rem;
+  color: #97c8b3;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(3.4rem, 13vw, 7.5rem);
+  font-weight: 760;
+  letter-spacing: -0.065em;
+  line-height: 0.92;
+}
+
+.lede {
+  max-width: 35rem;
+  margin: 1.8rem 0 0;
+  color: #cdd8ce;
+  font-size: clamp(1.1rem, 2.8vw, 1.45rem);
+  line-height: 1.55;
+}
+
+.actions {
+  margin-top: 2.25rem;
+}
+
+.primary {
+  display: inline-flex;
+  min-height: 3.2rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.8rem 1.25rem;
+  border-radius: 999rem;
+  background: #e0ad60;
+  color: #13201c;
+  font-weight: 750;
+  text-decoration: none;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.primary:hover {
+  background: #f1c277;
+  transform: translateY(-0.1rem);
+}
+
+.primary:focus-visible {
+  outline: 0.2rem solid #f3f5e9;
+  outline-offset: 0.25rem;
+}
+
+.status {
+  max-width: 34rem;
+  margin: 2.25rem 0 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+  color: #8fa099;
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+@media (max-width: 34rem) {
+  .hero {
+    border-radius: 1.4rem;
+  }
+
+  .primary {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primary {
+    transition: none;
+  }
+}

@@ -95,10 +95,10 @@ for (const host of failClosedHosts) {
 
 const allObjects = objects(config);
 const proxies = allObjects.filter(({ handler }) => handler === "reverse_proxy");
-assert.equal(proxies.length, 2, "only the anonymous Hub and legacy Gallery may have upstreams");
+assert.equal(proxies.length, 1, "only legacy Gallery may have an upstream");
 assert.deepEqual(
   new Set(proxies.map((proxy) => proxy.upstreams[0].dial)),
-  new Set(["127.0.0.1:3210", "127.0.0.1:8080"]),
+  new Set(["127.0.0.1:8080"]),
 );
 for (const proxy of proxies) {
   assert.equal(proxy.upstreams.length, 1, "every route has one reviewed upstream");
@@ -112,31 +112,49 @@ for (const proxy of proxies) {
   assert.deepEqual(headers.set["X-Real-Ip"], ["{http.vars.client_ip}"]);
   assert.deepEqual(headers.set["Cf-Connecting-Ip"], ["{http.vars.client_ip}"]);
   assert.deepEqual(headers.set.Host, headers.set["X-Forwarded-Host"]);
-  assert.ok(new Set(["topomare.de", "gallery.topomare.de"]).has(headers.set.Host[0]));
+  assert.equal(headers.set.Host[0], "gallery.topomare.de");
 }
 assert.equal(allObjects.some(({ handler }) => handler === "rewrite"), false);
 assert.equal(allObjects.some(({ remote_ip: remoteIp }) => remoteIp), false);
 assert.equal(JSON.stringify(config).includes("127.0.0.1:13200"), false);
+assert.equal(JSON.stringify(config).includes("127.0.0.1:3210"), false);
 
 const hubRoute = hostRoute(hostRoutes, "topomare.de");
 const hubObjects = objects(hubRoute);
-const hubProxy = hubObjects.find(({ handler }) => handler === "reverse_proxy");
-assert.deepEqual(hubProxy.upstreams, [{ dial: "127.0.0.1:3210" }]);
-assert.ok(
-  hubObjects.some(({ match }) => match?.[0]?.path?.join(",") === "/api,/api/*"),
-  "Hub must retain its exact reserved API denial",
+assert.equal(hubObjects.some(({ handler }) => handler === "reverse_proxy"), false);
+assert.deepEqual(
+  hubObjects.filter(({ handler }) => handler === "file_server").length,
+  1,
+  "the apex needs exactly one static file handler",
 );
 assert.ok(
   hubObjects.some(({ match }) => (
     match?.[0]?.method?.length === 2
     && match[0].method[0] === "GET"
     && match[0].method[1] === "HEAD"
+    && match[0].path?.join(",") === "/,/index.html,/style.css"
   )),
-  "Hub upstream must be limited to GET and HEAD",
+  "landing files must use the exact GET/HEAD path allowlist",
 );
-assert.ok(hubProxy.headers.request.delete.includes("Authorization"));
-assert.ok(hubProxy.headers.request.delete.includes("Cookie"));
-assert.deepEqual(hubProxy.headers.response.delete, ["Set-Cookie"]);
+assert.ok(
+  hubObjects.some(({ handler, root }) => (
+    handler === "vars"
+    && root === "/usr/share/caddy/topomare/1.0.0-precutover.6"
+  )),
+  "landing file server must use the immutable release root",
+);
+assert.deepEqual(staticStatuses(hubRoute), [404]);
+const hubHeaders = hubObjects.find(({ handler, response }) => (
+  handler === "headers"
+  && response?.set?.["Content-Security-Policy"]
+));
+assert.ok(hubHeaders, "landing response headers are missing");
+assert.deepEqual(hubHeaders.response.delete, ["Set-Cookie"]);
+assert.deepEqual(hubHeaders.response.set["Cache-Control"], ["no-store"]);
+assert.deepEqual(hubHeaders.response.set["X-Frame-Options"], ["DENY"]);
+assert.deepEqual(hubHeaders.response.set["Content-Security-Policy"], [
+  "default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; manifest-src 'none'; worker-src 'none'",
+]);
 
 const galleryRoute = hostRoute(hostRoutes, "gallery.topomare.de");
 const galleryObjects = objects(galleryRoute);

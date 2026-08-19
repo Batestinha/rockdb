@@ -14,6 +14,7 @@ command -v node >/dev/null 2>&1 || {
 }
 
 node "${GATEWAY_DIR}/scripts/validate-environment.mjs"
+node "${GATEWAY_DIR}/tests/landing-policy-test.mjs"
 node "${GATEWAY_DIR}/tests/policy-test.mjs"
 
 if command -v caddy >/dev/null 2>&1; then

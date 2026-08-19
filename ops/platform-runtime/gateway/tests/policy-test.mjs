@@ -14,6 +14,14 @@ const interimDocumentation = await readFile(
   join(gatewayDirectory, "INTERIM-CUTOVER.md"),
   "utf8",
 );
+const installedAssetValidator = await readFile(
+  join(gatewayDirectory, "scripts/validate-installed-assets.sh"),
+  "utf8",
+);
+const interimSmoke = await readFile(
+  join(gatewayDirectory, "scripts/smoke-interim.sh"),
+  "utf8",
+);
 const caddyDirectives = caddyfile.replace(/^\s*#.*$/gmu, "");
 
 const expectedHosts = [
@@ -56,11 +64,11 @@ function escapeRegexp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-assert.equal(version, "1.0.0-precutover.5");
+assert.equal(version, "1.0.0-precutover.6");
 assert.equal(manifest.release, version);
 assert.deepEqual(manifest.cutoverReadiness, {
   status: "ready",
-  mode: "anonymous-apex-with-legacy-gallery",
+  mode: "standalone-anonymous-apex-with-legacy-gallery",
   centralIdentityRoutes: "disabled",
   newIdentityDependentHosts: "fail-closed",
   galleryIdentityBoundary: "legacy-piwigo-non-migrated",
@@ -73,6 +81,11 @@ assert.equal(
   "manifest Caddyfile digest drifted",
 );
 assert.deepEqual(manifest.hosts.map(({ host }) => host), expectedHosts);
+assert.ok(installedAssetValidator.includes(manifest.staticAssets.installRoot));
+for (const asset of manifest.staticAssets.files) {
+  assert.ok(installedAssetValidator.includes(asset.sha256));
+  assert.ok(interimSmoke.includes(asset.sha256));
+}
 assert.deepEqual(
   [...caddyfile.matchAll(/^http:\/\/([a-z0-9.-]+) \{$/gmu)].map((match) => match[1]),
   expectedHosts,
@@ -85,7 +98,7 @@ for (const host of expectedHosts) {
 assert.doesNotMatch(caddyfile, /bind (?:0\.0\.0\.0|::)(?:\s|$)/u, "gateway must not bind broadly");
 assert.doesNotMatch(caddyfile, /\{\$[A-Z][A-Z0-9_]*\}/u, "interim gateway must not have unresolved environment routes");
 assert.doesNotMatch(caddyfile, /^\s*(?:debug|log)\b/mu, "query-bearing access logs must stay disabled");
-assert.doesNotMatch(caddyDirectives, /127\.0\.0\.1:(?:13200|3100|3211|3212|3213|5174|58080|58300)\b/u);
+assert.doesNotMatch(caddyDirectives, /127\.0\.0\.1:(?:13200|3100|3210|3211|3212|3213|5174|58080|58300)\b/u);
 assert.doesNotMatch(caddyDirectives, /\/api\/v1\/auth|session-projection|submission-authorization/u);
 assert.doesNotMatch(caddyDirectives, /uri strip_prefix|media_public_|ingest_|keycloak_/u);
 
@@ -112,33 +125,36 @@ includesAll(caddyfile, [
   "X-Robots-Tag \"noindex, nofollow\"",
   "respond \"Not Found\\n\" 404",
 ], "fail-closed response contract");
-assert.equal((caddyfile.match(/\breverse_proxy\b/gu) ?? []).length, 2);
-assert.equal((caddyfile.match(/\bimport proxy_headers\b/gu) ?? []).length, 2);
+assert.equal((caddyfile.match(/\breverse_proxy\b/gu) ?? []).length, 1);
+assert.equal((caddyfile.match(/\bimport proxy_headers\b/gu) ?? []).length, 1);
 
 const hub = site("topomare.de");
+const hubDirectives = hub.replace(/^\s*#.*$/gmu, "");
 includesAll(hub, [
-  "@hub_reserved_api path /api /api/*",
-  "@hub_public method GET HEAD",
-  "reverse_proxy 127.0.0.1:3210",
-  "import proxy_headers topomare.de",
-  "header_up -Authorization",
-  "header_up -Cookie",
-  "header_down -Set-Cookie",
-], "anonymous Hub");
-assert.ok(
-  hub.indexOf("@hub_reserved_api") < hub.indexOf("@hub_public"),
-  "the reserved API denial must precede the static Hub proxy",
-);
-assert.equal((hub.match(/\breverse_proxy\b/gu) ?? []).length, 1);
-assert.equal((hub.match(/\bimport fail_closed\b/gu) ?? []).length, 2);
+  "@landing_public",
+  "method GET HEAD",
+  "path / /index.html /style.css",
+  "root * /usr/share/caddy/topomare/1.0.0-precutover.6",
+  "file_server",
+  "Content-Security-Policy \"default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'",
+  "Permissions-Policy \"camera=(), geolocation=(), microphone=()\"",
+  "X-Frame-Options \"DENY\"",
+  "-Set-Cookie",
+], "standalone anonymous landing page");
+assert.equal((hub.match(/\breverse_proxy\b/gu) ?? []).length, 0);
+assert.equal((hub.match(/\bimport proxy_headers\b/gu) ?? []).length, 0);
+assert.equal((hub.match(/\bfile_server\b/gu) ?? []).length, 1);
+assert.equal((hub.match(/\bimport fail_closed\b/gu) ?? []).length, 1);
+assert.doesNotMatch(hubDirectives, /127\.0\.0\.1:\d+|\/api|reverse_proxy|proxy_headers|uri strip_prefix/iu);
 assert.deepEqual(manifest.hosts[0], {
   host: "topomare.de",
-  status: "anonymous-static",
-  defaultUpstream: "127.0.0.1:3210",
+  status: "standalone-anonymous-static",
+  staticRoot: "/usr/share/caddy/topomare/1.0.0-precutover.6",
   allowedMethods: ["GET", "HEAD"],
-  deniedPrefixes: ["/api"],
-  requestCredentials: "stripped",
-  responseCookies: "stripped",
+  allowedPaths: ["/", "/index.html", "/style.css"],
+  otherRoutes: 404,
+  identityDependency: "none",
+  networkUpstreams: [],
 });
 
 assert.match(site("www.topomare.de"), /^http:\/\/www\.topomare\.de \{\n\tbind 127\.0\.0\.1\n\tredir https:\/\/topomare\.de\{uri\} 308\n\}$/u);
@@ -187,12 +203,14 @@ for (const host of failClosedHosts) {
 
 assert.match(caddyfile, /# Mandatory last-resort virtual host[\s\S]*\n:80 \{\n\tbind 127\.0\.0\.1\n\timport fail_closed\n\}\s*$/u);
 includesAll(interimDocumentation, [
-  "Release `1.0.0-precutover.5`",
+  "Release `1.0.0-precutover.6`",
+  "The apex has no application or network upstream",
   "only the new apex surface is anonymous",
   "existing Piwigo login",
-  "the eight closed hosts must each return 404",
+  "all eight closed hosts",
   "Any other host | Unconditional 404",
-  "restore the retained prior Caddyfile",
-  "byte-for-byte, validate it with its pinned Caddy version",
+  "validate-installed-assets.sh",
+  "smoke-interim.sh",
+  "restore the prior Caddyfile byte-for-byte",
 ], "interim cutover documentation");
 process.stdout.write("gateway anonymous-interim static policy valid\n");

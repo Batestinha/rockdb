@@ -39,23 +39,28 @@
 http://topomare.de {
 	bind 127.0.0.1
 	encode zstd gzip
+	header {
+		Cache-Control "no-store"
+		Content-Security-Policy "default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; manifest-src 'none'; worker-src 'none'"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), geolocation=(), microphone=()"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		-Set-Cookie
+	}
 
 	route {
-		# Central identity and application APIs are absent from this interim
-		# release. The Hub is an anonymous, read-only static surface.
-		@hub_reserved_api path /api /api/*
-		handle @hub_reserved_api {
-			import fail_closed
+		# This is a standalone release asset, not the Hub SPA. Exact matching
+		# prevents APIs, authentication routes, or future files from leaking in.
+		@landing_public {
+			method GET HEAD
+			path / /index.html /style.css
 		}
-
-		@hub_public method GET HEAD
-		handle @hub_public {
-			reverse_proxy 127.0.0.1:3210 {
-				import proxy_headers topomare.de
-				header_up -Authorization
-				header_up -Cookie
-				header_down -Set-Cookie
-			}
+		handle @landing_public {
+			root * /usr/share/caddy/topomare/1.0.0-precutover.6
+			file_server
 		}
 
 		handle {
