@@ -358,9 +358,9 @@ BEGIN
     END IF;
   END;
   IF EXISTS (
-    SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
-      AND gateway_request IS NOT NULL
+    SELECT 1 FROM rockdev.mergin_attachment_imports AS attachment
+    WHERE attachment.id = current_setting('rockdev_test.attachment_import_id')::uuid
+      AND attachment.gateway_request IS NOT NULL
   ) THEN
     RAISE EXCEPTION 'invalid staged timestamp mutated durable evidence';
   END IF;
@@ -493,9 +493,9 @@ BEGIN
   END;
 
   IF EXISTS (
-    SELECT 1 FROM rockdev.mergin_attachment_imports
-    WHERE id = current_setting('rockdev_test.attachment_import_id')::uuid
-      AND gateway_request IS NOT NULL
+    SELECT 1 FROM rockdev.mergin_attachment_imports AS attachment
+    WHERE attachment.id = current_setting('rockdev_test.attachment_import_id')::uuid
+      AND attachment.gateway_request IS NOT NULL
   ) THEN
     RAISE EXCEPTION 'invalid provenance attempts mutated the unstaged request';
   END IF;
