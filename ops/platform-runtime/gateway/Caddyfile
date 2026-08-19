@@ -26,44 +26,40 @@
 	header_up CF-Connecting-IP {client_ip}
 }
 
+(fail_closed) {
+	header {
+		Cache-Control "no-store"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Robots-Tag "noindex, nofollow"
+	}
+	respond "Not Found\n" 404
+}
+
 http://topomare.de {
 	bind 127.0.0.1
 	encode zstd gzip
 
 	route {
-		@hub_central_get {
-			method GET
-			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/me/applications
-		}
-		handle @hub_central_get {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@hub_central_post {
-			method POST
-			path /api/v1/auth/logout
-		}
-		handle @hub_central_post {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers topomare.de
-				header_up -Authorization
-			}
-		}
-
+		# Central identity and application APIs are absent from this interim
+		# release. The Hub is an anonymous, read-only static surface.
 		@hub_reserved_api path /api /api/*
 		handle @hub_reserved_api {
-			respond "Not Found\n" 404
+			import fail_closed
+		}
+
+		@hub_public method GET HEAD
+		handle @hub_public {
+			reverse_proxy 127.0.0.1:3210 {
+				import proxy_headers topomare.de
+				header_up -Authorization
+				header_up -Cookie
+				header_down -Set-Cookie
+			}
 		}
 
 		handle {
-			reverse_proxy 127.0.0.1:3210 {
-				import proxy_headers topomare.de
-			}
+			import fail_closed
 		}
 	}
 }
@@ -78,60 +74,38 @@ http://gallery.topomare.de {
 	encode zstd gzip
 
 	route {
-		@gallery_auth_get {
-			method GET
-			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/piwigo/session-projection
-		}
-		handle @gallery_auth_get {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers gallery.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@gallery_auth_logout {
-			method POST
-			path /api/v1/auth/logout
-		}
-		handle @gallery_auth_logout {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers gallery.topomare.de
-				header_up -Authorization
-			}
-		}
-
+		# Gallery intentionally retains the existing legacy Piwigo behavior for
+		# this interim release. It has no Central auth/session-projection route.
 		@gallery_reserved_api path /api /api/*
 		handle @gallery_reserved_api {
-			respond "Not Found\n" 404
+			import fail_closed
 		}
 
 		# Piwigo configuration, edit backups, and source media are never public
 		# static-file fallbacks.
 		@gallery_local_config path_regexp gallery_local_config (?i)(?:^|/)local/config(?:/|$)
 		handle @gallery_local_config {
-			respond "Not Found\n" 404
+			import fail_closed
 		}
 
 		@gallery_pre_edit_copy path_regexp gallery_pre_edit_copy (?i)(?:^|/)[^/]*\.(?:pre|bak)-[^/]*(?:/|$)
 		handle @gallery_pre_edit_copy {
-			respond "Not Found\n" 404
+			import fail_closed
 		}
 
 		@gallery_raw_upload path_regexp gallery_raw_upload (?i)^/upload/[0-9]{4}/[0-9]{2}/[0-9]{2}/(?:pwg_representative/)?[0-9]{14}-[0-9a-f]{8}\.[a-z0-9]{1,16}$
 		handle @gallery_raw_upload {
-			respond "Not Found\n" 404
+			import fail_closed
 		}
 
 		@gallery_wabp_upload path_regexp gallery_wabp_upload (?i)^/upload/wabp/[0-9a-f]{2}/(?:pwg_representative/)?[0-9a-f]{64}\.[a-z0-9]{1,16}$
 		handle @gallery_wabp_upload {
-			respond "Not Found\n" 404
+			import fail_closed
 		}
 
 		@gallery_raw_tree path /galleries/*
 		handle @gallery_raw_tree {
-			respond "Not Found\n" 404
+			import fail_closed
 		}
 
 		handle {
@@ -142,262 +116,50 @@ http://gallery.topomare.de {
 	}
 }
 
+# These exact hosts remain present so a DNS or Tunnel rule cannot bypass the
+# interim scope. They have no upstream, matcher, redirect, or dormant route.
 http://rockdev.topomare.de {
 	bind 127.0.0.1
-	encode zstd gzip
-
-	route {
-		@central_api path /api /api/*
-		handle @central_api {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers rockdev.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		handle {
-			reverse_proxy 127.0.0.1:3212 {
-				import proxy_headers rockdev.topomare.de
-			}
-		}
-	}
+	import fail_closed
 }
 
 http://rockdevmap.topomare.de {
 	bind 127.0.0.1
-	encode zstd gzip
-	reverse_proxy 127.0.0.1:58300 {
-		import proxy_headers rockdevmap.topomare.de
-	}
+	import fail_closed
 }
 
 http://rockdevphotos.topomare.de {
 	bind 127.0.0.1
-	header {
-		Cache-Control "no-store"
-		Referrer-Policy "no-referrer"
-		X-Content-Type-Options "nosniff"
-	}
-
-	route {
-		# These are the complete browser capability surface. The path regexes
-		# deliberately accept only canonical UUIDs and lowercase SHA-256 values.
-		@media_public_upload {
-			method OPTIONS PUT
-			path_regexp media_public_upload ^/v1/uploads/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/content$
-		}
-		handle @media_public_upload {
-			reverse_proxy 127.0.0.1:3213 {
-				import proxy_headers rockdevphotos.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@media_public_object {
-			method GET
-			path_regexp media_public_object ^/v1/objects/[0-9a-f]{64}$
-		}
-		handle @media_public_object {
-			reverse_proxy 127.0.0.1:3213 {
-				import proxy_headers rockdevphotos.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		handle {
-			respond "Not Found\n" 404
-		}
-	}
+	import fail_closed
 }
 
 http://rockdevdraw.topomare.de {
 	bind 127.0.0.1
-	header {
-		Cache-Control "no-store"
-		Referrer-Policy "no-referrer"
-		X-Content-Type-Options "nosniff"
-		X-Robots-Tag "noindex, nofollow"
-	}
-
-	# Drawpile is intentionally absent from the reduced launch. Do not add
-	# partial routes here: every ops/drawpile release gate must pass first.
-	respond "Not Found\n" 404
+	import fail_closed
 }
 
 http://wabp.topomare.de {
 	bind 127.0.0.1
-	encode zstd gzip
-
-	route {
-		@wabp_auth_get {
-			method GET
-			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/operator-console/session
-		}
-		handle @wabp_auth_get {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers wabp.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@wabp_auth_logout {
-			method POST
-			path /api/v1/auth/logout
-		}
-		handle @wabp_auth_logout {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers wabp.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@wabp_reserved_api path /api /api/*
-		handle @wabp_reserved_api {
-			respond "Not Found\n" 404
-		}
-
-		handle {
-			reverse_proxy 127.0.0.1:3100 {
-				import proxy_headers wabp.topomare.de
-			}
-		}
-	}
+	import fail_closed
 }
 
 http://rockingest.topomare.de {
 	bind 127.0.0.1
-	encode zstd gzip
-
-	route {
-		# Catalog submissions must traverse climbing-ingest's exact-receipt and
-		# Final Stamp guard before that service forwards them to Central.
-		@ingest_guarded_post {
-			method POST
-			path /api/v1/catalog/proposals
-		}
-		handle @ingest_guarded_post {
-			reverse_proxy 127.0.0.1:5174 {
-				import proxy_headers rockingest.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@ingest_review_list {
-			method GET
-			path /api/review/catalog-proposals
-		}
-		handle @ingest_review_list {
-			reverse_proxy 127.0.0.1:5174 {
-				import proxy_headers rockingest.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@ingest_review_image {
-			method GET
-			path_regexp ingest_review_image ^/api/review/source-pages/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/image$
-		}
-		handle @ingest_review_image {
-			reverse_proxy 127.0.0.1:5174 {
-				import proxy_headers rockingest.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@ingest_review_mutation {
-			method POST
-			path_regexp ingest_review_mutation ^/api/review/catalog-proposals/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:finalize|submit)$
-		}
-		handle @ingest_review_mutation {
-			reverse_proxy 127.0.0.1:5174 {
-				import proxy_headers rockingest.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@ingest_central_get {
-			method GET
-			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/climbing-ingest/submission-authorization /api/v1/catalog/search /api/v1/catalog/tree
-		}
-		handle @ingest_central_get {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers rockingest.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@ingest_central_post {
-			method POST
-			path /api/v1/auth/logout
-		}
-		handle @ingest_central_post {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers rockingest.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@ingest_reserved_api path /api /api/*
-		handle @ingest_reserved_api {
-			respond "Not Found\n" 404
-		}
-
-		handle {
-			reverse_proxy 127.0.0.1:5174 {
-				import proxy_headers rockingest.topomare.de
-			}
-		}
-	}
+	import fail_closed
 }
 
 http://rockdb.topomare.de {
 	bind 127.0.0.1
-	encode zstd gzip
-
-	route {
-		@central_api path /api /api/*
-		handle @central_api {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:13200 {
-				import proxy_headers rockdb.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		handle {
-			reverse_proxy 127.0.0.1:3211 {
-				import proxy_headers rockdb.topomare.de
-			}
-		}
-	}
+	import fail_closed
 }
 
 http://auth.topomare.de {
 	bind 127.0.0.1
-	encode zstd gzip
-
-	route {
-		@keycloak_private path_regexp keycloak_private ^/(?:admin(?:/|$)|realms/master(?:/|$))
-		handle @keycloak_private {
-			respond "Not Found\n" 404
-		}
-
-		handle {
-			reverse_proxy 127.0.0.1:58080 {
-				import proxy_headers auth.topomare.de
-			}
-		}
-	}
+	import fail_closed
 }
 
 # Mandatory last-resort virtual host. It has no upstream by design.
 :80 {
 	bind 127.0.0.1
-	header Cache-Control "no-store"
-	respond "Not Found\n" 404
+	import fail_closed
 }

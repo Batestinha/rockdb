@@ -8,4 +8,4 @@ node "${GATEWAY_DIR}/tests/policy-test.mjs"
 
 "${VALIDATOR}"
 
-printf 'gateway reduced-launch environment valid\n'
+printf 'gateway anonymous-interim environment valid\n'

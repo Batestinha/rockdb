@@ -1,12 +1,15 @@
 {
   "schemaVersion": 1,
-  "release": "1.0.0-precutover.4",
+  "release": "1.0.0-precutover.5",
   "cutoverReadiness": {
     "status": "ready",
-    "mediaBearerControlBoundary": "internal-compose-network-only"
+    "mode": "anonymous-apex-with-legacy-gallery",
+    "centralIdentityRoutes": "disabled",
+    "newIdentityDependentHosts": "fail-closed",
+    "galleryIdentityBoundary": "legacy-piwigo-non-migrated"
   },
   "caddyVersion": "2.10.2",
-  "caddyfileSha256": "cfeef82aa29df1d7a3dcc72c7a453a8c1f7c6abe3d4918037bc108bdd36f8ff7",
+  "caddyfileSha256": "10afdf1a87f4429c63708aa546b95050acc464fdb60f30fdbd39f423d572a667",
   "publicTransport": {
     "tlsBoundary": "cloudflare-tunnel",
     "publicCaddyListener": "127.0.0.1:80",
@@ -22,115 +25,77 @@
   "hosts": [
     {
       "host": "topomare.de",
+      "status": "anonymous-static",
       "defaultUpstream": "127.0.0.1:3210",
-      "centralUpstream": "127.0.0.1:13200",
-      "centralRoutes": [
-        "GET /api/v1/auth/login",
-        "GET /api/v1/auth/callback",
-        "GET /api/v1/auth/session",
-        "POST /api/v1/auth/logout",
-        "GET /api/v1/me/applications"
-      ]
+      "allowedMethods": [
+        "GET",
+        "HEAD"
+      ],
+      "deniedPrefixes": [
+        "/api"
+      ],
+      "requestCredentials": "stripped",
+      "responseCookies": "stripped"
     },
     {
       "host": "www.topomare.de",
+      "status": "anonymous-redirect",
       "redirect": "https://topomare.de{uri}",
-      "status": 308
+      "responseStatus": 308
     },
     {
       "host": "gallery.topomare.de",
+      "status": "legacy-available-non-migrated",
       "defaultUpstream": "127.0.0.1:8080",
-      "centralUpstream": "127.0.0.1:13200",
-      "centralRoutes": [
-        "GET /api/v1/auth/login",
-        "GET /api/v1/auth/callback",
-        "GET /api/v1/auth/session",
-        "GET /api/v1/integrations/piwigo/session-projection",
-        "POST /api/v1/auth/logout"
-      ]
+      "centralIdentityRoutes": [],
+      "deniedPrefixes": [
+        "/api",
+        "/galleries",
+        "local/config",
+        "raw-upload-files",
+        "pre-edit-backups"
+      ],
+      "legacyLoginAndCookieBehavior": "preserved"
     },
     {
       "host": "rockdev.topomare.de",
-      "defaultUpstream": "127.0.0.1:3212",
-      "centralUpstream": "127.0.0.1:13200",
-      "centralExternalPrefix": "/api"
+      "status": "maintenance-fail-closed",
+      "responseStatus": 404
     },
     {
       "host": "rockdevmap.topomare.de",
-      "defaultUpstream": "127.0.0.1:58300"
+      "status": "maintenance-fail-closed",
+      "responseStatus": 404
     },
     {
       "host": "rockdevphotos.topomare.de",
-      "defaultUpstream": "127.0.0.1:3213",
-      "publicRoutes": [
-        "OPTIONS /v1/uploads/:uuid/content",
-        "PUT /v1/uploads/:uuid/content",
-        "GET /v1/objects/:sha256"
-      ],
-      "otherRoutes": "404",
-      "bearerControlRoutes": "internal-compose-network-only-never-public-gateway"
+      "status": "maintenance-fail-closed",
+      "responseStatus": 404
     },
     {
       "host": "rockdevdraw.topomare.de",
-      "status": "deferred",
-      "responseStatus": 404,
-      "enablementRequirements": [
-        "ops/drawpile/scripts/validate.sh succeeds without --offline",
-        "ops/drawpile/OPERATIONS.md release gate passes while the public WebSocket remains gated",
-        "ops/drawpile/README.md self-host client manifest and complete pinned artifact inventory are published",
-        "ops/drawpile/scripts/configure-server.sh succeeds before reopening the exact-Origin gateway",
-        "ops/drawpile/scripts/healthcheck.sh succeeds after reviewed route enablement"
-      ]
+      "status": "maintenance-fail-closed",
+      "responseStatus": 404
     },
     {
       "host": "wabp.topomare.de",
-      "defaultUpstream": "127.0.0.1:3100",
-      "centralUpstream": "127.0.0.1:13200",
-      "centralRoutes": [
-        "GET /api/v1/auth/login",
-        "GET /api/v1/auth/callback",
-        "GET /api/v1/auth/session",
-        "GET /api/v1/integrations/operator-console/session",
-        "POST /api/v1/auth/logout"
-      ]
+      "status": "maintenance-fail-closed",
+      "responseStatus": 404
     },
     {
       "host": "rockingest.topomare.de",
-      "defaultUpstream": "127.0.0.1:5174",
-      "centralUpstream": "127.0.0.1:13200",
-      "guardedIngestUpstream": "127.0.0.1:5174",
-      "guardedIngestRoutes": [
-        "POST /api/v1/catalog/proposals"
-      ],
-      "ingestReviewRoutes": [
-        "GET /api/review/catalog-proposals",
-        "GET /api/review/source-pages/:uuid/image",
-        "POST /api/review/catalog-proposals/:uuid/finalize",
-        "POST /api/review/catalog-proposals/:uuid/submit"
-      ],
-      "centralRoutes": [
-        "GET /api/v1/auth/login",
-        "GET /api/v1/auth/callback",
-        "GET /api/v1/auth/session",
-        "POST /api/v1/auth/logout",
-        "GET /api/v1/integrations/climbing-ingest/submission-authorization",
-        "GET /api/v1/catalog/search",
-        "GET /api/v1/catalog/tree"
-      ]
+      "status": "maintenance-fail-closed",
+      "responseStatus": 404
     },
     {
       "host": "rockdb.topomare.de",
-      "defaultUpstream": "127.0.0.1:3211",
-      "centralUpstream": "127.0.0.1:13200",
-      "centralExternalPrefix": "/api"
+      "status": "maintenance-fail-closed",
+      "responseStatus": 404
     },
     {
       "host": "auth.topomare.de",
-      "defaultUpstream": "127.0.0.1:58080",
-      "deniedPrefixes": [
-        "/admin",
-        "/realms/master"
-      ]
+      "status": "maintenance-fail-closed",
+      "responseStatus": 404
     }
   ]
 }

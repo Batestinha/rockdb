@@ -10,6 +10,11 @@ const version = (await readFile(join(gatewayDirectory, "VERSION"), "utf8")).trim
 const manifest = JSON.parse(
   await readFile(join(gatewayDirectory, "release-manifest.json"), "utf8"),
 );
+const interimDocumentation = await readFile(
+  join(gatewayDirectory, "INTERIM-CUTOVER.md"),
+  "utf8",
+);
+const caddyDirectives = caddyfile.replace(/^\s*#.*$/gmu, "");
 
 const expectedHosts = [
   "topomare.de",
@@ -24,6 +29,7 @@ const expectedHosts = [
   "rockdb.topomare.de",
   "auth.topomare.de",
 ];
+const failClosedHosts = expectedHosts.slice(3);
 
 function site(host) {
   const marker = `http://${host} {`;
@@ -46,18 +52,19 @@ function includesAll(value, fragments, label) {
   }
 }
 
-assert.equal(version, "1.0.0-precutover.4");
+function escapeRegexp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+assert.equal(version, "1.0.0-precutover.5");
 assert.equal(manifest.release, version);
-assert.deepEqual(
-  {
-    status: manifest.cutoverReadiness.status,
-    mediaBearerControlBoundary: manifest.cutoverReadiness.mediaBearerControlBoundary,
-  },
-  {
-    status: "ready",
-    mediaBearerControlBoundary: "internal-compose-network-only",
-  },
-);
+assert.deepEqual(manifest.cutoverReadiness, {
+  status: "ready",
+  mode: "anonymous-apex-with-legacy-gallery",
+  centralIdentityRoutes: "disabled",
+  newIdentityDependentHosts: "fail-closed",
+  galleryIdentityBoundary: "legacy-piwigo-non-migrated",
+});
 assert.equal(manifest.caddyVersion, "2.10.2");
 assert.deepEqual(manifest.requiredEnvironment, {});
 assert.equal(
@@ -66,13 +73,6 @@ assert.equal(
   "manifest Caddyfile digest drifted",
 );
 assert.deepEqual(manifest.hosts.map(({ host }) => host), expectedHosts);
-for (const host of manifest.hosts.filter(({ centralUpstream }) => centralUpstream)) {
-  assert.equal(
-    host.centralUpstream,
-    "127.0.0.1:13200",
-    `${host.host} must use the collision-free Central host-loopback port`,
-  );
-}
 assert.deepEqual(
   [...caddyfile.matchAll(/^http:\/\/([a-z0-9.-]+) \{$/gmu)].map((match) => match[1]),
   expectedHosts,
@@ -81,14 +81,13 @@ assert.deepEqual(
 for (const host of expectedHosts) {
   assert.match(site(host), /\{\n\tbind 127\.0\.0\.1\n/u, `${host} must bind only loopback`);
 }
+
 assert.doesNotMatch(caddyfile, /bind (?:0\.0\.0\.0|::)(?:\s|$)/u, "gateway must not bind broadly");
-assert.doesNotMatch(
-  caddyfile,
-  /127\.0\.0\.1:3200/u,
-  "gateway must not target the WABP-owned host port",
-);
-assert.doesNotMatch(caddyfile, /TOPOMARE_GATEWAY_MEDIA_(?:BIND|PRIVATE_SOURCE)/u);
-assert.doesNotMatch(caddyfile, /\{\$[A-Z][A-Z0-9_]*\}/u, "reduced launch must not have unresolved environment routes");
+assert.doesNotMatch(caddyfile, /\{\$[A-Z][A-Z0-9_]*\}/u, "interim gateway must not have unresolved environment routes");
+assert.doesNotMatch(caddyfile, /^\s*(?:debug|log)\b/mu, "query-bearing access logs must stay disabled");
+assert.doesNotMatch(caddyDirectives, /127\.0\.0\.1:(?:13200|3100|3211|3212|3213|5174|58080|58300)\b/u);
+assert.doesNotMatch(caddyDirectives, /\/api\/v1\/auth|session-projection|submission-authorization/u);
+assert.doesNotMatch(caddyDirectives, /uri strip_prefix|media_public_|ingest_|keycloak_/u);
 
 includesAll(caddyfile, [
   "trusted_proxies static 127.0.0.1/32 ::1/128",
@@ -105,177 +104,95 @@ includesAll(caddyfile, [
   "header_up X-Real-IP {client_ip}",
   "header_up CF-Connecting-IP {client_ip}",
 ], "trusted proxy contract");
-assert.equal(
-  (caddyfile.match(/\breverse_proxy\b/gu) ?? []).length,
-  (caddyfile.match(/\bimport proxy_headers\b/gu) ?? []).length,
-  "every proxy must import the overwrite-only forwarding contract",
-);
-assert.doesNotMatch(caddyfile, /^\s*(?:debug|log)\b/mu, "query-bearing access logs must stay disabled");
+includesAll(caddyfile, [
+  "(fail_closed)",
+  "Cache-Control \"no-store\"",
+  "Referrer-Policy \"no-referrer\"",
+  "X-Content-Type-Options \"nosniff\"",
+  "X-Robots-Tag \"noindex, nofollow\"",
+  "respond \"Not Found\\n\" 404",
+], "fail-closed response contract");
+assert.equal((caddyfile.match(/\breverse_proxy\b/gu) ?? []).length, 2);
+assert.equal((caddyfile.match(/\bimport proxy_headers\b/gu) ?? []).length, 2);
 
 const hub = site("topomare.de");
 includesAll(hub, [
-  "/api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/me/applications",
-  "/api/v1/auth/logout",
   "@hub_reserved_api path /api /api/*",
-  "uri strip_prefix /api",
-  "127.0.0.1:13200",
-  "127.0.0.1:3210",
-], "Hub");
+  "@hub_public method GET HEAD",
+  "reverse_proxy 127.0.0.1:3210",
+  "import proxy_headers topomare.de",
+  "header_up -Authorization",
+  "header_up -Cookie",
+  "header_down -Set-Cookie",
+], "anonymous Hub");
+assert.ok(
+  hub.indexOf("@hub_reserved_api") < hub.indexOf("@hub_public"),
+  "the reserved API denial must precede the static Hub proxy",
+);
+assert.equal((hub.match(/\breverse_proxy\b/gu) ?? []).length, 1);
+assert.equal((hub.match(/\bimport fail_closed\b/gu) ?? []).length, 2);
+assert.deepEqual(manifest.hosts[0], {
+  host: "topomare.de",
+  status: "anonymous-static",
+  defaultUpstream: "127.0.0.1:3210",
+  allowedMethods: ["GET", "HEAD"],
+  deniedPrefixes: ["/api"],
+  requestCredentials: "stripped",
+  responseCookies: "stripped",
+});
 
-assert.match(site("www.topomare.de"), /redir https:\/\/topomare\.de\{uri\} 308/u);
+assert.match(site("www.topomare.de"), /^http:\/\/www\.topomare\.de \{\n\tbind 127\.0\.0\.1\n\tredir https:\/\/topomare\.de\{uri\} 308\n\}$/u);
+assert.deepEqual(manifest.hosts[1], {
+  host: "www.topomare.de",
+  status: "anonymous-redirect",
+  redirect: "https://topomare.de{uri}",
+  responseStatus: 308,
+});
 
 const gallery = site("gallery.topomare.de");
 includesAll(gallery, [
-  "method GET",
-  "/api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/piwigo/session-projection",
-  "method POST",
-  "/api/v1/auth/logout",
+  "existing legacy Piwigo behavior",
   "@gallery_reserved_api path /api /api/*",
-  "uri strip_prefix /api",
-  "127.0.0.1:13200",
   "127.0.0.1:8080",
+  "import proxy_headers gallery.topomare.de",
   "local/config",
   "gallery_raw_upload",
   "gallery_wabp_upload",
   "path /galleries/*",
-], "Gallery");
-assert.ok(
-  manifest.hosts
-    .find(({ host }) => host === "gallery.topomare.de")
-    .centralRoutes.includes("GET /api/v1/integrations/piwigo/session-projection"),
-);
+], "legacy Gallery");
+assert.equal((gallery.match(/\breverse_proxy\b/gu) ?? []).length, 1);
+assert.doesNotMatch(gallery, /header_up -(?:Authorization|Cookie)|header_down -Set-Cookie/u);
+assert.deepEqual(manifest.hosts[2], {
+  host: "gallery.topomare.de",
+  status: "legacy-available-non-migrated",
+  defaultUpstream: "127.0.0.1:8080",
+  centralIdentityRoutes: [],
+  deniedPrefixes: ["/api", "/galleries", "local/config", "raw-upload-files", "pre-edit-backups"],
+  legacyLoginAndCookieBehavior: "preserved",
+});
 
-for (const [host, webPort] of [["rockdev.topomare.de", "3212"], ["rockdb.topomare.de", "3211"]]) {
-  const body = site(host);
-  includesAll(body, ["path /api /api/*", "uri strip_prefix /api", "127.0.0.1:13200", `127.0.0.1:${webPort}`], host);
+for (const host of failClosedHosts) {
+  assert.match(
+    site(host),
+    new RegExp(`^http://${escapeRegexp(host)} \\{\\n\\tbind 127\\.0\\.0\\.1\\n\\timport fail_closed\\n\\}$`, "u"),
+    `${host} must be an unconditional fail-closed site`,
+  );
+  const entry = manifest.hosts.find(({ host: candidate }) => candidate === host);
+  assert.deepEqual(entry, {
+    host,
+    status: "maintenance-fail-closed",
+    responseStatus: 404,
+  });
 }
-assert.match(site("rockdevmap.topomare.de"), /reverse_proxy 127\.0\.0\.1:58300/u);
 
-const media = site("rockdevphotos.topomare.de");
-includesAll(media, [
-  "method OPTIONS PUT",
-  "^/v1/uploads/",
-  "/content$",
-  "method GET",
-  "^/v1/objects/[0-9a-f]{64}$",
-  "reverse_proxy 127.0.0.1:3213",
-  "respond \"Not Found\\n\" 404",
-], "protected media");
-assert.doesNotMatch(media, /media_private|upload-authorizations|read-authorizations|source-images|catalog-media|media-cleanup/u);
-
-const drawpile = site("rockdevdraw.topomare.de");
-includesAll(drawpile, [
-  "bind 127.0.0.1",
-  "respond \"Not Found\\n\" 404",
-  "every ops/drawpile release gate must pass first",
-], "deferred Drawpile host");
-assert.doesNotMatch(
-  drawpile,
-  /(?:reverse_proxy|redir|\broute\b|\bhandle\b|\bmethod\b|\bpath\b|\buri\b|\$\{|\/api\/|\/drawpile\/)/u,
-  "deferred Drawpile host must remain an unconditional 404",
-);
-const drawpileManifest = manifest.hosts.find(({ host }) => host === "rockdevdraw.topomare.de");
-assert.deepEqual(
-  {
-    status: drawpileManifest.status,
-    responseStatus: drawpileManifest.responseStatus,
-  },
-  { status: "deferred", responseStatus: 404 },
-);
-assert.ok(drawpileManifest.enablementRequirements.length >= 5);
-assert.ok(
-  drawpileManifest.enablementRequirements.every((requirement) => requirement.startsWith("ops/drawpile/")),
-  "Drawpile enablement requirements must reference its owned release gates",
-);
-assert.equal(
-  Object.keys(drawpileManifest).some((key) => /upstream|route|path|origin|redirect/iu.test(key)),
-  false,
-  "deferred Drawpile manifest must not expose a dormant route or enablement setting",
-);
-
-const wabp = site("wabp.topomare.de");
-includesAll(wabp, [
-  "/api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/operator-console/session",
-  "/api/v1/auth/logout",
-  "@wabp_reserved_api path /api /api/*",
-  "uri strip_prefix /api",
-  "127.0.0.1:13200",
-  "127.0.0.1:3100",
-], "WABP");
-assert.ok(
-  manifest.hosts
-    .find(({ host }) => host === "wabp.topomare.de")
-    .centralRoutes.includes("GET /api/v1/integrations/operator-console/session"),
-);
-
-const ingest = site("rockingest.topomare.de");
-includesAll(ingest, [
-  "/api/v1/auth/login",
-  "/api/v1/auth/callback",
-  "/api/v1/auth/session",
-  "/api/v1/auth/logout",
-  "/api/v1/integrations/climbing-ingest/submission-authorization",
-  "/api/v1/catalog/search",
-  "/api/v1/catalog/tree",
-  "/api/v1/catalog/proposals",
-  "@ingest_reserved_api path /api /api/*",
-  "uri strip_prefix /api",
-  "127.0.0.1:13200",
-  "127.0.0.1:5174",
-], "climbing ingest");
-const proposalMarker = "@ingest_guarded_post";
-const proposalStart = ingest.indexOf(proposalMarker);
-const centralGetStart = ingest.indexOf("@ingest_central_get");
-const centralPostStart = ingest.indexOf("@ingest_central_post");
-assert.ok(proposalStart >= 0, "climbing ingest must declare its guarded proposal route");
-assert.ok(
-  proposalStart < centralGetStart && centralGetStart < centralPostStart,
-  "the guarded proposal route must run before Central and reserved API handlers",
-);
-const proposalRoute = ingest.slice(proposalStart, centralGetStart);
-includesAll(proposalRoute, [
-  "method POST",
-  "path /api/v1/catalog/proposals",
-  "reverse_proxy 127.0.0.1:5174",
-  "header_up -Authorization",
-], "climbing ingest guarded proposal route");
-assert.doesNotMatch(
-  proposalRoute,
-  /uri strip_prefix \/api|127\.0\.0\.1:13200/u,
-  "guarded proposal submissions must retain /api and never bypass ingest to Central",
-);
-const ingestManifest = manifest.hosts.find(({ host }) => host === "rockingest.topomare.de");
-assert.equal(ingestManifest.guardedIngestUpstream, "127.0.0.1:5174");
-assert.deepEqual(ingestManifest.guardedIngestRoutes, ["POST /api/v1/catalog/proposals"]);
-assert.deepEqual(ingestManifest.ingestReviewRoutes, [
-  "GET /api/review/catalog-proposals",
-  "GET /api/review/source-pages/:uuid/image",
-  "POST /api/review/catalog-proposals/:uuid/finalize",
-  "POST /api/review/catalog-proposals/:uuid/submit",
-]);
-includesAll(ingest, [
-  "@ingest_review_list",
-  "method GET",
-  "path /api/review/catalog-proposals",
-  "@ingest_review_image",
-  "^/api/review/source-pages/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/image$",
-  "@ingest_review_mutation",
-  "method POST",
-  "^/api/review/catalog-proposals/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:finalize|submit)$",
-], "climbing ingest reviewed local API");
-assert.equal(
-  ingestManifest.centralRoutes.includes("POST /api/v1/catalog/proposals"),
-  false,
-  "the manifest must not classify guarded proposals as direct Central routes",
-);
-
-const keycloak = site("auth.topomare.de");
-includesAll(keycloak, [
-  "^/(?:admin(?:/|$)|realms/master(?:/|$))",
-  "respond \"Not Found\\n\" 404",
-  "reverse_proxy 127.0.0.1:58080",
-], "Keycloak");
-
-assert.match(caddyfile, /# Mandatory last-resort virtual host[\s\S]*\n:80 \{[\s\S]*respond "Not Found\\n" 404\s*\}\s*$/u);
-assert.match(caddyfile, /:80 \{\n\tbind 127\.0\.0\.1\n/u);
-process.stdout.write("gateway static policy valid\n");
+assert.match(caddyfile, /# Mandatory last-resort virtual host[\s\S]*\n:80 \{\n\tbind 127\.0\.0\.1\n\timport fail_closed\n\}\s*$/u);
+includesAll(interimDocumentation, [
+  "Release `1.0.0-precutover.5`",
+  "only the new apex surface is anonymous",
+  "existing Piwigo login",
+  "the eight closed hosts must each return 404",
+  "Any other host | Unconditional 404",
+  "restore the retained prior Caddyfile",
+  "byte-for-byte, validate it with its pinned Caddy version",
+], "interim cutover documentation");
+process.stdout.write("gateway anonymous-interim static policy valid\n");
