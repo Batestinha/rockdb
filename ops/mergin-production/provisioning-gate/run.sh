@@ -93,7 +93,7 @@ run_stage_one() {
   export NPM_CONFIG_GLOBALCONFIG="${npm_global_config}"
 
   git -C "${checkout_root}" archive --format=tar "${commit_sha}" |
-    tar --extract --file=- --directory="${stage_one_snapshot}"
+    tar --extract --same-permissions --file=- --directory="${stage_one_snapshot}"
   stage_two_script="${stage_one_snapshot}/ops/mergin-production/provisioning-gate/run.sh"
   [[ -f "${stage_two_script}" && ! -L "${stage_two_script}" && -x "${stage_two_script}" ]] ||
     die 'the archived stage-two gate wrapper is unavailable'

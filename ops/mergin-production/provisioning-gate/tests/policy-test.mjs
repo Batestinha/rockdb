@@ -78,6 +78,10 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(wrapper, /write_manifest "\$\{disabled_project_manifest\}" disabled revoked disabled/u);
   assert.match(wrapper, /node "\$\{publish_report\}" "\$\{report_file\}" "\$\{report_path\}"/u);
   assert.match(wrapper, /git -C "\$\{checkout_root\}" archive --format=tar "\$\{commit_sha\}"/u);
+  assert.match(
+    wrapper,
+    /tar --extract --same-permissions --file=- --directory="\$\{stage_one_snapshot\}"/u,
+  );
   assert.doesNotMatch(wrapper, /cp[^\n]*checkout_root[^\n]*node_modules/u);
   assert.match(
     wrapper,
