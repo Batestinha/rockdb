@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "release": "1.0.0-precutover.1",
+  "cutoverReadiness": {
+    "status": "ready",
+    "mediaBearerControlBoundary": "internal-compose-network-only"
+  },
+  "caddyVersion": "2.10.2",
+  "caddyfileSha256": "d1061b8d5a29bf363573a42660c46b17eb522dbf83be0ffd96c6511576d299ae",
+  "publicTransport": {
+    "tlsBoundary": "cloudflare-tunnel",
+    "publicCaddyListener": "127.0.0.1:80",
+    "trustedConnectorCidrs": [
+      "127.0.0.1/32",
+      "::1/128"
+    ],
+    "forwardedScheme": "https",
+    "unknownHostStatus": 404,
+    "accessLogEnabled": false
+  },
+  "requiredEnvironment": {
+    "TOPOMARE_GATEWAY_DRAWPILE_WEBSOCKET_UPSTREAM": {
+      "format": "private-rfc1918-ipv4:27751",
+      "purpose": "Reviewed Drawpile WebSocket bridge endpoint"
+    },
+    "TOPOMARE_GATEWAY_DRAWPILE_WEB_UPSTREAM": {
+      "format": "loopback-or-private-rfc1918-ipv4:unprivileged-non-drawpile-service-port",
+      "purpose": "Reviewed self-hosted Drawpile client and browser-handoff endpoint"
+    }
+  },
+  "hosts": [
+    {
+      "host": "topomare.de",
+      "defaultUpstream": "127.0.0.1:3210",
+      "centralUpstream": "127.0.0.1:3200",
+      "centralRoutes": [
+        "GET /api/v1/auth/login",
+        "GET /api/v1/auth/callback",
+        "GET /api/v1/auth/session",
+        "POST /api/v1/auth/logout",
+        "GET /api/v1/me/applications"
+      ]
+    },
+    {
+      "host": "www.topomare.de",
+      "redirect": "https://topomare.de{uri}",
+      "status": 308
+    },
+    {
+      "host": "gallery.topomare.de",
+      "defaultUpstream": "127.0.0.1:8080",
+      "centralUpstream": "127.0.0.1:3200",
+      "centralRoutes": [
+        "GET /api/v1/auth/login",
+        "GET /api/v1/auth/callback",
+        "GET /api/v1/auth/session",
+        "POST /api/v1/auth/logout"
+      ]
+    },
+    {
+      "host": "rockdev.topomare.de",
+      "defaultUpstream": "127.0.0.1:3212",
+      "centralUpstream": "127.0.0.1:3200",
+      "centralExternalPrefix": "/api"
+    },
+    {
+      "host": "rockdevmap.topomare.de",
+      "defaultUpstream": "127.0.0.1:58300"
+    },
+    {
+      "host": "rockdevphotos.topomare.de",
+      "defaultUpstream": "127.0.0.1:3213",
+      "publicRoutes": [
+        "OPTIONS /v1/uploads/:uuid/content",
+        "PUT /v1/uploads/:uuid/content",
+        "GET /v1/objects/:sha256"
+      ],
+      "otherRoutes": "404",
+      "bearerControlRoutes": "internal-compose-network-only-never-public-gateway"
+    },
+    {
+      "host": "rockdevdraw.topomare.de",
+      "websocketPath": "/drawpile-web/ws",
+      "websocketUpstreamEnvironment": "TOPOMARE_GATEWAY_DRAWPILE_WEBSOCKET_UPSTREAM",
+      "webUpstreamEnvironment": "TOPOMARE_GATEWAY_DRAWPILE_WEB_UPSTREAM",
+      "webPaths": [
+        "/drawpile/",
+        "/drawpile-auth/"
+      ],
+      "centralUpstream": "127.0.0.1:3200",
+      "centralRoutes": [
+        "GET /api/v1/auth/login",
+        "GET /api/v1/auth/callback",
+        "GET /api/v1/auth/session",
+        "POST /api/v1/auth/logout",
+        "GET /api/v1/drawpile/identity",
+        "POST /api/v1/drawpile/auth",
+        "GET /api/v1/drawpile/auth/contract"
+      ],
+      "allowedBrowserOrigins": [
+        "https://rockdevdraw.topomare.de"
+      ],
+      "absentOriginAllowed": false,
+      "rootRedirect": "/drawpile/"
+    },
+    {
+      "host": "wabp.topomare.de",
+      "defaultUpstream": "127.0.0.1:3100",
+      "centralUpstream": "127.0.0.1:3200",
+      "centralRoutes": [
+        "GET /api/v1/auth/login",
+        "GET /api/v1/auth/callback",
+        "GET /api/v1/auth/session",
+        "POST /api/v1/auth/logout"
+      ]
+    },
+    {
+      "host": "rockingest.topomare.de",
+      "defaultUpstream": "127.0.0.1:5174",
+      "centralUpstream": "127.0.0.1:3200",
+      "centralRoutes": [
+        "GET /api/v1/auth/login",
+        "GET /api/v1/auth/callback",
+        "GET /api/v1/auth/session",
+        "POST /api/v1/auth/logout",
+        "GET /api/v1/integrations/climbing-ingest/submission-authorization",
+        "GET /api/v1/catalog/search",
+        "GET /api/v1/catalog/tree",
+        "POST /api/v1/catalog/proposals"
+      ]
+    },
+    {
+      "host": "rockdb.topomare.de",
+      "defaultUpstream": "127.0.0.1:3211",
+      "centralUpstream": "127.0.0.1:3200",
+      "centralExternalPrefix": "/api"
+    },
+    {
+      "host": "auth.topomare.de",
+      "defaultUpstream": "127.0.0.1:58080",
+      "deniedPrefixes": [
+        "/admin",
+        "/realms/master"
+      ]
+    }
+  ]
+}
