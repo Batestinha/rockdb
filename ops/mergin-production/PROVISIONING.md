@@ -48,11 +48,14 @@ temporary-table authority. The tool verifies that role, endpoint, and exact
 fresh-init CE 2025.7.3 schema before reading every CE user (including inactive
 administrators and non-managed accounts), every project, and every active or
 inactive ACL row in one repeatable-read, read-only transaction.
-HTTP collaborator lists omit inactive ACL rows and are therefore used only as
-an active-identity cross-check, never as the completeness authority.
+HTTP collaborator lists omit inactive ACL rows. The read-only database is the
+completeness authority for direct ACLs (including inactive users); HTTP is the
+completeness authority for active inherited workspace access and cross-checks
+active direct-ACL identities.
 
-The CE operator must be an active global
-administrator and an owner or administrator of the exact declared workspace.
+The CE operator must be the active global administrator and exact owner of the
+declared workspace. Its project access remains workspace-inherited
+(`project_role=null`), with no row in `project_member`.
 That workspace must not grant inherited project access to another owner,
 administrator, writer, editor, or reader: CE reports those workspace members as
 project collaborators, and the tool fails rather than accepting an undeclared
@@ -97,14 +100,15 @@ npm run mergin:provision -- \
 
 `--dry-run` authenticates and inspects CE plus Topomare but performs no writes.
 `--apply` creates missing active accounts and native empty private projects,
-applies exact direct collaborator roles, then records the verified upstream
+requires the sole operator to remain the inherited workspace owner with no
+direct project ACL, applies exact direct field-account roles, then records the verified upstream
 numeric account IDs and project UUIDs in one serializable Topomare transaction.
 Projects are registered disabled and activated only after every active account
 and membership projection is complete. Every CE mutation is preceded by a
 sealed durable operation intent, so an interrupted migration-025 run can be
 retried or safely compensated. An otherwise matching CE identity without that
 ledger evidence is not adopted; path reuse, UUID drift, role drift, unexpected
-direct collaborators, and changed secret references fail closed.
+inherited or direct collaborators, and changed secret references fail closed.
 `--check` requires no pending action and re-reads both authorities.
 
 For removal, change a membership to `"revoked"` with a stable reason before

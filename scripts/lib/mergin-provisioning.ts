@@ -613,7 +613,7 @@ export class MerginCe2025_7_3ProvisioningTransport implements MerginProvisioning
       profile.username !== login.username ||
       profile.email !== login.email ||
       workspace === undefined ||
-      !["owner", "admin"].includes(workspace.role)
+      workspace.role !== "owner"
     ) {
       throw new MerginProvisioningTransportError("operator_workspace_identity_mismatch");
     }
@@ -2148,13 +2148,14 @@ export class MerginProvisioningService {
         );
       }
       const members = await this.#listProjectMembersIncludingInactive(upstream.id);
-      if (
-        members.length !== 1 ||
-        members[0]?.id !== operator.upstreamUserId ||
-        members[0]?.username !== operator.username ||
-        members[0]?.project_role !== "owner" ||
-        members[0]?.role !== "owner"
-      ) {
+      try {
+        this.#assertExactInheritedOperatorOwner(operator, members);
+      } catch {
+        throw new MerginProvisioningError(
+          "compensated Mergin project must retain only its immutable operator owner",
+        );
+      }
+      if (members.length !== 1) {
         throw new MerginProvisioningError(
           "compensated Mergin project must retain only its immutable operator owner",
         );
@@ -2219,8 +2220,10 @@ export class MerginProvisioningService {
           if (
             matches[0].username !== upstream.username ||
             matches[0].email !== upstream.email ||
+            matches[0].workspace_role !== "guest" ||
+            matches[0].project_role === null ||
             matches[0].project_role === "owner" ||
-            matches[0].role === "owner"
+            matches[0].role !== matches[0].project_role
           ) {
             throw new MerginProvisioningError(
               "Mergin membership compensation cannot retire a conflicting account identity",
@@ -2450,6 +2453,12 @@ export class MerginProvisioningService {
       }
       const observation = observeProject(reread);
       const members = await this.#listProjectMembersIncludingInactive(reread.id);
+      let exactOperatorOwner = true;
+      try {
+        this.#assertExactInheritedOperatorOwner(operator, members);
+      } catch {
+        exactOperatorOwner = false;
+      }
       if (
         reread.namespace !== manifest.workspaceName ||
         reread.name !== projectManifest.projectName ||
@@ -2459,10 +2468,7 @@ export class MerginProvisioningService {
         observation.fileCount !== evidence.observation.fileCount ||
         observation.filesSha256 !== evidence.observation.filesSha256 ||
         members.length !== 1 ||
-        members[0]?.id !== operator.upstreamUserId ||
-        members[0]?.username !== operator.username ||
-        members[0]?.project_role !== "owner" ||
-        members[0]?.role !== "owner"
+        !exactOperatorOwner
       ) {
         throw new MerginProvisioningError(
           "compensated Mergin project changed before DB finalization",
@@ -2802,15 +2808,11 @@ export class MerginProvisioningService {
         );
       }
       let members = await this.#listProjectMembersIncludingInactive(upstream.id);
-      if (members.some((member) => member.project_role === null)) {
-        throw new MerginProvisioningError(
-          `project ${project.localProjectId} has inherited workspace access outside the exact collaborator set`,
-        );
-      }
+      this.#assertExactInheritedOperatorOwner(operator, members);
       const directMembers = members.filter(
         (member) => member.project_role !== null,
       );
-      const declaredIds = new Set<number>([operator.upstreamUserId]);
+      const declaredIds = new Set<number>();
       for (const membership of project.memberships) {
         const account = accounts.get(membership.topomareUserId);
         if (account === undefined) {
@@ -2859,17 +2861,6 @@ export class MerginProvisioningService {
       if (extras.length > 0) {
         throw new MerginProvisioningError(
           `project ${project.localProjectId} has an undeclared direct collaborator`,
-        );
-      }
-      const owner = directMembers.filter((member) => member.id === operator.upstreamUserId);
-      if (
-        owner.length !== 1 ||
-        owner[0]?.username !== operator.username ||
-        owner[0]?.project_role !== "owner" ||
-        owner[0]?.role !== "owner"
-      ) {
-        throw new MerginProvisioningError(
-          `project ${project.localProjectId} does not retain the exact operator owner`,
         );
       }
       if (mode === "apply") {
@@ -2963,6 +2954,25 @@ export class MerginProvisioningService {
     return identities;
   }
 
+  #assertExactInheritedOperatorOwner(
+    operator: PreparedMerginOperator,
+    members: MerginProjectMember[],
+  ): void {
+    const inherited = members.filter((member) => member.project_role === null);
+    if (
+      inherited.length !== 1 ||
+      inherited[0]?.id !== operator.upstreamUserId ||
+      inherited[0]?.username !== operator.username ||
+      inherited[0]?.workspace_role !== "owner" ||
+      inherited[0]?.project_role !== null ||
+      inherited[0]?.role !== "owner"
+    ) {
+      throw new MerginProvisioningError(
+        "Mergin project inherited workspace access is not the exact operator owner",
+      );
+    }
+  }
+
   #assertMemberIdentity(
     member: MerginProjectMember,
     account: UpstreamAccountIdentity,
@@ -2986,13 +2996,9 @@ export class MerginProvisioningService {
     accounts: ReadonlyMap<string, UpstreamAccountIdentity>,
     members: MerginProjectMember[],
   ): void {
+    this.#assertExactInheritedOperatorOwner(operator, members);
     const direct = members.filter((member) => member.project_role !== null);
-    if (direct.length !== members.length) {
-      throw new MerginProvisioningError(
-        "Mergin project has inherited workspace access outside the exact collaborator set",
-      );
-    }
-    const expected = new Set<number>([operator.upstreamUserId]);
+    const expected = new Set<number>();
     for (const membership of project.memberships.filter((candidate) => candidate.state === "active")) {
       const account = accounts.get(membership.topomareUserId);
       if (account === undefined) throw new MerginProvisioningError("active account identity missing");
@@ -3003,7 +3009,7 @@ export class MerginProvisioningService {
       }
       this.#assertMemberIdentity(matches[0]!, account, membership.role);
     }
-    if (members.length !== expected.size || members.some((member) => !expected.has(member.id))) {
+    if (direct.length !== expected.size || direct.some((member) => !expected.has(member.id))) {
       throw new MerginProvisioningError("Mergin project direct collaborator set is not exact");
     }
   }
@@ -3553,15 +3559,9 @@ export class MerginProvisioningService {
         );
       }
       if (acl.upstream_user_id === operator.upstreamUserId) {
-        if (
-          acl.username !== operator.username ||
-          acl.direct_project_role !== "owner" ||
-          !acl.user_active ||
-          !acl.user_is_admin
-        ) {
-          throw new MerginProvisioningError("Mergin CE project owner ACL is not exact");
-        }
-        continue;
+        throw new MerginProvisioningError(
+          "Mergin CE operator authority must remain workspace-inherited",
+        );
       }
       const membership = declaration.memberships.find(
         (candidate) => merginUsernameForUser(candidate.topomareUserId) === acl.username,
@@ -3624,7 +3624,6 @@ export class MerginProvisioningService {
       ) {
         throw new MerginProvisioningError("Mergin CE workspace project identity set is not exact");
       }
-      expectedAcls.add(`${identity.upstreamProjectId}:${operator.upstreamUserId}:owner`);
       for (const membership of project.memberships.filter(
         (candidate) => candidate.state === "active",
       )) {

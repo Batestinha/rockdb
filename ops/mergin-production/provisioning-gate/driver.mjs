@@ -401,7 +401,7 @@ function assertProject(project, expectedVersion, operatorId) {
 }
 
 function assertMembers(members, expected) {
-  assert.equal(members.length, expected.length, "exact direct collaborator count");
+  assert.equal(members.length, expected.length, "exact collaborator count");
   for (const wanted of expected) {
     const matches = members.filter((member) => member.username === wanted.username);
     assert.equal(matches.length, 1, `exact collaborator ${wanted.username}`);
@@ -409,8 +409,7 @@ function assertMembers(members, expected) {
     assert.equal(member.id, wanted.id);
     assert.equal(member.workspace_role, wanted.workspaceRole);
     assert.equal(member.project_role, wanted.projectRole);
-    assert.equal(member.role, wanted.projectRole);
-    assert.notEqual(member.project_role, null);
+    assert.equal(member.role, wanted.effectiveRole);
   }
 }
 
@@ -572,9 +571,9 @@ async function access(input) {
   assert.deepEqual(v0.files, []);
   const members = await collaborators(http, operator.token, v0.id);
   assertMembers(members, [
-    { id: operator.id, username: operator.username, workspaceRole: "owner", projectRole: "owner" },
-    { id: writer.id, username: writer.username, workspaceRole: "guest", projectRole: "writer" },
-    { id: reader.id, username: reader.username, workspaceRole: "guest", projectRole: "reader" },
+    { id: operator.id, username: operator.username, workspaceRole: "owner", projectRole: null, effectiveRole: "owner" },
+    { id: writer.id, username: writer.username, workspaceRole: "guest", projectRole: "writer", effectiveRole: "writer" },
+    { id: reader.id, username: reader.username, workspaceRole: "guest", projectRole: "reader", effectiveRole: "reader" },
   ]);
 
   const pushed = await pushProbe(http, writer.token, "v0", V1_BYTES, "added", "writer-v1");
@@ -618,8 +617,8 @@ async function revoked(input) {
   const writerProject = await projectSnapshot(http, writer.token);
   assertProject(writerProject, "v1", operator.id);
   assertMembers(await collaborators(http, operator.token, project.id), [
-    { id: operator.id, username: operator.username, workspaceRole: "owner", projectRole: "owner" },
-    { id: writer.id, username: writer.username, workspaceRole: "guest", projectRole: "writer" },
+    { id: operator.id, username: operator.username, workspaceRole: "owner", projectRole: null, effectiveRole: "owner" },
+    { id: writer.id, username: writer.username, workspaceRole: "guest", projectRole: "writer", effectiveRole: "writer" },
   ]);
   return {
     mode: "revoked",
@@ -701,8 +700,8 @@ async function finalEvidence(input) {
   assertProject(project, "v2", operator.id);
   const members = await collaborators(http, operator.token, project.id);
   assertMembers(members, [
-    { id: operator.id, username: operator.username, workspaceRole: "owner", projectRole: "owner" },
-    { id: writer.id, username: writer.username, workspaceRole: "guest", projectRole: "writer" },
+    { id: operator.id, username: operator.username, workspaceRole: "owner", projectRole: null, effectiveRole: "owner" },
+    { id: writer.id, username: writer.username, workspaceRole: "guest", projectRole: "writer", effectiveRole: "writer" },
   ]);
   const [v1, v2] = await Promise.all([
     versionDetail(http, operator.token, project.id, "v1"),
@@ -859,15 +858,6 @@ async function finalEvidence(input) {
       (left, right) => left.upstream_user_id - right.upstream_user_id,
     );
     const expectedAcls = [
-      {
-        upstream_project_id: project.id,
-        upstream_user_id: operator.id,
-        username: operator.username,
-        email: operator.email,
-        user_active: true,
-        user_is_admin: true,
-        direct_project_role: "owner",
-      },
       {
         upstream_project_id: project.id,
         upstream_user_id: writerAdmin.id,

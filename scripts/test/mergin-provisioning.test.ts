@@ -111,8 +111,15 @@ function owner(): MerginProjectMember {
     username: "operator",
     email: "operator@example.invalid",
     workspace_role: "owner",
-    project_role: "owner",
+    project_role: null,
     role: "owner",
+  };
+}
+
+function directOwner(): MerginProjectMember {
+  return {
+    ...owner(),
+    project_role: "owner",
   };
 }
 
@@ -995,6 +1002,7 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
     let accountExists = false;
     let accountActive = true;
     let accountHasExtraWorkspace = false;
+    let operatorWorkspaceRole: "owner" | "admin" = "owner";
     let projectExists = false;
     let membershipExists = false;
     const fetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -1026,7 +1034,7 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
             id: OPERATOR_ID,
             username: "operator",
             email: "operator@example.invalid",
-            workspaces: [{ id: 3, name: "field", role: "owner" }],
+            workspaces: [{ id: 3, name: "field", role: operatorWorkspaceRole }],
           });
         }
         return json({
@@ -1100,6 +1108,17 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
       workspaceId: 3,
       token: ADMIN_TOKEN,
     });
+    operatorWorkspaceRole = "admin";
+    await expect(
+      new MerginCe2025_7_3ProvisioningTransport({
+        merginOrigin: "http://127.0.0.1:5000",
+        fetch,
+      }).prepareOperator({
+        credential: { login: "operator", password: "operator-password" },
+        workspaceName: "field",
+      }),
+    ).rejects.toMatchObject({ code: "operator_workspace_identity_mismatch" });
+    operatorWorkspaceRole = "owner";
     await expect(transport.readAccount(accountUsername)).resolves.toBeNull();
     await expect(transport.listManagedAccounts()).resolves.toEqual([]);
     await expect(transport.listWorkspaceProjects("field")).resolves.toEqual([]);
@@ -1409,6 +1428,49 @@ describe("Mergin provisioning orchestration", () => {
     ]);
   });
 
+  it("never attempts to remove inherited field-account access during recovery", async () => {
+    const { pool, transport, state } = failureRecoveryHarness(
+      "membership-grant-existing-account",
+    );
+    const credentials = new Map([
+      [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+    ]);
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(HISTORICAL_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/injected failure after CE membership grant/u);
+
+    state.accessAllowed = false;
+    vi.mocked(transport.listProjectMembers).mockResolvedValue([
+      owner(),
+      {
+        ...member(),
+        workspace_role: "reader",
+        project_role: null,
+        role: "reader",
+      },
+    ]);
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(TOPOMARE_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/collaborator role or identity mismatch/u);
+
+    expect(transport.removeProjectMember).not.toHaveBeenCalled();
+    expect(state.account?.active).toBe(true);
+  });
+
   it("refuses compensated project finalization when the exact private identity changes", async () => {
     const { pool, transport, state } = failureRecoveryHarness("project-create");
     const credentials = new Map([
@@ -1557,15 +1619,6 @@ describe("Mergin provisioning orchestration", () => {
             storage_present: true,
           }],
           directAcls: [
-            {
-              upstream_project_id: PROJECT_ID,
-              upstream_user_id: OPERATOR_ID,
-              username: "operator",
-              email: "operator@example.invalid",
-              user_active: true,
-              user_is_admin: true,
-              direct_project_role: "owner" as const,
-            },
             {
               upstream_project_id: PROJECT_ID,
               upstream_user_id: ACCOUNT_ID,
@@ -2005,7 +2058,28 @@ describe("Mergin provisioning orchestration", () => {
     expect(transport.removeProjectMember).not.toHaveBeenCalled();
   });
 
-  it("rejects inherited workspace project access outside the declared collaborator set", async () => {
+  it.each([
+    [
+      "inherited workspace project access outside the declared collaborator set",
+      () => [
+        owner(),
+        {
+          id: 99,
+          username: "workspace-reader",
+          email: "workspace-reader@example.com",
+          workspace_role: "reader" as const,
+          project_role: null,
+          role: "reader" as const,
+        },
+      ],
+      /inherited workspace access/u,
+    ],
+    [
+      "a redundant direct operator owner ACL",
+      () => [directOwner()],
+      /workspace-inherited/u,
+    ],
+  ])("rejects %s", async (_caseName, projectMembers, expectedError) => {
     const query = vi.fn(async (sql: string) => {
       if (/SELECT current_user/u.test(sql)) {
         return {
@@ -2058,17 +2132,7 @@ describe("Mergin provisioning orchestration", () => {
       listWorkspaceProjects: vi.fn().mockResolvedValue([project()]),
       readProject: vi.fn().mockResolvedValue(project()),
       createProject: vi.fn(),
-      listProjectMembers: vi.fn().mockResolvedValue([
-        owner(),
-        {
-          id: 99,
-          username: "workspace-reader",
-          email: "workspace-reader@example.com",
-          workspace_role: "reader",
-          project_role: null,
-          role: "reader",
-        },
-      ]),
+      listProjectMembers: vi.fn().mockResolvedValue(projectMembers()),
       addProjectMember: vi.fn(),
       removeProjectMember: vi.fn(),
     };
@@ -2105,7 +2169,7 @@ describe("Mergin provisioning orchestration", () => {
         accountCredentials: new Map(),
         mode: "check",
       }),
-    ).rejects.toThrow(/inherited workspace access/u);
+    ).rejects.toThrow(expectedError);
     expect(transport.addProjectMember).not.toHaveBeenCalled();
     expect(transport.removeProjectMember).not.toHaveBeenCalled();
   });
