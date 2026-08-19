@@ -996,7 +996,11 @@ BEGIN
     was_expired := request.state IN ('CLAIMED', 'PUBLISHING');
     lease_token := gen_random_uuid();
     UPDATE rockdev.mergin_attachment_imports
-    SET state = CASE WHEN gateway_request IS NULL THEN 'CLAIMED' ELSE 'PUBLISHING' END,
+    SET state = CASE
+          WHEN gateway_request IS NULL
+            THEN 'CLAIMED'::rockdev.mergin_attachment_import_state
+          ELSE 'PUBLISHING'::rockdev.mergin_attachment_import_state
+        END,
         active_lease_token = lease_token,
         active_worker_instance_id = target_worker_instance_id,
         lease_expires_at = clock_timestamp() + target_lease_duration,
