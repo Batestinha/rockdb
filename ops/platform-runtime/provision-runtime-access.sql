@@ -195,6 +195,14 @@ TO topomare_runtime;
 -- or Rockdev.
 GRANT SELECT ON ALL TABLES IN SCHEMA iam, catalog, rockdev, audit
   TO topomare_catalog_publisher;
+
+-- Provisioning is an operator-only boundary. The broad read grants above must
+-- not expose manifests, operation intent, or immutable CE evidence to any
+-- ordinary runtime service role.
+REVOKE ALL ON TABLE
+  rockdev.mergin_provisioning_runs,
+  rockdev.mergin_provisioning_operations
+FROM topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
 GRANT INSERT ON
   catalog.entities,
   catalog.entity_versions,
@@ -244,6 +252,7 @@ GRANT EXECUTE ON FUNCTION
   catalog.submit_sealed_rockdev_proposal(uuid, text)
 TO topomare_runtime;
 GRANT EXECUTE ON FUNCTION
+  iam.has_effective_global_permission(uuid, text, text),
   iam.rockdev_mergin_intake_is_enabled(),
   rockdev.drawpile_route_layer_name(text, text),
   rockdev.enqueue_mergin_attachment_import(uuid, uuid, bigint)

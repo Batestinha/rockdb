@@ -186,6 +186,17 @@ role_shape="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
     npm run db:migrate >/dev/null
 )
 
+# Rehearse convergence from historical per-column grants. A table-level
+# REVOKE does not clear these ACLs, so the access provisioner must scrub them
+# before rebuilding the exact service-role allowlists.
+docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
+  psql -U topomare_owner -d topomare --set=ON_ERROR_STOP=1 -c "
+    GRANT SELECT (id) ON
+      rockdev.mergin_provisioning_runs,
+      rockdev.mergin_provisioning_operations
+    TO topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
+  " >/dev/null
+
 docker exec -i -e "PGPASSWORD=${owner_password}" "${test_name}" \
   psql -U topomare_owner -d topomare --set=ON_ERROR_STOP=1 \
   <"${runtime_dir}/provision-runtime-access.sql" >/dev/null
@@ -357,9 +368,12 @@ actual="$(docker exec -e "PGPASSWORD=${catalog_password}" "${test_name}" \
              AND has_function_privilege(current_user, 'catalog.rockdev_topo_line_evidence_sha256(uuid)', 'EXECUTE')
              AND has_function_privilege(current_user, 'rockdev.export_bundle_is_promotion_usable(uuid)', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'iam.rockdev_mergin_intake_is_enabled()', 'EXECUTE')
+             AND NOT has_function_privilege(current_user, 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE'),
            NOT has_table_privilege(current_user, 'catalog.publisher_future_guard', 'SELECT,INSERT'),
-           NOT has_schema_privilege(current_user, 'platform', 'USAGE');
+           NOT has_schema_privilege(current_user, 'platform', 'USAGE')
+             AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_runs', 'SELECT')
+             AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_operations', 'SELECT');
   ")"
 [[ "${actual}" == 'topomare_catalog_publisher|t|t|t|t|t|t|t|t|t|t' ]] || {
   printf 'unexpected Catalog publisher privilege result: %s\n' "${actual}" >&2
@@ -448,6 +462,7 @@ actual="$(docker exec -e "PGPASSWORD=${mergin_password}" "${test_name}" \
            has_table_privilege(current_user, 'audit.events', 'INSERT')
              AND NOT has_table_privilege(current_user, 'audit.events', 'SELECT,UPDATE,DELETE,TRUNCATE'),
            has_function_privilege(current_user, 'iam.rockdev_mergin_intake_is_enabled()', 'EXECUTE')
+             AND has_function_privilege(current_user, 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE')
              AND has_function_privilege(current_user, 'rockdev.drawpile_route_layer_name(text,text)', 'EXECUTE')
              AND has_function_privilege(current_user, 'rockdev.enqueue_mergin_attachment_import(uuid,uuid,bigint)', 'EXECUTE')
              AND NOT has_function_privilege(current_user, 'rockdev.bump_site_aggregate_revision(uuid)', 'EXECUTE')
@@ -563,6 +578,55 @@ actual="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
   printf 'Mergin intake application lock is not exclusive: %s\n' "${actual}" >&2
   exit 1
 }
+
+actual="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
+  psql -U topomare_owner -d topomare -At --set=ON_ERROR_STOP=1 -c "
+    SELECT has_function_privilege('topomare_runtime', 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE'),
+           has_function_privilege('topomare_mergin_worker', 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE'),
+           NOT has_function_privilege('topomare_catalog_publisher', 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE'),
+           NOT has_function_privilege('public', 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE'),
+           NOT EXISTS (
+             SELECT 1 FROM pg_roles
+             WHERE rolcanlogin
+               AND rolname NOT IN ('topomare_owner', 'topomare_runtime', 'topomare_mergin_worker')
+               AND has_function_privilege(oid, 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE')
+           );
+  ")"
+[[ "${actual}" == 't|t|t|t|t' ]] || {
+  printf 'Mergin author permission evaluator is not exclusive: %s\n' "${actual}" >&2
+  exit 1
+}
+
+provisioning_ledger_authority="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
+  psql -U topomare_owner -d topomare -At --set=ON_ERROR_STOP=1 -c "
+    SELECT NOT EXISTS (
+      SELECT 1
+      FROM unnest(ARRAY[
+        'topomare_runtime',
+        'topomare_catalog_publisher',
+        'topomare_mergin_worker'
+      ]) AS service_role(role_name)
+      CROSS JOIN unnest(ARRAY[
+        'rockdev.mergin_provisioning_runs',
+        'rockdev.mergin_provisioning_operations'
+      ]) AS ledger(relation_name)
+      WHERE has_table_privilege(
+              service_role.role_name,
+              ledger.relation_name,
+              'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
+            )
+         OR has_any_column_privilege(
+              service_role.role_name,
+              ledger.relation_name,
+              'SELECT,INSERT,UPDATE,REFERENCES'
+            )
+    );
+  ")"
+[[ "${provisioning_ledger_authority}" == t ]] || {
+  printf 'operator-only Mergin provisioning ledger is exposed to a runtime role\n' >&2
+  exit 1
+}
+unset provisioning_ledger_authority
 
 docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
   psql -U topomare_owner -d topomare --set=ON_ERROR_STOP=1 \

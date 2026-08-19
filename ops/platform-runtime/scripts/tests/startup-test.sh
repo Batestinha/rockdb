@@ -253,7 +253,7 @@ actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/comp
   exec --no-TTY --env "PGPASSWORD=${runtime_password}" database \
   psql --username topomare_runtime --dbname topomare --tuples-only --no-align \
   --set ON_ERROR_STOP=1 --command \
-  "SELECT current_user, to_regclass('iam.users') IS NOT NULL, to_regclass('catalog.publication_proposals') IS NOT NULL, NOT has_table_privilege(current_user, 'catalog.publication_proposals', 'INSERT'), has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE');")"
+  "SELECT current_user, to_regclass('iam.users') IS NOT NULL, to_regclass('catalog.publication_proposals') IS NOT NULL, NOT has_table_privilege(current_user, 'catalog.publication_proposals', 'INSERT'), has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_runs', 'SELECT') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_operations', 'SELECT');")"
 [[ "${actual}" == 'topomare_runtime|t|t|t|t' ]] || {
   printf 'migrated runtime-access contract is unavailable: %s\n' "${actual}" >&2
   exit 1
@@ -263,7 +263,7 @@ actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/comp
   exec --no-TTY --env "PGPASSWORD=${catalog_password}" database \
   psql --username topomare_catalog_publisher --dbname topomare --tuples-only --no-align \
   --set ON_ERROR_STOP=1 --command \
-  "SELECT current_user, has_table_privilege(current_user, 'catalog.publication_proposals', 'INSERT'), NOT has_table_privilege(current_user, 'rockdev.development_sites', 'UPDATE'), NOT has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE');")"
+  "SELECT current_user, has_table_privilege(current_user, 'catalog.publication_proposals', 'INSERT'), NOT has_table_privilege(current_user, 'rockdev.development_sites', 'UPDATE'), NOT has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE') AND NOT has_function_privilege(current_user, 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_runs', 'SELECT') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_operations', 'SELECT');")"
 [[ "${actual}" == 'topomare_catalog_publisher|t|t|t' ]] || {
   printf 'migrated Catalog publication contract is unavailable: %s\n' "${actual}" >&2
   exit 1
@@ -273,8 +273,8 @@ actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/comp
   exec --no-TTY --env "PGPASSWORD=${mergin_password}" database \
   psql --username topomare_mergin_worker --dbname topomare --tuples-only --no-align \
   --set ON_ERROR_STOP=1 --command \
-  "SELECT current_user, has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'INSERT'), NOT has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'UPDATE'), has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'finalized_at', 'UPDATE'), NOT has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'worker_instance_id', 'UPDATE'), NOT has_schema_privilege(current_user, 'catalog', 'USAGE'), NOT has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE') AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_account_projection(uuid,text,bigint,text,uuid,bigint)', 'EXECUTE') AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_project_membership(text,uuid,bigint,text,uuid,bigint)', 'EXECUTE') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_runs', 'SELECT') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_operations', 'SELECT');")"
-[[ "${actual}" == 'topomare_mergin_worker|t|t|t|t|t|t' ]] || {
+  "SELECT current_user, has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'INSERT'), NOT has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'UPDATE'), has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'finalized_at', 'UPDATE'), NOT has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'worker_instance_id', 'UPDATE'), NOT has_schema_privilege(current_user, 'catalog', 'USAGE'), has_function_privilege(current_user, 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE'), NOT has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE') AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_account_projection(uuid,text,bigint,text,uuid,bigint)', 'EXECUTE') AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_project_membership(text,uuid,bigint,text,uuid,bigint)', 'EXECUTE') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_runs', 'SELECT') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_operations', 'SELECT');")"
+[[ "${actual}" == 'topomare_mergin_worker|t|t|t|t|t|t|t' ]] || {
   printf 'migrated Mergin worker contract is unavailable: %s\n' "${actual}" >&2
   exit 1
 }

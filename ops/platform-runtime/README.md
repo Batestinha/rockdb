@@ -45,9 +45,12 @@ atomic submission path is a sealed-snapshot function executable only by the API
 runtime. The independently deployed Mergin worker uses
 `topomare_mergin_worker`, which cannot read promotion snapshots, access Catalog,
 or execute that function. It receives only the exact reconciliation/poller
-update columns and one owner-defined read-lock function for the Rockdev
-application enabled flag, plus the pure immutable naming helper referenced by
-the Rockdev outbox shape constraint; it receives no IAM DML. Migration and
+update columns; the narrowly scoped application-lock helper and invoker-rights
+global-permission helper needed to verify the enabled application and an
+author's launch/view authority; the pure immutable naming helper referenced by
+the Rockdev outbox shape constraint; and the attachment-enqueue function. It
+receives no IAM DML and no access to the operator-only provisioning ledger.
+Migration and
 application-registry jobs remain
 explicit `operator` profile one-shots, and identity-ledger projections remain
 read-only to every runtime service role.
