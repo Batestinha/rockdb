@@ -47,9 +47,8 @@ Use distinct hostnames such as `hub.localhost`, `gallery.localhost`,
 `catalog.localhost`, and `rockdev.localhost` in the four development origins.
 The console client always uses its exact canonical
 `https://wabp.topomare.de` origin and one exact configured HTTPS
-`*.ts.net` alternate. The climbing-ingest client similarly uses only
-`https://rockingest.topomare.de` and its one required exact configured HTTPS
-`*.ts.net` alternate. The existing Rockdev client has exactly two browser
+`*.ts.net` alternate. The climbing-ingest client uses only
+`https://rockingest.topomare.de`, with no alternate origin. The existing Rockdev client has exactly two browser
 origins: `https://rockdev.topomare.de` and
 `https://rockdevdraw.topomare.de`. Each receives an independently named
 host-only session; a cookie issued on either host is rejected on the other.
@@ -69,7 +68,6 @@ callbacks:
 - `https://wabp.topomare.de/api/v1/auth/callback`
 - `${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN}/api/v1/auth/callback`
 - `https://rockingest.topomare.de/api/v1/auth/callback`
-- `${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN}/api/v1/auth/callback`
 
 There are no wildcard callbacks, implicit grants, or password/direct grants.
 All six authorization-code clients are confidential BFF clients, require S256

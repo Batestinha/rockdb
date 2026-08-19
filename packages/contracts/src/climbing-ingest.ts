@@ -16,24 +16,7 @@ export const CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS = [
 export const CLIMBING_INGEST_SUBMISSION_AUTHORIZATION_DENIED_ERROR =
   "climbing_ingest_submission_authorization_denied" as const;
 
-export const ClimbingIngestOriginSchema = z.string().url().superRefine((value, context) => {
-  const origin = new URL(value);
-  if (
-    origin.protocol !== "https:" ||
-    origin.port ||
-    origin.username ||
-    origin.password ||
-    origin.pathname !== "/" ||
-    origin.search ||
-    origin.hash ||
-    origin.origin !== value
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "climbing-ingest origin must be an exact canonical HTTPS origin",
-    });
-  }
-});
+export const ClimbingIngestOriginSchema = z.literal(CLIMBING_INGEST_CANONICAL_ORIGIN);
 
 export const CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V1 = {
   schemaVersion: 1,

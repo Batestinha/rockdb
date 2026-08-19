@@ -99,8 +99,6 @@ sed \
   -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_GID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_GID=$(id -g)/" \
   -e 's/^TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=.*/TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264/' \
   -e 's|00000000-0000-4000-8000-000000000001|018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a|' \
-  -e 's|https://tiles.example.invalid|https://tiles.topomare.de|' \
-  -e 's|https://climbing-ingest.tailnet-name.ts.net|https://climbing-ingest.reviewed-tailnet.ts.net|' \
   "${runtime_dir}/.env.example" >"${fixture_env}"
 chmod 0600 "${fixture_env}"
 
@@ -162,6 +160,8 @@ done
 TOPOMARE_ROCKDEV_MERGIN_URL='https://rockdevmap.topomare.de/projects/topomare/rockdev' \
 TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL='https://rockdevdraw.topomare.de' \
 TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE='https://rockdb.topomare.de/review/proposals/{proposalId}' \
+TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE='https://tile.openstreetmap.org/{z}/{x}/{y}.png' \
+TOPOMARE_ROCKDEV_MAP_TILE_ATTRIBUTION='© OpenStreetMap contributors' \
 node "${runtime_dir}/scripts/write-build-manifest.mjs" \
   "${build_manifest}" "${build_results}" "$(printf 'a%.0s' {1..40})" \
   "$(printf 'b%.0s' {1..40})" '1.0.0-precutover.2' \
@@ -178,7 +178,11 @@ node -e '
       manifest.buildArguments.drawpileClientUrl !==
         "https://rockdevdraw.topomare.de" ||
       manifest.buildArguments.catalogReviewUrlTemplate !==
-        "https://rockdb.topomare.de/review/proposals/{proposalId}") process.exit(1);
+        "https://rockdb.topomare.de/review/proposals/{proposalId}" ||
+      manifest.buildArguments.mapTileUrlTemplate !==
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png" ||
+      manifest.buildArguments.mapTileAttribution !==
+        "© OpenStreetMap contributors") process.exit(1);
 ' "${build_manifest}"
 
 expect_validation_failure() {
@@ -243,6 +247,11 @@ replace_canonical_rockdev_origin() {
 replace_canonical_catalog_review_url() {
   sed -i \
     's|^TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=.*|TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=https://catalog.topomare.de/review/proposals/{proposalId}|' \
+    "$1"
+}
+replace_approved_map_tile_url() {
+  sed -i \
+    's|^TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE=.*|TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE=https://tiles.example.invalid/{z}/{x}/{y}.png|' \
     "$1"
 }
 reuse_rockdev_media_hostname() {
@@ -320,11 +329,6 @@ append_unknown_key() {
 append_test_control() {
   printf '%s\n' 'TOPOMARE_RUNTIME_TEST_DISPOSABLE=1' >>"$1"
 }
-restore_climbing_ingest_tailscale_placeholder() {
-  sed -i \
-    's|^TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=.*|TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://climbing-ingest.tailnet-name.ts.net|' \
-    "$1"
-}
 restore_operator_console_tailscale_placeholder() {
   sed -i \
     's|^TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=.*|TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.tailnet-name.ts.net|' \
@@ -357,6 +361,7 @@ expect_validation_failure noncanonical-mergin-url replace_canonical_mergin_url
 expect_validation_failure noncanonical-drawpile-origin replace_canonical_drawpile_origin
 expect_validation_failure noncanonical-rockdev-origin replace_canonical_rockdev_origin
 expect_validation_failure noncanonical-catalog-review-url replace_canonical_catalog_review_url
+expect_validation_failure unapproved-map-tile-url replace_approved_map_tile_url
 expect_validation_failure shared-media-cookie-host reuse_rockdev_media_hostname
 expect_validation_failure excessive-media-upload-capacity exceed_media_upload_capacity
 expect_validation_failure shared-source-authority-token reuse_mergin_drawpile_source_token
@@ -371,7 +376,6 @@ expect_validation_failure shared-retention-database-gateway-secret \
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
 expect_validation_failure operator-console-placeholder restore_operator_console_tailscale_placeholder
-expect_validation_failure climbing-ingest-placeholder restore_climbing_ingest_tailscale_placeholder
 expect_validation_failure deferred-catalog-media-import enable_deferred_catalog_media_import
 expect_validation_failure shared-runtime-catalog-credentials reuse_runtime_catalog_credentials
 expect_validation_failure shared-runtime-mergin-password reuse_runtime_mergin_password
@@ -400,7 +404,7 @@ grep -q 'TOPOMARE_OPERATOR_CONSOLE_ORIGIN: https://wabp.topomare.de' <<<"${rende
 grep -q 'TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: https://wa-bot-operator-console.tailfc55f6.ts.net' <<<"${rendered}"
 grep -q 'TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL: https://rockdevdraw.topomare.de' <<<"${rendered}"
 grep -q 'TOPOMARE_CLIMBING_INGEST_ORIGIN: https://rockingest.topomare.de' <<<"${rendered}"
-grep -q 'TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: https://climbing-ingest.reviewed-tailnet.ts.net' <<<"${rendered}"
+[[ "${rendered}" != *'TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN'* ]]
 grep -q 'TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED: "0"' <<<"${rendered}"
 grep -q 'target: /run/secrets/climbing-ingest-oidc-client-secret' <<<"${rendered}"
 grep -q 'target: /run/secrets/catalog-database-url' <<<"${rendered}"

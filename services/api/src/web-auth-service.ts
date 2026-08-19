@@ -3,7 +3,6 @@ import {
   CLIMBING_INGEST_APPLICATION_KEY,
   CLIMBING_INGEST_CANONICAL_ORIGIN,
   CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS,
-  ClimbingIngestOriginSchema,
   OPERATOR_CONSOLE_APPLICATION_KEY,
   OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
   OperatorConsoleOriginSchema,
@@ -99,7 +98,7 @@ function safeReturnTo(value: string | undefined, origin: string): string {
 
 function isTailscaleOrigin(
   origin: string,
-  schema: typeof OperatorConsoleOriginSchema | typeof ClimbingIngestOriginSchema,
+  schema: typeof OperatorConsoleOriginSchema,
 ): boolean {
   if (!schema.safeParse(origin).success) {
     return false;
@@ -235,29 +234,11 @@ function validateApplicationEndpoints(applications: WebApplicationConfig[]): voi
 
   const climbingIngestEndpoints = grouped.get(CLIMBING_INGEST_APPLICATION_KEY);
   if (climbingIngestEndpoints) {
-    if (climbingIngestEndpoints.length !== 2) {
-      throw new Error("climbing-ingest authentication requires exactly two browser origins");
-    }
-    const canonical = climbingIngestEndpoints.find(
-      (application) => application.origin === CLIMBING_INGEST_CANONICAL_ORIGIN,
-    );
-    const alternate = climbingIngestEndpoints.find(
-      (application) => application.origin !== CLIMBING_INGEST_CANONICAL_ORIGIN,
-    );
     if (
-      !canonical ||
-      !alternate ||
-      !isTailscaleOrigin(alternate.origin, ClimbingIngestOriginSchema)
+      climbingIngestEndpoints.length !== 1 ||
+      climbingIngestEndpoints[0]?.origin !== CLIMBING_INGEST_CANONICAL_ORIGIN
     ) {
-      throw new Error(
-        "climbing-ingest authentication requires its exact canonical and Tailscale origins",
-      );
-    }
-    if (
-      canonical.oidcClientId !== alternate.oidcClientId ||
-      canonical.oidcClientSecret !== alternate.oidcClientSecret
-    ) {
-      throw new Error("climbing-ingest origins must use one exact OIDC client");
+      throw new Error("climbing-ingest authentication requires only its exact canonical origin");
     }
     for (const endpoint of climbingIngestEndpoints) {
       const policy = endpoint.sessionAuthorization;

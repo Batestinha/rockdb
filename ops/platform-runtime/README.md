@@ -56,6 +56,11 @@ media gateway -> host-loopback publication for the exact public HTTPS gateway ro
 
 Postgres is never published. All runtime and management ports bind host
 loopback only; the Keycloak management port is not public gateway input.
+
+Rockdev initially uses the standard OpenStreetMap raster tile service with
+visible `© OpenStreetMap contributors` attribution. This is a low-traffic,
+best-effort launch configuration: it has no SLA and must not be used for bulk
+downloads, offline maps, or prefetching.
 Static containers, the API, and the gateway root filesystem are read-only,
 capability-free,
 and have `no-new-privileges`. No service mounts the Docker socket.
@@ -79,11 +84,11 @@ explicit `operator` profile one-shots, and identity-ledger projections remain
 read-only to every runtime service role.
 
 Climbing-ingest remains an externally packaged application, but Central owns
-its identity boundary. Central registers one dedicated confidential client for
-exactly `https://rockingest.topomare.de` and the single configured HTTPS `*.ts.net`
-alternate. Both origins receive only host-bound opaque `HttpOnly` sessions;
-Keycloak tokens and the client secret remain inside Central. The secret file is
-an API/operator input and must not be mounted into the climbing-ingest runtime.
+its identity boundary. Central registers one dedicated confidential client
+only for `https://rockingest.topomare.de`. The exact public origin receives
+host-bound opaque `HttpOnly` sessions; Keycloak tokens and the client secret
+remain inside Central. The secret file is an API/operator input and must not be
+mounted into the climbing-ingest runtime.
 
 The media cleanup service uses the separately provisioned
 `topomare_media_retention_worker` login. Its create/rotate/revoke procedure and
@@ -226,8 +231,7 @@ paths to the corresponding loopback web port. `auth.topomare.de` proxies only
 to the Keycloak loopback port; it must deny `/admin`, master-realm, and
 administration REST surfaces. The operator console remains a separate WABP
 surface at `wabp.topomare.de`; its browser-auth endpoints use this API.
-The climbing-ingest canonical and configured Tailscale origins must route only
-their external `/api/v1/auth/*`,
+The sole climbing-ingest origin must route only its external `/api/v1/auth/*`,
 `/api/v1/integrations/climbing-ingest/submission-authorization`, and reviewed
 Catalog API paths through a same-origin reverse proxy that strips `/api` and
 preserves the exact Host. The browser sends the opaque session cookie and, for

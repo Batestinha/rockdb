@@ -7,14 +7,12 @@ or mount the OIDC client secret. This contract has no bearer-token fallback.
 ## Exact origins and client
 
 - canonical origin: `https://rockingest.topomare.de`
-- alternate origin: the one required configured canonical HTTPS `*.ts.net`
-  origin
-- client: the single dedicated confidential climbing-ingest client, shared by
-  only those two exact origins
+- client: the single dedicated confidential climbing-ingest client, bound only
+  to that exact origin
 
 The Keycloak client enables only authorization code flow with S256 PKCE. Its
-two redirect URIs are each origin plus `/api/v1/auth/callback`; its two web
-origins are exact and contain no wildcard. Central performs code exchange and
+sole redirect URI is the canonical origin plus `/api/v1/auth/callback`; its
+sole web origin is exact and contains no wildcard. Central performs code exchange and
 validates the configured issuer and client/audience binding.
 
 ## Reverse-proxy contract
@@ -43,7 +41,7 @@ For these routes the proxy must:
 4. reject unknown Host values instead of choosing a default upstream/origin.
 
 Central independently rejects bearer authentication on the submission
-projection and, on either climbing-ingest Host, on the listed Catalog routes.
+projection and, on the exact climbing-ingest Host, on the listed Catalog routes.
 This makes proxy header removal defense in depth rather than the authorization
 boundary.
 
@@ -53,8 +51,8 @@ Successful callback sets `__Host-topomare-session` as `Secure`, `HttpOnly`,
 `SameSite=Lax`, path `/`, plus the readable `__Host-topomare-csrf` cookie with
 the same host-only attributes. The short-lived `__Host-topomare-login` cookie
 is also Secure, HttpOnly, SameSite=Lax, and host-only. No cookie has a `Domain`
-attribute. The canonical and Tailscale hosts therefore have independent login
-transactions and sessions; a cookie from one host cannot resolve on the other.
+attribute. Requests from every non-canonical host are rejected rather than
+receiving a login transaction or session.
 
 All browser requests use same-origin credentials. `POST /auth/logout` and
 `POST /catalog/proposals` must copy the exact CSRF cookie value into the

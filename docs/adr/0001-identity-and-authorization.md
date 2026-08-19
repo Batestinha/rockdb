@@ -50,11 +50,11 @@ deny are omitted without disclosing a reason for an individual ID.
   Drawpile handoff/client boundary. Both callbacks and web origins are explicit
   (never wildcarded), and each host has an independent host-only session and
   CSRF cookie that the other host rejects.
-- Climbing-ingest uses one dedicated confidential authorization-code client on
-  exactly `https://rockingest.topomare.de` and one required configured HTTPS
-  `*.ts.net` alternate. Central performs code exchange with S256 PKCE; the
-  browser receives only independent host-only opaque session and CSRF cookies,
-  never OIDC tokens or the client secret. The climbing-ingest submission
+- Climbing-ingest uses one dedicated confidential authorization-code client
+  only on `https://rockingest.topomare.de`; no alternate browser origin is
+  supported. Central performs code exchange with S256 PKCE; the browser
+  receives only host-bound opaque session and CSRF cookies, never OIDC tokens
+  or the client secret. The climbing-ingest submission
   projection and its Host-scoped Catalog routes have no bearer fallback.
 - Climbing-ingest session issuance and every session resolution require an
   ACTIVE account and effective deny-wins `climbing_ingest.submit` access. That

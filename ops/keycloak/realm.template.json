@@ -431,7 +431,7 @@
     {
       "clientId": "__TOPOMARE_CLIMBING_INGEST_CLIENT_ID__",
       "name": "Topomare climbing ingestion",
-      "description": "Confidential BFF authorization-code client for climbing-ingest on its exact canonical and Tailscale origins; OAuth tokens remain server-side.",
+      "description": "Confidential BFF authorization-code client for climbing-ingest on its exact canonical public origin; OAuth tokens remain server-side.",
       "enabled": true,
       "protocol": "openid-connect",
       "clientAuthenticatorType": "client-secret",
@@ -448,12 +448,10 @@
       "rootUrl": "__TOPOMARE_CLIMBING_INGEST_ORIGIN__",
       "baseUrl": "__TOPOMARE_CLIMBING_INGEST_BASE_URL__",
       "redirectUris": [
-        "__TOPOMARE_CLIMBING_INGEST_REDIRECT_URI__",
-        "__TOPOMARE_CLIMBING_INGEST_TAILSCALE_REDIRECT_URI__"
+        "__TOPOMARE_CLIMBING_INGEST_REDIRECT_URI__"
       ],
       "webOrigins": [
-        "__TOPOMARE_CLIMBING_INGEST_ORIGIN__",
-        "__TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN__"
+        "__TOPOMARE_CLIMBING_INGEST_ORIGIN__"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",

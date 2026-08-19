@@ -30,7 +30,7 @@ const ungrantedSubject = `ungranted-${runId}`;
 const inactiveSubject = `inactive-${runId}`;
 let applicationWasEnabled = false;
 const canonicalOrigin = "https://rockingest.topomare.de";
-const tailscaleOrigin = "https://climbing-ingest.example.ts.net";
+const foreignOrigin = "https://climbing-ingest.example.ts.net";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const sessionAuthorization = {
   requiredPermissions: ["climbing_ingest.submit"],
@@ -39,13 +39,6 @@ const webApplications: WebApplicationConfig[] = [
   {
     applicationKey: "climbing-ingest",
     origin: canonicalOrigin,
-    oidcClientId: "topomare-climbing-ingest",
-    oidcClientSecret: "climbing-ingest-integration-secret",
-    sessionAuthorization,
-  },
-  {
-    applicationKey: "climbing-ingest",
-    origin: tailscaleOrigin,
     oidcClientId: "topomare-climbing-ingest",
     oidcClientSecret: "climbing-ingest-integration-secret",
     sessionAuthorization,
@@ -249,11 +242,9 @@ describe("climbing-ingest submission authorization", () => {
     },
   );
 
-  it("uses independent host-bound opaque sessions on the canonical and exact Tailscale origins", async () => {
+  it("accepts host-bound opaque sessions only on the canonical public origin", async () => {
     const canonicalToken = `climbing-ingest-canonical-${randomUUID()}`;
-    const tailscaleToken = `climbing-ingest-tailscale-${randomUUID()}`;
     await createSession({ token: canonicalToken });
-    await createSession({ token: tailscaleToken, origin: tailscaleOrigin });
 
     const canonical = await requestSessionAuthorization("rockingest.topomare.de", canonicalToken);
     expect(canonical.statusCode).toBe(200);
@@ -287,12 +278,6 @@ describe("climbing-ingest submission authorization", () => {
       ).statusCode,
     ).toBe(401);
 
-    const tailscale = await requestSessionAuthorization(
-      "climbing-ingest.example.ts.net",
-      tailscaleToken,
-    );
-    expect(tailscale.statusCode).toBe(200);
-    expect(tailscale.json()).toMatchObject({ topomareUserId: allowedUserId });
   });
 
   it("keeps every browser-auth boundary non-cacheable without reflecting secrets or tokens", async () => {
@@ -360,7 +345,7 @@ describe("climbing-ingest submission authorization", () => {
       url: "/v1/catalog/proposals",
       headers: {
         host: "rockingest.topomare.de",
-        origin: tailscaleOrigin,
+        origin: foreignOrigin,
         cookie: cookies,
         "x-topomare-csrf": csrfToken,
       },

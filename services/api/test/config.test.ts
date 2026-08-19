@@ -34,8 +34,6 @@ const baseEnvironment = {
   TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: "topomare-operator-console",
   TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
   TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://rockingest.topomare.de",
-  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
-    "https://climbing-ingest.example.ts.net",
   TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: "topomare-climbing-ingest",
   TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
   TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
@@ -152,36 +150,22 @@ describe("API configuration", () => {
     await expect(
       loadConfig({
         ...baseEnvironment,
-        TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
-          "https://wa-bot-operator-console.example.ts.net",
-      }),
-    ).rejects.toThrow(/distinct cookie hostnames/u);
-    await expect(
-      loadConfig({
-        ...baseEnvironment,
         TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: "topomare-operator-console",
       }),
     ).rejects.toThrow(/distinct OIDC client/u);
   });
 
-  it("requires the exact canonical climbing-ingest origin and one exact Tailscale alternate", async () => {
-    await expect(
-      loadConfig({
-        ...baseEnvironment,
-        TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://climbing-ingest.topomare.de",
-      }),
-    ).rejects.toThrow();
-    for (const tailscaleOrigin of [
-      "http://climbing-ingest.example.ts.net",
-      "https://climbing-ingest.example.ts.net/",
-      "https://climbing-ingest.example.ts.net/ingest",
-      "https://climbing-ingest.example.ts.net:8443",
-      "https://climbing-ingest.example.invalid",
+  it("requires only the exact canonical climbing-ingest origin", async () => {
+    for (const origin of [
+      "https://climbing-ingest.topomare.de",
+      "http://rockingest.topomare.de",
+      "https://rockingest.topomare.de/",
+      "https://rockingest.topomare.de.evil.example",
     ]) {
       await expect(
         loadConfig({
           ...baseEnvironment,
-          TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: tailscaleOrigin,
+          TOPOMARE_CLIMBING_INGEST_ORIGIN: origin,
         }),
       ).rejects.toThrow();
     }
@@ -329,12 +313,11 @@ describe("API configuration", () => {
         "operator-console",
         "operator-console",
         "climbing-ingest",
-        "climbing-ingest",
       ]);
       expect(config.catalogDatabaseUrl).toBe(
         "postgresql://topomare_catalog_publisher:catalog-secret@database.test.invalid/topomare",
       );
-      expect(config.webApplications.slice(-4)).toEqual([
+      expect(config.webApplications.slice(-3)).toEqual([
         {
           applicationKey: "operator-console",
           origin: "https://wabp.topomare.de",
@@ -358,15 +341,6 @@ describe("API configuration", () => {
         {
           applicationKey: "climbing-ingest",
           origin: "https://rockingest.topomare.de",
-          oidcClientId: "topomare-climbing-ingest",
-          oidcClientSecret: "climbing-ingest-secret",
-          sessionAuthorization: {
-            requiredPermissions: ["climbing_ingest.submit"],
-          },
-        },
-        {
-          applicationKey: "climbing-ingest",
-          origin: "https://climbing-ingest.example.ts.net",
           oidcClientId: "topomare-climbing-ingest",
           oidcClientSecret: "climbing-ingest-secret",
           sessionAuthorization: {

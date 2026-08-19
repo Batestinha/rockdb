@@ -188,17 +188,10 @@ describe("climbing-ingest browser endpoint constraints", () => {
       oidcClientSecret: "climbing-ingest-unit-secret",
       sessionAuthorization: climbingPolicy,
     },
-    {
-      applicationKey: "climbing-ingest",
-      origin: "https://climbing-ingest.example.ts.net",
-      oidcClientId: "topomare-climbing-ingest",
-      oidcClientSecret: "climbing-ingest-unit-secret",
-      sessionAuthorization: climbingPolicy,
-    },
   ];
   const unusedPool = {} as DatabasePool;
 
-  it("maps only the two exact hosts and uses host-only secure cookies", () => {
+  it("maps only the canonical public host and uses host-only secure cookies", () => {
     const service = new WebAuthService(
       unusedPool,
       oidcFixture.issuer,
@@ -207,9 +200,7 @@ describe("climbing-ingest browser endpoint constraints", () => {
       43_200,
     );
     expect(service.applicationForHost("rockingest.topomare.de")).toBe(climbingApplications[0]);
-    expect(service.applicationForHost("CLIMBING-INGEST.EXAMPLE.TS.NET")).toBe(
-      climbingApplications[1],
-    );
+    expect(service.applicationForHost("CLIMBING-INGEST.EXAMPLE.TS.NET")).toBeUndefined();
     expect(service.applicationForHost("rockingest.topomare.de.evil.example")).toBeUndefined();
     expect(service.applicationForHost(undefined)).toBeUndefined();
     expect(service.cookieNames(climbingApplications[0]!)).toEqual({
@@ -232,7 +223,7 @@ describe("climbing-ingest browser endpoint constraints", () => {
       1_800,
       43_200,
     );
-    const begun = await service.beginLogin(climbingApplications[1]!, "/capture?review=1");
+    const begun = await service.beginLogin(climbingApplications[0]!, "/capture?review=1");
 
     expect(begun.authorizationUrl.href).toBe(
       "https://accounts.console-unit.test.invalid/authorize",
@@ -246,8 +237,7 @@ describe("climbing-ingest browser endpoint constraints", () => {
       { client_secret: "climbing-ingest-unit-secret" },
     ]);
     expect(oidcFixture.authorizationParameters.at(-1)).toEqual({
-      redirect_uri:
-        "https://climbing-ingest.example.ts.net/api/v1/auth/callback",
+      redirect_uri: "https://rockingest.topomare.de/api/v1/auth/callback",
       response_type: "code",
       scope: "openid",
       code_challenge: "challenge-unit-test",
@@ -259,7 +249,7 @@ describe("climbing-ingest browser endpoint constraints", () => {
       expect.any(String),
       expect.any(String),
       "climbing-ingest",
-      "https://climbing-ingest.example.ts.net",
+      "https://rockingest.topomare.de",
       "v".repeat(43),
       "nonce-unit-test",
       "/capture?review=1",
@@ -314,40 +304,25 @@ describe("climbing-ingest browser endpoint constraints", () => {
 
   it.each([
     {
-      label: "missing alternate",
-      endpoints: [climbingApplications[0]!],
-      error: /exactly two browser origins/u,
-    },
-    {
-      label: "non-Tailscale alternate",
+      label: "alternate origin",
       endpoints: [
         climbingApplications[0]!,
-        { ...climbingApplications[1]!, origin: "https://ingest-backdoor.example.invalid" },
+        { ...climbingApplications[0]!, origin: "https://climbing-ingest.example.ts.net" },
       ],
-      error: /canonical and Tailscale origins/u,
+      error: /only its exact canonical origin/u,
     },
     {
-      label: "different client",
+      label: "noncanonical origin",
       endpoints: [
-        climbingApplications[0]!,
-        { ...climbingApplications[1]!, oidcClientId: "topomare-climbing-ingest-shadow" },
+        { ...climbingApplications[0]!, origin: "https://ingest-backdoor.example.invalid" },
       ],
-      error: /one exact OIDC client/u,
-    },
-    {
-      label: "different secret",
-      endpoints: [
-        climbingApplications[0]!,
-        { ...climbingApplications[1]!, oidcClientSecret: "different-secret" },
-      ],
-      error: /cannot be shared/u,
+      error: /only its exact canonical origin/u,
     },
     {
       label: "wrong permission",
       endpoints: [
-        climbingApplications[0]!,
         {
-          ...climbingApplications[1]!,
+          ...climbingApplications[0]!,
           sessionAuthorization: { requiredPermissions: ["climbing_ingest.review"] },
         },
       ],
@@ -356,9 +331,8 @@ describe("climbing-ingest browser endpoint constraints", () => {
     {
       label: "exact-user restriction",
       endpoints: [
-        climbingApplications[0]!,
         {
-          ...climbingApplications[1]!,
+          ...climbingApplications[0]!,
           sessionAuthorization: {
             exactUserId: ownerUserId,
             requiredPermissions: ["climbing_ingest.submit"],

@@ -85,24 +85,6 @@ const OperatorConsoleTailscaleOriginSchema = OperatorConsoleOriginSchema.superRe
   },
 );
 
-const ClimbingIngestTailscaleOriginSchema = ClimbingIngestOriginSchema.superRefine(
-  (value, context) => {
-    const hostname = new URL(value).hostname.toLowerCase();
-    const labels = hostname.split(".");
-    if (
-      labels.length < 4 ||
-      labels.at(-2) !== "ts" ||
-      labels.at(-1) !== "net" ||
-      labels.slice(0, -2).some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "climbing-ingest alternate origin must use one exact Tailscale HTTPS hostname",
-      });
-    }
-  },
-);
-
 const PostgresDatabaseUrlSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
   if (
@@ -151,8 +133,7 @@ const ConfigSchema = z
     TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: UuidSchema,
     TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
     TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
-    TOPOMARE_CLIMBING_INGEST_ORIGIN: z.literal(CLIMBING_INGEST_CANONICAL_ORIGIN),
-    TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: ClimbingIngestTailscaleOriginSchema,
+    TOPOMARE_CLIMBING_INGEST_ORIGIN: ClimbingIngestOriginSchema,
     TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
     TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     TOPOMARE_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
@@ -316,8 +297,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE:
       environment.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE,
     TOPOMARE_CLIMBING_INGEST_ORIGIN: environment.TOPOMARE_CLIMBING_INGEST_ORIGIN,
-    TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
-      environment.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN,
     TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID:
       environment.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
     TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE:
@@ -379,7 +358,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   const operatorConsoleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_ORIGIN;
   const operatorConsoleTailscaleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN;
   const climbingIngestOrigin = parsed.TOPOMARE_CLIMBING_INGEST_ORIGIN;
-  const climbingIngestTailscaleOrigin = parsed.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN;
   const applicationOrigins = [
     hubOrigin,
     galleryOrigin,
@@ -389,7 +367,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     operatorConsoleOrigin,
     operatorConsoleTailscaleOrigin,
     climbingIngestOrigin,
-    climbingIngestTailscaleOrigin,
   ];
   if (
     new Set(applicationOrigins.map((origin) => new URL(origin).hostname)).size !==
@@ -538,13 +515,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       {
         applicationKey: "climbing-ingest",
         origin: climbingIngestOrigin,
-        oidcClientId: parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
-        oidcClientSecret: climbingIngestClientSecret,
-        sessionAuthorization: climbingIngestSessionAuthorization,
-      },
-      {
-        applicationKey: "climbing-ingest",
-        origin: climbingIngestTailscaleOrigin,
         oidcClientId: parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
         oidcClientSecret: climbingIngestClientSecret,
         sessionAuthorization: climbingIngestSessionAuthorization,

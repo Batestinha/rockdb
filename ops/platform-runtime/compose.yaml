@@ -449,7 +449,6 @@ services:
       TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: ${TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID:?set console client ID}
       TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: /run/secrets/operator-console-oidc-client-secret
       TOPOMARE_CLIMBING_INGEST_ORIGIN: https://rockingest.topomare.de
-      TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: ${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:?set exact climbing-ingest Tailscale origin}
       TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: ${TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID:?set climbing-ingest client ID}
       TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: /run/secrets/climbing-ingest-oidc-client-secret
       TOPOMARE_DRAWPILE_EXTAUTH_GROUP: ${TOPOMARE_DRAWPILE_EXTAUTH_GROUP:?set Drawpile auth group}

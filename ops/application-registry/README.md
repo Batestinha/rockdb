@@ -17,10 +17,9 @@ environment contract must configure exactly that canonical origin plus one
 exact HTTPS `*.ts.net` origin; only the canonical origin belongs in
 `iam.applications.launch_url`.
 
-Climbing-ingest follows the same registry split: only
-`https://rockingest.topomare.de` is its launch URL. Its one required exact HTTPS
-`*.ts.net` alternate is an identity/session endpoint configuration, not a
-second application row or registry launch URL.
+Climbing-ingest is public-only: `https://rockingest.topomare.de` is its sole
+launch, identity, and browser-session origin. No private or alternate browser
+origin is supported.
 
 Rockdev likewise remains one internal application row launched at
 `https://rockdev.topomare.de`. Its Mergin project

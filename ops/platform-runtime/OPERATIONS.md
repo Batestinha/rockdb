@@ -21,7 +21,7 @@ commit and one versioned deployment manifest:
    `rockdevdraw.topomare.de` callbacks/origins, with independent host-only
    sessions and no wildcard;
    climbing-ingest has one confidential client bound only to
-   `https://rockingest.topomare.de` and the reviewed exact `*.ts.net` alternate,
+   `https://rockingest.topomare.de`, with no alternate browser origin,
    with no token or client-secret material present in either browser runtime;
    the temporary master administrator is deleted, the bootstrap secret is
    retired, a named permanent administrator has strong MFA, and live realm
@@ -76,8 +76,8 @@ destinations. The Compose network by itself is not an egress allowlist.
    only after local exact-host smoke succeeds.
 9. Verify hub 0/1/many application behavior, Piwigo same-user projection,
    WABP subject upload/idempotency, console domain and Tailscale login, Rockdev
-   map/hierarchy/media/Drawpile, climbing-ingest login and CSRF behavior on
-   both exact origins, Catalog search, revocation, and real audit attribution.
+   map/hierarchy/media/Drawpile, climbing-ingest login and CSRF behavior on its
+   exact public origin, Catalog search, revocation, and real audit attribution.
 
 ## Failure and rollback
 

@@ -318,11 +318,6 @@ validate_exact_tailscale_origin "${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:-}
   platform_die "operator-console owner still uses the reserved placeholder UUID"
 [[ "${TOPOMARE_CLIMBING_INGEST_ORIGIN:-}" == 'https://rockingest.topomare.de' ]] ||
   platform_die "unexpected climbing-ingest canonical origin"
-validate_exact_tailscale_origin "${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:-}" ||
-  platform_die "climbing-ingest alternate must be one exact Tailscale origin"
-[[ "${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN}" != \
-   'https://climbing-ingest.tailnet-name.ts.net' ]] ||
-  platform_die "climbing-ingest alternate still uses the example Tailscale hostname"
 
 for url_key in TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN \
   TOPOMARE_ROCKDEV_MERGIN_URL TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL \
@@ -348,6 +343,12 @@ unset url
 [[ "${TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE}" == \
    'https://rockdb.topomare.de/review/proposals/{proposalId}' ]] ||
   platform_die "Rockdev Catalog review URL must use the canonical Catalog origin"
+[[ "${TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE}" == \
+   'https://tile.openstreetmap.org/{z}/{x}/{y}.png' ]] ||
+  platform_die "Rockdev map tiles must use the approved OpenStreetMap template"
+[[ "${TOPOMARE_ROCKDEV_MAP_TILE_ATTRIBUTION}" == \
+   '© OpenStreetMap contributors' ]] ||
+  platform_die "Rockdev map tiles must retain the approved OpenStreetMap attribution"
 [[ "${TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED:-}" == 0 ]] ||
   platform_die "Catalog topo-media import must remain disabled for the supported launch"
 [[ "${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID:-}" =~ \

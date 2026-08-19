@@ -48,8 +48,6 @@ async function fixtureEnvironment() {
       TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
         "https://wa-bot-operator-console.example.ts.net",
       TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://rockingest.topomare.de",
-      TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
-        "https://climbing-ingest.example.ts.net",
       TOPOMARE_HUB_OIDC_CLIENT_ID: "topomare-hub",
       TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: hubSecretFile,
       TOPOMARE_GALLERY_OIDC_CLIENT_ID: "topomare-gallery",
@@ -151,13 +149,9 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
     "https://wa-bot-operator-console.example.ts.net"
   ]);
   assert.deepEqual(climbingIngest.redirectUris, [
-    "https://rockingest.topomare.de/api/v1/auth/callback",
-    "https://climbing-ingest.example.ts.net/api/v1/auth/callback"
+    "https://rockingest.topomare.de/api/v1/auth/callback"
   ]);
-  assert.deepEqual(climbingIngest.webOrigins, [
-    "https://rockingest.topomare.de",
-    "https://climbing-ingest.example.ts.net"
-  ]);
+  assert.deepEqual(climbingIngest.webOrigins, ["https://rockingest.topomare.de"]);
   assert.equal(hub.secret, "h".repeat(48));
   assert.equal(gallery.secret, "g".repeat(48));
   assert.equal(catalog.secret, "c".repeat(48));
@@ -267,18 +261,6 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
       templatePath
     }),
     /must be https:\/\/rockdevdraw\.topomare\.de/
-  );
-
-  await assert.rejects(
-    renderRealmConfiguration({
-      environment: {
-        ...environment,
-        TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
-          "https://climbing-ingest.example.ts.net:444"
-      },
-      templatePath
-    }),
-    /Tailscale HTTPS hostname/
   );
 
   await assert.rejects(
@@ -448,7 +430,7 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
   const wildcardClimbingIngestRealm = structuredClone(await readRealmTemplate(templatePath));
   wildcardClimbingIngestRealm.clients.find(
     (client) => client.clientId === templateTokens.climbingIngestClientId
-  ).webOrigins = ["https://*.ts.net"];
+  ).webOrigins = ["https://*.topomare.de"];
   assert.throws(
     () => validateRealmConfiguration(wildcardClimbingIngestRealm),
     /exact web-origin set/

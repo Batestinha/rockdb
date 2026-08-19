@@ -36,8 +36,6 @@ export const templateTokens = Object.freeze({
   climbingIngestOrigin: "__TOPOMARE_CLIMBING_INGEST_ORIGIN__",
   climbingIngestBaseUrl: "__TOPOMARE_CLIMBING_INGEST_BASE_URL__",
   climbingIngestRedirectUri: "__TOPOMARE_CLIMBING_INGEST_REDIRECT_URI__",
-  climbingIngestTailscaleOrigin: "__TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN__",
-  climbingIngestTailscaleRedirectUri: "__TOPOMARE_CLIMBING_INGEST_TAILSCALE_REDIRECT_URI__",
   wabpGalleryServiceClientId: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_ID__",
   wabpGalleryServiceClientSecret: "__TOPOMARE_WABP_GALLERY_SERVICE_CLIENT_SECRET__",
   piwigoGalleryCallbackClientId: "__TOPOMARE_PIWIGO_GALLERY_CALLBACK_CLIENT_ID__",
@@ -80,8 +78,6 @@ const expectedTemplate = Object.freeze({
   climbingIngestOrigin: templateTokens.climbingIngestOrigin,
   climbingIngestBaseUrl: templateTokens.climbingIngestBaseUrl,
   climbingIngestRedirectUri: templateTokens.climbingIngestRedirectUri,
-  climbingIngestTailscaleOrigin: templateTokens.climbingIngestTailscaleOrigin,
-  climbingIngestTailscaleRedirectUri: templateTokens.climbingIngestTailscaleRedirectUri,
   wabpGalleryServiceClientId: templateTokens.wabpGalleryServiceClientId,
   wabpGalleryServiceClientSecret: templateTokens.wabpGalleryServiceClientSecret,
   piwigoGalleryCallbackClientId: templateTokens.piwigoGalleryCallbackClientId,
@@ -260,10 +256,6 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     climbingIngestOrigin === "https://rockingest.topomare.de",
     "TOPOMARE_CLIMBING_INGEST_ORIGIN must be https://rockingest.topomare.de"
   );
-  const climbingIngestTailscaleOrigin = validateTailscaleOrigin(
-    requireString(environment, "TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN"),
-    "TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN"
-  );
   const interactiveOrigins = [
     hubOrigin,
     galleryOrigin,
@@ -272,8 +264,7 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     rockdevDrawpileOrigin,
     operatorConsoleOrigin,
     operatorConsoleTailscaleOrigin,
-    climbingIngestOrigin,
-    climbingIngestTailscaleOrigin
+    climbingIngestOrigin
   ];
   invariant(new Set(interactiveOrigins).size === interactiveOrigins.length, "interactive origins must differ");
   invariant(new Set(interactiveOrigins.map((origin) => new URL(origin).hostname)).size === interactiveOrigins.length, "interactive origins must use distinct hostnames for cookie isolation");
@@ -375,9 +366,6 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     [templateTokens.climbingIngestBaseUrl]: `${climbingIngestOrigin}/`,
     [templateTokens.climbingIngestRedirectUri]:
       `${climbingIngestOrigin}/api/v1/auth/callback`,
-    [templateTokens.climbingIngestTailscaleOrigin]: climbingIngestTailscaleOrigin,
-    [templateTokens.climbingIngestTailscaleRedirectUri]:
-      `${climbingIngestTailscaleOrigin}/api/v1/auth/callback`,
     [templateTokens.wabpGalleryServiceClientId]: wabpGalleryServiceClientId,
     [templateTokens.wabpGalleryServiceClientSecret]: wabpGalleryServiceClientSecret,
     [templateTokens.piwigoGalleryCallbackClientId]: piwigoGalleryCallbackClientId,
@@ -423,9 +411,6 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     climbingIngestOrigin,
     climbingIngestBaseUrl: `${climbingIngestOrigin}/`,
     climbingIngestRedirectUri: `${climbingIngestOrigin}/api/v1/auth/callback`,
-    climbingIngestTailscaleOrigin,
-    climbingIngestTailscaleRedirectUri:
-      `${climbingIngestTailscaleOrigin}/api/v1/auth/callback`,
     wabpGalleryServiceClientId,
     wabpGalleryServiceClientSecret,
     piwigoGalleryCallbackClientId,
@@ -607,14 +592,7 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
     clientSecret: expected.climbingIngestClientSecret,
     origin: expected.climbingIngestOrigin,
     baseUrl: expected.climbingIngestBaseUrl,
-    redirectUris: [
-      expected.climbingIngestRedirectUri,
-      expected.climbingIngestTailscaleRedirectUri
-    ],
-    webOrigins: [
-      expected.climbingIngestOrigin,
-      expected.climbingIngestTailscaleOrigin
-    ]
+    redirectUri: expected.climbingIngestRedirectUri
   }, "climbing-ingest");
   validateServiceAccountClient(findClient(realm, expected.wabpGalleryServiceClientId), {
     clientSecret: expected.wabpGalleryServiceClientSecret,
