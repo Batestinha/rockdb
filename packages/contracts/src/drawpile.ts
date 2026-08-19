@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { Sha256Schema } from "./common.js";
 
+export const ROCKDEV_DRAWPILE_CANONICAL_ORIGIN =
+  "https://rockdevdraw.topomare.de" as const;
+
 export const DrawpileGroupSchema = z
   .string()
   .min(1)

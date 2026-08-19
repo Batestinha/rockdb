@@ -20,6 +20,10 @@ The checked-in examples therefore use `topomare-ce` and `topomare`; a mismatch
 would make the intake worker ignore the registration or make CE workspace
 verification fail.
 
+The production provider origin is `https://rockdevmap.topomare.de`; the
+provisioned workspace/project path therefore resolves to the reviewed Rockdev
+URL `https://rockdevmap.topomare.de/projects/topomare/rockdev`.
+
 Create every credential file before running the tool. Each path must be
 absolute, a regular non-symlink, and mode `0600`. The files are strict JSON:
 

@@ -8,7 +8,7 @@ import {
 import { UuidSchema } from "./common.js";
 
 export const CLIMBING_INGEST_APPLICATION_KEY = "climbing-ingest" as const;
-export const CLIMBING_INGEST_CANONICAL_ORIGIN = "https://ingest.topomare.de" as const;
+export const CLIMBING_INGEST_CANONICAL_ORIGIN = "https://rockingest.topomare.de" as const;
 export const CLIMBING_INGEST_SUBMIT_PERMISSION_KEY = "climbing_ingest.submit" as const;
 export const CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS = [
   CLIMBING_INGEST_SUBMIT_PERMISSION_KEY,

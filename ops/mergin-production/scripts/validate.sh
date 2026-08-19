@@ -79,6 +79,11 @@ if (url.protocol !== "https:" || url.username || url.password || url.pathname !=
   throw new Error("MERGIN_PUBLIC_ORIGIN must be an HTTPS origin without credentials, path, query, or fragment");
 }
 NODE
+[[ "${MERGIN_PUBLIC_ORIGIN}" == 'https://rockdevmap.topomare.de' ]] ||
+  die 'MERGIN_PUBLIC_ORIGIN must be https://rockdevmap.topomare.de'
+[[ "${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN}" == \
+   'https://rockdevphotos.topomare.de' ]] ||
+  die 'Mergin attachment gateway must be https://rockdevphotos.topomare.de'
 
 [[ "${MERGIN_HTTP_LOOPBACK_PORT}" =~ ^[0-9]+$ ]] &&
   (( MERGIN_HTTP_LOOPBACK_PORT >= 1024 && MERGIN_HTTP_LOOPBACK_PORT <= 65535 )) ||

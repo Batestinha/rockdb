@@ -234,15 +234,16 @@ export function createServer(input: {
     );
   }
   if (input.drawpileExternalAuth && input.webApplications) {
+    const drawpileOrigin = input.drawpileExternalAuth.publicContract().origin;
     const rockdevApplication = input.webApplications.find(
-      (application) => application.applicationKey === "rockdev",
+      (application) =>
+        application.applicationKey === "rockdev" && application.origin === drawpileOrigin,
     );
     if (
-      !rockdevApplication ||
-      rockdevApplication.origin !== input.drawpileExternalAuth.publicContract().origin
+      !rockdevApplication
     ) {
       throw new Error(
-        "Drawpile external authentication must use the exact Rockdev application origin",
+        "Drawpile external authentication must use the exact Rockdev Drawpile origin",
       );
     }
   }
@@ -350,6 +351,21 @@ export function createServer(input: {
       application?.applicationKey !== "rockdev"
     ) {
       return reply.code(403).send({ error: "rockdev_session_required" });
+    }
+  };
+
+  const requireDrawpileWebSession = async (
+    request: Parameters<typeof requirePrincipal>[0],
+    reply: Parameters<typeof requirePrincipal>[1],
+  ) => {
+    await requireRockdevWebSession(request, reply);
+    if (reply.sent) return;
+    const application = webAuth?.applicationForHost(request.headers.host);
+    if (
+      !input.drawpileExternalAuth ||
+      application?.origin !== input.drawpileExternalAuth.publicContract().origin
+    ) {
+      return reply.code(403).send({ error: "drawpile_origin_required" });
     }
   };
 
@@ -1722,7 +1738,7 @@ export function createServer(input: {
     });
     server.get(
       "/v1/drawpile/identity",
-      { preHandler: [setNoStore, requirePrincipal, requireRockdevWebSession] },
+      { preHandler: [setNoStore, requirePrincipal, requireDrawpileWebSession] },
       async (request, reply) => {
         const principal = requireResolvedPrincipal(request);
         try {
@@ -1738,7 +1754,7 @@ export function createServer(input: {
     );
     server.post(
       "/v1/drawpile/auth",
-      { preHandler: [setNoStore, requirePrincipal, requireRockdevWebSession, requireCsrf] },
+      { preHandler: [setNoStore, requirePrincipal, requireDrawpileWebSession, requireCsrf] },
       async (request, reply) => {
         const principal = requireResolvedPrincipal(request);
         try {

@@ -9,9 +9,11 @@ epoch before performing a state-changing step.
 - `scripts/validate.sh`, the database migration tests, API typecheck/unit and
   integration suites, worker image smoke, and the disposable CE acceptance
   exercise all pass from the same commit.
-- The reviewed HTTPS gateway routes the configured public Mergin origin only to
+- The reviewed HTTPS gateway routes the exact public Mergin origin
+  `https://rockdevmap.topomare.de` only to
   `127.0.0.1:$MERGIN_HTTP_LOOPBACK_PORT` and preserves the required Mergin API
-  methods and bodies.
+  methods and bodies. Rockdev's configured link is exactly
+  `https://rockdevmap.topomare.de/projects/topomare/rockdev`.
 - The dedicated `topomare_mergin_worker` database login can read only the IAM
   and Rockdev rows needed for registered-project reconciliation and can mutate
   only intake, quarantine, accepted-observation, outbox, audit, and poll

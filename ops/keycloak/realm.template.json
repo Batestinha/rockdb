@@ -368,10 +368,12 @@
       "rootUrl": "__TOPOMARE_ROCKDEV_ORIGIN__",
       "baseUrl": "__TOPOMARE_ROCKDEV_BASE_URL__",
       "redirectUris": [
-        "__TOPOMARE_ROCKDEV_REDIRECT_URI__"
+        "__TOPOMARE_ROCKDEV_REDIRECT_URI__",
+        "__TOPOMARE_ROCKDEV_DRAWPILE_REDIRECT_URI__"
       ],
       "webOrigins": [
-        "__TOPOMARE_ROCKDEV_ORIGIN__"
+        "__TOPOMARE_ROCKDEV_ORIGIN__",
+        "__TOPOMARE_ROCKDEV_DRAWPILE_ORIGIN__"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",

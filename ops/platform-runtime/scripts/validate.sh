@@ -300,20 +300,20 @@ unset password
   platform_die "OIDC issuer must be the Topomare realm below the Keycloak origin"
 [[ "${TOPOMARE_HUB_ORIGIN:-}" == 'https://topomare.de' ]] || platform_die "unexpected hub origin"
 [[ "${TOPOMARE_GALLERY_ORIGIN:-}" == 'https://gallery.topomare.de' ]] || platform_die "unexpected Gallery origin"
-[[ "${TOPOMARE_CATALOG_ORIGIN:-}" == 'https://catalog.topomare.de' ]] || platform_die "unexpected Catalog origin"
+[[ "${TOPOMARE_CATALOG_ORIGIN:-}" == 'https://rockdb.topomare.de' ]] || platform_die "unexpected Catalog origin"
 [[ "${TOPOMARE_ROCKDEV_ORIGIN:-}" == 'https://rockdev.topomare.de' ]] || platform_die "unexpected Rockdev origin"
-[[ "${TOPOMARE_OPERATOR_CONSOLE_ORIGIN:-}" == 'https://wabpconsole.topomare.de' ]] ||
+[[ "${TOPOMARE_OPERATOR_CONSOLE_ORIGIN:-}" == 'https://wabp.topomare.de' ]] ||
   platform_die "unexpected operator-console canonical origin"
 validate_exact_tailscale_origin "${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:-}" ||
   platform_die "operator-console alternate must be one exact Tailscale origin"
-[[ "${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN}" != \
-   'https://wa-bot-operator-console.tailnet-name.ts.net' ]] ||
-  platform_die "operator-console alternate still uses the example Tailscale hostname"
+[[ "${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN}" == \
+   'https://wa-bot-operator-console.tailfc55f6.ts.net' ]] ||
+  platform_die "operator-console alternate must use the reviewed Tailscale hostname"
 [[ "${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] ||
   platform_die "operator-console owner must be one canonical UUID"
 [[ "${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID}" != 00000000-0000-4000-8000-000000000001 ]] ||
   platform_die "operator-console owner still uses the reserved placeholder UUID"
-[[ "${TOPOMARE_CLIMBING_INGEST_ORIGIN:-}" == 'https://ingest.topomare.de' ]] ||
+[[ "${TOPOMARE_CLIMBING_INGEST_ORIGIN:-}" == 'https://rockingest.topomare.de' ]] ||
   platform_die "unexpected climbing-ingest canonical origin"
 validate_exact_tailscale_origin "${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:-}" ||
   platform_die "climbing-ingest alternate must be one exact Tailscale origin"
@@ -322,14 +322,26 @@ validate_exact_tailscale_origin "${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:-}"
   platform_die "climbing-ingest alternate still uses the example Tailscale hostname"
 
 for url_key in TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN \
-  TOPOMARE_ROCKDEV_MERGIN_URL \
-  TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE; do
+  TOPOMARE_ROCKDEV_MERGIN_URL TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL \
+  TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE; do
   url="${!url_key:-}"
   [[ "${url}" == https://* && "${url}" != *example.invalid* && "${url}" != *.invalid* \
      && "${url}" != *.test/* && "${url}" != *'@'* ]] ||
     platform_die "${url_key} must be a non-reserved HTTPS URL"
 done
 unset url
+[[ "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN}" == \
+   'https://rockdevphotos.topomare.de' ]] ||
+  platform_die "protected-media origin must be https://rockdevphotos.topomare.de"
+[[ "${TOPOMARE_ROCKDEV_MERGIN_URL}" == \
+   'https://rockdevmap.topomare.de/projects/topomare/rockdev' ]] ||
+  platform_die "Rockdev Mergin URL must identify the canonical project"
+[[ "${TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL}" == \
+   'https://rockdevdraw.topomare.de' ]] ||
+  platform_die "Rockdev Drawpile client must use its canonical origin"
+[[ "${TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE}" == \
+   'https://rockdb.topomare.de/review/proposals/{proposalId}' ]] ||
+  platform_die "Rockdev Catalog review URL must use the canonical Catalog origin"
 [[ "${TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN}" == \
    "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN}" ]] ||
   platform_die "Catalog-copy and protected-media clients must use one exact gateway origin"

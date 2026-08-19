@@ -44,7 +44,6 @@ fi
 sed \
   -e 's|registry.example.invalid/topomare/drawpile-outbox-worker@sha256:0\{64\}|registry.topomare.de/topomare/drawpile-outbox-worker@sha256:1111111111111111111111111111111111111111111111111111111111111111|' \
   -e 's|https://drawpile-agent.example.invalid|https://drawpile-agent.topomare.de|' \
-  -e 's|https://media-gateway.example.invalid|https://media.topomare.de|' \
   -e 's|https://media-read.example.invalid|https://media-read.topomare.de|' \
   -e "s|/etc/topomare/drawpile-worker/secrets|${secret_dir}|g" \
   -e "s|/etc/topomare/drawpile-worker/operator|${secret_dir}|g" \
@@ -131,7 +130,7 @@ expect_failure() {
       sed -i 's|^TOPOMARE_DRAWPILE_MEDIA_GATEWAY_ORIGIN=.*|TOPOMARE_DRAWPILE_MEDIA_GATEWAY_ORIGIN=https://drawpile-agent.topomare.de|' "${invalid}"
       ;;
     shared-media-origin)
-      sed -i 's|^TOPOMARE_DRAWPILE_MEDIA_READ_ORIGIN=.*|TOPOMARE_DRAWPILE_MEDIA_READ_ORIGIN=https://media.topomare.de|' "${invalid}"
+      sed -i 's|^TOPOMARE_DRAWPILE_MEDIA_READ_ORIGIN=.*|TOPOMARE_DRAWPILE_MEDIA_READ_ORIGIN=https://rockdevphotos.topomare.de|' "${invalid}"
       ;;
     shared-credential-path)
       sed -i "s|^TOPOMARE_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE=.*|TOPOMARE_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE=${secret_dir}/command-agent-token|" "${invalid}"

@@ -74,17 +74,17 @@ describe("climbing-ingest submission authorization contract", () => {
 
   it("accepts only exact credential-free HTTPS browser origins", () => {
     expect(ClimbingIngestOriginSchema.parse(CLIMBING_INGEST_CANONICAL_ORIGIN)).toBe(
-      "https://ingest.topomare.de",
+      "https://rockingest.topomare.de",
     );
     expect(
       ClimbingIngestOriginSchema.parse("https://climbing-ingest.example.ts.net"),
     ).toBe("https://climbing-ingest.example.ts.net");
     for (const invalid of [
-      "http://ingest.topomare.de",
-      "https://ingest.topomare.de/",
-      "https://ingest.topomare.de/auth",
-      "https://ingest.topomare.de:8443",
-      "https://user@ingest.topomare.de",
+      "http://rockingest.topomare.de",
+      "https://rockingest.topomare.de/",
+      "https://rockingest.topomare.de/auth",
+      "https://rockingest.topomare.de:8443",
+      "https://user@rockingest.topomare.de",
     ]) {
       expect(ClimbingIngestOriginSchema.safeParse(invalid).success).toBe(false);
     }

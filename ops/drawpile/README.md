@@ -5,6 +5,11 @@ component. It is a final-architecture target: Topomare owns user identity,
 Drawpile accepts only signed Topomare external-auth tokens, and the public
 gateway accepts only the reviewed self-host browser client.
 
+Every browser-facing Drawpile route uses the exact dedicated origin
+`https://rockdevdraw.topomare.de`. It shares Rockdev's internal application key
+and confidential OIDC client, but not Rockdev's host-only session/CSRF cookie;
+cross-host cookies, wildcard callbacks, and legacy Rockdev origins fail closed.
+
 The target is intentionally not deployable from `.env.example`. Live
 validation must reach all of these prerequisites before server configuration
 is allowed:
@@ -56,7 +61,7 @@ must exactly equal:
   "schemaVersion": 1,
   "service": "topomare-drawpile-extauth",
   "route": "/v1/drawpile/auth",
-  "origin": "https://rockdev.example.invalid",
+  "origin": "https://rockdevdraw.topomare.de",
   "group": "topomare-rockdev",
   "keyId": "drawpile-2026-01",
   "publicKeySha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -158,9 +163,9 @@ the deployment's real values:
   "application": "topomare-drawpile-web",
   "drawpileVersion": "2.3.0",
   "protocolVersion": "25.1",
-  "origin": "https://rockdev.example.invalid",
-  "clientUrl": "https://rockdev.example.invalid/drawpile/",
-  "websocketUrl": "wss://rockdev.example.invalid/drawpile-web/ws",
+  "origin": "https://rockdevdraw.topomare.de",
+  "clientUrl": "https://rockdevdraw.topomare.de/drawpile/",
+  "websocketUrl": "wss://rockdevdraw.topomare.de/drawpile-web/ws",
   "artifactsComplete": true,
   "connectionPolicy": {
     "queryParameters": ["session"],
@@ -178,8 +183,8 @@ the deployment's real values:
     "connectSrc": ["'self'"]
   },
   "externalAuth": {
-    "pageUrl": "https://rockdev.example.invalid/drawpile-auth/",
-    "apiUrl": "https://rockdev.example.invalid/api/v1/drawpile/auth",
+    "pageUrl": "https://rockdevdraw.topomare.de/drawpile-auth/",
+    "apiUrl": "https://rockdevdraw.topomare.de/api/v1/drawpile/auth",
     "group": "topomare-rockdev",
     "keyId": "drawpile-2026-01",
     "publicKey": "CHANGE_ME_STANDARD_BASE64_ED25519_PUBLIC_KEY",
@@ -190,7 +195,7 @@ the deployment's real values:
     "csrfProtected": true,
     "passwordField": false,
     "avatarField": false,
-    "messageOrigin": "https://rockdev.example.invalid",
+    "messageOrigin": "https://rockdevdraw.topomare.de",
     "messageSourceBound": true,
     "wildcardPostMessage": false,
     "internalLogin": false,
@@ -199,25 +204,25 @@ the deployment's real values:
   "artifacts": [
     {
       "role": "client-entry",
-      "url": "https://rockdev.example.invalid/drawpile/",
+      "url": "https://rockdevdraw.topomare.de/drawpile/",
       "bytes": 1234,
       "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
     },
     {
       "role": "client-script",
-      "url": "https://rockdev.example.invalid/drawpile/init.topomare.js",
+      "url": "https://rockdevdraw.topomare.de/drawpile/init.topomare.js",
       "bytes": 2345,
       "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
     },
     {
       "role": "client-wasm",
-      "url": "https://rockdev.example.invalid/drawpile/drawpile.wasm",
+      "url": "https://rockdevdraw.topomare.de/drawpile/drawpile.wasm",
       "bytes": 3456,
       "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
     },
     {
       "role": "auth-page",
-      "url": "https://rockdev.example.invalid/drawpile-auth/",
+      "url": "https://rockdevdraw.topomare.de/drawpile-auth/",
       "bytes": 4567,
       "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
     }

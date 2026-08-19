@@ -119,6 +119,11 @@ Topomare-user links and are disabled rather than renamed or recycled.
 The Topomare Rockdev web application owns the online map, hierarchical view,
 search, sorting, permissions, and navigation. Mergin CE supplies sync APIs for
 QGIS and Mergin clients; it is not used as Rockdev's browser map or catalog.
+The reviewed public CE origin is `https://rockdevmap.topomare.de`, and the one
+Rockdev project URL is exactly
+`https://rockdevmap.topomare.de/projects/topomare/rockdev`. Protected attachment
+promotion uses only `https://rockdevphotos.topomare.de`; neither origin is an
+additional Topomare application key.
 
 Online location proposals and state transitions are written directly to the
 canonical Rockdev ledger. They use immutable actor-scoped mutation IDs, exact

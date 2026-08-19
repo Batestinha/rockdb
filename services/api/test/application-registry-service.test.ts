@@ -13,7 +13,7 @@ const registry: ApplicationRegistryV1 = {
     {
       key: "operator-console",
       label: "Operator console",
-      launchUrl: "https://wabpconsole.topomare.de",
+      launchUrl: "https://wabp.topomare.de",
       enabled: true,
       autoRedirectEligible: true,
       sortOrder: 90,
@@ -49,7 +49,7 @@ const disabledConsoleRow = {
 
 const enabledConsoleRow = {
   ...disabledConsoleRow,
-  launch_url: "https://wabpconsole.topomare.de",
+  launch_url: "https://wabp.topomare.de",
   enabled: true,
   auto_redirect_eligible: true,
 };
@@ -113,7 +113,7 @@ describe("ApplicationRegistryService", () => {
     expect(query.mock.calls[2]?.[1]).toEqual([
       "operator-console",
       "Operator console",
-      "https://wabpconsole.topomare.de",
+      "https://wabp.topomare.de",
       true,
       true,
       90,
@@ -129,7 +129,7 @@ describe("ApplicationRegistryService", () => {
             autoRedirectEligible: true,
             enabled: true,
             label: "Operator console",
-            launchUrl: "https://wabpconsole.topomare.de",
+            launchUrl: "https://wabp.topomare.de",
             sortOrder: 90,
           },
           before: {

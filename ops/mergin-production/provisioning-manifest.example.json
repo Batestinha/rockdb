@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "providerNamespace": "topomare-ce",
-  "merginOrigin": "https://mergin.example.invalid",
+  "merginOrigin": "https://rockdevmap.topomare.de",
   "databaseCredentialFile": "/deployment/secrets/topomare-owner-database.json",
   "ceAuditDatabaseCredentialFile": "/deployment/secrets/mergin-ce-audit-database.json",
   "operatorCredentialFile": "/deployment/secrets/mergin-operator.json",

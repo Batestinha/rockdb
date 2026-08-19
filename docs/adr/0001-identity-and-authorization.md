@@ -32,7 +32,7 @@ deny are omitted without disclosing a reason for an individual ID.
 - Piwigo, WABP, Mergin, and Drawpile identifiers are projections, not identity.
 - Landing-page visibility is presentation; every destination enforces access.
 - The canonical operator-console origin is
-  `https://wabpconsole.topomare.de`. It and the alternate Tailscale origin use
+  `https://wabp.topomare.de`. It and the alternate Tailscale origin use
   the same principal and `operator_console.full` grant.
 - The two console origins share one confidential OIDC client but have separate
   host-only cookies and database sessions bound to their exact initiating
@@ -44,8 +44,14 @@ deny are omitted without disclosing a reason for an individual ID.
 - WABP consumes the no-store, strict v1 projection at
   `/v1/integrations/operator-console/session`. It must treat any non-affirmative
   response or central unavailability as denial and has no token-auth fallback.
+- Rockdev's primary application origin is `https://rockdev.topomare.de`.
+  `https://rockdevdraw.topomare.de` is a second exact browser origin for the
+  same internal application key and confidential client, solely for the
+  Drawpile handoff/client boundary. Both callbacks and web origins are explicit
+  (never wildcarded), and each host has an independent host-only session and
+  CSRF cookie that the other host rejects.
 - Climbing-ingest uses one dedicated confidential authorization-code client on
-  exactly `https://ingest.topomare.de` and one required configured HTTPS
+  exactly `https://rockingest.topomare.de` and one required configured HTTPS
   `*.ts.net` alternate. Central performs code exchange with S256 PKCE; the
   browser receives only independent host-only opaque session and CSRF cookies,
   never OIDC tokens or the client secret. The climbing-ingest submission

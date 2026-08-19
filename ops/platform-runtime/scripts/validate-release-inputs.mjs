@@ -88,9 +88,10 @@ const expectedLaunchUrls = new Map([
   ["gallery", process.env.TOPOMARE_GALLERY_ORIGIN],
   ["rockdev", process.env.TOPOMARE_ROCKDEV_ORIGIN],
   ["catalog", process.env.TOPOMARE_CATALOG_ORIGIN],
-  ["operator-console", "https://wabpconsole.topomare.de"],
+  ["operator-console", "https://wabp.topomare.de"],
 ]);
-const expectedKeys = new Set([...expectedLaunchUrls.keys(), "climbing-ingest"]);
+expectedLaunchUrls.set("climbing-ingest", "https://rockingest.topomare.de");
+const expectedKeys = new Set(expectedLaunchUrls.keys());
 if (parsed.applications.length !== expectedKeys.size) {
   throw new Error("application registry must declare every application exactly once");
 }
@@ -122,8 +123,6 @@ for (const application of parsed.applications) {
     if (application.launchUrl !== expectedLaunchUrls.get(application.key)) {
       throw new Error(`application launch URL is stale: ${application.key}`);
     }
-  } else {
-    assertProductionHttpsUrl(application.launchUrl, "climbing-ingest launch URL");
   }
 }
 
@@ -132,27 +131,6 @@ if (parsed.applications.find((application) => application.key === "hub")?.enable
 }
 
 process.stdout.write(`${createHash("sha256").update(bytes).digest("hex")}\n`);
-
-function assertProductionHttpsUrl(value, label) {
-  if (typeof value !== "string") {
-    throw new Error(`${label} must be an HTTPS URL`);
-  }
-  const url = new URL(value);
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.port ||
-    url.hostname.endsWith(".invalid") ||
-    url.hostname.endsWith(".test") ||
-    url.hostname === "example.com" ||
-    url.hostname.endsWith(".example.com")
-  ) {
-    throw new Error(`${label} is reserved or non-canonical`);
-  }
-}
 
 async function assertDatabaseUrl(
   filePath,

@@ -85,6 +85,8 @@ const manifest = {
     drawpileExtAuthGroup: process.env.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
     merginUrl: process.env.TOPOMARE_ROCKDEV_MERGIN_URL,
     drawpileClientUrl: process.env.TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL,
+    catalogReviewUrlTemplate:
+      process.env.TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE,
     mapTileUrlTemplate: process.env.TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE,
     mapTileAttribution: process.env.TOPOMARE_ROCKDEV_MAP_TILE_ATTRIBUTION,
   },

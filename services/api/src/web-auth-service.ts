@@ -7,6 +7,7 @@ import {
   OPERATOR_CONSOLE_APPLICATION_KEY,
   OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
   OperatorConsoleOriginSchema,
+  ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
   UuidSchema,
   WABP_CONSOLE_CANONICAL_ORIGIN,
   TOPOMARE_SECURE_CSRF_COOKIE_NAME,
@@ -155,9 +156,31 @@ function validateApplicationEndpoints(applications: WebApplicationConfig[]): voi
     if (
       applicationKey !== OPERATOR_CONSOLE_APPLICATION_KEY &&
       applicationKey !== CLIMBING_INGEST_APPLICATION_KEY &&
+      applicationKey !== "rockdev" &&
       endpoints.length !== 1
     ) {
       throw new Error("only explicitly constrained applications may use multiple browser origins");
+    }
+  }
+
+  const rockdevEndpoints = grouped.get("rockdev");
+  if (rockdevEndpoints && rockdevEndpoints.length > 1) {
+    const drawpile = rockdevEndpoints.find(
+      (application) => application.origin === ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
+    );
+    const primary = rockdevEndpoints.find(
+      (application) => application.origin !== ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
+    );
+    if (
+      rockdevEndpoints.length !== 2 ||
+      !drawpile ||
+      !primary ||
+      drawpile.oidcClientId !== primary.oidcClientId ||
+      drawpile.oidcClientSecret !== primary.oidcClientSecret
+    ) {
+      throw new Error(
+        "Rockdev multi-origin authentication requires its primary and exact Drawpile origins on one OIDC client",
+      );
     }
   }
 

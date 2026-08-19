@@ -97,15 +97,20 @@ provider identifier; the opaque Topomare UUID remains the signed token `uid`.
 Drawpile's non-zero server nonce is accepted only in its native unpadded,
 lowercase 1–16 hexadecimal form.
 
-Rockdev uses its own confidential OIDC client and host-only browser session.
-Drawpile advertises the same-origin `/drawpile-auth/` browser handoff page. The
-page first resolves the stored alias through the session-only
+Rockdev uses one confidential OIDC client with two explicit browser origins.
+The primary application remains `https://rockdev.topomare.de`; Drawpile uses
+the exact `https://rockdevdraw.topomare.de` client/gateway origin under the
+same internal `rockdev` application key. Each origin has its own host-only
+session and CSRF cookie, exact callback, and exact web-origin entry. Cross-host
+cookies and wildcard or legacy Rockdev origins are rejected. Drawpile
+advertises the same-origin `/drawpile-auth/` browser handoff page. The page
+first resolves the stored alias through the session-only
 `/api/v1/drawpile/identity` endpoint, then calls `/api/v1/drawpile/auth` with
 the native nonce, current Rockdev session, and CSRF proof. Missing aliases and
 revoked application access fail closed. The self-hosted browser client must
 validate both `postMessage` origin and source. The stock hosted client is not
 part of this architecture.
-The API publishes a non-secret, exact signer contract containing the Rockdev
+The API publishes a non-secret, exact signer contract containing the Drawpile
 origin, external-auth group, signing-key identifier and raw-public-key
 fingerprint. Deployment validation must compare it with the server's configured
 public key and a complete digest inventory for the handoff and browser-client

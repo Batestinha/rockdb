@@ -46,11 +46,15 @@ node --env-file=.env ops/keycloak/run-local.mjs up --detach
 Use distinct hostnames such as `hub.localhost`, `gallery.localhost`,
 `catalog.localhost`, and `rockdev.localhost` in the four development origins.
 The console client always uses its exact canonical
-`https://wabpconsole.topomare.de` origin and one exact configured HTTPS
+`https://wabp.topomare.de` origin and one exact configured HTTPS
 `*.ts.net` alternate. The climbing-ingest client similarly uses only
-`https://ingest.topomare.de` and its one required exact configured HTTPS
-`*.ts.net` alternate. Different ports on one hostname are rejected because
-host-only session cookies do not isolate by port.
+`https://rockingest.topomare.de` and its one required exact configured HTTPS
+`*.ts.net` alternate. The existing Rockdev client has exactly two browser
+origins: `https://rockdev.topomare.de` and
+`https://rockdevdraw.topomare.de`. Each receives an independently named
+host-only session; a cookie issued on either host is rejected on the other.
+Different ports on one hostname are rejected because host-only session cookies
+do not isolate by port.
 
 The launcher renders a mode-`0600` import at
 `tmp/keycloak-import/topomare-realm.json`, then starts the pinned image from
@@ -61,9 +65,10 @@ callbacks:
 - `${TOPOMARE_GALLERY_ORIGIN}/api/v1/auth/callback`
 - `${TOPOMARE_CATALOG_ORIGIN}/api/v1/auth/callback`
 - `${TOPOMARE_ROCKDEV_ORIGIN}/api/v1/auth/callback`
-- `https://wabpconsole.topomare.de/api/v1/auth/callback`
+- `https://rockdevdraw.topomare.de/api/v1/auth/callback`
+- `https://wabp.topomare.de/api/v1/auth/callback`
 - `${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN}/api/v1/auth/callback`
-- `https://ingest.topomare.de/api/v1/auth/callback`
+- `https://rockingest.topomare.de/api/v1/auth/callback`
 - `${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN}/api/v1/auth/callback`
 
 There are no wildcard callbacks, implicit grants, or password/direct grants.

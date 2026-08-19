@@ -17,10 +17,6 @@ const galleryServiceIdentityVerifier = new OidcServiceIdentityVerifier(
   config.oidcIssuer,
   config.wabpGalleryService.oidcClientId,
 );
-const rockdevApplication = config.webApplications.find(
-  (application) => application.applicationKey === "rockdev",
-);
-if (!rockdevApplication) throw new Error("Rockdev web application configuration is missing");
 const drawpileExternalAuth = config.drawpileExternalAuth
   ? new DrawpileExternalAuthService(
       pool,
@@ -30,7 +26,7 @@ const drawpileExternalAuth = config.drawpileExternalAuth
       ),
       {
         group: config.drawpileExternalAuth.group,
-        origin: rockdevApplication.origin,
+        origin: config.drawpileExternalAuth.origin,
       },
     )
   : undefined;

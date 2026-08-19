@@ -42,12 +42,12 @@ describe("operator-console contracts", () => {
     ).toBe("https://wa-bot-operator-console.example.ts.net");
 
     for (const origin of [
-      "http://wabpconsole.topomare.de",
-      "https://wabpconsole.topomare.de/",
-      "https://wabpconsole.topomare.de/console",
-      "https://user@wabpconsole.topomare.de",
-      "https://wabpconsole.topomare.de?token=legacy",
-      "https://wabpconsole.topomare.de:444",
+      "http://wabp.topomare.de",
+      "https://wabp.topomare.de/",
+      "https://wabp.topomare.de/console",
+      "https://user@wabp.topomare.de",
+      "https://wabp.topomare.de?token=legacy",
+      "https://wabp.topomare.de:444",
     ]) {
       expect(OperatorConsoleOriginSchema.safeParse(origin).success).toBe(false);
     }

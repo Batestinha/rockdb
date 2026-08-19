@@ -17,8 +17,11 @@ commit and one versioned deployment manifest:
    migrations from an empty database, and the isolated integration suite pass;
 3. the rendered Keycloak realm has registration disabled, exact callbacks,
    distinct browser/service clients, and no users or credentials embedded;
+   the existing Rockdev client has only the exact `rockdev.topomare.de` and
+   `rockdevdraw.topomare.de` callbacks/origins, with independent host-only
+   sessions and no wildcard;
    climbing-ingest has one confidential client bound only to
-   `https://ingest.topomare.de` and the reviewed exact `*.ts.net` alternate,
+   `https://rockingest.topomare.de` and the reviewed exact `*.ts.net` alternate,
    with no token or client-secret material present in either browser runtime;
    the temporary master administrator is deleted, the bootstrap secret is
    retired, a named permanent administrator has strong MFA, and live realm

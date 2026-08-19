@@ -19,6 +19,11 @@ assembly explicit.
 
 ## Boundary
 
+The public CE origin is exactly `https://rockdevmap.topomare.de`, and Rockdev
+links only to `https://rockdevmap.topomare.de/projects/topomare/rockdev` for
+this deployment. Historical attachment promotion targets the separate exact
+protected-media origin `https://rockdevphotos.topomare.de`.
+
 Mergin remains an offline field-editing and synchronization satellite. The
 worker requests one immutable project version at a time, validates the exact
 manifest and historical `rockdev.gpkg`, consumes Mergin's native GeoDiff for

@@ -32,7 +32,8 @@ const inactiveSubject = `drawpile-inactive-${runId}`;
 const unprovisionedSubject = `drawpile-unprovisioned-${runId}`;
 const issuer = "https://accounts.drawpile-auth.test.invalid/realms/topomare";
 const group = "topomare-rockdev";
-const externalAuthOrigin = "https://rockdev.drawpile-auth.test.invalid";
+const rockdevOrigin = "https://rockdev.topomare.de";
+const externalAuthOrigin = "https://rockdevdraw.topomare.de";
 const nonce = "c0ffee";
 const issuedAtMs = 1_786_846_400_000;
 const keyPair = generateKeyPairSync("ed25519");
@@ -257,7 +258,7 @@ describe("Drawpile external authentication", () => {
           },
         ],
       }),
-    ).toThrow("exact Rockdev application origin");
+    ).toThrow("exact Rockdev Drawpile origin");
 
     const server = createServer({
       pool,
@@ -397,6 +398,12 @@ describe("Drawpile external authentication", () => {
       webApplications: [
         {
           applicationKey: "rockdev",
+          origin: rockdevOrigin,
+          oidcClientId: "topomare-rockdev",
+          oidcClientSecret: "not-used-in-this-test",
+        },
+        {
+          applicationKey: "rockdev",
           origin,
           oidcClientId: "topomare-rockdev",
           oidcClientSecret: "not-used-in-this-test",
@@ -415,7 +422,7 @@ describe("Drawpile external authentication", () => {
       group,
     };
     const baseHeaders = {
-      host: "rockdev.drawpile-auth.test.invalid",
+      host: "rockdevdraw.topomare.de",
       cookie: `__Host-topomare-session=${sessionToken}; __Host-topomare-csrf=${csrfToken}`,
       "x-topomare-csrf": csrfToken,
     };
@@ -435,6 +442,14 @@ describe("Drawpile external authentication", () => {
       expect(identity.statusCode).toBe(200);
       expect(identity.headers["cache-control"]).toBe("no-store");
       expect(identity.json()).toEqual({ username: allowedAlias });
+
+      const crossHostCookie = await server.inject({
+        method: "GET",
+        url: "/v1/drawpile/identity",
+        headers: { ...baseHeaders, host: "rockdev.topomare.de" },
+      });
+      expect(crossHostCookie.statusCode).toBe(401);
+      expect(crossHostCookie.json()).toEqual({ error: "authentication_required" });
 
       const catalogIdentity = await server.inject({
         method: "GET",

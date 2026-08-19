@@ -22,6 +22,8 @@ export const templateTokens = Object.freeze({
   rockdevOrigin: "__TOPOMARE_ROCKDEV_ORIGIN__",
   rockdevBaseUrl: "__TOPOMARE_ROCKDEV_BASE_URL__",
   rockdevRedirectUri: "__TOPOMARE_ROCKDEV_REDIRECT_URI__",
+  rockdevDrawpileOrigin: "__TOPOMARE_ROCKDEV_DRAWPILE_ORIGIN__",
+  rockdevDrawpileRedirectUri: "__TOPOMARE_ROCKDEV_DRAWPILE_REDIRECT_URI__",
   operatorConsoleClientId: "__TOPOMARE_OPERATOR_CONSOLE_CLIENT_ID__",
   operatorConsoleClientSecret: "__TOPOMARE_OPERATOR_CONSOLE_CLIENT_SECRET__",
   operatorConsoleOrigin: "__TOPOMARE_OPERATOR_CONSOLE_ORIGIN__",
@@ -64,6 +66,8 @@ const expectedTemplate = Object.freeze({
   rockdevOrigin: templateTokens.rockdevOrigin,
   rockdevBaseUrl: templateTokens.rockdevBaseUrl,
   rockdevRedirectUri: templateTokens.rockdevRedirectUri,
+  rockdevDrawpileOrigin: templateTokens.rockdevDrawpileOrigin,
+  rockdevDrawpileRedirectUri: templateTokens.rockdevDrawpileRedirectUri,
   operatorConsoleClientId: templateTokens.operatorConsoleClientId,
   operatorConsoleClientSecret: templateTokens.operatorConsoleClientSecret,
   operatorConsoleOrigin: templateTokens.operatorConsoleOrigin,
@@ -228,13 +232,21 @@ export async function renderRealmConfiguration({ environment, templatePath, work
   const galleryOrigin = validateOrigin(requireString(environment, "TOPOMARE_GALLERY_ORIGIN"), "TOPOMARE_GALLERY_ORIGIN");
   const catalogOrigin = validateOrigin(requireString(environment, "TOPOMARE_CATALOG_ORIGIN"), "TOPOMARE_CATALOG_ORIGIN");
   const rockdevOrigin = validateOrigin(requireString(environment, "TOPOMARE_ROCKDEV_ORIGIN"), "TOPOMARE_ROCKDEV_ORIGIN");
+  const rockdevDrawpileOrigin = validateOrigin(
+    requireString(environment, "TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL"),
+    "TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL"
+  );
+  invariant(
+    rockdevDrawpileOrigin === "https://rockdevdraw.topomare.de",
+    "TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL must be https://rockdevdraw.topomare.de"
+  );
   const operatorConsoleOrigin = validateOrigin(
     requireString(environment, "TOPOMARE_OPERATOR_CONSOLE_ORIGIN"),
     "TOPOMARE_OPERATOR_CONSOLE_ORIGIN"
   );
   invariant(
-    operatorConsoleOrigin === "https://wabpconsole.topomare.de",
-    "TOPOMARE_OPERATOR_CONSOLE_ORIGIN must be https://wabpconsole.topomare.de"
+    operatorConsoleOrigin === "https://wabp.topomare.de",
+    "TOPOMARE_OPERATOR_CONSOLE_ORIGIN must be https://wabp.topomare.de"
   );
   const operatorConsoleTailscaleOrigin = validateTailscaleOrigin(
     requireString(environment, "TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN"),
@@ -245,8 +257,8 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     "TOPOMARE_CLIMBING_INGEST_ORIGIN"
   );
   invariant(
-    climbingIngestOrigin === "https://ingest.topomare.de",
-    "TOPOMARE_CLIMBING_INGEST_ORIGIN must be https://ingest.topomare.de"
+    climbingIngestOrigin === "https://rockingest.topomare.de",
+    "TOPOMARE_CLIMBING_INGEST_ORIGIN must be https://rockingest.topomare.de"
   );
   const climbingIngestTailscaleOrigin = validateTailscaleOrigin(
     requireString(environment, "TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN"),
@@ -257,6 +269,7 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     galleryOrigin,
     catalogOrigin,
     rockdevOrigin,
+    rockdevDrawpileOrigin,
     operatorConsoleOrigin,
     operatorConsoleTailscaleOrigin,
     climbingIngestOrigin,
@@ -345,6 +358,9 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     [templateTokens.rockdevOrigin]: rockdevOrigin,
     [templateTokens.rockdevBaseUrl]: `${rockdevOrigin}/`,
     [templateTokens.rockdevRedirectUri]: `${rockdevOrigin}/api/v1/auth/callback`,
+    [templateTokens.rockdevDrawpileOrigin]: rockdevDrawpileOrigin,
+    [templateTokens.rockdevDrawpileRedirectUri]:
+      `${rockdevDrawpileOrigin}/api/v1/auth/callback`,
     [templateTokens.operatorConsoleClientId]: operatorConsoleClientId,
     [templateTokens.operatorConsoleClientSecret]: operatorConsoleClientSecret,
     [templateTokens.operatorConsoleOrigin]: operatorConsoleOrigin,
@@ -391,6 +407,9 @@ export async function renderRealmConfiguration({ environment, templatePath, work
     rockdevOrigin,
     rockdevBaseUrl: `${rockdevOrigin}/`,
     rockdevRedirectUri: `${rockdevOrigin}/api/v1/auth/callback`,
+    rockdevDrawpileOrigin,
+    rockdevDrawpileRedirectUri:
+      `${rockdevDrawpileOrigin}/api/v1/auth/callback`,
     operatorConsoleClientId,
     operatorConsoleClientSecret,
     operatorConsoleOrigin,
@@ -562,7 +581,14 @@ export function validateRealmConfiguration(realm, expected = expectedTemplate) {
     clientSecret: expected.rockdevClientSecret,
     origin: expected.rockdevOrigin,
     baseUrl: expected.rockdevBaseUrl,
-    redirectUri: expected.rockdevRedirectUri
+    redirectUris: [
+      expected.rockdevRedirectUri,
+      expected.rockdevDrawpileRedirectUri
+    ],
+    webOrigins: [
+      expected.rockdevOrigin,
+      expected.rockdevDrawpileOrigin
+    ]
   }, "Rockdev");
   validateInteractiveClient(findClient(realm, expected.operatorConsoleClientId), {
     clientSecret: expected.operatorConsoleClientSecret,

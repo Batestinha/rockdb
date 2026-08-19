@@ -30,6 +30,7 @@ import {
   RockdevSiteCreateRequestSchema,
   RockdevSiteRecordSchema,
   RockdevSiteTransitionRequestSchema,
+  ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
 } from "../src/index.js";
 
 const userId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
@@ -827,7 +828,7 @@ describe("Drawpile browser handoff contract", () => {
         schemaVersion: 1,
         service: "topomare-drawpile-extauth",
         route: "/v1/drawpile/auth",
-        origin: "https://rockdev.topomare.de",
+        origin: ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
         group: "topomare-rockdev",
         keyId: "drawpile-2026-01",
         publicKeySha256: "a".repeat(64),

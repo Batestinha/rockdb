@@ -52,7 +52,6 @@ chmod 0600 "${secret_dir}"/*
 
 sed \
   -e 's/@sha256:0\{64\}/@sha256:1111111111111111111111111111111111111111111111111111111111111111/' \
-  -e 's|https://mergin.example.invalid|https://mergin.topomare.test|' \
   -e "s|/var/lib/topomare/mergin/projects|${project_data}|" \
   -e "s|/var/lib/topomare/mergin/postgres|${postgres_data}|" \
   -e "s|/var/lib/topomare/mergin/redis|${redis_data}|" \
@@ -249,7 +248,7 @@ for (const forbidden of [
 assert.equal(services.database.environment.POSTGRES_PASSWORD_FILE, "/run/secrets/mergin-database-password");
 assert.ok(services.redis.command.includes("/run/secrets/mergin-redis.acl"));
 assert.equal(services.redis.command.includes("--requirepass"), false);
-assert.equal(services["intake-worker"].environment.TOPOMARE_MERGIN_ORIGIN, "https://mergin.topomare.test");
+assert.equal(services["intake-worker"].environment.TOPOMARE_MERGIN_ORIGIN, "https://rockdevmap.topomare.de");
 assert.deepEqual(
   Object.keys(services["intake-worker"].networks).sort(),
   ["topomare_platform", "worker_egress"],

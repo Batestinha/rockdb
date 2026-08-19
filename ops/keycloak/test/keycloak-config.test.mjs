@@ -43,10 +43,11 @@ async function fixtureEnvironment() {
       TOPOMARE_GALLERY_ORIGIN: "http://gallery.localhost:5176",
       TOPOMARE_CATALOG_ORIGIN: "http://catalog.localhost:5174",
       TOPOMARE_ROCKDEV_ORIGIN: "http://rockdev.localhost:5175",
-      TOPOMARE_OPERATOR_CONSOLE_ORIGIN: "https://wabpconsole.topomare.de",
+      TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL: "https://rockdevdraw.topomare.de",
+      TOPOMARE_OPERATOR_CONSOLE_ORIGIN: "https://wabp.topomare.de",
       TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
         "https://wa-bot-operator-console.example.ts.net",
-      TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://ingest.topomare.de",
+      TOPOMARE_CLIMBING_INGEST_ORIGIN: "https://rockingest.topomare.de",
       TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:
         "https://climbing-ingest.example.ts.net",
       TOPOMARE_HUB_OIDC_CLIENT_ID: "topomare-hub",
@@ -133,22 +134,28 @@ test("renderer uses the existing environment contract and exact callbacks", asyn
   assert.deepEqual(gallery.webOrigins, ["http://gallery.localhost:5176"]);
   assert.deepEqual(catalog.redirectUris, ["http://catalog.localhost:5174/api/v1/auth/callback"]);
   assert.deepEqual(catalog.webOrigins, ["http://catalog.localhost:5174"]);
-  assert.deepEqual(rockdev.redirectUris, ["http://rockdev.localhost:5175/api/v1/auth/callback"]);
-  assert.deepEqual(rockdev.webOrigins, ["http://rockdev.localhost:5175"]);
+  assert.deepEqual(rockdev.redirectUris, [
+    "http://rockdev.localhost:5175/api/v1/auth/callback",
+    "https://rockdevdraw.topomare.de/api/v1/auth/callback"
+  ]);
+  assert.deepEqual(rockdev.webOrigins, [
+    "http://rockdev.localhost:5175",
+    "https://rockdevdraw.topomare.de"
+  ]);
   assert.deepEqual(operatorConsole.redirectUris, [
-    "https://wabpconsole.topomare.de/api/v1/auth/callback",
+    "https://wabp.topomare.de/api/v1/auth/callback",
     "https://wa-bot-operator-console.example.ts.net/api/v1/auth/callback"
   ]);
   assert.deepEqual(operatorConsole.webOrigins, [
-    "https://wabpconsole.topomare.de",
+    "https://wabp.topomare.de",
     "https://wa-bot-operator-console.example.ts.net"
   ]);
   assert.deepEqual(climbingIngest.redirectUris, [
-    "https://ingest.topomare.de/api/v1/auth/callback",
+    "https://rockingest.topomare.de/api/v1/auth/callback",
     "https://climbing-ingest.example.ts.net/api/v1/auth/callback"
   ]);
   assert.deepEqual(climbingIngest.webOrigins, [
-    "https://ingest.topomare.de",
+    "https://rockingest.topomare.de",
     "https://climbing-ingest.example.ts.net"
   ]);
   assert.equal(hub.secret, "h".repeat(48));
@@ -226,7 +233,7 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
       },
       templatePath
     }),
-    /must be https:\/\/wabpconsole\.topomare\.de/
+    /must be https:\/\/wabp\.topomare\.de/
   );
 
   await assert.rejects(
@@ -248,7 +255,18 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
       },
       templatePath
     }),
-    /must be https:\/\/ingest\.topomare\.de/
+    /must be https:\/\/rockingest\.topomare\.de/
+  );
+
+  await assert.rejects(
+    renderRealmConfiguration({
+      environment: {
+        ...environment,
+        TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL: "https://drawpile.topomare.de"
+      },
+      templatePath
+    }),
+    /must be https:\/\/rockdevdraw\.topomare\.de/
   );
 
   await assert.rejects(
@@ -415,6 +433,15 @@ test("unsafe origins, shared secrets, and weakened clients fail closed", async (
   ).redirectUris = ["https://*.topomare.de/api/v1/auth/callback"];
   assert.throws(
     () => validateRealmConfiguration(wildcardConsoleRealm),
+    /exact callback URI set/
+  );
+
+  const wildcardRockdevRealm = structuredClone(await readRealmTemplate(templatePath));
+  wildcardRockdevRealm.clients.find(
+    (client) => client.clientId === templateTokens.rockdevClientId
+  ).redirectUris = ["https://*.topomare.de/api/v1/auth/callback"];
+  assert.throws(
+    () => validateRealmConfiguration(wildcardRockdevRealm),
     /exact callback URI set/
   );
 

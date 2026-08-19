@@ -13,7 +13,7 @@ if (!databaseUrl) {
 }
 
 const issuer = "https://accounts.operator-console.test.invalid/realms/topomare";
-const canonicalOrigin = "https://wabpconsole.topomare.de";
+const canonicalOrigin = "https://wabp.topomare.de";
 const tailscaleOrigin = "https://wa-bot-operator-console.example.ts.net";
 const ownerUserId = randomUUID();
 const otherUserId = randomUUID();
@@ -162,7 +162,7 @@ describe("single-owner operator-console session boundary", () => {
     await createSession({ token: canonicalToken });
     await createSession({ token: tailscaleToken, origin: tailscaleOrigin });
 
-    const canonical = await sessionRequest("wabpconsole.topomare.de", canonicalToken);
+    const canonical = await sessionRequest("wabp.topomare.de", canonicalToken);
     expect(canonical.statusCode).toBe(200);
     expect(canonical.headers["cache-control"]).toBe("no-store");
     expect(canonical.json()).toEqual({
@@ -199,7 +199,7 @@ describe("single-owner operator-console session boundary", () => {
     });
 
     expect(
-      (await sessionRequest("wabpconsole.topomare.de.evil.example", canonicalToken)).statusCode,
+      (await sessionRequest("wabp.topomare.de.evil.example", canonicalToken)).statusCode,
     ).toBe(401);
   });
 
@@ -207,7 +207,7 @@ describe("single-owner operator-console session boundary", () => {
     const token = `console-wrong-owner-${randomUUID()}`;
     await createSession({ token, userId: otherUserId, identityId: otherIdentityId });
 
-    expect((await sessionRequest("wabpconsole.topomare.de", token)).statusCode).toBe(401);
+    expect((await sessionRequest("wabp.topomare.de", token)).statusCode).toBe(401);
     expect(
       (
         await pool.query<{ reason: string | null }>(
@@ -249,9 +249,9 @@ describe("single-owner operator-console session boundary", () => {
         [ownerUserId, permissionKey, `operator-console-revocation-${permissionKey}-${token}`],
       );
 
-      expect((await sessionRequest("wabpconsole.topomare.de", token)).statusCode).toBe(401);
+      expect((await sessionRequest("wabp.topomare.de", token)).statusCode).toBe(401);
       await pool.query("DELETE FROM iam.permission_overrides WHERE id = $1", [denied.rows[0]?.id]);
-      expect((await sessionRequest("wabpconsole.topomare.de", token)).statusCode).toBe(401);
+      expect((await sessionRequest("wabp.topomare.de", token)).statusCode).toBe(401);
       expect(
         (
           await pool.query<{ reason: string | null }>(
@@ -268,7 +268,7 @@ describe("single-owner operator-console session boundary", () => {
     await createSession({ token });
     await pool.query("UPDATE iam.users SET status = 'SUSPENDED' WHERE id = $1", [ownerUserId]);
 
-    expect((await sessionRequest("wabpconsole.topomare.de", token)).statusCode).toBe(401);
+    expect((await sessionRequest("wabp.topomare.de", token)).statusCode).toBe(401);
     expect(
       (
         await pool.query<{ reason: string | null }>(
@@ -278,7 +278,7 @@ describe("single-owner operator-console session boundary", () => {
       ).rows[0]?.reason,
     ).toBe("application_authorization_revoked");
     await pool.query("UPDATE iam.users SET status = 'ACTIVE' WHERE id = $1", [ownerUserId]);
-    expect((await sessionRequest("wabpconsole.topomare.de", token)).statusCode).toBe(401);
+    expect((await sessionRequest("wabp.topomare.de", token)).statusCode).toBe(401);
     expect(
       (
         await pool.query<{ count: string }>(
@@ -298,7 +298,7 @@ describe("single-owner operator-console session boundary", () => {
       method: "GET",
       url: "/v1/integrations/operator-console/session",
       headers: {
-        host: "wabpconsole.topomare.de",
+        host: "wabp.topomare.de",
         authorization: "Bearer owner-bearer",
       },
     });

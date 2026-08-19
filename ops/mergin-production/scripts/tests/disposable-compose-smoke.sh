@@ -111,7 +111,6 @@ host_port="$(node --input-type=module -e '
 sed \
   -e "s/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=${project_name}/" \
   -e 's/@sha256:0\{64\}/@sha256:1111111111111111111111111111111111111111111111111111111111111111/' \
-  -e 's|https://mergin.example.invalid|https://mergin.topomare.test|' \
   -e "s/^MERGIN_HTTP_LOOPBACK_PORT=.*/MERGIN_HTTP_LOOPBACK_PORT=${host_port}/" \
   -e "s|/var/lib/topomare/mergin/projects|${project_data}|" \
   -e "s|/var/lib/topomare/mergin/postgres|${postgres_data}|" \

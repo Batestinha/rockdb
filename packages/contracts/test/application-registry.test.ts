@@ -40,7 +40,7 @@ const registry = {
     {
       key: "operator-console",
       label: "Operator console",
-      launchUrl: "https://wabpconsole.topomare.de",
+      launchUrl: "https://wabp.topomare.de",
       enabled: true,
       autoRedirectEligible: true,
       sortOrder: 90,
@@ -70,6 +70,18 @@ describe("application registry v1 contract", () => {
       "operator-console",
       "rockdev",
     ]);
+    expect(
+      Object.fromEntries(
+        parsed.applications.map((application) => [application.key, application.launchUrl]),
+      ),
+    ).toEqual({
+      hub: null,
+      gallery: "https://gallery.topomare.de",
+      rockdev: "https://rockdev.topomare.de",
+      catalog: "https://rockdb.topomare.de",
+      "operator-console": "https://wabp.topomare.de",
+      "climbing-ingest": "https://rockingest.topomare.de",
+    });
   });
 
   it("rejects duplicate keys and unknown compatibility fields", () => {
@@ -88,11 +100,11 @@ describe("application registry v1 contract", () => {
   });
 
   it.each([
-    "http://wabpconsole.topomare.de",
-    "https://user@wabpconsole.topomare.de",
-    "https://wabpconsole.topomare.de/console",
-    "https://wabpconsole.topomare.de?legacy=1",
-    "https://wabpconsole.topomare.de/",
+    "http://wabp.topomare.de",
+    "https://user@wabp.topomare.de",
+    "https://wabp.topomare.de/console",
+    "https://wabp.topomare.de?legacy=1",
+    "https://wabp.topomare.de/",
   ])("rejects a non-canonical application origin: %s", (launchUrl) => {
     expect(
       ApplicationRegistryV1Schema.safeParse({

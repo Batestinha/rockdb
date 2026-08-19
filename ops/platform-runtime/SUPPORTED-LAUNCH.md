@@ -29,6 +29,11 @@ architecture ADRs, and it must not be represented as such.
 These are hard disables, not legacy fallbacks. No old identity, media, or
 publication path is retained in their place.
 
+The canonical technical origins remain `rockdevmap.topomare.de`,
+`rockdevphotos.topomare.de`, and `rockdevdraw.topomare.de`; naming them in the
+release contract does not enable the deferred Mergin polling/attachment or
+Drawpile export workers.
+
 ## Data precondition
 
 This scope is valid only for a fresh or reviewed database with no previously
@@ -57,7 +62,7 @@ or snapshots. Before switching traffic, retain reviewed evidence for:
    approved apply and immediate importer-capability revocation;
 3. the configured WABP owner UUID matching
    `iam.identity_migration_ledgers.operator_console_owner_user_id` exactly;
-4. `wabpconsole.topomare.de` and one non-placeholder exact `*.ts.net` origin
+4. `wabp.topomare.de` and one non-placeholder exact `*.ts.net` origin
    passing owner, wrong-user, cross-host, CSRF, logout, and revocation checks;
 5. the Piwigo subject-only adapter and WABP callback runtime from the reviewed
    release set; and

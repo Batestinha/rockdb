@@ -6,7 +6,7 @@ or mount the OIDC client secret. This contract has no bearer-token fallback.
 
 ## Exact origins and client
 
-- canonical origin: `https://ingest.topomare.de`
+- canonical origin: `https://rockingest.topomare.de`
 - alternate origin: the one required configured canonical HTTPS `*.ts.net`
   origin
 - client: the single dedicated confidential climbing-ingest client, shared by

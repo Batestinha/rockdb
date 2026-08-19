@@ -29,7 +29,7 @@ const deniedSubject = `denied-${runId}`;
 const ungrantedSubject = `ungranted-${runId}`;
 const inactiveSubject = `inactive-${runId}`;
 let applicationWasEnabled = false;
-const canonicalOrigin = "https://ingest.topomare.de";
+const canonicalOrigin = "https://rockingest.topomare.de";
 const tailscaleOrigin = "https://climbing-ingest.example.ts.net";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const sessionAuthorization = {
@@ -255,7 +255,7 @@ describe("climbing-ingest submission authorization", () => {
     await createSession({ token: canonicalToken });
     await createSession({ token: tailscaleToken, origin: tailscaleOrigin });
 
-    const canonical = await requestSessionAuthorization("ingest.topomare.de", canonicalToken);
+    const canonical = await requestSessionAuthorization("rockingest.topomare.de", canonicalToken);
     expect(canonical.statusCode).toBe(200);
     expect(canonical.headers["cache-control"]).toBe("no-store");
     expect(canonical.json()).toEqual({
@@ -281,7 +281,7 @@ describe("climbing-ingest submission authorization", () => {
     expect(
       (
         await requestSessionAuthorization(
-          "ingest.topomare.de.evil.example",
+          "rockingest.topomare.de.evil.example",
           canonicalToken,
         )
       ).statusCode,
@@ -303,7 +303,7 @@ describe("climbing-ingest submission authorization", () => {
     ]) {
       const response = await server.inject({
         ...request,
-        headers: { host: "ingest.topomare.de" },
+        headers: { host: "rockingest.topomare.de" },
       });
       expect(response.headers["cache-control"]).toBe("no-store");
       expect(response.body).not.toContain("climbing-ingest-integration-secret");
@@ -313,7 +313,7 @@ describe("climbing-ingest submission authorization", () => {
     const untrustedLogin = await server.inject({
       method: "GET",
       url: "/v1/auth/login",
-      headers: { host: "ingest.topomare.de.evil.example" },
+      headers: { host: "rockingest.topomare.de.evil.example" },
     });
     expect(untrustedLogin.statusCode).toBe(400);
     expect(untrustedLogin.headers["cache-control"]).toBe("no-store");
@@ -329,7 +329,7 @@ describe("climbing-ingest submission authorization", () => {
       const response = await server.inject({
         ...request,
         headers: {
-          host: "ingest.topomare.de",
+          host: "rockingest.topomare.de",
           authorization: "Bearer allowed-token",
         },
       });
@@ -349,7 +349,7 @@ describe("climbing-ingest submission authorization", () => {
     const missingOrigin = await server.inject({
       method: "POST",
       url: "/v1/catalog/proposals",
-      headers: { host: "ingest.topomare.de", cookie: cookies },
+      headers: { host: "rockingest.topomare.de", cookie: cookies },
       payload: {},
     });
     expect(missingOrigin.statusCode).toBe(403);
@@ -359,7 +359,7 @@ describe("climbing-ingest submission authorization", () => {
       method: "POST",
       url: "/v1/catalog/proposals",
       headers: {
-        host: "ingest.topomare.de",
+        host: "rockingest.topomare.de",
         origin: tailscaleOrigin,
         cookie: cookies,
         "x-topomare-csrf": csrfToken,
@@ -372,7 +372,7 @@ describe("climbing-ingest submission authorization", () => {
     const missingCsrf = await server.inject({
       method: "POST",
       url: "/v1/catalog/proposals",
-      headers: { host: "ingest.topomare.de", origin: canonicalOrigin, cookie: cookies },
+      headers: { host: "rockingest.topomare.de", origin: canonicalOrigin, cookie: cookies },
       payload: {},
     });
     expect(missingCsrf.statusCode).toBe(403);
@@ -382,7 +382,7 @@ describe("climbing-ingest submission authorization", () => {
       method: "POST",
       url: "/v1/catalog/proposals",
       headers: {
-        host: "ingest.topomare.de",
+        host: "rockingest.topomare.de",
         origin: canonicalOrigin,
         cookie: cookies,
         "x-topomare-csrf": csrfToken,
@@ -406,11 +406,11 @@ describe("climbing-ingest submission authorization", () => {
       [allowedUserId, `climbing-ingest-session-revocation-${runId}`],
     );
     try {
-      expect((await requestSessionAuthorization("ingest.topomare.de", token)).statusCode).toBe(401);
+      expect((await requestSessionAuthorization("rockingest.topomare.de", token)).statusCode).toBe(401);
     } finally {
       await pool.query("DELETE FROM iam.permission_overrides WHERE id = $1", [denied.rows[0]?.id]);
     }
-    expect((await requestSessionAuthorization("ingest.topomare.de", token)).statusCode).toBe(401);
+    expect((await requestSessionAuthorization("rockingest.topomare.de", token)).statusCode).toBe(401);
     expect(
       (
         await pool.query<{ reason: string | null }>(
@@ -443,16 +443,16 @@ describe("climbing-ingest submission authorization", () => {
     });
     await createSession({ token: disabledToken });
 
-    expect((await requestSessionAuthorization("ingest.topomare.de", deniedToken)).statusCode).toBe(401);
-    expect((await requestSessionAuthorization("ingest.topomare.de", ungrantedToken)).statusCode).toBe(401);
-    expect((await requestSessionAuthorization("ingest.topomare.de", inactiveToken)).statusCode).toBe(401);
+    expect((await requestSessionAuthorization("rockingest.topomare.de", deniedToken)).statusCode).toBe(401);
+    expect((await requestSessionAuthorization("rockingest.topomare.de", ungrantedToken)).statusCode).toBe(401);
+    expect((await requestSessionAuthorization("rockingest.topomare.de", inactiveToken)).statusCode).toBe(401);
     await pool.query("UPDATE iam.applications SET enabled = false WHERE key = 'climbing-ingest'");
     try {
-      expect((await requestSessionAuthorization("ingest.topomare.de", disabledToken)).statusCode).toBe(401);
+      expect((await requestSessionAuthorization("rockingest.topomare.de", disabledToken)).statusCode).toBe(401);
     } finally {
       await pool.query("UPDATE iam.applications SET enabled = true WHERE key = 'climbing-ingest'");
     }
-    expect((await requestSessionAuthorization("ingest.topomare.de", disabledToken)).statusCode).toBe(401);
+    expect((await requestSessionAuthorization("rockingest.topomare.de", disabledToken)).statusCode).toBe(401);
   });
 
   it("fails closed before projection for an inactive linked user", async () => {

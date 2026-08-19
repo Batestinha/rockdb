@@ -9,6 +9,7 @@ import {
   NonEmptyIdentifierSchema,
   OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
   OperatorConsoleOriginSchema,
+  ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
   UuidSchema,
   WABP_CONSOLE_CANONICAL_ORIGIN,
 } from "@topomare/contracts";
@@ -138,6 +139,9 @@ const ConfigSchema = z
     TOPOMARE_CATALOG_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     TOPOMARE_ROCKDEV_ORIGIN: HttpOriginSchema,
+    TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL: z.literal(
+      ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
+    ),
     TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: z.string().min(1),
     TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
@@ -196,6 +200,7 @@ export interface ApiConfig {
     oidcClientId: string;
   };
   drawpileExternalAuth?: {
+    origin: string;
     group: string;
     keyId: string;
     privateKey: string;
@@ -293,6 +298,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     TOPOMARE_CATALOG_OIDC_CLIENT_ID: environment.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
     TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE,
     TOPOMARE_ROCKDEV_ORIGIN: environment.TOPOMARE_ROCKDEV_ORIGIN,
+    TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL:
+      environment.TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL,
     TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: environment.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
     TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE,
     TOPOMARE_OPERATOR_CONSOLE_ORIGIN: environment.TOPOMARE_OPERATOR_CONSOLE_ORIGIN,
@@ -362,6 +369,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   const galleryOrigin = new URL(parsed.TOPOMARE_GALLERY_ORIGIN).origin;
   const catalogOrigin = new URL(parsed.TOPOMARE_CATALOG_ORIGIN).origin;
   const rockdevOrigin = new URL(parsed.TOPOMARE_ROCKDEV_ORIGIN).origin;
+  const rockdevDrawpileOrigin = parsed.TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL;
   const operatorConsoleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_ORIGIN;
   const operatorConsoleTailscaleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN;
   const climbingIngestOrigin = parsed.TOPOMARE_CLIMBING_INGEST_ORIGIN;
@@ -371,6 +379,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     galleryOrigin,
     catalogOrigin,
     rockdevOrigin,
+    rockdevDrawpileOrigin,
     operatorConsoleOrigin,
     operatorConsoleTailscaleOrigin,
     climbingIngestOrigin,
@@ -491,6 +500,12 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         oidcClientSecret: await readSecret(parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE),
       },
       {
+        applicationKey: "rockdev",
+        origin: rockdevDrawpileOrigin,
+        oidcClientId: parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
+        oidcClientSecret: await readSecret(parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE),
+      },
+      {
         applicationKey: "operator-console",
         origin: operatorConsoleOrigin,
         oidcClientId: parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
@@ -524,6 +539,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     parsed.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE
       ? {
           drawpileExternalAuth: {
+            origin: rockdevDrawpileOrigin,
             group: parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
             keyId: parsed.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
             privateKey: await readSecret(parsed.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE),

@@ -12,7 +12,7 @@
     {
       "key": "gallery",
       "label": "Gallery",
-      "launchUrl": "https://gallery.example.invalid",
+      "launchUrl": "https://gallery.topomare.de",
       "enabled": false,
       "autoRedirectEligible": false,
       "sortOrder": 10
@@ -20,7 +20,7 @@
     {
       "key": "rockdev",
       "label": "Rock development",
-      "launchUrl": "https://rockdev.example.invalid",
+      "launchUrl": "https://rockdev.topomare.de",
       "enabled": false,
       "autoRedirectEligible": false,
       "sortOrder": 20
@@ -28,7 +28,7 @@
     {
       "key": "catalog",
       "label": "Climbing catalog",
-      "launchUrl": "https://catalog.example.invalid",
+      "launchUrl": "https://rockdb.topomare.de",
       "enabled": false,
       "autoRedirectEligible": false,
       "sortOrder": 30
@@ -36,7 +36,7 @@
     {
       "key": "operator-console",
       "label": "Operator console",
-      "launchUrl": "https://wabpconsole.topomare.de",
+      "launchUrl": "https://wabp.topomare.de",
       "enabled": false,
       "autoRedirectEligible": false,
       "sortOrder": 90
@@ -44,7 +44,7 @@
     {
       "key": "climbing-ingest",
       "label": "Climbing ingestion",
-      "launchUrl": "https://ingest.example.invalid",
+      "launchUrl": "https://rockingest.topomare.de",
       "enabled": false,
       "autoRedirectEligible": false,
       "sortOrder": 100

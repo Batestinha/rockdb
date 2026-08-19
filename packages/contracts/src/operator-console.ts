@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { UuidSchema } from "./common.js";
 
-export const WABP_CONSOLE_CANONICAL_ORIGIN = "https://wabpconsole.topomare.de" as const;
+export const WABP_CONSOLE_CANONICAL_ORIGIN = "https://wabp.topomare.de" as const;
 export const OPERATOR_CONSOLE_APPLICATION_KEY = "operator-console" as const;
 export const OPERATOR_CONSOLE_REQUIRED_PERMISSIONS = [
   "app.launch",

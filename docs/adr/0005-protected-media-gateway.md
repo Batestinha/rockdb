@@ -10,6 +10,10 @@ Rockdev API processes never receive protected image bytes. A separate,
 single-instance media gateway owns one private filesystem root and implements
 three boundaries:
 
+The reviewed public gateway origin is exactly
+`https://rockdevphotos.topomare.de`. It is a technical Rockdev origin, not an
+additional application-registry key or browser-login origin.
+
 1. the API creates an immutable upload declaration through a bearer-authenticated
    service request;
 2. the browser receives a short-lived HMAC capability for one exact `PUT` from

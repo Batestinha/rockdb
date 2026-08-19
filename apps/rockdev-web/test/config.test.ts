@@ -10,8 +10,8 @@ import {
 describe("Rockdev browser configuration", () => {
   it("accepts only a credential-free HTTPS Mergin project URL", () => {
     expect(
-      configuredMerginProjectUrl("https://mergin.topomare.test/projects/topomare/rockdev"),
-    ).toBe("https://mergin.topomare.test/projects/topomare/rockdev");
+      configuredMerginProjectUrl("https://rockdevmap.topomare.de/projects/topomare/rockdev"),
+    ).toBe("https://rockdevmap.topomare.de/projects/topomare/rockdev");
     expect(configuredMerginProjectUrl(undefined)).toBeUndefined();
     expect(() => configuredMerginProjectUrl("javascript:alert(1)")).toThrow(/HTTPS/u);
     expect(() =>
@@ -22,16 +22,16 @@ describe("Rockdev browser configuration", () => {
 
 describe("Rockdev Drawpile client configuration", () => {
   it("uses one exact self-hosted HTTPS origin and native session ULID", () => {
-    expect(configuredDrawpileClientUrl("https://drawpile.topomare.test/")).toBe(
-      "https://drawpile.topomare.test",
+    expect(configuredDrawpileClientUrl("https://rockdevdraw.topomare.de/")).toBe(
+      "https://rockdevdraw.topomare.de",
     );
     expect(
       drawpileSessionUrl(
-        "https://drawpile.topomare.test",
+        "https://rockdevdraw.topomare.de",
         "01j5a7b8c9d0e1f2g3h4jkmnpq",
       ),
     ).toBe(
-      "https://drawpile.topomare.test/?session=01j5a7b8c9d0e1f2g3h4jkmnpq",
+      "https://rockdevdraw.topomare.de/?session=01j5a7b8c9d0e1f2g3h4jkmnpq",
     );
     expect(() => configuredDrawpileClientUrl("https://drawpile.topomare.test/client"))
       .toThrow(/without credentials, path/u);
@@ -76,10 +76,10 @@ describe("Rockdev Catalog review link configuration", () => {
     const proposalId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
     expect(
       configuredCatalogReviewUrl(
-        "https://catalog.example.invalid/review/proposals/{proposalId}",
+        "https://rockdb.topomare.de/review/proposals/{proposalId}",
         proposalId,
       ),
-    ).toBe(`https://catalog.example.invalid/review/proposals/${proposalId}`);
+    ).toBe(`https://rockdb.topomare.de/review/proposals/${proposalId}`);
     expect(configuredCatalogReviewUrl(undefined, proposalId)).toBeUndefined();
     expect(() =>
       configuredCatalogReviewUrl("https://catalog.example.invalid/review", proposalId),

@@ -46,7 +46,7 @@ const policy = {
 const applications: WebApplicationConfig[] = [
   {
     applicationKey: "operator-console",
-    origin: "https://wabpconsole.topomare.de",
+    origin: "https://wabp.topomare.de",
     oidcClientId: "topomare-operator-console",
     oidcClientSecret: "unit-test-secret",
     sessionAuthorization: policy,
@@ -98,7 +98,7 @@ function fixture(input: {
         rows: [
           {
             application_key: "operator-console",
-            request_origin: "https://wabpconsole.topomare.de",
+            request_origin: "https://wabp.topomare.de",
             code_verifier: "v".repeat(43),
             nonce: "nonce-unit-test",
             return_to: "/operations",
@@ -118,7 +118,7 @@ async function complete(input: ReturnType<typeof fixture>) {
   return service.completeLogin(
     applications[0]!,
     new URL(
-      "https://wabpconsole.topomare.de/api/v1/auth/callback?state=state-unit-test&code=code-unit-test",
+      "https://wabp.topomare.de/api/v1/auth/callback?state=state-unit-test&code=code-unit-test",
     ),
     "state-unit-test",
     "browser-nonce-unit-test",
@@ -183,7 +183,7 @@ describe("climbing-ingest browser endpoint constraints", () => {
   const climbingApplications: WebApplicationConfig[] = [
     {
       applicationKey: "climbing-ingest",
-      origin: "https://ingest.topomare.de",
+      origin: "https://rockingest.topomare.de",
       oidcClientId: "topomare-climbing-ingest",
       oidcClientSecret: "climbing-ingest-unit-secret",
       sessionAuthorization: climbingPolicy,
@@ -206,11 +206,11 @@ describe("climbing-ingest browser endpoint constraints", () => {
       1_800,
       43_200,
     );
-    expect(service.applicationForHost("ingest.topomare.de")).toBe(climbingApplications[0]);
+    expect(service.applicationForHost("rockingest.topomare.de")).toBe(climbingApplications[0]);
     expect(service.applicationForHost("CLIMBING-INGEST.EXAMPLE.TS.NET")).toBe(
       climbingApplications[1],
     );
-    expect(service.applicationForHost("ingest.topomare.de.evil.example")).toBeUndefined();
+    expect(service.applicationForHost("rockingest.topomare.de.evil.example")).toBeUndefined();
     expect(service.applicationForHost(undefined)).toBeUndefined();
     expect(service.cookieNames(climbingApplications[0]!)).toEqual({
       session: "__Host-topomare-session",
@@ -278,7 +278,7 @@ describe("climbing-ingest browser endpoint constraints", () => {
     const completed = await service.completeLogin(
       climbingApplications[0]!,
       new URL(
-        "https://ingest.topomare.de/api/v1/auth/callback?state=state-unit-test&code=code-unit-test",
+        "https://rockingest.topomare.de/api/v1/auth/callback?state=state-unit-test&code=code-unit-test",
       ),
       "state-unit-test",
       "browser-nonce-unit-test",
@@ -304,7 +304,7 @@ describe("climbing-ingest browser endpoint constraints", () => {
       deniedService.completeLogin(
         climbingApplications[0]!,
         new URL(
-          "https://ingest.topomare.de/api/v1/auth/callback?state=state-unit-test&code=code-unit-test",
+          "https://rockingest.topomare.de/api/v1/auth/callback?state=state-unit-test&code=code-unit-test",
         ),
         "state-unit-test",
         "browser-nonce-unit-test",
@@ -371,5 +371,105 @@ describe("climbing-ingest browser endpoint constraints", () => {
     expect(
       () => new WebAuthService(unusedPool, oidcFixture.issuer, endpoints, 1_800, 43_200),
     ).toThrow(error);
+  });
+});
+
+describe("Rockdev Drawpile browser-origin isolation", () => {
+  const rockdevApplications: WebApplicationConfig[] = [
+    {
+      applicationKey: "rockdev",
+      origin: "https://rockdev.topomare.de",
+      oidcClientId: "topomare-rockdev",
+      oidcClientSecret: "rockdev-unit-secret",
+    },
+    {
+      applicationKey: "rockdev",
+      origin: "https://rockdevdraw.topomare.de",
+      oidcClientId: "topomare-rockdev",
+      oidcClientSecret: "rockdev-unit-secret",
+    },
+  ];
+
+  it("uses one application/client while binding host-only sessions to each exact origin", async () => {
+    const query = vi.fn(async (..._inputs: unknown[]) => ({ rows: [] }));
+    const service = new WebAuthService(
+      { query } as unknown as DatabasePool,
+      oidcFixture.issuer,
+      rockdevApplications,
+      1_800,
+      43_200,
+    );
+
+    expect(service.applicationForHost("rockdev.topomare.de")).toBe(rockdevApplications[0]);
+    expect(service.applicationForHost("ROCKDEVDRAW.TOPOMARE.DE")).toBe(
+      rockdevApplications[1],
+    );
+    expect(service.applicationForHost("rockdevdraw.topomare.de.evil.example")).toBeUndefined();
+    expect(service.cookieNames(rockdevApplications[1]!)).toEqual({
+      session: "__Host-topomare-session",
+      csrf: "__Host-topomare-csrf",
+      login: "__Host-topomare-login",
+      secure: true,
+    });
+
+    await service.resolveSession("rockdevdraw.topomare.de", "same-browser-cookie");
+    await service.resolveSession("rockdev.topomare.de", "same-browser-cookie");
+    expect(query.mock.calls.map((call) => (call[1] as unknown[]).slice(1, 3))).toEqual([
+      ["rockdev", "https://rockdevdraw.topomare.de"],
+      ["rockdev", "https://rockdev.topomare.de"],
+    ]);
+  });
+
+  it("starts the Drawpile login on its own exact callback and request origin", async () => {
+    const query = vi.fn(async (..._inputs: unknown[]) => ({ rows: [], rowCount: 1 }));
+    const service = new WebAuthService(
+      { query } as unknown as DatabasePool,
+      oidcFixture.issuer,
+      rockdevApplications,
+      1_800,
+      43_200,
+    );
+
+    await service.beginLogin(rockdevApplications[1]!, "/drawpile-auth/");
+    expect(oidcFixture.authorizationParameters.at(-1)?.redirect_uri).toBe(
+      "https://rockdevdraw.topomare.de/api/v1/auth/callback",
+    );
+    expect(query.mock.calls[1]?.[1]).toEqual([
+      expect.any(String),
+      expect.any(String),
+      "rockdev",
+      "https://rockdevdraw.topomare.de",
+      "v".repeat(43),
+      "nonce-unit-test",
+      "/drawpile-auth/",
+    ]);
+  });
+
+  it("rejects an unreviewed third origin or a different OIDC client", () => {
+    const unusedPool = {} as DatabasePool;
+    expect(
+      () => new WebAuthService(
+        unusedPool,
+        oidcFixture.issuer,
+        [
+          ...rockdevApplications,
+          { ...rockdevApplications[1]!, origin: "https://legacy-rockdev.topomare.de" },
+        ],
+        1_800,
+        43_200,
+      ),
+    ).toThrow(/primary and exact Drawpile origins/u);
+    expect(
+      () => new WebAuthService(
+        unusedPool,
+        oidcFixture.issuer,
+        [
+          rockdevApplications[0]!,
+          { ...rockdevApplications[1]!, oidcClientId: "topomare-rockdev-shadow" },
+        ],
+        1_800,
+        43_200,
+      ),
+    ).toThrow(/one OIDC client/u);
   });
 });
