@@ -56,6 +56,8 @@ active direct-ACL identities.
 The CE operator must be the active global administrator and exact owner of the
 declared workspace. Its project access remains workspace-inherited
 (`project_role=null`), with no row in `project_member`.
+The server compatibility check also requires `global_admin`, `global_read`, and
+`global_write` to be false.
 That workspace must not grant inherited project access to another owner,
 administrator, writer, editor, or reader: CE reports those workspace members as
 project collaborators, and the tool fails rather than accepting an undeclared

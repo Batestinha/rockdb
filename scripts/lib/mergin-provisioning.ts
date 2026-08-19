@@ -433,6 +433,9 @@ const CompatibilitySchema = z
     version: z.literal(MERGIN_CE_REPORTED_VERSION),
     build_hash: z.literal(MERGIN_CE_REPORTED_BUILD_HASH),
     server_configured: z.literal(true),
+    global_admin: z.literal(false),
+    global_read: z.literal(false),
+    global_write: z.literal(false),
   })
   .passthrough();
 const AdminUserSchema = z
@@ -1963,11 +1966,9 @@ export class MerginProvisioningService {
     credentials: ReadonlyMap<string, AccountCredential>,
     actions: string[],
   ): Promise<never> {
-    this.#assertAuditInventoryPreflight(
-      manifest,
-      operator,
-      await this.auditInventory.readSnapshot(),
-    );
+    const initialAuditSnapshot = await this.auditInventory.readSnapshot();
+    this.#assertAuditInventoryPreflight(manifest, operator, initialAuditSnapshot);
+    await this.#assertExactInheritedWorkspaceAuthority(operator, initialAuditSnapshot);
     const accountEvidence = new Map<string, MerginAdminUser | null>();
     const grantRetirementOperations = new Map<string, {
       account: MerginAdminUser;
@@ -2027,6 +2028,9 @@ export class MerginProvisioningService {
         projectManifest.projectName,
       );
       const upstreamAccount = await this.transport.readAccount(username);
+      const existingCompensationEvidence = operation.outcome === "COMPENSATED"
+        ? operation.compensatedCeEvidence ?? operation.ceEvidence
+        : null;
       if (operation.type === "MEMBERSHIP_REVOKE" &&
           (upstreamProject === null || upstreamAccount === null)) {
         throw new MerginProvisioningError(
@@ -2034,6 +2038,17 @@ export class MerginProvisioningService {
         );
       }
       if (upstreamProject === null || upstreamAccount === null) {
+        if (
+          operation.type === "MEMBERSHIP_GRANT" &&
+          operation.outcome === "COMPENSATED" &&
+          existingCompensationEvidence !== null &&
+          (existingCompensationEvidence.accountActive === false ||
+            existingCompensationEvidence.allWorkspaceProjectAccessAbsent === true)
+        ) {
+          throw new MerginProvisioningError(
+            "compensated Mergin membership retirement lost its immutable upstream identity",
+          );
+        }
         if (
           operation.type === "MEMBERSHIP_GRANT" &&
           upstreamAccount !== null &&
@@ -2072,6 +2087,53 @@ export class MerginProvisioningService {
       if (matches.length > 1) {
         throw new MerginProvisioningError("duplicate pending Mergin collaborator identity");
       }
+      const hasRetiredAccountCompensation =
+        existingCompensationEvidence?.accountActive === false &&
+        existingCompensationEvidence.allWorkspaceProjectAccessAbsent === true;
+      if (
+        operation.type === "MEMBERSHIP_GRANT" &&
+        operation.outcome === "COMPENSATED" &&
+        hasRetiredAccountCompensation
+      ) {
+        if (
+          existingCompensationEvidence?.upstreamProjectId !== upstreamProject.id ||
+          existingCompensationEvidence.upstreamUserId !== upstreamAccount.id ||
+          existingCompensationEvidence.merginUsername !== upstreamAccount.username ||
+          existingCompensationEvidence.role !== role ||
+          existingCompensationEvidence.present !== false ||
+          existingCompensationEvidence.accountActive !== false ||
+          existingCompensationEvidence.allWorkspaceProjectAccessAbsent !== true ||
+          upstreamAccount.active ||
+          matches.length !== 0
+        ) {
+          throw new MerginProvisioningError(
+            "compensated Mergin membership retirement evidence is no longer exact",
+          );
+        }
+        recordGrantRetirement(
+          topomareUserId,
+          upstreamAccount,
+          operation,
+          upstreamProject.id,
+          role,
+        );
+        continue;
+      }
+      if (operation.type === "MEMBERSHIP_GRANT" && operation.outcome === "COMPENSATED") {
+        if (
+          existingCompensationEvidence === null ||
+          Object.keys(existingCompensationEvidence).length !== 1 ||
+          existingCompensationEvidence.present !== false ||
+          matches.length !== 0
+        ) {
+          throw new MerginProvisioningError(
+            "minimal Mergin membership compensation evidence is no longer exact",
+          );
+        }
+        await this.#verifyLedgerOperation(manifest, operation, "COMPENSATED", { present: false });
+        actions.push(`compensated.${operation.key}`);
+        continue;
+      }
       if (matches[0] !== undefined) {
         this.#assertMemberIdentity(matches[0], {
           upstreamUserId: upstreamAccount.id,
@@ -2100,18 +2162,22 @@ export class MerginProvisioningService {
         );
         continue;
       }
-      await this.#verifyLedgerOperation(
-        manifest,
-        operation,
-        operation.type === "MEMBERSHIP_GRANT" ? "COMPENSATED" : "APPLIED",
-        {
+      if (operation.type === "MEMBERSHIP_GRANT") {
+        await this.#verifyLedgerOperation(
+          manifest,
+          operation,
+          "COMPENSATED",
+          { present: false },
+        );
+      } else {
+        await this.#verifyLedgerOperation(manifest, operation, "APPLIED", {
           upstreamProjectId: upstreamProject.id,
           upstreamUserId: upstreamAccount.id,
           merginUsername: upstreamAccount.username,
           role,
           present: false,
-        },
-      );
+        });
+      }
     }
 
     const projectOperations = [...ledger.operations.values()]
@@ -2178,6 +2244,12 @@ export class MerginProvisioningService {
     for (const [topomareUserId, retirement] of [...grantRetirementOperations.entries()].sort(
       ([left], [right]) => left.localeCompare(right),
     )) {
+      const alreadyVerifiedRetirement = retirement.operations.some(({ operation }) => {
+        const evidence = operation.compensatedCeEvidence ?? operation.ceEvidence;
+        return operation.outcome === "COMPENSATED" &&
+          evidence?.accountActive === false &&
+          evidence.allWorkspaceProjectAccessAbsent === true;
+      });
       const credential = credentials.get(topomareUserId);
       if (credential === undefined) {
         throw new MerginProvisioningError(
@@ -2217,6 +2289,11 @@ export class MerginProvisioningService {
           );
         }
         if (matches[0] !== undefined) {
+          if (alreadyVerifiedRetirement) {
+            throw new MerginProvisioningError(
+              "Mergin membership-compensated account regained project access",
+            );
+          }
           if (
             matches[0].username !== upstream.username ||
             matches[0].email !== upstream.email ||
@@ -2476,6 +2553,10 @@ export class MerginProvisioningService {
       }
     }
 
+    const finalAuditSnapshot = await this.auditInventory.readSnapshot();
+    this.#assertAuditInventoryPreflight(manifest, operator, finalAuditSnapshot);
+    await this.#assertExactInheritedWorkspaceAuthority(operator, finalAuditSnapshot);
+    this.#assertCompensatedDirectAclTerminalState(manifest, ledger, finalAuditSnapshot);
     await this.#verifyLedgerRun(manifest, ledger);
 
     const client = await this.pool.connect();
@@ -3467,6 +3548,100 @@ export class MerginProvisioningService {
     return snapshot.projects;
   }
 
+  async #assertExactInheritedWorkspaceAuthority(
+    operator: PreparedMerginOperator,
+    snapshot: MerginCeAuditSnapshot,
+  ): Promise<void> {
+    for (const project of this.#liveAuditProjects(snapshot)) {
+      this.#assertExactInheritedOperatorOwner(
+        operator,
+        await this.#listProjectMembersIncludingInactive(project.upstream_project_id),
+      );
+    }
+  }
+
+  #assertCompensatedDirectAclTerminalState(
+    manifest: MerginProvisioningManifest,
+    ledger: PendingProvisioningLedger,
+    snapshot: MerginCeAuditSnapshot,
+  ): void {
+    const retiredAccounts = new Set(
+      manifest.accounts
+        .filter((account) => account.state === "disabled")
+        .map((account) => account.topomareUserId),
+    );
+    for (const operation of ledger.operations.values()) {
+      const evidence = operation.compensatedCeEvidence ?? operation.ceEvidence;
+      if (
+        (operation.type === "ACCOUNT_CREATE" && operation.outcome === "COMPENSATED") ||
+        (operation.type === "ACCOUNT_DISABLE" && operation.outcome === "APPLIED") ||
+        (operation.type === "MEMBERSHIP_GRANT" &&
+          operation.outcome === "COMPENSATED" &&
+          evidence?.accountActive === false &&
+          evidence.allWorkspaceProjectAccessAbsent === true)
+      ) {
+        retiredAccounts.add(this.#operationIntentString(operation, "topomareUserId"));
+      }
+    }
+
+    const expected = new Set<string>();
+    for (const project of manifest.projects) {
+      const projectOperation = ledger.operations.get(
+        `project:create:${project.localProjectId}`,
+      );
+      const projectEvidence = projectOperation?.compensatedCeEvidence ??
+        projectOperation?.ceEvidence;
+      const projectWasNeverCreated =
+        projectOperation?.outcome === "COMPENSATED" &&
+        projectEvidence !== null &&
+        projectEvidence !== undefined &&
+        Object.keys(projectEvidence).length === 1 &&
+        projectEvidence.present === false;
+      const projectRows = this.#liveAuditProjects(snapshot).filter(
+        (candidate) => candidate.name === project.projectName,
+      );
+      if (projectRows.length === 0 && projectWasNeverCreated) continue;
+      if (projectRows.length !== 1) {
+        throw new MerginProvisioningError(
+          "compensated Mergin project inventory is not exact",
+        );
+      }
+      for (const membership of project.memberships.filter(
+        (candidate) => candidate.state === "active",
+      )) {
+        if (retiredAccounts.has(membership.topomareUserId)) continue;
+        const operation = ledger.operations.get(
+          `membership:grant:${project.localProjectId}:${membership.topomareUserId}`,
+        );
+        if (operation?.outcome === "COMPENSATED") continue;
+        const username = merginUsernameForUser(membership.topomareUserId);
+        const accounts = snapshot.allAccounts.filter(
+          (candidate) => candidate.username === username,
+        );
+        if (accounts.length !== 1) {
+          throw new MerginProvisioningError(
+            "compensated Mergin account inventory is not exact",
+          );
+        }
+        expected.add(
+          `${projectRows[0]!.upstream_project_id}:${String(accounts[0]!.upstream_user_id)}:${membership.role}`,
+        );
+      }
+    }
+    const actual = new Set(snapshot.directAcls.map(
+      (acl) =>
+        `${acl.upstream_project_id}:${String(acl.upstream_user_id)}:${acl.direct_project_role}`,
+    ));
+    if (
+      actual.size !== expected.size ||
+      [...expected].some((acl) => !actual.has(acl))
+    ) {
+      throw new MerginProvisioningError(
+        "compensated Mergin direct ACL terminal state is not exact",
+      );
+    }
+  }
+
   #assertAuditInventoryPreflight(
     manifest: MerginProvisioningManifest,
     operator: PreparedMerginOperator,
@@ -3681,6 +3856,7 @@ export class MerginProvisioningService {
         acl.email !== member.email ||
         acl.direct_project_role !== member.project_role ||
         acl.direct_project_role !== member.role ||
+        member.workspace_role !== (acl.user_is_admin ? "owner" : "guest") ||
         !acl.user_active
       ) {
         throw new MerginProvisioningError(

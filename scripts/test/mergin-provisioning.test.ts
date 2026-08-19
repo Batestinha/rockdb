@@ -340,6 +340,12 @@ function failureRecoveryHarness(stage: FailureStage): {
       if (operation === undefined) throw new Error("unknown ledger operation verification");
       const outcome = values?.[1] as "APPLIED" | "COMPENSATED";
       const evidence = values?.[2] as Record<string, unknown>;
+      if (operation.status === "CE_VERIFIED" && operation.outcome === outcome) {
+        expect(evidence).toEqual(
+          operation.compensatedCeEvidence ?? operation.ceEvidence,
+        );
+        return { rows: [{ operation_id: operation.id }] };
+      }
       if (operation.outcome === "APPLIED" && outcome === "COMPENSATED") {
         operation.compensatedCeEvidence = evidence;
       } else if (operation.ceEvidence === null) {
@@ -1003,6 +1009,7 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
     let accountActive = true;
     let accountHasExtraWorkspace = false;
     let operatorWorkspaceRole: "owner" | "admin" = "owner";
+    let globalRead = false;
     let projectExists = false;
     let membershipExists = false;
     const fetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -1017,6 +1024,9 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
           version: "2025.6.2",
           build_hash: "8e650d6ba51695ba3071b0a7ed34e864e1773aa8",
           server_configured: true,
+          global_admin: false,
+          global_read: globalRead,
+          global_write: false,
         });
       }
       if (url.pathname === "/v1/auth/login") {
@@ -1119,6 +1129,17 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
       }),
     ).rejects.toMatchObject({ code: "operator_workspace_identity_mismatch" });
     operatorWorkspaceRole = "owner";
+    globalRead = true;
+    await expect(
+      new MerginCe2025_7_3ProvisioningTransport({
+        merginOrigin: "http://127.0.0.1:5000",
+        fetch,
+      }).prepareOperator({
+        credential: { login: "operator", password: "operator-password" },
+        workspaceName: "field",
+      }),
+    ).rejects.toThrow();
+    globalRead = false;
     await expect(transport.readAccount(accountUsername)).resolves.toBeNull();
     await expect(transport.listManagedAccounts()).resolves.toEqual([]);
     await expect(transport.listWorkspaceProjects("field")).resolves.toEqual([]);
@@ -1428,6 +1449,192 @@ describe("Mergin provisioning orchestration", () => {
     ]);
   });
 
+  it("idempotently finalizes an already verified membership-grant compensation", async () => {
+    const { pool, transport, state } = failureRecoveryHarness(
+      "membership-grant-existing-account",
+    );
+    const credentials = new Map([
+      [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+    ]);
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(HISTORICAL_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/injected failure after CE membership grant/u);
+
+    const operation = [...state.operations.values()][0]!;
+    const compensatedEvidence = {
+      upstreamProjectId: PROJECT_ID,
+      upstreamUserId: ACCOUNT_ID,
+      merginUsername: accountUsername,
+      role: "writer",
+      present: false,
+      accountActive: false,
+      allWorkspaceProjectAccessAbsent: true,
+    };
+    operation.status = "CE_VERIFIED";
+    operation.outcome = "COMPENSATED";
+    operation.ceEvidence = {
+      upstreamProjectId: PROJECT_ID,
+      upstreamUserId: ACCOUNT_ID,
+      merginUsername: accountUsername,
+      role: "writer",
+      present: true,
+    };
+    operation.compensatedCeEvidence = compensatedEvidence;
+    state.memberPresent = false;
+    state.account = adminUser(false);
+    state.accessAllowed = false;
+
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(TOPOMARE_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/safely compensated and finalized/u);
+
+    expect(operation).toMatchObject({
+      status: "DB_FINALIZED",
+      outcome: "COMPENSATED",
+      compensatedCeEvidence: compensatedEvidence,
+    });
+    expect(state.finalizations).toEqual([
+      `membership:grant:rockdev-field:${TOPOMARE_ACCOUNT_ID}`,
+      "run",
+    ]);
+    expect(transport.removeProjectMember).toHaveBeenCalledTimes(0);
+    expect(transport.disableAccount).toHaveBeenCalledTimes(0);
+  });
+
+  it("idempotently finalizes minimal no-grant compensation evidence", async () => {
+    const { pool, transport, state } = failureRecoveryHarness(
+      "membership-grant-existing-account",
+    );
+    const credentials = new Map([
+      [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+    ]);
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(HISTORICAL_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/injected failure after CE membership grant/u);
+
+    const operation = [...state.operations.values()][0]!;
+    const compensatedEvidence = { present: false };
+    operation.status = "CE_VERIFIED";
+    operation.outcome = "COMPENSATED";
+    operation.ceEvidence = compensatedEvidence;
+    operation.compensatedCeEvidence = null;
+    state.memberPresent = false;
+    state.accessAllowed = false;
+
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(TOPOMARE_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/safely compensated and finalized/u);
+
+    expect(operation).toMatchObject({
+      status: "DB_FINALIZED",
+      outcome: "COMPENSATED",
+      ceEvidence: compensatedEvidence,
+      compensatedCeEvidence: null,
+    });
+    expect(state.account?.active).toBe(true);
+    expect(transport.removeProjectMember).toHaveBeenCalledTimes(0);
+    expect(transport.disableAccount).toHaveBeenCalledTimes(0);
+  });
+
+  it("rejects access that reappears after membership-grant compensation", async () => {
+    const { pool, transport, state } = failureRecoveryHarness(
+      "membership-grant-existing-account",
+    );
+    const credentials = new Map([
+      [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+    ]);
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(HISTORICAL_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/injected failure after CE membership grant/u);
+
+    const operation = [...state.operations.values()][0]!;
+    operation.status = "CE_VERIFIED";
+    operation.outcome = "COMPENSATED";
+    operation.ceEvidence = {
+      upstreamProjectId: PROJECT_ID,
+      upstreamUserId: ACCOUNT_ID,
+      merginUsername: accountUsername,
+      role: "writer",
+      present: true,
+    };
+    operation.compensatedCeEvidence = {
+      upstreamProjectId: PROJECT_ID,
+      upstreamUserId: ACCOUNT_ID,
+      merginUsername: accountUsername,
+      role: "writer",
+      present: false,
+      accountActive: false,
+      allWorkspaceProjectAccessAbsent: true,
+    };
+    state.account = adminUser(false);
+    state.memberPresent = false;
+    state.accessAllowed = false;
+    const baseAuditInventory = auditInventoryForTransport(transport);
+    const auditInventory: MerginCeAuditInventory = {
+      readSnapshot: vi.fn(async () => ({
+        ...(await baseAuditInventory.readSnapshot()),
+        directAcls: [{
+          upstream_project_id: PROJECT_ID,
+          upstream_user_id: ACCOUNT_ID,
+          username: accountUsername,
+          email: accountEmail,
+          user_active: false,
+          user_is_admin: false,
+          direct_project_role: "writer" as const,
+        }],
+      })),
+    };
+
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventory,
+    ).run({
+      manifest: failureRecoveryManifest(TOPOMARE_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/retirement evidence is no longer exact/u);
+
+    expect(transport.removeProjectMember).toHaveBeenCalledTimes(0);
+    expect(state.finalizations).toEqual([]);
+  });
+
   it("never attempts to remove inherited field-account access during recovery", async () => {
     const { pool, transport, state } = failureRecoveryHarness(
       "membership-grant-existing-account",
@@ -1465,10 +1672,36 @@ describe("Mergin provisioning orchestration", () => {
       operatorCredential: { login: "operator", password: "o".repeat(32) },
       accountCredentials: credentials,
       mode: "apply",
-    })).rejects.toThrow(/collaborator role or identity mismatch/u);
+    })).rejects.toThrow(/inherited workspace access/u);
 
     expect(transport.removeProjectMember).not.toHaveBeenCalled();
     expect(state.account?.active).toBe(true);
+  });
+
+  it("rejects hidden workspace access on an otherwise exact direct field ACL", async () => {
+    const { pool, transport } = retirementRecoveryHarness("membership-revoke");
+    vi.mocked(transport.listProjectMembers).mockResolvedValue([
+      owner(),
+      {
+        ...member(),
+        workspace_role: "reader",
+      },
+    ]);
+
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: retirementRecoveryManifest(TOPOMARE_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: new Map([
+        [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+      ]),
+      mode: "check",
+    })).rejects.toThrow(/HTTP collaborator identity conflicts/u);
+
+    expect(transport.removeProjectMember).not.toHaveBeenCalled();
   });
 
   it("refuses compensated project finalization when the exact private identity changes", async () => {
@@ -1562,6 +1795,58 @@ describe("Mergin provisioning orchestration", () => {
       expect(state.verificationActors).toContain(TOPOMARE_OPERATOR_ID);
     },
   );
+
+  it("refuses finalization when a revoked direct ACL reappears", async () => {
+    const { pool, transport, state } = retirementRecoveryHarness("membership-revoke");
+    const credentials = new Map([[TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }]]);
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: retirementRecoveryManifest(HISTORICAL_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/injected failure after CE membership revoke/u);
+
+    const membershipOperation = state.operations.get(
+      `membership:revoke:rockdev-field:${TOPOMARE_ACCOUNT_ID}`,
+    )!;
+    const baseAuditInventory = auditInventoryForTransport(transport);
+    const auditInventory: MerginCeAuditInventory = {
+      readSnapshot: vi.fn(async () => {
+        const snapshot = await baseAuditInventory.readSnapshot();
+        if (membershipOperation.status !== "CE_VERIFIED") return snapshot;
+        return {
+          ...snapshot,
+          directAcls: [{
+            upstream_project_id: PROJECT_ID,
+            upstream_user_id: ACCOUNT_ID,
+            username: accountUsername,
+            email: accountEmail,
+            user_active: false,
+            user_is_admin: false,
+            direct_project_role: "writer" as const,
+          }],
+        };
+      }),
+    };
+
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventory,
+    ).run({
+      manifest: retirementRecoveryManifest(TOPOMARE_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/direct ACL set, including inactive accounts, is not exact/u);
+
+    expect(state.runStatus).toBe("SEALED");
+    expect(state.memberPresent).toBe(false);
+  });
 
   it.each([false, true])(
     "detects a latent direct ACL for a %s disabled-account reactivation state",
