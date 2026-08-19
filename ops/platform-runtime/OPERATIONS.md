@@ -12,7 +12,8 @@ Publishing any Topomare hostname requires all of the following from one source
 commit and one versioned deployment manifest:
 
 1. every image and build base is immutable-digest pinned and provenance is
-   recorded;
+   recorded, including the no-overwrite GHCR publication receipt and its
+   verified remote RepoDigests;
 2. offline validation, policy tests, repository unit/type/build gates, all
    migrations from an empty database, and the isolated integration suite pass;
 3. the rendered Keycloak realm has registration disabled, exact callbacks,

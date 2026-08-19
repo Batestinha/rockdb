@@ -123,10 +123,42 @@ account cannot read the complete credential set.
      ops/platform-runtime/scripts/build-images.sh
    ```
 
-   Push those exact images to the reviewed registry and replace the deploy
-   image values with immutable `@sha256:` RepoDigests. A local tag is never a
-   production deployment input. The builder refuses a dirty worktree and
-   writes the no-overwrite `TOPOMARE_BUILD_MANIFEST_FILE`, linking the clean
+   The reviewed registry is GitHub Container Registry. The GitHub username
+   `Batestinha` is deliberately normalized to the lowercase OCI namespace
+   `ghcr.io/batestinha`. Each target has one dedicated package:
+   `topomare-api`, `topomare-media-gateway`,
+   `topomare-media-retention-worker`, `topomare-operator`,
+   `topomare-hub-web`, `topomare-catalog-web`, and `topomare-rockdev-web`.
+   The builder rejects any other registry, namespace, package name, or version
+   tag.
+
+   Follow [GitHub's Container registry authentication procedure][ghcr-auth]
+   and authenticate only through standard input with a classic GitHub token
+   that has `write:packages` but neither `repo` nor `delete:packages`. Set
+   `DOCKER_CONFIG` to a new mode-`0700` temporary directory for the login and
+   all publication commands, then destroy that directory when publication
+   ends; the normal Docker configuration must not retain the write token. Do
+   not put the token in this repository, the environment contract, a command
+   argument, or a release receipt.
+
+   Treat release tags as mutable remote state. Before the first push, resolve
+   every exact build tag remotely and abort the release if any already exists;
+   an authentication, authorization, or network error is not proof that a tag
+   is absent. Never overwrite or reuse a release tag. Push serially. For each
+   push, capture the returned RepoDigest, independently resolve the tag with
+   `docker buildx imagetools inspect`, and require the remote digest to equal
+   the pushed digest. Write a new mode-`0600`, no-overwrite publication receipt
+   under `/etc/topomare/releases/` containing the build-manifest SHA-256,
+   source commit/tree, VERSION, and ordered target/tag/remote-digest rows. New
+   command-line-published GHCR packages are private by default; verify their
+   visibility before cutover. Provision a separate token with only
+   `read:packages` for later private pulls, or prove that every digest-pinned
+   image is already present locally; never deploy with the write token.
+
+   Replace all seven deploy image values with their immutable
+   `ghcr.io/batestinha/<package>@sha256:<digest>` RepoDigests. A mutable tag is
+   never a production deployment input. The builder refuses a dirty worktree
+   and writes the no-overwrite `TOPOMARE_BUILD_MANIFEST_FILE`, linking the clean
    source commit/tree, VERSION, bases, public build arguments and seven local
    image IDs. The build runs the gateway's executable decoder known-answer
    check inside the isolated image and records its exact decoder digest in the
@@ -294,3 +326,5 @@ the authorization sentinel is single-use, and the initialized cluster accepts
 migrations and the restricted runtime role. The initializer's disposable path
 exception is available only to root, only when the test control is supplied
 outside the environment file, and only below that exact startup-test prefix.
+
+[ghcr-auth]: https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry

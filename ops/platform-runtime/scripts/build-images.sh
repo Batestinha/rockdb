@@ -23,6 +23,14 @@ dockerfile="${platform_runtime_dir}/Dockerfile"
 source_commit="$(git -C "${repository_root}" rev-parse --verify HEAD)"
 source_tree="$(git -C "${repository_root}" rev-parse --verify HEAD^{tree})"
 version="$(<"${platform_runtime_dir}/VERSION")"
+node "${platform_runtime_dir}/scripts/validate-ghcr-images.mjs" build \
+  "${TOPOMARE_API_BUILD_TAG:-}" \
+  "${TOPOMARE_MEDIA_GATEWAY_BUILD_TAG:-}" \
+  "${TOPOMARE_MEDIA_RETENTION_WORKER_BUILD_TAG:-}" \
+  "${TOPOMARE_OPERATOR_BUILD_TAG:-}" \
+  "${TOPOMARE_HUB_WEB_BUILD_TAG:-}" \
+  "${TOPOMARE_CATALOG_WEB_BUILD_TAG:-}" \
+  "${TOPOMARE_ROCKDEV_WEB_BUILD_TAG:-}"
 results="$(mktemp /tmp/topomare-platform-build-results.XXXXXX)"
 cleanup() { find "${results}" -delete; }
 trap cleanup EXIT

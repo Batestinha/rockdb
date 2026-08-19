@@ -52,6 +52,15 @@ for key in "${required_images[@]}"; do
   [[ "${value}" != *example.invalid* ]] || platform_die "${key} still uses the reserved example registry"
 done
 
+node "${platform_runtime_dir}/scripts/validate-ghcr-images.mjs" deploy \
+  "${TOPOMARE_API_IMAGE:-}" \
+  "${TOPOMARE_MEDIA_GATEWAY_IMAGE:-}" \
+  "${TOPOMARE_MEDIA_RETENTION_WORKER_IMAGE:-}" \
+  "${TOPOMARE_OPERATOR_IMAGE:-}" \
+  "${TOPOMARE_HUB_WEB_IMAGE:-}" \
+  "${TOPOMARE_CATALOG_WEB_IMAGE:-}" \
+  "${TOPOMARE_ROCKDEV_WEB_IMAGE:-}"
+
 for uid_key in TOPOMARE_POSTGRES_UID TOPOMARE_POSTGRES_GID TOPOMARE_KEYCLOAK_UID \
   TOPOMARE_KEYCLOAK_GID TOPOMARE_OPERATOR_UID TOPOMARE_OPERATOR_GID; do
   [[ "${!uid_key:-}" =~ ^[1-9][0-9]*$ ]] || platform_die "${uid_key} must be a positive numeric ID"

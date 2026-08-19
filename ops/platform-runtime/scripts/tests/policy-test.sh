@@ -143,16 +143,44 @@ for required_smoke in \
   }
 done
 
+ghcr_build_images=(
+  'ghcr.io/batestinha/topomare-api:1.0.0-precutover.2'
+  'ghcr.io/batestinha/topomare-media-gateway:1.0.0-precutover.2'
+  'ghcr.io/batestinha/topomare-media-retention-worker:1.0.0-precutover.2'
+  'ghcr.io/batestinha/topomare-operator:1.0.0-precutover.2'
+  'ghcr.io/batestinha/topomare-hub-web:1.0.0-precutover.2'
+  'ghcr.io/batestinha/topomare-catalog-web:1.0.0-precutover.2'
+  'ghcr.io/batestinha/topomare-rockdev-web:1.0.0-precutover.2'
+)
+node "${runtime_dir}/scripts/validate-ghcr-images.mjs" build "${ghcr_build_images[@]}"
+expect_ghcr_build_failure() {
+  local label="$1"
+  if node "${runtime_dir}/scripts/validate-ghcr-images.mjs" build \
+    "${ghcr_build_images[@]}" >/dev/null 2>&1; then
+    printf 'GHCR image validator accepted %s\n' "${label}" >&2
+    exit 1
+  fi
+}
+ghcr_build_images[0]='ghcr.io/Batestinha/topomare-api:1.0.0-precutover.2'
+expect_ghcr_build_failure 'a noncanonical namespace'
+ghcr_build_images[0]='ghcr.io/batestinha/topomare-api:1.0.0-precutover.2'
+ghcr_build_images[1]='ghcr.io/batestinha/topomare-api:1.0.0-precutover.2'
+expect_ghcr_build_failure 'a package assigned to the wrong target'
+ghcr_build_images[1]='ghcr.io/batestinha/topomare-media-gateway:1.0.0-precutover.2'
+ghcr_build_images[6]='ghcr.io/batestinha/topomare-rockdev-web:1.0.0-precutover.3'
+expect_ghcr_build_failure 'a tag from a different runtime VERSION'
+unset ghcr_build_images
+
 build_results="${test_dir}/build-results.tsv"
 build_manifest="${test_dir}/build-manifest.json"
 for image_row in \
-  'api registry.topomare.de/topomare/api:test 10001:10001' \
-  'media-gateway registry.topomare.de/topomare/media-gateway:test 10002:10002' \
-  'media-retention-worker registry.topomare.de/topomare/media-retention-worker:test 10003:10003' \
-  'operator registry.topomare.de/topomare/operator:test 10001:10001' \
-  'hub-web registry.topomare.de/topomare/hub-web:test 101:101' \
-  'catalog-web registry.topomare.de/topomare/catalog-web:test 101:101' \
-  'rockdev-web registry.topomare.de/topomare/rockdev-web:test 101:101'; do
+  'api ghcr.io/batestinha/topomare-api:1.0.0-precutover.2 10001:10001' \
+  'media-gateway ghcr.io/batestinha/topomare-media-gateway:1.0.0-precutover.2 10002:10002' \
+  'media-retention-worker ghcr.io/batestinha/topomare-media-retention-worker:1.0.0-precutover.2 10003:10003' \
+  'operator ghcr.io/batestinha/topomare-operator:1.0.0-precutover.2 10001:10001' \
+  'hub-web ghcr.io/batestinha/topomare-hub-web:1.0.0-precutover.2 101:101' \
+  'catalog-web ghcr.io/batestinha/topomare-catalog-web:1.0.0-precutover.2 101:101' \
+  'rockdev-web ghcr.io/batestinha/topomare-rockdev-web:1.0.0-precutover.2 101:101'; do
   read -r image_target image_tag image_user <<<"${image_row}"
   printf '%s\t%s\tsha256:%064d\t12345\t%s\n' \
     "${image_target}" "${image_tag}" 1 "${image_user}" >>"${build_results}"
@@ -202,6 +230,11 @@ expect_validation_failure() {
 replace_reserved_image() {
   sed -i \
     's|^TOPOMARE_API_IMAGE=.*|TOPOMARE_API_IMAGE=registry.example.invalid/topomare/api@sha256:1111111111111111111111111111111111111111111111111111111111111111|' \
+    "$1"
+}
+replace_unreviewed_ghcr_package() {
+  sed -i \
+    's|^TOPOMARE_API_IMAGE=.*|TOPOMARE_API_IMAGE=ghcr.io/batestinha/topomare@sha256:1111111111111111111111111111111111111111111111111111111111111111|' \
     "$1"
 }
 replace_placeholder_owner() {
@@ -352,6 +385,7 @@ reuse_runtime_mergin_password() {
 }
 
 expect_validation_failure reserved-image replace_reserved_image
+expect_validation_failure unreviewed-ghcr-package replace_unreviewed_ghcr_package
 expect_validation_failure placeholder-owner replace_placeholder_owner
 expect_validation_failure reserved-media-url replace_reserved_media_url
 expect_validation_failure noncanonical-media-origin replace_canonical_media_origin
