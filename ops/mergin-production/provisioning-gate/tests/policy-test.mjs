@@ -73,7 +73,8 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(wrapper, /MERGIN_GATE_WORKER_DATABASE_CREDENTIAL_FILE/u);
   assert.match(wrapper, /MERGIN_GATE_CE_AUDIT_DATABASE_CREDENTIAL_FILE/u);
   assert.match(wrapper, /random_ce_password\(\)[\s\S]*printf 'Aa1!%s\\n'/u);
-  for (const account of ["operator", "writer", "reader"]) {
+  assert.match(wrapper, /operator_password="\$\(random_hex\)"/u);
+  for (const account of ["writer", "reader"]) {
     assert.match(wrapper, new RegExp(`${account}_password="\\$\\(random_ce_password\\)"`, "u"));
   }
   assert.match(wrapper, /gate_origin="http:\/\/127\.0\.0\.1:\$\{host_port\}"/u);
