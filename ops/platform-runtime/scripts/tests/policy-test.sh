@@ -455,19 +455,23 @@ grep -q 'target: /run/secrets/catalog-source-read-token' <<<"${rendered}"
 grep -q 'target: /run/secrets/catalog-copy-token' <<<"${rendered}"
 grep -q 'target: /contracts/provision-service-database-roles.sql' <<<"${rendered}"
 grep -q 'target: /contracts/provision-service-database-roles.sh' <<<"${rendered}"
+grep -q 'target: /contracts/provision-media-retention-access.sql' <<<"${rendered}"
+grep -q 'target: /contracts/provision-media-retention-access.sh' <<<"${rendered}"
 [[ "${rendered}" != *'/var/run/docker.sock'* ]]
 [[ "${rendered}" != *'published: "5432"'* ]]
 
 compose_model="${test_dir}/compose-model.json"
 docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
   --profile operator config --format json >"${compose_model}"
-node --input-type=module - "${compose_model}" <<'NODE'
+node --input-type=module - "${compose_model}" "$(id -u):$(id -g)" <<'NODE'
 import { readFile } from "node:fs/promises";
 const model = JSON.parse(await readFile(process.argv[2], "utf8"));
+const expectedFixtureUser = process.argv[3];
 const api = model.services?.api;
 const worker = model.services?.["media-retention-worker"];
 const gateway = model.services?.["media-gateway"];
 const serviceRoleProvisioner = model.services?.["provision-service-database-roles"];
+const retentionRoleProvisioner = model.services?.["provision-media-retention-access"];
 const mediaControlNetwork = model.networks?.["media-control"];
 const browserControlNetwork = model.networks?.["browser-control"];
 const mediaControlMembers = Object.entries(model.services ?? {})
@@ -522,6 +526,18 @@ if (!api || !worker || !gateway
   || Object.keys(serviceRoleProvisioner.networks ?? {}).join(",") !== "backend"
   || serviceRoleProvisioner.volumes?.length !== 6
   || serviceRoleProvisioner.volumes.some((volume) => volume.type !== "bind"
+    || volume.read_only !== true || volume.bind?.create_host_path !== false)
+  || !retentionRoleProvisioner || retentionRoleProvisioner.read_only !== true
+  || retentionRoleProvisioner.privileged === true
+  || retentionRoleProvisioner.ports !== undefined
+  || retentionRoleProvisioner.pids_limit !== 128
+  || retentionRoleProvisioner.mem_limit !== "536870912"
+  || retentionRoleProvisioner.cap_drop?.join(",") !== "ALL"
+  || !retentionRoleProvisioner.security_opt?.includes("no-new-privileges:true")
+  || retentionRoleProvisioner.user !== expectedFixtureUser
+  || Object.keys(retentionRoleProvisioner.networks ?? {}).join(",") !== "backend"
+  || retentionRoleProvisioner.volumes?.length !== 4
+  || retentionRoleProvisioner.volumes.some((volume) => volume.type !== "bind"
     || volume.read_only !== true || volume.bind?.create_host_path !== false)
   || worker.read_only !== true || worker.privileged === true
   || worker.ports !== undefined || worker.expose !== undefined

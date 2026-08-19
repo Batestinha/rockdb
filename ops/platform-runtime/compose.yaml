@@ -384,6 +384,53 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: "no"
 
+  provision-media-retention-access:
+    image: ${TOPOMARE_POSTGRES_IMAGE:?set TOPOMARE_POSTGRES_IMAGE}
+    profiles: [operator]
+    entrypoint: ["/bin/bash", "-euc"]
+    command:
+      - exec /bin/bash /contracts/provision-media-retention-access.sh
+    environment:
+      TOPOMARE_DATABASE_HOST: database
+      TOPOMARE_DATABASE_PORT: "5432"
+      TOPOMARE_DATABASE_NAME: topomare
+      TOPOMARE_DATABASE_OWNER: topomare_owner
+      TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE: /run/secrets/postgres-owner-password-operator
+      TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE: /run/secrets/media-retention-database-password
+      TOPOMARE_MEDIA_RETENTION_ACCESS_CONTRACT_FILE: /contracts/provision-media-retention-access.sql
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_POSTGRES_OWNER_PASSWORD_OPERATOR_FILE:?set operator-owned owner password file}
+        target: /run/secrets/postgres-owner-password-operator
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE:?set retention database password file}
+        target: /run/secrets/media-retention-database-password
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ./scripts/provision-media-retention-access.sh
+        target: /contracts/provision-media-retention-access.sh
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ../media-retention-worker/provision-database-access.sql
+        target: /contracts/provision-media-retention-access.sql
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+    depends_on:
+      database: { condition: service_healthy }
+    user: ${TOPOMARE_OPERATOR_UID:?set operator UID}:${TOPOMARE_OPERATOR_GID:?set operator GID}
+    networks: [backend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    mem_limit: 512m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
   reconcile-applications:
     image: ${TOPOMARE_OPERATOR_IMAGE:?set operator image}
     profiles: [operator]

@@ -5,6 +5,7 @@ umask 077
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "${script_dir}/lib.sh"
+platform_ops_dir="$(cd -- "${platform_runtime_dir}/.." && pwd)"
 
 platform_require_command chcon
 platform_require_command docker
@@ -158,6 +159,8 @@ tracked_sources=(
   "${platform_runtime_dir}/postgres-init.sh"
   "${platform_runtime_dir}/provision-service-database-roles.sql"
   "${platform_runtime_dir}/provision-runtime-access.sql"
+  "${platform_ops_dir}/media-retention-worker/provision-database-access.sql"
+  "${platform_runtime_dir}/scripts/provision-media-retention-access.sh"
   "${platform_runtime_dir}/scripts/provision-service-database-roles.sh"
 )
 for path in "${tracked_sources[@]}"; do

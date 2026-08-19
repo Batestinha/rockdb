@@ -215,8 +215,8 @@ TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh --profile operator run --rm migrate
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh --profile operator run --rm provision-runtime-access
-# From the restricted database-administration context, provision the exact
-# topomare_media_retention_worker role using ops/media-retention-worker.
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/compose.sh --profile operator run --rm provision-media-retention-access
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh --profile operator run --rm reconcile-applications
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
@@ -239,9 +239,13 @@ first install and upgrade: it safely creates/adopts the three exact service
 logins on an existing cluster, rotates their credentials, removes role
 memberships and role/per-database settings, and terminates sessions using old
 passwords. It does not initialize PGDATA or grant application-table access.
-The order is intentional: normal startup cannot initialize PGDATA, new
-application code never starts against an unmigrated schema, and the runtime
-role is not used for DDL or registry reconciliation.
+The separate post-migration `provision-media-retention-access` one-shot creates
+or adopts the retention login, rotates the mounted credential, rebuilds its
+exact four-function allowlist, and terminates sessions using an old password.
+The order is intentional: normal startup cannot initialize PGDATA, the
+retention allowlist cannot be granted before its migration exists, new
+application code never starts against an unmigrated schema, and runtime roles
+are not used for DDL or registry reconciliation.
 
 Before starting normal Keycloak for the first time, run the isolated
 `keycloak-bootstrap` profile on loopback only. Create a named permanent master

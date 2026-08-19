@@ -30,6 +30,8 @@ cleanup() {
   if command -v restorecon >/dev/null 2>&1; then
     restorecon -F -- "${runtime_dir}/postgres-init.sh" \
       "${runtime_dir}/provision-service-database-roles.sql" \
+      "${runtime_dir}/../media-retention-worker/provision-database-access.sql" \
+      "${runtime_dir}/scripts/provision-media-retention-access.sh" \
       "${runtime_dir}/scripts/provision-service-database-roles.sh" \
       "${runtime_dir}/provision-runtime-access.sql" >/dev/null 2>&1 || true
   fi
@@ -248,6 +250,10 @@ wait_for_database
 runtime_compose --profile operator run --rm provision-service-database-roles >/dev/null
 runtime_compose --profile operator run --rm migrate >/dev/null
 runtime_compose --profile operator run --rm provision-runtime-access >/dev/null
+runtime_compose --profile operator run --rm provision-media-retention-access >/dev/null
+# The production one-shot is deliberately convergent and safe to rerun with
+# the same mounted credential after an interrupted deployment.
+runtime_compose --profile operator run --rm provision-media-retention-access >/dev/null
 
 actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
   exec --no-TTY --env "PGPASSWORD=${runtime_password}" database \
@@ -273,9 +279,19 @@ actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/comp
   exec --no-TTY --env "PGPASSWORD=${mergin_password}" database \
   psql --username topomare_mergin_worker --dbname topomare --tuples-only --no-align \
   --set ON_ERROR_STOP=1 --command \
-  "SELECT current_user, has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'INSERT'), NOT has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'UPDATE'), has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'finalized_at', 'UPDATE'), NOT has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'worker_instance_id', 'UPDATE'), NOT has_schema_privilege(current_user, 'catalog', 'USAGE'), has_function_privilege(current_user, 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE'), NOT has_function_privilege(current_user, 'catalog.submit_sealed_rockdev_proposal(uuid,text)', 'EXECUTE') AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_account_projection(uuid,text,bigint,text,uuid,bigint)', 'EXECUTE') AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_project_membership(text,uuid,bigint,text,uuid,bigint)', 'EXECUTE') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_runs', 'SELECT') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_operations', 'SELECT');")"
+  "SELECT current_user, has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'INSERT'), NOT has_table_privilege(current_user, 'rockdev.mergin_poll_attempts', 'UPDATE'), has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'finalized_at', 'UPDATE'), NOT has_column_privilege(current_user, 'rockdev.mergin_poll_attempts', 'worker_instance_id', 'UPDATE'), NOT has_schema_privilege(current_user, 'catalog', 'USAGE'), has_function_privilege(current_user, 'iam.has_effective_global_permission(uuid,text,text)', 'EXECUTE'), NOT has_function_privilege(current_user, (SELECT procedure.oid FROM pg_catalog.pg_proc AS procedure JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace WHERE namespace.nspname = 'catalog' AND procedure.proname = 'submit_sealed_rockdev_proposal'), 'EXECUTE') AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_account_projection(uuid,text,bigint,text,uuid,bigint)', 'EXECUTE') AND NOT has_function_privilege(current_user, 'rockdev.apply_mergin_project_membership(text,uuid,bigint,text,uuid,bigint)', 'EXECUTE') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_runs', 'SELECT') AND NOT has_table_privilege(current_user, 'rockdev.mergin_provisioning_operations', 'SELECT');")"
 [[ "${actual}" == 'topomare_mergin_worker|t|t|t|t|t|t|t' ]] || {
   printf 'migrated Mergin worker contract is unavailable: %s\n' "${actual}" >&2
+  exit 1
+}
+
+actual="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" \
+  exec --no-TTY --env "PGPASSWORD=${retention_password}" database \
+  psql --username topomare_media_retention_worker --dbname topomare \
+  --tuples-only --no-align --set ON_ERROR_STOP=1 --command \
+  'SELECT current_user, rockdev.assert_media_retention_worker_access();')"
+[[ "${actual}" == 'topomare_media_retention_worker|t' ]] || {
+  printf 'migrated media retention worker contract is unavailable: %s\n' "${actual}" >&2
   exit 1
 }
 

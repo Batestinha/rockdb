@@ -61,9 +61,10 @@ destinations. The Compose network by itself is not an egress allowlist.
 4. Start only Postgres. Run `provision-service-database-roles` first so existing
    clusters create/adopt the exact runtime, Catalog publisher, and Mergin worker
    logins and rotate them from the mounted credentials. Then run `migrate`,
-   `provision-runtime-access`, and `reconcile-applications`, in that order.
-   Review every receipt. Keep application and worker processes stopped until
-   the role rotator has terminated stale sessions and the grants are complete.
+   `provision-runtime-access`, `provision-media-retention-access`, and
+   `reconcile-applications`, in that order. Review every receipt. Keep
+   application and worker processes stopped until both role rotators have
+   terminated stale sessions and the grants are complete.
 5. Start Keycloak/API/web behind loopback, run `smoke.sh`, and run authenticated
    browser/API negative tests through a local exact-Host gateway route.
 6. Apply the already-approved signed identity ledger through the dedicated
