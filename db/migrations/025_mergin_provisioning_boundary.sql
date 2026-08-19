@@ -2,6 +2,26 @@
 -- one-shot boundary. Existing rows from the provisional schema cannot be
 -- assigned upstream identities and lifecycle audits without inventing
 -- provenance, so refuse to guess.
+--
+-- The shared digest helper predates hardened pg_catalog-only callers. Qualify
+-- pgcrypto explicitly and pin its own search path so PostgreSQL cannot inline
+-- an unqualified extension lookup into those callers.
+CREATE OR REPLACE FUNCTION catalog.canonical_json_sha256(value jsonb)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+STRICT
+SET search_path = pg_catalog
+AS $$
+  SELECT pg_catalog.encode(
+    public.digest(
+      pg_catalog.convert_to(catalog.canonical_json(value), 'UTF8'),
+      'sha256'
+    ),
+    'hex'
+  );
+$$;
+
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM rockdev.mergin_account_projections)
@@ -1092,11 +1112,11 @@ BEGIN
          '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
        OR target_evidence ->> 'upstreamUserId' !~ '^[1-9][0-9]*$'
        OR target_evidence ->> 'role' NOT IN ('writer', 'editor', 'reader')
-       OR target_evidence ->> 'present' IS DISTINCT FROM CASE
+       OR target_evidence ->> 'present' IS DISTINCT FROM (CASE
          WHEN target_operation_type = 'MEMBERSHIP_GRANT' AND target_outcome = 'APPLIED'
            THEN 'true'
          ELSE 'false'
-       END
+       END)
      ) THEN
     RAISE EXCEPTION 'Mergin CE membership verification evidence is invalid';
   END IF;
@@ -1384,7 +1404,7 @@ BEGIN
   ) THEN
     target_project_id := target_intent ->> 'localProjectId';
   END IF;
-  IF target_operation_key IS DISTINCT FROM CASE target_operation_type
+  IF target_operation_key IS DISTINCT FROM (CASE target_operation_type
     WHEN 'ACCOUNT_CREATE' THEN 'account:create:' || target_user_id::text
     WHEN 'ACCOUNT_DISABLE' THEN 'account:disable:' || target_user_id::text
     WHEN 'PROJECT_CREATE' THEN 'project:create:' || target_project_id
@@ -1392,7 +1412,7 @@ BEGIN
       'membership:grant:' || target_project_id || ':' || target_user_id::text
     WHEN 'MEMBERSHIP_REVOKE' THEN
       'membership:revoke:' || target_project_id || ':' || target_user_id::text
-  END THEN
+  END) THEN
     RAISE EXCEPTION 'Mergin provisioning operation key conflicts with exact intent identity';
   END IF;
   operation_target_id := target_run.id::text || ':' || encode(
@@ -1721,15 +1741,23 @@ SET search_path = pg_catalog
 AS $$
 DECLARE
   target_operation rockdev.mergin_provisioning_operations%ROWTYPE;
+  selected_operation record;
   target_provider_namespace text;
   target_resource_action text;
   target_resource_event audit.events%ROWTYPE;
 BEGIN
-  SELECT operation, run.provider_namespace
-  INTO target_operation, target_provider_namespace
+  SELECT
+    operation AS operation_row,
+    run.provider_namespace AS provider_namespace
+  INTO selected_operation
   FROM rockdev.mergin_provisioning_operations AS operation
   JOIN rockdev.mergin_provisioning_runs AS run ON run.id = operation.run_id
   WHERE operation.id = target_operation_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Mergin provisioning operation was not found';
+  END IF;
+  target_operation := selected_operation.operation_row;
+  target_provider_namespace := selected_operation.provider_namespace;
   SELECT * INTO target_resource_event
   FROM audit.events
   WHERE id = target_resource_audit_event_id
@@ -1741,13 +1769,13 @@ BEGIN
      OR NOT (
        (
          target_operation.outcome = 'APPLIED'
-         AND target_resource_action = CASE target_operation.operation_type
+         AND target_resource_action = (CASE target_operation.operation_type
            WHEN 'ACCOUNT_CREATE' THEN 'rockdev.mergin.account.provisioned'
            WHEN 'ACCOUNT_DISABLE' THEN 'rockdev.mergin.account.disabled'
            WHEN 'PROJECT_CREATE' THEN 'rockdev.mergin.project.registered'
            WHEN 'MEMBERSHIP_GRANT' THEN 'rockdev.mergin.membership.granted'
            WHEN 'MEMBERSHIP_REVOKE' THEN 'rockdev.mergin.membership.revoked'
-         END
+         END)
        )
        OR
        (
@@ -1755,7 +1783,7 @@ BEGIN
          AND target_operation.operation_type IN (
            'ACCOUNT_CREATE', 'PROJECT_CREATE', 'MEMBERSHIP_GRANT'
          )
-         AND target_resource_action = CASE target_operation.operation_type
+         AND target_resource_action = (CASE target_operation.operation_type
            WHEN 'ACCOUNT_CREATE' THEN CASE
              WHEN coalesce(
                target_operation.compensated_ce_evidence,
@@ -1774,7 +1802,7 @@ BEGIN
            END
            WHEN 'MEMBERSHIP_GRANT' THEN
              'rockdev.mergin.provisioning_operation.compensated'
-         END
+         END)
        )
      ) THEN
     RAISE EXCEPTION 'resource audit does not reference its Mergin provisioning intent';
@@ -2306,21 +2334,21 @@ BEGIN
       parent_run.workspace_name,
       parent_run.retirement_only
     );
-    IF NEW.target_user_id IS DISTINCT FROM CASE
+    IF NEW.target_user_id IS DISTINCT FROM (CASE
          WHEN NEW.operation_type IN (
            'ACCOUNT_CREATE', 'ACCOUNT_DISABLE', 'MEMBERSHIP_GRANT', 'MEMBERSHIP_REVOKE'
          ) THEN (NEW.intent ->> 'topomareUserId')::uuid
          ELSE NULL
-       END
-       OR NEW.target_project_id IS DISTINCT FROM CASE
+       END)
+       OR NEW.target_project_id IS DISTINCT FROM (CASE
          WHEN NEW.operation_type IN (
            'PROJECT_CREATE', 'MEMBERSHIP_GRANT', 'MEMBERSHIP_REVOKE'
          ) THEN NEW.intent ->> 'localProjectId'
          ELSE NULL
-       END THEN
+       END) THEN
       RAISE EXCEPTION 'Mergin provisioning operation normalized identity conflicts';
     END IF;
-    IF NEW.operation_key IS DISTINCT FROM CASE NEW.operation_type
+    IF NEW.operation_key IS DISTINCT FROM (CASE NEW.operation_type
       WHEN 'ACCOUNT_CREATE' THEN 'account:create:' || NEW.target_user_id::text
       WHEN 'ACCOUNT_DISABLE' THEN 'account:disable:' || NEW.target_user_id::text
       WHEN 'PROJECT_CREATE' THEN 'project:create:' || NEW.target_project_id
@@ -2328,7 +2356,7 @@ BEGIN
         'membership:grant:' || NEW.target_project_id || ':' || NEW.target_user_id::text
       WHEN 'MEMBERSHIP_REVOKE' THEN
         'membership:revoke:' || NEW.target_project_id || ':' || NEW.target_user_id::text
-    END THEN
+    END) THEN
       RAISE EXCEPTION 'Mergin provisioning operation key conflicts with exact intent identity';
     END IF;
     IF parent_run.retirement_only THEN
@@ -2514,17 +2542,26 @@ SET search_path = pg_catalog
 AS $$
 DECLARE
   target_operation rockdev.mergin_provisioning_operations%ROWTYPE;
+  selected_operation record;
   operation_provider_namespace text;
   operation_run_status text;
 BEGIN
-  SELECT operation, run.provider_namespace, run.status
-  INTO target_operation, operation_provider_namespace, operation_run_status
+  SELECT
+    operation AS operation_row,
+    run.provider_namespace AS provider_namespace,
+    run.status AS run_status
+  INTO selected_operation
   FROM rockdev.mergin_provisioning_operations AS operation
   JOIN rockdev.mergin_provisioning_runs AS run ON run.id = operation.run_id
   WHERE operation.id = target_operation_id
   FOR UPDATE;
-  IF NOT FOUND
-     OR target_operation.operation_type IS DISTINCT FROM target_operation_type
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'exact CE-verified Mergin provisioning operation is required';
+  END IF;
+  target_operation := selected_operation.operation_row;
+  operation_provider_namespace := selected_operation.provider_namespace;
+  operation_run_status := selected_operation.run_status;
+  IF target_operation.operation_type IS DISTINCT FROM target_operation_type
      OR operation_provider_namespace IS DISTINCT FROM target_provider_namespace
      OR operation_run_status NOT IN ('CE_VERIFIED', 'DB_FINALIZED')
      OR target_operation.status NOT IN ('CE_VERIFIED', 'DB_FINALIZED') THEN
@@ -2553,16 +2590,25 @@ SET search_path = pg_catalog
 AS $$
 DECLARE
   target_operation rockdev.mergin_provisioning_operations%ROWTYPE;
+  selected_operation record;
   operation_provider_namespace text;
   operation_run_status text;
 BEGIN
-  SELECT operation, run.provider_namespace, run.status
-  INTO target_operation, operation_provider_namespace, operation_run_status
+  SELECT
+    operation AS operation_row,
+    run.provider_namespace AS provider_namespace,
+    run.status AS run_status
+  INTO selected_operation
   FROM rockdev.mergin_provisioning_operations AS operation
   JOIN rockdev.mergin_provisioning_runs AS run ON run.id = operation.run_id
   WHERE operation.id = target_operation_id;
-  IF NOT FOUND
-     OR operation_provider_namespace IS DISTINCT FROM target_provider_namespace
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Mergin resource lacks its exact provisioning operation';
+  END IF;
+  target_operation := selected_operation.operation_row;
+  operation_provider_namespace := selected_operation.provider_namespace;
+  operation_run_status := selected_operation.run_status;
+  IF operation_provider_namespace IS DISTINCT FROM target_provider_namespace
      OR operation_run_status NOT IN ('CE_VERIFIED', 'DB_FINALIZED')
      OR target_operation.operation_type IS DISTINCT FROM target_operation_type
      OR target_operation.outcome IS DISTINCT FROM target_outcome

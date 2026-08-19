@@ -417,7 +417,7 @@ BEGIN
     RAISE EXCEPTION 'direct insert forged Mergin project activation evidence';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM = 'direct insert forged Mergin project activation evidence'
-       OR position('must be registered disabled without activation' IN SQLERRM) = 0 THEN
+       OR position('require a sealed registration operation' IN SQLERRM) = 0 THEN
       RAISE;
     END IF;
   END;
@@ -454,7 +454,7 @@ BEGIN
     RAISE EXCEPTION 'direct insert forged Mergin project disablement evidence';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM = 'direct insert forged Mergin project disablement evidence'
-       OR position('registration lacks its exact authorization audit' IN SQLERRM) = 0 THEN
+       OR position('require a sealed registration operation' IN SQLERRM) = 0 THEN
       RAISE;
     END IF;
   END;
@@ -504,7 +504,7 @@ BEGIN
     RAISE EXCEPTION 'ordinary audit bypassed the Mergin operation ledger';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM = 'ordinary audit bypassed the Mergin operation ledger'
-       OR position('requires a sealed operation' IN SQLERRM) = 0 THEN
+       OR position('sealed registration operation' IN SQLERRM) = 0 THEN
       RAISE;
     END IF;
   END;
@@ -1401,6 +1401,7 @@ BEGIN
     END IF;
   END;
 
+  SET CONSTRAINTS ALL IMMEDIATE;
   BEGIN
     TRUNCATE rockdev.mergin_project_memberships;
     RAISE EXCEPTION 'Mergin memberships were truncated';
