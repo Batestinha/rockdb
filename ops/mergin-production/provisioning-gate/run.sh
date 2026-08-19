@@ -11,8 +11,6 @@ unset \
   TSX_TSCONFIG_PATH \
   npm_config_globalconfig npm_config_node_options npm_config_prefix \
   npm_config_script_shell npm_config_userconfig
-export NPM_CONFIG_USERCONFIG=/dev/null
-export NPM_CONFIG_GLOBALCONFIG=/dev/null
 export NPM_CONFIG_NODE_OPTIONS=''
 export NPM_CONFIG_SCRIPT_SHELL=/bin/sh
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -50,7 +48,8 @@ cleanup_stage_one() {
 
 run_stage_one() {
   local checkout_script_dir checkout_root commit_sha commit_tree
-  local dependency_link dependency_target package_lock_sha256 stage_two_script
+  local dependency_link dependency_target npm_global_config npm_user_config
+  local package_lock_sha256 stage_two_script
 
   for command in awk chmod dirname env find git mktemp npm realpath sha256sum stat tar; do
     require_command "${command}"
@@ -85,6 +84,13 @@ run_stage_one() {
     "${stage_one_test_root}/tmp" \
     "${stage_one_test_root}/npm-cache" \
     "${stage_one_test_root}/npm-prefix"
+  npm_user_config="${stage_one_test_root}/npm-user.conf"
+  npm_global_config="${stage_one_test_root}/npm-global.conf"
+  : >"${npm_user_config}"
+  : >"${npm_global_config}"
+  chmod 0400 "${npm_user_config}" "${npm_global_config}"
+  export NPM_CONFIG_USERCONFIG="${npm_user_config}"
+  export NPM_CONFIG_GLOBALCONFIG="${npm_global_config}"
 
   git -C "${checkout_root}" archive --format=tar "${commit_sha}" |
     tar --extract --file=- --directory="${stage_one_snapshot}"
@@ -133,11 +139,11 @@ run_stage_one() {
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     TMPDIR="${stage_one_test_root}/tmp" \
     NPM_CONFIG_CACHE="${stage_one_test_root}/npm-cache" \
-    NPM_CONFIG_GLOBALCONFIG=/dev/null \
+    NPM_CONFIG_GLOBALCONFIG="${npm_global_config}" \
     NPM_CONFIG_NODE_OPTIONS='' \
     NPM_CONFIG_PREFIX="${stage_one_test_root}/npm-prefix" \
     NPM_CONFIG_SCRIPT_SHELL=/bin/sh \
-    NPM_CONFIG_USERCONFIG=/dev/null \
+    NPM_CONFIG_USERCONFIG="${npm_user_config}" \
     MERGIN_PROVISIONING_GATE_REPORT_PATH="${MERGIN_PROVISIONING_GATE_REPORT_PATH:-}" \
     TOPOMARE_MERGIN_GATE_POSTGIS_IMAGE="${TOPOMARE_MERGIN_GATE_POSTGIS_IMAGE:-}" \
     TOPOMARE_MERGIN_GATE_INTERNAL_STAGE='archived-v1' \
@@ -174,6 +180,16 @@ unset \
 [[ -d "${test_root}" && ! -L "${test_root}" && -O "${test_root}" ]] &&
   [[ "$(stat -c '%a' "${test_root}")" == '700' ]] ||
   die 'the archived gate private root has an invalid identity'
+[[ "${NPM_CONFIG_USERCONFIG:-}" == "${test_root}/npm-user.conf" ]] &&
+  [[ "${NPM_CONFIG_GLOBALCONFIG:-}" == "${test_root}/npm-global.conf" ]] &&
+  [[ "${NPM_CONFIG_USERCONFIG}" != "${NPM_CONFIG_GLOBALCONFIG}" ]] ||
+  die 'the archived gate received invalid npm config paths'
+for npm_config_file in "${NPM_CONFIG_USERCONFIG}" "${NPM_CONFIG_GLOBALCONFIG}"; do
+  [[ -f "${npm_config_file}" && ! -L "${npm_config_file}" && -O "${npm_config_file}" ]] &&
+    [[ "$(stat -c '%a' "${npm_config_file}")" == '400' ]] &&
+    [[ ! -s "${npm_config_file}" ]] ||
+    die 'the archived gate npm config identity is invalid'
+done
 source_snapshot="${test_root}/source"
 repo_root="${source_snapshot}"
 script_dir="${repo_root}/ops/mergin-production/provisioning-gate"

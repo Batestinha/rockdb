@@ -90,7 +90,10 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(wrapper, /offline dependency graph contains a link outside the archived snapshot/u);
   assert.match(wrapper, /chmod --recursive a-w "\$\{stage_one_snapshot\}"/u);
   assert.match(wrapper, /^set \+x$/mu);
-  assert.match(wrapper, /exec env -i \\\n+[\s\S]*NPM_CONFIG_GLOBALCONFIG=\/dev\/null \\\n+[\s\S]*NPM_CONFIG_NODE_OPTIONS='' \\\n+[\s\S]*NPM_CONFIG_SCRIPT_SHELL=\/bin\/sh \\\n+[\s\S]*TOPOMARE_MERGIN_GATE_INTERNAL_STAGE='archived-v1'/u);
+  assert.match(wrapper, /exec env -i \\\n+[\s\S]*NPM_CONFIG_GLOBALCONFIG="\$\{npm_global_config\}" \\\n+[\s\S]*NPM_CONFIG_NODE_OPTIONS='' \\\n+[\s\S]*NPM_CONFIG_SCRIPT_SHELL=\/bin\/sh \\\n+[\s\S]*NPM_CONFIG_USERCONFIG="\$\{npm_user_config\}" \\\n+[\s\S]*TOPOMARE_MERGIN_GATE_INTERNAL_STAGE='archived-v1'/u);
+  assert.match(wrapper, /npm-user\.conf/u);
+  assert.match(wrapper, /npm-global\.conf/u);
+  assert.match(wrapper, /archived gate npm config identity is invalid/u);
   for (const inherited of [
     "TEST_ROOT",
     "CHECKOUT_ROOT",
