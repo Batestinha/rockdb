@@ -610,12 +610,12 @@ host_port="$(node --input-type=module -e '
   });
 ')"
 [[ "${host_port}" =~ ^[1-9][0-9]*$ ]] && (( host_port <= 65535 )) || die 'failed to allocate a loopback port'
-gate_origin="http://127.0.0.1:${host_port}/"
+gate_origin="http://127.0.0.1:${host_port}"
 socat "TCP4-LISTEN:${host_port},bind=127.0.0.1,reuseaddr,fork" "TCP4:${server_ip}:5000" &
 socat_pid=$!
 ready=0
 for ((attempt = 1; attempt <= 60; attempt++)); do
-  if curl --noproxy '*' --fail --silent --output /dev/null --max-time 2 "${gate_origin}config"; then
+  if curl --noproxy '*' --fail --silent --output /dev/null --max-time 2 "${gate_origin}/config"; then
     ready=1
     break
   fi

@@ -72,6 +72,8 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(wrapper, /\^postgis\/postgis:[^\n]+@sha256:/u);
   assert.match(wrapper, /MERGIN_GATE_WORKER_DATABASE_CREDENTIAL_FILE/u);
   assert.match(wrapper, /MERGIN_GATE_CE_AUDIT_DATABASE_CREDENTIAL_FILE/u);
+  assert.match(wrapper, /gate_origin="http:\/\/127\.0\.0\.1:\$\{host_port\}"/u);
+  assert.match(wrapper, /"\$\{gate_origin\}\/config"/u);
   assert.match(wrapper, /write_manifest "\$\{active_manifest\}" active active active/u);
   assert.match(wrapper, /write_manifest "\$\{revoked_manifest\}" active revoked active/u);
   assert.match(wrapper, /write_manifest "\$\{disabled_account_manifest\}" disabled revoked active/u);
