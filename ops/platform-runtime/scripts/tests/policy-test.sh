@@ -104,10 +104,11 @@ sed \
   -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_UID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_UID=$(id -u)/" \
   -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_GID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_GID=$(id -g)/" \
   -e 's/^TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=.*/TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264/' \
-  -e 's|00000000-0000-4000-8000-000000000001|11111111-1111-4111-8111-111111111111|' \
+  -e 's|00000000-0000-4000-8000-000000000001|018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a|' \
   -e 's|media-gateway.example.invalid|media.topomare.de|g' \
   -e 's|https://mergin.example.invalid|https://mergin.topomare.de|' \
   -e 's|https://tiles.example.invalid|https://tiles.topomare.de|' \
+  -e 's|https://wa-bot-operator-console.tailnet-name.ts.net|https://wa-bot-operator-console.reviewed-tailnet.ts.net|' \
   -e 's|https://climbing-ingest.tailnet-name.ts.net|https://climbing-ingest.reviewed-tailnet.ts.net|' \
   "${runtime_dir}/.env.example" >"${fixture_env}"
 chmod 0600 "${fixture_env}"
@@ -290,6 +291,11 @@ restore_climbing_ingest_tailscale_placeholder() {
     's|^TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=.*|TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://climbing-ingest.tailnet-name.ts.net|' \
     "$1"
 }
+restore_operator_console_tailscale_placeholder() {
+  sed -i \
+    's|^TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=.*|TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.tailnet-name.ts.net|' \
+    "$1"
+}
 reuse_runtime_catalog_credentials() {
   sed -i \
     -e "s|^TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE=.*|TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE=${secret_dir}/runtime-database-password|" \
@@ -318,6 +324,7 @@ expect_validation_failure shared-retention-database-gateway-secret \
   reuse_retention_database_password_as_gateway_token
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
+expect_validation_failure operator-console-placeholder restore_operator_console_tailscale_placeholder
 expect_validation_failure climbing-ingest-placeholder restore_climbing_ingest_tailscale_placeholder
 expect_validation_failure shared-runtime-catalog-credentials reuse_runtime_catalog_credentials
 expect_validation_failure shared-runtime-mergin-password reuse_runtime_mergin_password

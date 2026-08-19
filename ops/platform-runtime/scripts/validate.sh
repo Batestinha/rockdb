@@ -306,8 +306,11 @@ unset password
   platform_die "unexpected operator-console canonical origin"
 validate_exact_tailscale_origin "${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:-}" ||
   platform_die "operator-console alternate must be one exact Tailscale origin"
-[[ "${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] ||
-  platform_die "operator-console owner must be one canonical UUIDv4"
+[[ "${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN}" != \
+   'https://wa-bot-operator-console.tailnet-name.ts.net' ]] ||
+  platform_die "operator-console alternate still uses the example Tailscale hostname"
+[[ "${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] ||
+  platform_die "operator-console owner must be one canonical UUID"
 [[ "${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID}" != 00000000-0000-4000-8000-000000000001 ]] ||
   platform_die "operator-console owner still uses the reserved placeholder UUID"
 [[ "${TOPOMARE_CLIMBING_INGEST_ORIGIN:-}" == 'https://ingest.topomare.de' ]] ||
