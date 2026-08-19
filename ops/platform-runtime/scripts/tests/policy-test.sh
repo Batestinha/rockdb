@@ -68,7 +68,7 @@ printf 'postgresql://topomare_runtime:%s@database:5432/topomare\n' "${runtime_fi
   >"${secret_dir}/runtime-database-url"
 printf 'postgresql://topomare_catalog_publisher:%s@database:5432/topomare\n' \
   "${catalog_fixture_password}" >"${secret_dir}/catalog-database-url"
-printf 'postgresql://topomare_media_retention_worker:%s@database:5432/topomare?sslmode=require\n' \
+printf 'postgresql://topomare_media_retention_worker:%s@database:5432/topomare\n' \
   "${retention_fixture_password}" >"${secret_dir}/media-retention-database-url"
 chmod 0600 "${secret_dir}/owner-database-url" "${secret_dir}/runtime-database-url" \
   "${secret_dir}/catalog-database-url"
@@ -198,6 +198,44 @@ weaken_retention_lease() {
     -e 's/^TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS=.*/TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS=30000/' \
     "$1"
 }
+add_retention_database_tls_query() {
+  local invalid_url="${test_dir}/retention-database-url-with-query"
+  sed '$s/$/?sslmode=require/' "${secret_dir}/media-retention-database-url" \
+    >"${invalid_url}"
+  chmod 0600 "${invalid_url}"
+  sed -i \
+    "s|^TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE=.*|TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE=${invalid_url}|" \
+    "$1"
+}
+replace_retention_database_endpoint() {
+  local invalid_url="${test_dir}/retention-database-url-loopback"
+  sed 's|@database:5432/topomare|@127.0.0.1:5432/topomare|' \
+    "${secret_dir}/media-retention-database-url" >"${invalid_url}"
+  chmod 0600 "${invalid_url}"
+  sed -i \
+    "s|^TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE=.*|TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE=${invalid_url}|" \
+    "$1"
+}
+append_retention_database_url_newline() {
+  local invalid_url="${test_dir}/retention-database-url-multiline"
+  cp -- "${secret_dir}/media-retention-database-url" "${invalid_url}"
+  printf '\n' >>"${invalid_url}"
+  chmod 0600 "${invalid_url}"
+  sed -i \
+    "s|^TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE=.*|TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE=${invalid_url}|" \
+    "$1"
+}
+reuse_retention_database_password_as_gateway_token() {
+  local gateway_token="${test_dir}/retention-gateway-token-shared-value"
+  local worker_token="${test_dir}/retention-worker-token-shared-value"
+  cp -- "${secret_dir}/media-retention-database-password" "${gateway_token}"
+  cp -- "${secret_dir}/media-retention-database-password" "${worker_token}"
+  chmod 0600 "${gateway_token}" "${worker_token}"
+  sed -i \
+    -e "s|^TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE=.*|TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE=${gateway_token}|" \
+    -e "s|^TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE=.*|TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE=${worker_token}|" \
+    "$1"
+}
 append_unknown_key() {
   printf '%s\n' 'TOPOMARE_UNDECLARED_RUNTIME_INPUT=forbidden' >>"$1"
 }
@@ -229,6 +267,11 @@ expect_validation_failure excessive-media-upload-capacity exceed_media_upload_ca
 expect_validation_failure shared-source-authority-token reuse_mergin_drawpile_source_token
 expect_validation_failure shared-source-read-copy-token reuse_source_read_catalog_copy_token
 expect_validation_failure weak-retention-lease weaken_retention_lease
+expect_validation_failure retention-database-tls-query add_retention_database_tls_query
+expect_validation_failure retention-database-endpoint replace_retention_database_endpoint
+expect_validation_failure retention-database-multiline append_retention_database_url_newline
+expect_validation_failure shared-retention-database-gateway-secret \
+  reuse_retention_database_password_as_gateway_token
 expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
 expect_validation_failure climbing-ingest-placeholder restore_climbing_ingest_tailscale_placeholder

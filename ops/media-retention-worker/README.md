@@ -27,8 +27,11 @@ The worker refuses to claim anything until
 `rockdev.assert_media_retention_worker_access()` confirms the exact database,
 session role, role attributes, ownership, membership, and privilege allowlist.
 Its runtime database URL must name the exact role and `/topomare` database, use
-`sslmode=require` off-loopback, and live in a different private inode from the
-gateway retention token. The lease must exceed the HTTP timeout by at least 30
+the internal `database:5432` endpoint with no query or fragment, and live in a
+different private inode from the gateway retention token. The isolated backend
+network is the trust boundary; the stock PostGIS service is not configured for
+TLS, so adding `sslmode` would make the worker unavailable rather than improve
+transport security. The lease must exceed the HTTP timeout by at least 30
 seconds. Never reuse the API runtime database URL or the gateway API token.
 
 Cleanup starts in `REQUESTED`. A named active user with `rockdev.admin` must

@@ -4,6 +4,7 @@ import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
 
 const ServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
+const DatabasePasswordSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,255}$/u);
 const InternalOriginSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase());
@@ -101,7 +102,7 @@ export async function loadMediaRetentionWorkerConfig(
     throw new Error("media retention private configuration files must be distinct");
   }
   const databaseUrlText = databaseUrlFile.value;
-  const gatewayTokenText = gatewayTokenFile.value;
+  const gatewayToken = ServiceTokenSchema.parse(gatewayTokenFile.value);
   let databaseUrl: URL;
   try {
     databaseUrl = new URL(databaseUrlText);
@@ -109,22 +110,22 @@ export async function loadMediaRetentionWorkerConfig(
     throw new Error("media retention database URL is invalid");
   }
   if (
-    !["postgres:", "postgresql:"].includes(databaseUrl.protocol) ||
-    !databaseUrl.hostname ||
+    databaseUrl.protocol !== "postgresql:" ||
     databaseUrl.username !== "topomare_media_retention_worker" ||
-    !databaseUrl.password ||
+    !DatabasePasswordSchema.safeParse(databaseUrl.password).success ||
+    databaseUrl.hostname !== "database" ||
+    databaseUrl.port !== "5432" ||
     databaseUrl.pathname !== "/topomare" ||
+    databaseUrl.search ||
     databaseUrl.hash ||
-    databaseUrl.searchParams.size !== 1
+    databaseUrl.searchParams.size !== 0
   ) {
-    throw new Error("media retention database URL is invalid");
+    throw new Error(
+      "media retention database URL must use only the dedicated worker login on the exact internal database endpoint",
+    );
   }
-  const loopbackDatabase = ["localhost", "127.0.0.1", "[::1]"]
-    .includes(databaseUrl.hostname.toLowerCase());
-  if (
-    databaseUrl.searchParams.get("sslmode") !== (loopbackDatabase ? "disable" : "require")
-  ) {
-    throw new Error("media retention database TLS policy is invalid");
+  if (databaseUrl.password === gatewayToken) {
+    throw new Error("media retention database and gateway credentials must differ");
   }
   if (
     parsed.TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS * 1_000 <
@@ -135,7 +136,7 @@ export async function loadMediaRetentionWorkerConfig(
   return {
     databaseUrl: databaseUrl.toString(),
     gatewayOrigin: parsed.TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN,
-    gatewayToken: ServiceTokenSchema.parse(gatewayTokenText),
+    gatewayToken,
     pollMilliseconds: parsed.TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS,
     leaseSeconds: parsed.TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS,
     gatewayTimeoutMilliseconds:

@@ -37,7 +37,7 @@ const ownerPassword = (await readFile(ownerPasswordPath, "utf8")).trimEnd();
 const runtimePassword = (await readFile(runtimePasswordPath, "utf8")).trimEnd();
 const catalogPassword = (await readFile(catalogPasswordPath, "utf8")).trimEnd();
 const merginPassword = (await readFile(merginPasswordPath, "utf8")).trimEnd();
-const retentionPassword = (await readFile(retentionPasswordPath, "utf8")).trimEnd();
+const retentionPassword = await readExactPrivateScalar(retentionPasswordPath, 256);
 await assertDatabaseUrl(ownerUrlPath, "topomare_owner", ownerPassword);
 await assertDatabaseUrl(runtimeUrlPath, "topomare_runtime", runtimePassword);
 await assertDatabaseUrl(
@@ -49,8 +49,12 @@ await assertDatabaseUrl(
   retentionUrlPath,
   "topomare_media_retention_worker",
   retentionPassword,
-  "?sslmode=require",
+  "",
+  true,
 );
+if (!/^[A-Za-z0-9._~-]{32,255}$/u.test(retentionPassword)) {
+  throw new Error("media retention database password is invalid");
+}
 if (
   new Set([
     ownerPassword,
@@ -150,8 +154,16 @@ function assertProductionHttpsUrl(value, label) {
   }
 }
 
-async function assertDatabaseUrl(filePath, expectedUser, expectedPassword, expectedSearch = "") {
-  const value = (await readFile(filePath, "utf8")).trimEnd();
+async function assertDatabaseUrl(
+  filePath,
+  expectedUser,
+  expectedPassword,
+  expectedSearch = "",
+  exactPrivateScalar = false,
+) {
+  const value = exactPrivateScalar
+    ? await readExactPrivateScalar(filePath, 4_096)
+    : (await readFile(filePath, "utf8")).trimEnd();
   const expected = `postgresql://${expectedUser}:${expectedPassword}@database:5432/topomare${expectedSearch}`;
   if (value !== expected) throw new Error(`${expectedUser} database URL is stale or non-canonical`);
   const parsedUrl = new URL(value);
@@ -167,4 +179,17 @@ async function assertDatabaseUrl(filePath, expectedUser, expectedPassword, expec
   ) {
     throw new Error(`${expectedUser} database URL fields are invalid`);
   }
+}
+
+async function readExactPrivateScalar(filePath, maximumBytes) {
+  const bytes = await readFile(filePath);
+  if (bytes.length === 0 || bytes.length > maximumBytes) {
+    throw new Error("private scalar file size is invalid");
+  }
+  const raw = bytes.toString("utf8");
+  const value = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+  if (!value || /[\0\r\n]/u.test(value)) {
+    throw new Error("private scalar file content is invalid");
+  }
+  return value;
 }

@@ -125,7 +125,7 @@ printf 'postgresql://topomare_catalog_publisher:%s@database:5432/topomare\n' \
   "${catalog_password}" >"${secret_dir}/catalog-database-url"
 retention_password='startup-retention-password-xxxxxxxxxxxxxxxxxxxxxxxxxx'
 printf '%s\n' "${retention_password}" >"${secret_dir}/media-retention-database-password"
-printf 'postgresql://topomare_media_retention_worker:%s@database:5432/topomare?sslmode=require\n' \
+printf 'postgresql://topomare_media_retention_worker:%s@database:5432/topomare\n' \
   "${retention_password}" >"${secret_dir}/media-retention-database-url"
 printf '{}\n' >"${generated_dir}/topomare-realm.json"
 printf '{}\n' >"${config_dir}/applications.json"

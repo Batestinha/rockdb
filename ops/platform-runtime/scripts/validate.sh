@@ -169,6 +169,11 @@ media_service_token="$(<"${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}")"
 media_retention_token="$(<"${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}")"
 [[ "${media_retention_token}" =~ ^[A-Za-z0-9._~-]{32,512}$ ]] ||
   platform_die "media gateway retention token has an invalid format"
+media_retention_token_size="$(stat -c '%s' -- \
+  "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}")"
+[[ "${media_retention_token_size}" -eq "${#media_retention_token}" \
+   || "${media_retention_token_size}" -eq $((${#media_retention_token} + 1)) ]] ||
+  platform_die "media gateway retention token must have at most one trailing newline"
 media_mergin_token="$(<"${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE}")"
 media_drawpile_token="$(<"${TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE}")"
 media_catalog_token="$(<"${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE}")"
@@ -208,11 +213,20 @@ cmp --silent -- "${TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE}" \
 cmp --silent -- "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}" \
   "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}" ||
   platform_die "gateway-owned and worker-owned retention token files differ"
+media_retention_database_password="$(<"${TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE}")"
+media_retention_database_password_size="$(stat -c '%s' -- \
+  "${TOPOMARE_MEDIA_RETENTION_DATABASE_PASSWORD_FILE}")"
+[[ "${media_retention_database_password_size}" -eq \
+     "${#media_retention_database_password}" \
+   || "${media_retention_database_password_size}" -eq \
+     $((${#media_retention_database_password} + 1)) ]] ||
+  platform_die "media retention database password must have at most one trailing newline"
 [[ "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}")" != \
    "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}")" \
    && "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE}")" != \
-      "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}")" ]] ||
-  platform_die "retention credentials must use separate private inodes"
+      "$(stat -c '%d:%i' -- "${TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE}")" \
+   && "${media_retention_database_password}" != "${media_retention_token}" ]] ||
+  platform_die "retention credentials must use separate private inodes and values"
 media_capability_key="$(<"${TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE}")"
 [[ "${media_capability_key}" =~ ^[A-Za-z0-9+/]{43}=$ ]] ||
   platform_die "media gateway capability key must be canonical base64 for 32 bytes"
@@ -220,7 +234,8 @@ media_capability_key="$(<"${TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE}")"
   platform_die "media gateway capability key must decode to exactly 32 bytes"
 unset media_service_token media_retention_token media_mergin_token media_drawpile_token \
   media_catalog_token media_catalog_copy_token media_capability_key media_authority_files media_authority_values value \
-  left right
+  media_retention_database_password media_retention_database_password_size \
+  media_retention_token_size left right
 
 [[ "${TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] ||
   platform_die "media gateway decoder digest must be lowercase SHA-256"
