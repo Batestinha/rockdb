@@ -427,6 +427,15 @@ const LoginResponseSchema = z
       .strict(),
   })
   .passthrough();
+const CsrfResponseSchema = z
+  .object({
+    csrf: z
+      .string()
+      .min(1)
+      .max(4096)
+      .regex(/^[^\s\u0000-\u001f\u007f]+$/u),
+  })
+  .strict();
 const CompatibilitySchema = z
   .object({
     server_type: z.literal("ce"),
@@ -701,10 +710,12 @@ export class MerginCe2025_7_3ProvisioningTransport implements MerginProvisioning
   }
 
   async disableAccount(username: string): Promise<MerginAdminUser> {
+    const adminSession = await this.#readAdminMutationSession();
     await this.#request(`app/admin/user/${encodeURIComponent(username)}`, {
       method: "PATCH",
       token: this.#token(),
       body: { active: false },
+      adminSession,
       code: "account_disable_failed",
       expectJson: false,
     });
@@ -888,6 +899,40 @@ export class MerginCe2025_7_3ProvisioningTransport implements MerginProvisioning
     );
   }
 
+  async #readAdminMutationSession(): Promise<{ cookie: string; csrfToken: string }> {
+    // Pinned CE exempts cookie-less /v1 and /v2 mutations from CSRF, but its
+    // only account-disable endpoint lives under /app/admin.  Keep bearer
+    // authentication for identity and add one bounded, short-lived CSRF
+    // session solely for that admin mutation.
+    let sessionCookie: string | undefined;
+    const payload = await this.#json("app/auth/refresh/csrf", {
+      token: this.#token(),
+      code: "admin_csrf_session_failed",
+      captureHeaders: (headers) => {
+        const setCookie = headers.get("set-cookie");
+        const cookie = setCookie?.split(";", 1)[0]?.trim();
+        if (
+          cookie === undefined ||
+          cookie.length > 8192 ||
+          !/^session=[^\s;,]{1,8184}$/u.test(cookie)
+        ) {
+          throw new MerginProvisioningTransportError("admin_csrf_session_invalid");
+        }
+        sessionCookie = cookie;
+      },
+    });
+    let csrf: string;
+    try {
+      ({ csrf } = CsrfResponseSchema.parse(payload));
+    } catch {
+      throw new MerginProvisioningTransportError("admin_csrf_session_invalid");
+    }
+    if (sessionCookie === undefined) {
+      throw new MerginProvisioningTransportError("admin_csrf_session_invalid");
+    }
+    return { cookie: sessionCookie, csrfToken: csrf };
+  }
+
   async #json(
     path: string,
     options: {
@@ -895,6 +940,7 @@ export class MerginCe2025_7_3ProvisioningTransport implements MerginProvisioning
       token?: string;
       body?: unknown;
       expectedStatus?: number;
+      captureHeaders?: (headers: Headers) => void;
       code: string;
     },
   ): Promise<unknown> {
@@ -922,11 +968,17 @@ export class MerginCe2025_7_3ProvisioningTransport implements MerginProvisioning
       expectedStatus?: number;
       allowNotFound?: boolean;
       expectJson: boolean;
+      adminSession?: { cookie: string; csrfToken: string };
+      captureHeaders?: (headers: Headers) => void;
       code: string;
     },
   ): Promise<unknown | null> {
     const headers = new Headers({ accept: "application/json" });
     if (options.token !== undefined) headers.set("authorization", `Bearer ${options.token}`);
+    if (options.adminSession !== undefined) {
+      headers.set("cookie", options.adminSession.cookie);
+      headers.set("x-csrf-token", options.adminSession.csrfToken);
+    }
     let body: string | undefined;
     if (options.body !== undefined) {
       headers.set("content-type", "application/json");
@@ -971,11 +1023,14 @@ export class MerginCe2025_7_3ProvisioningTransport implements MerginProvisioning
     if (contentType !== "application/json") {
       throw new MerginProvisioningTransportError(`${options.code}_not_json`);
     }
+    let value: unknown;
     try {
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch {
       throw new MerginProvisioningTransportError(`${options.code}_invalid_json`);
     }
+    options.captureHeaders?.(response.headers);
+    return value;
   }
 
   async #readBoundedResponse(response: Response, code: string): Promise<Uint8Array> {

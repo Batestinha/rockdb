@@ -1008,6 +1008,8 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
     let accountExists = false;
     let accountActive = true;
     let accountHasExtraWorkspace = false;
+    let csrfCookieValid = true;
+    let disablePatchCount = 0;
     let operatorWorkspaceRole: "owner" | "admin" = "owner";
     let globalRead = false;
     let projectExists = false;
@@ -1038,6 +1040,17 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
       if (url.pathname === "/app/admin/user/operator") {
         return json(operatorAdminUser());
       }
+      if (url.pathname === "/app/auth/refresh/csrf") {
+        return new Response(JSON.stringify({ csrf: "test-csrf-token" }), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            ...(csrfCookieValid
+              ? { "set-cookie": "session=test-csrf-session; HttpOnly; Path=/; SameSite=Lax" }
+              : {}),
+          },
+        });
+      }
       if (url.pathname === "/v1/user/profile") {
         if (headers.get("authorization") === `Bearer ${ADMIN_TOKEN}`) {
           return json({
@@ -1061,6 +1074,9 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
       }
       if (url.pathname === `/app/admin/user/${accountUsername}`) {
         if (method === "PATCH") {
+          expect(headers.get("cookie")).toBe("session=test-csrf-session");
+          expect(headers.get("x-csrf-token")).toBe("test-csrf-token");
+          disablePatchCount += 1;
           accountActive = false;
           return json(adminUser(false));
         }
@@ -1189,6 +1205,22 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
     await expect(transport.listProjectMembers(PROJECT_ID)).resolves.toHaveLength(2);
     await expect(transport.removeProjectMember(PROJECT_ID, ACCOUNT_ID)).resolves.toBeUndefined();
     await expect(transport.disableAccount(accountUsername)).resolves.toMatchObject({ active: false });
+    expect(disablePatchCount).toBe(1);
+
+    accountActive = true;
+    csrfCookieValid = false;
+    const missingCsrfSessionTransport = new MerginCe2025_7_3ProvisioningTransport({
+      merginOrigin: "http://127.0.0.1:5000",
+      fetch,
+    });
+    await missingCsrfSessionTransport.prepareOperator({
+      credential: { login: "operator", password: "operator-password" },
+      workspaceName: "field",
+    });
+    await expect(missingCsrfSessionTransport.disableAccount(accountUsername)).rejects.toMatchObject({
+      code: "admin_csrf_session_invalid",
+    });
+    expect(disablePatchCount).toBe(1);
 
     const createAccount = requests.find((request) => request.path === "/v2/users");
     expect(createAccount).toEqual({
@@ -1209,6 +1241,18 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
       method: "DELETE",
       token: `Bearer ${ADMIN_TOKEN}`,
       body: null,
+    });
+    expect(requests).toContainEqual({
+      path: "/app/auth/refresh/csrf",
+      method: "GET",
+      token: `Bearer ${ADMIN_TOKEN}`,
+      body: null,
+    });
+    expect(requests).toContainEqual({
+      path: `/app/admin/user/${accountUsername}`,
+      method: "PATCH",
+      token: `Bearer ${ADMIN_TOKEN}`,
+      body: { active: false },
     });
   });
 
