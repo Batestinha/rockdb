@@ -27,10 +27,21 @@ export class MerginAttachmentWorker {
   constructor(
     private readonly database: Pick<
       MerginAttachmentDatabase,
-      "claim" | "stage" | "fail" | "quarantine" | "bindReceipt" | "complete"
+      | "claim"
+      | "stage"
+      | "fail"
+      | "quarantine"
+      | "bindSourceReceipt"
+      | "beginPromotion"
+      | "bindProtectedReceipt"
+      | "bindPromotionRejection"
+      | "resolve"
     >,
     private readonly transport: MerginHistoricalAttachmentTransport,
-    private readonly gateway: Pick<MerginSourceImageGatewayClient, "publish">,
+    private readonly gateway: Pick<
+      MerginSourceImageGatewayClient,
+      "publish" | "reconcileSourceReceipt" | "promote"
+    >,
     private readonly options: MerginAttachmentWorkerOptions,
   ) {}
 
@@ -40,147 +51,205 @@ export class MerginAttachmentWorker {
       this.options.leaseSeconds,
     );
     if (!claim) return false;
+    if (claim.protectedReceipt !== null || claim.promotionRejection !== null) {
+      await this.database.resolve(claim);
+      return true;
+    }
 
-    let historical;
-    try {
-      historical = MerginHistoricalAttachmentSchema.parse(
-        await this.transport.readHistoricalAttachment({
-          providerNamespace: claim.source.providerNamespace,
-          expectedProjectId: claim.source.upstreamProjectId,
-          projectPath: claim.source.projectPath,
-          expectedVersion: claim.source.projectVersion,
-          expectedVersionManifestSha256: claim.source.versionManifestSha256,
-          expectedMerginAuthor: claim.source.merginAuthor,
-          relativePath: claim.source.relativePath,
-        }),
-      );
-    } catch (error) {
-      const classified = classifyTransportFailure(error);
-      if (classified.kind === "failure") {
-        await this.database.fail(claim, classified.code);
-      } else {
-        await this.database.quarantine(claim, classified.code, {
-          schemaVersion: 1,
-          errorCode: classified.sourceCode,
-        });
+    let sourceReceipt = claim.sourceReceipt;
+    if (sourceReceipt === null && claim.stagedRequest !== null) {
+      try {
+        sourceReceipt = await this.gateway.reconcileSourceReceipt(claim.stagedRequest) ?? null;
+      } catch (error) {
+        if (
+          error instanceof MerginSourceImageGatewayError &&
+          error.failureCode === "gateway_binding_rejected"
+        ) {
+          await this.database.quarantine(claim, "gateway_binding_rejected", {
+            schemaVersion: 1,
+            requestSha256: canonicalSha256(claim.stagedRequest),
+          });
+        } else {
+          await this.database.fail(claim, gatewayFailureCode(error));
+        }
+        return true;
       }
-      return true;
+      if (
+        sourceReceipt !== null &&
+        !await this.database.bindSourceReceipt(claim, sourceReceipt)
+      ) {
+        return true;
+      }
     }
 
-    if (!historicalMatchesClaim(historical, claim)) {
-      await this.database.quarantine(claim, "historical_identity_mismatch", {
-        schemaVersion: 1,
-        errorCode: "worker_historical_echo_mismatch",
-      });
-      return true;
-    }
+    if (sourceReceipt === null) {
+      let historical;
+      try {
+        historical = MerginHistoricalAttachmentSchema.parse(
+          await this.transport.readHistoricalAttachment({
+            providerNamespace: claim.source.providerNamespace,
+            expectedProjectId: claim.source.upstreamProjectId,
+            projectPath: claim.source.projectPath,
+            expectedVersion: claim.source.projectVersion,
+            expectedVersionManifestSha256: claim.source.versionManifestSha256,
+            expectedMerginAuthor: claim.source.merginAuthor,
+            relativePath: claim.source.relativePath,
+          }),
+        );
+      } catch (error) {
+        const classified = classifyTransportFailure(error);
+        if (classified.kind === "failure") {
+          await this.database.fail(claim, classified.code);
+        } else {
+          await this.database.quarantine(claim, classified.code, {
+            schemaVersion: 1,
+            errorCode: classified.sourceCode,
+          });
+        }
+        return true;
+      }
 
-    const bytes = Buffer.from(historical.bytes);
-    const observedSha256 = createHash("sha256").update(bytes).digest("hex");
-    const manifestSha1 = createHash("sha1").update(bytes).digest("hex");
-    if (
-      bytes.length !== historical.manifestFileByteSize ||
-      manifestSha1 !== historical.manifestFileSha1
-    ) {
-      await this.database.quarantine(claim, "manifest_integrity_failure", {
-        schemaVersion: 1,
-        observedSha256,
-        observedByteSize: bytes.length,
-      });
-      return true;
-    }
+      if (!historicalMatchesClaim(historical, claim)) {
+        await this.database.quarantine(claim, "historical_identity_mismatch", {
+          schemaVersion: 1,
+          errorCode: "worker_historical_echo_mismatch",
+        });
+        return true;
+      }
 
-    let decoded;
-    try {
-      decoded = await decodeImageEvidence(bytes, this.options.maximumPixels);
-    } catch {
-      await this.database.quarantine(claim, "image_decode_rejected", {
+      const bytes = Buffer.from(historical.bytes);
+      const observedSha256 = createHash("sha256").update(bytes).digest("hex");
+      const manifestSha1 = createHash("sha1").update(bytes).digest("hex");
+      if (
+        bytes.length !== historical.manifestFileByteSize ||
+        manifestSha1 !== historical.manifestFileSha1
+      ) {
+        await this.database.quarantine(claim, "manifest_integrity_failure", {
+          schemaVersion: 1,
+          observedSha256,
+          observedByteSize: bytes.length,
+        });
+        return true;
+      }
+
+      let decoded;
+      try {
+        decoded = await decodeImageEvidence(bytes, this.options.maximumPixels);
+      } catch {
+        await this.database.quarantine(claim, "image_decode_rejected", {
+          schemaVersion: 1,
+          observedSha256,
+          observedByteSize: bytes.length,
+          manifestFileSha1: historical.manifestFileSha1,
+          manifestFileByteSize: historical.manifestFileByteSize,
+        });
+        return true;
+      }
+      const evidence = MerginAttachmentDerivedEvidenceSchema.parse({
         schemaVersion: 1,
-        observedSha256,
-        observedByteSize: bytes.length,
+        versionCreatedAt: historical.versionCreatedAt,
+        manifestFileChangeKind: historical.manifestFileChangeKind,
+        previousManifestFileSha1: historical.previousManifestFileSha1,
         manifestFileSha1: historical.manifestFileSha1,
         manifestFileByteSize: historical.manifestFileByteSize,
+        observedSha256,
+        observedByteSize: bytes.length,
+        ...decoded,
       });
-      return true;
-    }
-    const evidence = MerginAttachmentDerivedEvidenceSchema.parse({
-      schemaVersion: 1,
-      versionCreatedAt: historical.versionCreatedAt,
-      manifestFileSha1: historical.manifestFileSha1,
-      manifestFileByteSize: historical.manifestFileByteSize,
-      observedSha256,
-      observedByteSize: bytes.length,
-      ...decoded,
-    });
-    const hintMismatches = declaredHintMismatches(claim, evidence);
-    if (hintMismatches.length !== 0) {
-      await this.database.quarantine(claim, "declared_hint_mismatch", {
-        schemaVersion: 1,
-        mismatchedFields: hintMismatches,
-        derived: evidence,
-      });
-      return true;
-    }
-
-    const request = buildMerginSourceImageRequest(claim, historical, evidence);
-    if (
-      claim.stagedRequest !== null &&
-      canonicalJson(claim.stagedRequest) !== canonicalJson(request)
-    ) {
-      await this.database.quarantine(claim, "historical_identity_mismatch", {
-        schemaVersion: 1,
-        errorCode: "staged_gateway_request_conflict",
-      });
-      return true;
-    }
-    if (!await this.database.stage(claim, evidence, request)) return true;
-
-    let published;
-    try {
-      published = await this.gateway.publish(request, bytes, evidence);
-    } catch (error) {
-      if (
-        error instanceof MerginSourceImageGatewayError &&
-        error.failureCode === "gateway_binding_rejected"
-      ) {
-        await this.database.quarantine(claim, "gateway_binding_rejected", {
+      const hintMismatches = declaredHintMismatches(claim, evidence);
+      if (hintMismatches.length !== 0) {
+        await this.database.quarantine(claim, "declared_hint_mismatch", {
           schemaVersion: 1,
-          requestSha256: createHash("sha256")
-            .update(canonicalJson(request), "utf8")
-            .digest("hex"),
+          mismatchedFields: hintMismatches,
+          derived: evidence,
         });
-      } else {
-        await this.database.fail(
-          claim,
-          error instanceof MerginSourceImageGatewayError &&
-            error.failureCode === "gateway_unavailable"
-            ? "gateway_unavailable"
-            : "gateway_response_invalid",
-        );
+        return true;
       }
-      return true;
+
+      const request = buildMerginSourceImageRequest(claim, historical, evidence);
+      if (
+        claim.stagedRequest !== null &&
+        canonicalJson(claim.stagedRequest) !== canonicalJson(request)
+      ) {
+        await this.database.quarantine(claim, "historical_identity_mismatch", {
+          schemaVersion: 1,
+          errorCode: "staged_gateway_request_conflict",
+        });
+        return true;
+      }
+      if (!await this.database.stage(claim, evidence, request)) return true;
+
+      let published;
+      try {
+        published = await this.gateway.publish(request, bytes, evidence);
+      } catch (error) {
+        if (
+          error instanceof MerginSourceImageGatewayError &&
+          error.failureCode === "gateway_binding_rejected"
+        ) {
+          await this.database.quarantine(claim, "gateway_binding_rejected", {
+            schemaVersion: 1,
+            requestSha256: canonicalSha256(request),
+          });
+        } else {
+          await this.database.fail(claim, gatewayFailureCode(error));
+        }
+        return true;
+      }
+      sourceReceipt = published.receipt;
+      if (!await this.database.bindSourceReceipt(claim, sourceReceipt)) return true;
     }
 
-    // Do not convert a database outage after publication into FAILED. The
-    // retained staged request and deterministic gateway request ID let the
-    // next lease re-fetch, re-derive, and replay the same stable receipt.
-    if (!await this.database.bindReceipt(claim, published.receipt)) return true;
-    await this.database.complete(claim);
+    const promotionIntent = claim.promotionIntent ??
+      await this.database.beginPromotion(claim);
+    if (promotionIntent === undefined) return true;
+    let outcome;
+    try {
+      outcome = await this.gateway.promote(promotionIntent, sourceReceipt);
+    } catch (error) {
+      await this.database.fail(claim, gatewayFailureCode(error));
+      return true;
+    }
+    if (outcome.outcome === "REJECTED") {
+      await this.database.bindPromotionRejection(claim, outcome);
+    } else {
+      await this.database.bindProtectedReceipt(claim, outcome);
+    }
+    await this.database.resolve(claim);
     return true;
   }
+}
+
+function canonicalSha256(value: unknown): string {
+  return createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
+}
+
+function gatewayFailureCode(error: unknown): "gateway_unavailable" | "gateway_response_invalid" {
+  return error instanceof MerginSourceImageGatewayError &&
+      error.failureCode === "gateway_unavailable"
+    ? "gateway_unavailable"
+    : "gateway_response_invalid";
 }
 
 function historicalMatchesClaim(
   historical: ReturnType<typeof MerginHistoricalAttachmentSchema.parse>,
   claim: MerginAttachmentImportClaim,
 ): boolean {
+  const stagedBinding = claim.stagedRequest?.sourceBinding;
   return historical.providerNamespace === claim.source.providerNamespace &&
     historical.upstreamProjectId === claim.source.upstreamProjectId &&
     historical.projectPath === claim.source.projectPath &&
     historical.projectVersion === claim.source.projectVersion &&
     historical.versionManifestSha256 === claim.source.versionManifestSha256 &&
     historical.merginAuthor === claim.source.merginAuthor &&
-    historical.relativePath === claim.source.relativePath;
+    historical.relativePath === claim.source.relativePath &&
+    (stagedBinding === undefined || (
+      stagedBinding.kind === "MERGIN_ATTACHMENT" &&
+      historical.manifestFileChangeKind === stagedBinding.manifestFileChangeKind &&
+      historical.previousManifestFileSha1 === stagedBinding.previousManifestFileSha1 &&
+      historical.manifestFileSha1 === stagedBinding.manifestFileSha1 &&
+      historical.manifestFileByteSize === stagedBinding.manifestFileByteSize
+    ));
 }
 
 function declaredHintMismatches(

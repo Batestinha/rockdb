@@ -545,6 +545,7 @@ services:
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: /run/secrets/service-token
       TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: /run/secrets/retention-service-token
       TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: /run/secrets/mergin-import-token
+      TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: /run/secrets/mergin-protected-promotion-token
       TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: /run/secrets/drawpile-export-write-token
       TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: /run/secrets/catalog-source-read-token
       TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE: /run/secrets/catalog-copy-token
@@ -581,6 +582,11 @@ services:
       - type: bind
         source: ${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE:?set Mergin source-write token}
         target: /run/secrets/mergin-import-token
+        read_only: true
+        bind: { selinux: z, create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE:?set Mergin protected-promotion token}
+        target: /run/secrets/mergin-protected-promotion-token
         read_only: true
         bind: { selinux: z, create_host_path: false }
       - type: bind

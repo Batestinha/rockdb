@@ -38,6 +38,17 @@ $mergin_attachment_worker_credential$;
 
 ALTER ROLE topomare_mergin_attachment_worker RESET ALL;
 
+SELECT format(
+  'ALTER ROLE topomare_mergin_attachment_worker IN DATABASE %I RESET ALL',
+  database_row.datname
+)
+FROM pg_catalog.pg_db_role_setting AS role_setting
+JOIN pg_catalog.pg_roles AS worker ON worker.oid = role_setting.setrole
+JOIN pg_catalog.pg_database AS database_row ON database_row.oid = role_setting.setdatabase
+WHERE worker.rolname = 'topomare_mergin_attachment_worker'
+ORDER BY database_row.datname
+\gexec
+
 SELECT format('REVOKE %I FROM topomare_mergin_attachment_worker', granted.rolname)
 FROM pg_catalog.pg_auth_members AS membership
 JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
@@ -58,7 +69,7 @@ REVOKE CREATE ON SCHEMA public, iam, catalog, rockdev, audit, platform FROM PUBL
 REVOKE ALL ON SCHEMA public, iam, catalog, rockdev, audit, platform
   FROM topomare_mergin_attachment_worker;
 GRANT USAGE ON SCHEMA rockdev TO topomare_mergin_attachment_worker;
-REVOKE ALL ON ALL TABLES IN SCHEMA iam, catalog, rockdev, audit, platform
+REVOKE ALL ON ALL TABLES IN SCHEMA public, iam, catalog, rockdev, audit, platform
   FROM topomare_mergin_attachment_worker;
 SELECT format(
   'REVOKE %s (%I) ON TABLE %I.%I FROM topomare_mergin_attachment_worker',
@@ -68,15 +79,15 @@ FROM pg_catalog.pg_attribute AS attribute
 JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
 JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
 CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']::text[]) AS privilege(name)
-WHERE namespace.nspname IN ('iam','catalog','rockdev','audit','platform')
+WHERE namespace.nspname IN ('public','iam','catalog','rockdev','audit','platform')
   AND relation.relkind IN ('r','p','v','m','f')
   AND attribute.attnum > 0 AND NOT attribute.attisdropped
   AND attribute.attacl IS NOT NULL
 \gexec
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA iam, catalog, rockdev, audit, platform
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public, iam, catalog, rockdev, audit, platform
   FROM topomare_mergin_attachment_worker;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA iam, catalog, rockdev, audit, platform FROM PUBLIC;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA iam, catalog, rockdev, audit, platform
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public, iam, catalog, rockdev, audit, platform
   FROM topomare_mergin_attachment_worker;
 
 GRANT EXECUTE ON FUNCTION
@@ -89,18 +100,21 @@ GRANT EXECUTE ON FUNCTION
   rockdev.quarantine_mergin_attachment_import(
     uuid, uuid, rockdev.mergin_attachment_quarantine_code, jsonb
   ),
-  rockdev.bind_mergin_attachment_receipt(uuid, uuid, jsonb),
-  rockdev.complete_mergin_attachment_import(uuid, uuid)
+  rockdev.bind_mergin_attachment_source_receipt(uuid, uuid, jsonb),
+  rockdev.begin_mergin_attachment_promotion(uuid, uuid),
+  rockdev.bind_mergin_attachment_protected_receipt(uuid, uuid, jsonb),
+  rockdev.bind_mergin_attachment_promotion_rejection(uuid, uuid, jsonb),
+  rockdev.resolve_mergin_attachment_import(uuid, uuid)
 TO topomare_mergin_attachment_worker;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE topomare_owner
-  IN SCHEMA iam, catalog, rockdev, audit, platform
+  IN SCHEMA public, iam, catalog, rockdev, audit, platform
   REVOKE ALL ON TABLES FROM topomare_mergin_attachment_worker;
 ALTER DEFAULT PRIVILEGES FOR ROLE topomare_owner
-  IN SCHEMA iam, catalog, rockdev, audit, platform
+  IN SCHEMA public, iam, catalog, rockdev, audit, platform
   REVOKE ALL ON SEQUENCES FROM topomare_mergin_attachment_worker;
 ALTER DEFAULT PRIVILEGES FOR ROLE topomare_owner
-  IN SCHEMA iam, catalog, rockdev, audit, platform
+  IN SCHEMA public, iam, catalog, rockdev, audit, platform
   REVOKE ALL ON FUNCTIONS FROM topomare_mergin_attachment_worker;
 ALTER DEFAULT PRIVILEGES FOR ROLE topomare_owner
   IN SCHEMA iam, catalog, rockdev, audit, platform
@@ -119,13 +133,45 @@ BEGIN
          AND worker.rolvaliduntil <> 'infinity'::timestamptz)
      OR worker.rolconfig IS NOT NULL
      OR EXISTS (
+       SELECT 1 FROM pg_catalog.pg_db_role_setting
+       WHERE setrole = worker.oid
+     )
+     OR EXISTS (
        SELECT 1 FROM pg_catalog.pg_auth_members
        WHERE member = worker.oid OR roleid = worker.oid
      )
      OR EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datdba = worker.oid)
      OR EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspowner = worker.oid)
      OR EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relowner = worker.oid)
-     OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE proowner = worker.oid) THEN
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE proowner = worker.oid)
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_namespace AS namespace
+       CROSS JOIN LATERAL pg_catalog.aclexplode(namespace.nspacl) AS privilege
+       WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_class AS relation
+       JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+       CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS privilege
+       WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_attribute AS attribute
+       JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
+       JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+       CROSS JOIN LATERAL pg_catalog.aclexplode(attribute.attacl) AS privilege
+       WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_proc AS procedure
+       JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
+       CROSS JOIN LATERAL pg_catalog.aclexplode(procedure.proacl) AS privilege
+       WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
+     ) THEN
     RAISE EXCEPTION 'Mergin attachment worker role boundary is unsafe';
   END IF;
 END;

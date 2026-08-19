@@ -336,6 +336,8 @@ export interface MerginHistoricalAttachment {
   merginAuthor: string;
   versionCreatedAt: string;
   relativePath: string;
+  manifestFileChangeKind: "ADDED" | "UPDATED";
+  previousManifestFileSha1: string | null;
   manifestFileSha1: string;
   manifestFileByteSize: number;
   bytes: Uint8Array;
@@ -747,9 +749,10 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
 
   /**
    * Reads one attachment from an immutable historical CE version. The method
-   * re-reads the exact snapshot and version-detail pages, verifies the full
-   * manifest digest and author supplied by Rockdev's accepted source event,
-   * and only then fetches and checks the named historical file.
+   * re-reads the exact current and prior snapshots plus version-detail page,
+   * proves that the target path was added or content-updated in this version,
+   * verifies the full manifest digest and accepted author, and only then
+   * fetches and checks the named historical file.
    */
   async readHistoricalAttachment(input: {
     providerNamespace: string;
@@ -871,6 +874,95 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
         404,
       );
     }
+    const addedMatches = version.changes.added.filter(
+      (candidate) => candidate.path === request.relativePath,
+    );
+    const updatedMatches = version.changes.updated.filter(
+      (candidate) => candidate.path === request.relativePath,
+    );
+    const removedMatches = version.changes.removed.filter(
+      (candidate) => candidate.path === request.relativePath,
+    );
+    if (
+      removedMatches.length !== 0 ||
+      addedMatches.length + updatedMatches.length !== 1
+    ) {
+      throw new MerginCeHttpTransportError(
+        "historical_attachment_identity_mismatch",
+        "the attachment path was not changed exactly once in the accepted Mergin version",
+      );
+    }
+    const manifestFileChangeKind = addedMatches.length === 1 ? "ADDED" : "UPDATED";
+    const changeDescriptor = (addedMatches[0] ?? updatedMatches[0])!;
+    if (
+      changeDescriptor.size !== file.size ||
+      changeDescriptor.checksum !== file.checksum
+    ) {
+      throw new MerginCeHttpTransportError(
+        "historical_attachment_identity_mismatch",
+        "the attachment change descriptor does not match the immutable version manifest",
+      );
+    }
+
+    const previousVersionName = `v${request.expectedVersion - 1}`;
+    const previousSnapshotUrl = this.url(projectEndpoint);
+    previousSnapshotUrl.searchParams.set("version", previousVersionName);
+    const previousSnapshotResult = await this.authenticatedRequest(
+      "previous historical attachment project snapshot",
+      previousSnapshotUrl,
+      this.metadataMaxBytes,
+    );
+    if (previousSnapshotResult.status === 404) {
+      throw new MerginCeHttpTransportError(
+        "historical_attachment_identity_mismatch",
+        "the prior immutable project snapshot required for attachment provenance is absent",
+        404,
+      );
+    }
+    requireStatus(
+      previousSnapshotResult,
+      200,
+      "previous historical attachment project snapshot",
+    );
+    const previousSnapshot = parseJsonResponse(
+      previousSnapshotResult,
+      ProjectSnapshotResponseSchema,
+      "previous historical attachment project snapshot",
+    );
+    assertProjectIdentity(
+      previousSnapshot,
+      projectPath.namespace,
+      projectPath.projectName,
+    );
+    if (
+      previousSnapshot.id !== request.expectedProjectId ||
+      previousSnapshot.id !== currentProject.id ||
+      previousSnapshot.id !== snapshot.id ||
+      previousSnapshot.version !== previousVersionName
+    ) {
+      throw new MerginCeHttpTransportError(
+        "project_version_identity_mismatch",
+        "Mergin returned a prior attachment snapshot with inconsistent identity",
+      );
+    }
+    assertUniqueFilePaths(previousSnapshot.files);
+    const previousFile = previousSnapshot.files.find(
+      (candidate) => candidate.path === request.relativePath,
+    );
+    if (
+      (manifestFileChangeKind === "ADDED" && previousFile !== undefined) ||
+      (manifestFileChangeKind === "UPDATED" && (
+        previousFile === undefined || previousFile.checksum === file.checksum
+      ))
+    ) {
+      throw new MerginCeHttpTransportError(
+        "historical_attachment_identity_mismatch",
+        "the attachment change kind is inconsistent with the prior immutable manifest",
+      );
+    }
+    const previousManifestFileSha1 = manifestFileChangeKind === "UPDATED"
+      ? previousFile!.checksum
+      : null;
     if (file.size <= 0 || file.size > this.attachmentMaxBytes) {
       throw new MerginCeHttpTransportError(
         file.size <= 0 ? "historical_attachment_integrity_failure" : "response_too_large",
@@ -917,6 +1009,8 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       merginAuthor: version.author,
       versionCreatedAt: new Date(version.created).toISOString(),
       relativePath: request.relativePath,
+      manifestFileChangeKind,
+      previousManifestFileSha1,
       manifestFileSha1: file.checksum,
       manifestFileByteSize: file.size,
       bytes: bytes.slice(),

@@ -14,11 +14,13 @@ import {
   canonicalJson,
   MediaCleanupGatewayReceiptSchema,
   MediaCleanupPurgeRequestSchema,
+  MerginProtectedPromotionOutcomeV1Schema,
   RockdevProtectedPhotoMimeTypeSchema,
   UploadGatewayRejectionReceiptSchema,
   type MediaCleanupGatewayReceipt,
   type MediaCleanupPurgeRequest,
   type MediaCleanupTarget,
+  type MerginProtectedPromotionOutcomeV1,
   type UploadGatewayRejectionReceipt,
 } from "@topomare/contracts";
 import { z } from "zod";
@@ -77,6 +79,12 @@ export const ObjectMetadataSchema = z
   });
 export type ObjectMetadata = z.infer<typeof ObjectMetadataSchema>;
 
+export interface ProtectedObjectTombstoneEvidence {
+  cleanupRequestId: string;
+  targetBindingSha256: string;
+  object: ObjectMetadata;
+}
+
 export const FinalizedUploadRecordSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -84,7 +92,16 @@ export const FinalizedUploadRecordSchema = z
     stagedObjectKey: z.string().regex(/^staged\/rockdev\/[0-9a-f-]{36}$/u),
     object: ObjectMetadataSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((record, context) => {
+    if (record.stagedObjectKey !== `staged/rockdev/${record.uploadId}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["stagedObjectKey"],
+        message: "staged object key must match finalized upload ID",
+      });
+    }
+  });
 export type FinalizedUploadRecord = z.infer<typeof FinalizedUploadRecordSchema>;
 
 export const RejectedUploadRecordSchema = UploadGatewayRejectionReceiptSchema;
@@ -119,8 +136,44 @@ const CleanupPreparationSchema = z
   });
 type CleanupPreparation = z.infer<typeof CleanupPreparationSchema>;
 
+const ProtectedObjectTombstoneSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    sha256: Sha256Schema,
+    cleanupRequestId: UuidSchema,
+    targetBindingSha256: Sha256Schema,
+    cleanupRequest: MediaCleanupPurgeRequestSchema,
+    object: ObjectMetadataSchema,
+    preparedAt: IsoDateTimeSchema,
+  })
+  .strict()
+  .superRefine((tombstone, context) => {
+    const target = tombstone.cleanupRequest.target;
+    if (
+      target.kind !== "PROTECTED_OBJECT" ||
+      tombstone.cleanupRequestId !== tombstone.cleanupRequest.cleanupRequestId ||
+      tombstone.targetBindingSha256 !== tombstone.cleanupRequest.targetBindingSha256 ||
+      (target.kind === "PROTECTED_OBJECT" && (
+        tombstone.sha256 !== target.sha256 ||
+        tombstone.object.objectKey !== target.storageKey ||
+        tombstone.object.sha256 !== target.sha256 ||
+        tombstone.object.byteSize !== target.byteSize ||
+        tombstone.object.mimeType !== target.mimeType ||
+        tombstone.object.width !== target.width ||
+        tombstone.object.height !== target.height ||
+        tombstone.object.verifiedAt !== target.verifiedAt
+      ))
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "protected-object tombstone must exactly bind its cleanup request and object",
+      });
+    }
+  });
+type ProtectedObjectTombstone = z.infer<typeof ProtectedObjectTombstoneSchema>;
+
 export class MediaStoreError extends Error {
-  constructor(readonly code: "not_found" | "conflict" | "corrupt") {
+  constructor(readonly code: "not_found" | "conflict" | "corrupt" | "tombstoned") {
     super(code);
   }
 }
@@ -136,7 +189,11 @@ export class MediaStore {
   readonly #rejected: string;
   readonly #cleanupPreparations: string;
   readonly #cleanupReceipts: string;
+  readonly #merginPromotionOutcomes: string;
+  readonly #tombstonesRoot: string;
+  readonly #tombstones: string;
   readonly #uploadOperations = new Map<string, Promise<void>>();
+  readonly #objectOperations = new Map<string, Promise<void>>();
   readonly #cleanupOperations = new Map<string, Promise<void>>();
 
   constructor(
@@ -153,6 +210,9 @@ export class MediaStore {
     this.#rejected = join(root, "rejected-uploads");
     this.#cleanupPreparations = join(root, "cleanup-preparations");
     this.#cleanupReceipts = join(root, "cleanup-receipts");
+    this.#merginPromotionOutcomes = join(root, "mergin-promotion-outcomes");
+    this.#tombstonesRoot = join(root, "tombstones");
+    this.#tombstones = join(this.#tombstonesRoot, "sha256");
   }
 
   async initialize(): Promise<void> {
@@ -168,10 +228,14 @@ export class MediaStore {
       this.#rejected,
       this.#cleanupPreparations,
       this.#cleanupReceipts,
+      this.#merginPromotionOutcomes,
+      this.#tombstonesRoot,
+      this.#tombstones,
     ]) {
       await this.ensurePrivateDirectory(path);
     }
     await this.recoverOrphanTemporaryFiles();
+    await this.adoptRetainedCleanupPreparations();
   }
 
   async assertReady(): Promise<void> {
@@ -187,6 +251,9 @@ export class MediaStore {
       this.#rejected,
       this.#cleanupPreparations,
       this.#cleanupReceipts,
+      this.#merginPromotionOutcomes,
+      this.#tombstonesRoot,
+      this.#tombstones,
     ]) {
       await this.assertPrivateDirectory(path);
     }
@@ -207,12 +274,16 @@ export class MediaStore {
   }
 
   async readFinalized(uploadId: string): Promise<FinalizedUploadRecord | undefined> {
-    const path = this.finalizedPath(UuidSchema.parse(uploadId));
+    const requestedUploadId = UuidSchema.parse(uploadId);
+    const path = this.finalizedPath(requestedUploadId);
     try {
-      return FinalizedUploadRecordSchema.parse(await this.readJson(path, 65_536));
+      const finalized = FinalizedUploadRecordSchema.parse(await this.readJson(path, 65_536));
+      if (finalized.uploadId !== requestedUploadId) throw new MediaStoreError("corrupt");
+      return finalized;
     } catch (error) {
       if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
-      throw error;
+      if (error instanceof MediaStoreError) throw error;
+      throw new MediaStoreError("corrupt");
     }
   }
 
@@ -224,6 +295,63 @@ export class MediaStore {
       if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
       throw error;
     }
+  }
+
+  async readMerginProtectedPromotionOutcome(
+    requestIdInput: string,
+  ): Promise<MerginProtectedPromotionOutcomeV1 | undefined> {
+    const requestId = UuidSchema.parse(requestIdInput);
+    try {
+      const outcome = MerginProtectedPromotionOutcomeV1Schema.parse(
+        await this.readJson(this.merginPromotionOutcomePath(requestId), 65_536),
+      );
+      const { receiptSha256, ...body } = outcome;
+      if (
+        outcome.requestId !== requestId ||
+        receiptSha256 !== createHash("sha256").update(canonicalJson(body), "utf8").digest("hex")
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      return outcome;
+    } catch (error) {
+      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
+      if (error instanceof MediaStoreError) throw error;
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
+  async saveMerginProtectedPromotionOutcome(
+    outcomeInput: MerginProtectedPromotionOutcomeV1,
+  ): Promise<MerginProtectedPromotionOutcomeV1> {
+    const outcome = MerginProtectedPromotionOutcomeV1Schema.parse(outcomeInput);
+    const { receiptSha256, ...body } = outcome;
+    if (
+      receiptSha256 !== createHash("sha256").update(canonicalJson(body), "utf8").digest("hex")
+    ) {
+      throw new MediaStoreError("conflict");
+    }
+    const path = this.merginPromotionOutcomePath(outcome.requestId);
+    const bytes = this.jsonBytes(outcome);
+    if (!(await this.writeAtomicExclusive(path, bytes))) {
+      await this.assertExactFile(path, bytes, 65_536);
+    }
+    return outcome;
+  }
+
+  async readProtectedObjectTombstoneEvidence(
+    sha256Input: string,
+  ): Promise<ProtectedObjectTombstoneEvidence | undefined> {
+    const digest = Sha256Schema.parse(sha256Input);
+    return this.withObjectLock(digest, async () => {
+      const tombstone = await this.readObjectTombstone(digest);
+      return tombstone
+          ? {
+            cleanupRequestId: tombstone.cleanupRequestId,
+            targetBindingSha256: tombstone.targetBindingSha256,
+            object: tombstone.object,
+          }
+        : undefined;
+    });
   }
 
   async rejectUpload(recordInput: RejectedUploadRecord): Promise<RejectedUploadRecord> {
@@ -255,11 +383,38 @@ export class MediaStore {
     }
   }
 
+  async withObjectLock<T>(sha256Input: string, operation: () => Promise<T>): Promise<T> {
+    const digest = Sha256Schema.parse(sha256Input);
+    const previous = this.#objectOperations.get(digest) ?? Promise.resolve();
+    let release = (): void => undefined;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#objectOperations.set(digest, current);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.#objectOperations.get(digest) === current) {
+        this.#objectOperations.delete(digest);
+      }
+    }
+  }
+
   async putStaged(uploadIdInput: string, bytes: Buffer): Promise<void> {
     const uploadId = UuidSchema.parse(uploadIdInput);
     if (bytes.length <= 0 || bytes.length > this.maximumObjectBytes) {
       throw new MediaStoreError("conflict");
     }
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    await this.withObjectLock(digest, async () => {
+      await this.assertObjectNotTombstoned(digest);
+      await this.putStagedLocked(uploadId, bytes);
+    });
+  }
+
+  private async putStagedLocked(uploadId: string, bytes: Buffer): Promise<void> {
     const path = this.stagedPath(uploadId);
     const created = await this.writeAtomicExclusive(path, bytes);
     if (!created) await this.assertExactFile(path, bytes, this.maximumObjectBytes);
@@ -275,6 +430,58 @@ export class MediaStore {
   ): Promise<FinalizedUploadRecord> {
     const authorization = UploadAuthorizationRecordSchema.parse(authorizationInput);
     const object = ObjectMetadataSchema.parse(objectInput);
+    return this.withObjectLock(object.sha256, async () => {
+      await this.assertObjectNotTombstoned(object.sha256);
+      return this.promoteLocked(authorization, object);
+    });
+  }
+
+  async ensureSourceObjectFinalized(
+    authorizationInput: UploadAuthorizationRecord,
+    objectInput: ObjectMetadata,
+    sourceBytes: Buffer,
+  ): Promise<FinalizedUploadRecord> {
+    const authorization = UploadAuthorizationRecordSchema.parse(authorizationInput);
+    const object = ObjectMetadataSchema.parse(objectInput);
+    if (
+      sourceBytes.length !== object.byteSize ||
+      sourceBytes.length !== authorization.expectedByteSize ||
+      createHash("sha256").update(sourceBytes).digest("hex") !== object.sha256 ||
+      object.sha256 !== authorization.expectedSha256 ||
+      object.mimeType !== authorization.expectedMimeType ||
+      object.width !== authorization.expectedWidth ||
+      object.height !== authorization.expectedHeight
+    ) {
+      throw new MediaStoreError("conflict");
+    }
+    return this.withUploadLock(authorization.uploadId, async () => {
+      const retained = await this.readFinalized(authorization.uploadId);
+      if (retained) this.assertSameObjectEvidence(retained.object, object);
+      return this.withObjectLock(object.sha256, async () => {
+        // A purge tombstone is the permanent decision for this digest. Check
+        // it before even creating a staged primary-store file, and retain the
+        // same digest lock until the finalized record is independently read.
+        await this.assertObjectNotTombstoned(object.sha256);
+        let finalized = await this.readVerifiedFinalizedLocked(authorization.uploadId);
+        if (!finalized) {
+          await this.putStagedLocked(authorization.uploadId, sourceBytes);
+          finalized = await this.promoteLocked(authorization, object);
+        }
+        const verified = await this.readVerifiedFinalizedLocked(authorization.uploadId);
+        if (!verified || !this.objectMetadataEqual(verified.object, finalized.object)) {
+          throw new MediaStoreError("corrupt");
+        }
+        const protectedObject = await this.readVerifiedObjectLocked(object.sha256);
+        if (!protectedObject.bytes.equals(sourceBytes)) throw new MediaStoreError("corrupt");
+        return verified;
+      });
+    });
+  }
+
+  private async promoteLocked(
+    authorization: UploadAuthorizationRecord,
+    object: ObjectMetadata,
+  ): Promise<FinalizedUploadRecord> {
     const stagedPath = this.stagedPath(authorization.uploadId);
     const objectPath = this.objectPath(object.sha256);
     const metadataPath = this.objectMetadataPath(object.sha256);
@@ -297,7 +504,7 @@ export class MediaStore {
       this.assertSameObjectEvidence(existing, object);
       stableObject = existing;
     }
-    const verifiedObject = await this.readVerifiedObject(object.sha256);
+    const verifiedObject = await this.readVerifiedObjectLocked(object.sha256);
     if (!this.objectMetadataEqual(verifiedObject.metadata, stableObject)) {
       throw new MediaStoreError("corrupt");
     }
@@ -321,11 +528,33 @@ export class MediaStore {
 
   async readVerifiedFinalized(uploadIdInput: string): Promise<FinalizedUploadRecord | undefined> {
     const uploadId = UuidSchema.parse(uploadIdInput);
+    return this.withUploadLock(uploadId, () =>
+      this.readVerifiedFinalizedWhileUploadLocked(uploadId)
+    );
+  }
+
+  async readVerifiedFinalizedWhileUploadLocked(
+    uploadIdInput: string,
+  ): Promise<FinalizedUploadRecord | undefined> {
+    const uploadId = UuidSchema.parse(uploadIdInput);
     const finalized = await this.readFinalized(uploadId);
     if (!finalized) return undefined;
-    let verified: Awaited<ReturnType<MediaStore["readVerifiedObject"]>>;
+    return this.withObjectLock(finalized.object.sha256, async () => {
+      if (await this.readObjectTombstone(finalized.object.sha256)) {
+        throw new MediaStoreError("not_found");
+      }
+      return this.readVerifiedFinalizedLocked(uploadId);
+    });
+  }
+
+  private async readVerifiedFinalizedLocked(
+    uploadId: string,
+  ): Promise<FinalizedUploadRecord | undefined> {
+    const finalized = await this.readFinalized(uploadId);
+    if (!finalized) return undefined;
+    let verified: Awaited<ReturnType<MediaStore["readVerifiedObjectLocked"]>>;
     try {
-      verified = await this.readVerifiedObject(finalized.object.sha256);
+      verified = await this.readVerifiedObjectLocked(finalized.object.sha256);
     } catch (error) {
       if (error instanceof MediaStoreError && error.code === "not_found") {
         throw new MediaStoreError("corrupt");
@@ -344,6 +573,16 @@ export class MediaStore {
     bytes: Buffer;
   }> {
     const sha256 = Sha256Schema.parse(sha256Input);
+    return this.withObjectLock(sha256, async () => {
+      if (await this.readObjectTombstone(sha256)) throw new MediaStoreError("not_found");
+      return this.readVerifiedObjectLocked(sha256);
+    });
+  }
+
+  private async readVerifiedObjectLocked(sha256: string): Promise<{
+    metadata: ObjectMetadata;
+    bytes: Buffer;
+  }> {
     const metadata = ObjectMetadataSchema.parse(
       await this.readJson(this.objectMetadataPath(sha256), 65_536),
     );
@@ -363,45 +602,78 @@ export class MediaStore {
     now: () => Date = () => new Date(),
   ): Promise<MediaCleanupGatewayReceipt> {
     const request = MediaCleanupPurgeRequestSchema.parse(requestInput);
-    const lockKey = request.target.kind === "STAGED_UPLOAD"
-      ? `staged:${request.target.uploadId}`
-      : `object:${request.target.sha256}`;
-    return this.withCleanupLock(lockKey, async () => {
-      const replay = await this.readCleanupReceipt(request.cleanupRequestId);
-      if (replay) {
-        this.assertReceiptMatchesRequest(replay, request);
-        return replay;
-      }
+    return this.withCleanupLock(request.cleanupRequestId, () =>
+      request.target.kind === "STAGED_UPLOAD"
+        ? this.withUploadLock(request.target.uploadId, () =>
+            this.purgeCleanupTargetLocked(request, now))
+        : this.withObjectLock(request.target.sha256, () =>
+            this.purgeCleanupTargetLocked(request, now))
+    );
+  }
 
-      let preparation = await this.readCleanupPreparation(request.cleanupRequestId);
-      if (preparation) {
-        this.assertCleanupAuthorizationMatches(preparation.request, request);
+  private async purgeCleanupTargetLocked(
+    request: MediaCleanupPurgeRequest,
+    now: () => Date,
+  ): Promise<MediaCleanupGatewayReceipt> {
+    const replay = await this.readCleanupReceipt(request.cleanupRequestId);
+    let preparation = await this.readCleanupPreparation(request.cleanupRequestId);
+    if (preparation) {
+      this.assertCleanupAuthorizationMatches(preparation.request, request);
+    }
+    if (request.target.kind === "PROTECTED_OBJECT") {
+      const tombstone = await this.readObjectTombstone(request.target.sha256);
+      if (!preparation && tombstone) {
+        this.assertCleanupAuthorizationMatches(tombstone.cleanupRequest, request);
+        preparation = CleanupPreparationSchema.parse({
+          schemaVersion: 1,
+          request: tombstone.cleanupRequest,
+          disposition: "PRESENT",
+          objectMetadata: tombstone.object,
+          preparedAt: tombstone.preparedAt,
+        });
+        await this.persistCleanupPreparation(preparation);
+      } else if (!preparation) {
+        preparation = await this.buildCleanupPreparation(request, now);
+        // This tombstone is the first durable decision after in-memory target
+        // and lease verification. A crash before preparation persistence can
+        // therefore never allow the digest to be promoted again.
+        await this.ensureProtectedObjectTombstone(preparation);
+        await this.persistCleanupPreparation(preparation);
       } else {
-        preparation = await this.prepareCleanup(request, now);
+        await this.ensureProtectedObjectTombstone(preparation);
       }
-      await this.resumePreparedCleanup(preparation);
-      const completedAt = IsoDateTimeSchema.parse(now().toISOString());
-      const receipt = MediaCleanupGatewayReceiptSchema.parse({
-        schemaVersion: 1,
-        cleanupRequestId: request.cleanupRequestId,
-        leaseToken: preparation.request.leaseToken,
-        workerInstanceId: preparation.request.workerInstanceId,
-        targetBindingSha256: request.targetBindingSha256,
-        targetKind: request.target.kind,
-        storageKey: request.target.storageKey,
-        sha256: request.target.sha256,
-        byteSize: request.target.byteSize,
-        outcome: preparation.disposition === "PRESENT" ? "DELETED" : "ABSENT",
-        preparedAt: preparation.preparedAt,
-        completedAt,
-      });
-      const receiptBytes = this.jsonBytes(receipt);
-      const receiptPath = this.cleanupReceiptPath(request.cleanupRequestId);
-      if (!(await this.writeAtomicExclusive(receiptPath, receiptBytes))) {
-        await this.assertExactFile(receiptPath, receiptBytes, 65_536);
-      }
-      return receipt;
+    } else if (!preparation) {
+      preparation = await this.buildCleanupPreparation(request, now);
+      await this.persistCleanupPreparation(preparation);
+    }
+    if (replay) {
+      this.assertReceiptMatchesRequest(replay, request);
+      return replay;
+    }
+
+    if (!preparation) throw new MediaStoreError("corrupt");
+    await this.resumePreparedCleanup(preparation);
+    const completedAt = IsoDateTimeSchema.parse(now().toISOString());
+    const receipt = MediaCleanupGatewayReceiptSchema.parse({
+      schemaVersion: 1,
+      cleanupRequestId: request.cleanupRequestId,
+      leaseToken: preparation.request.leaseToken,
+      workerInstanceId: preparation.request.workerInstanceId,
+      targetBindingSha256: request.targetBindingSha256,
+      targetKind: request.target.kind,
+      storageKey: request.target.storageKey,
+      sha256: request.target.sha256,
+      byteSize: request.target.byteSize,
+      outcome: preparation.disposition === "PRESENT" ? "DELETED" : "ABSENT",
+      preparedAt: preparation.preparedAt,
+      completedAt,
     });
+    const receiptBytes = this.jsonBytes(receipt);
+    const receiptPath = this.cleanupReceiptPath(request.cleanupRequestId);
+    if (!(await this.writeAtomicExclusive(receiptPath, receiptBytes))) {
+      await this.assertExactFile(receiptPath, receiptBytes, 65_536);
+    }
+    return receipt;
   }
 
   private async withCleanupLock<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -420,7 +692,7 @@ export class MediaStore {
     }
   }
 
-  private async prepareCleanup(
+  private async buildCleanupPreparation(
     request: MediaCleanupPurgeRequest,
     now: () => Date,
   ): Promise<CleanupPreparation> {
@@ -428,7 +700,7 @@ export class MediaStore {
     let objectMetadata: ObjectMetadata | null = null;
     let uploadAuthorization: UploadAuthorizationRecord | undefined;
     if (request.target.kind === "PROTECTED_OBJECT") {
-      const verified = await this.readVerifiedObject(request.target.sha256);
+      const verified = await this.readVerifiedObjectLocked(request.target.sha256);
       this.assertObjectTargetMatchesMetadata(request.target, verified.metadata);
       disposition = "PRESENT";
       objectMetadata = verified.metadata;
@@ -484,12 +756,17 @@ export class MediaStore {
       objectMetadata,
       preparedAt,
     });
+    return preparation;
+  }
+
+  private async persistCleanupPreparation(
+    preparation: CleanupPreparation,
+  ): Promise<void> {
     const bytes = this.jsonBytes(preparation);
-    const path = this.cleanupPreparationPath(request.cleanupRequestId);
+    const path = this.cleanupPreparationPath(preparation.request.cleanupRequestId);
     if (!(await this.writeAtomicExclusive(path, bytes))) {
       await this.assertExactFile(path, bytes, 65_536);
     }
-    return preparation;
   }
 
   private async resumePreparedCleanup(preparation: CleanupPreparation): Promise<void> {
@@ -604,6 +881,69 @@ export class MediaStore {
     }
   }
 
+  private async ensureProtectedObjectTombstone(
+    preparation: CleanupPreparation,
+  ): Promise<ProtectedObjectTombstone> {
+    const request = preparation.request;
+    if (
+      request.target.kind !== "PROTECTED_OBJECT" ||
+      preparation.disposition !== "PRESENT" ||
+      preparation.objectMetadata === null
+    ) {
+      throw new MediaStoreError("corrupt");
+    }
+    const tombstone = ProtectedObjectTombstoneSchema.parse({
+      schemaVersion: 1,
+      sha256: request.target.sha256,
+      cleanupRequestId: request.cleanupRequestId,
+      targetBindingSha256: request.targetBindingSha256,
+      cleanupRequest: request,
+      object: preparation.objectMetadata,
+      preparedAt: preparation.preparedAt,
+    });
+    const path = this.objectTombstonePath(request.target.sha256);
+    await this.ensurePrivateDirectory(dirname(path));
+    if (!(await this.writeAtomicExclusive(path, this.jsonBytes(tombstone)))) {
+      const retained = await this.readObjectTombstone(request.target.sha256);
+      if (!retained || canonicalJson(retained) !== canonicalJson(tombstone)) {
+        throw new MediaStoreError("conflict");
+      }
+      return retained;
+    }
+    return tombstone;
+  }
+
+  private async assertObjectNotTombstoned(sha256: string): Promise<void> {
+    if (await this.readObjectTombstone(sha256)) throw new MediaStoreError("tombstoned");
+  }
+
+  private async readObjectTombstone(
+    sha256Input: string,
+  ): Promise<ProtectedObjectTombstone | undefined> {
+    const digest = Sha256Schema.parse(sha256Input);
+    let bytes: Buffer;
+    try {
+      bytes = await this.readFile(this.objectTombstonePath(digest), 65_536);
+    } catch (error) {
+      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
+      throw error;
+    }
+    try {
+      const tombstone = ProtectedObjectTombstoneSchema.parse(
+        JSON.parse(bytes.toString("utf8")) as unknown,
+      );
+      if (
+        tombstone.sha256 !== digest ||
+        !bytes.equals(this.jsonBytes(tombstone))
+      ) {
+        throw new Error("noncanonical or misbound tombstone");
+      }
+      return tombstone;
+    } catch {
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
   private async readCleanupPreparation(requestId: string): Promise<CleanupPreparation | undefined> {
     try {
       return CleanupPreparationSchema.parse(
@@ -652,12 +992,20 @@ export class MediaStore {
     return join(this.#cleanupReceipts, `${requestId}.json`);
   }
 
+  private merginPromotionOutcomePath(requestId: string): string {
+    return join(this.#merginPromotionOutcomes, `${requestId}.json`);
+  }
+
   private objectPath(sha256: string): string {
     return join(this.#objects, sha256.slice(0, 2), sha256);
   }
 
   private objectMetadataPath(sha256: string): string {
     return join(this.#objectMetadata, sha256.slice(0, 2), `${sha256}.json`);
+  }
+
+  private objectTombstonePath(sha256: string): string {
+    return join(this.#tombstones, sha256.slice(0, 2), `${sha256}.json`);
   }
 
   private jsonBytes(value: unknown): Buffer {
@@ -871,6 +1219,7 @@ export class MediaStore {
       this.#rejected,
       this.#cleanupPreparations,
       this.#cleanupReceipts,
+      this.#merginPromotionOutcomes,
     ]) {
       await this.recoverTemporaryFilesInDirectory(path);
     }
@@ -886,6 +1235,148 @@ export class MediaStore {
         await this.assertPrivateDirectory(path);
         await this.recoverTemporaryFilesInDirectory(path);
       }
+    }
+    await this.recoverAndValidateTombstones();
+  }
+
+  private async recoverAndValidateTombstones(): Promise<void> {
+    await this.recoverTemporaryFilesInDirectory(this.#tombstones);
+    for (const prefixEntry of await readdir(this.#tombstones, { withFileTypes: true })) {
+      if (
+        !/^[a-f0-9]{2}$/u.test(prefixEntry.name) ||
+        !prefixEntry.isDirectory() ||
+        prefixEntry.isSymbolicLink()
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      const prefixPath = join(this.#tombstones, prefixEntry.name);
+      await this.assertPrivateDirectory(prefixPath);
+      await this.recoverTemporaryFilesInDirectory(prefixPath);
+      for (const entry of await readdir(prefixPath, { withFileTypes: true })) {
+        const match = /^([a-f0-9]{64})\.json$/u.exec(entry.name);
+        if (
+          !match ||
+          match[1]!.slice(0, 2) !== prefixEntry.name ||
+          !entry.isFile() ||
+          entry.isSymbolicLink()
+        ) {
+          throw new MediaStoreError("corrupt");
+        }
+        await this.readObjectTombstone(match[1]!);
+      }
+    }
+  }
+
+  private async adoptRetainedCleanupPreparations(): Promise<void> {
+    const retainedRequestIds = new Set<string>();
+    for (const entry of await readdir(this.#cleanupPreparations, { withFileTypes: true })) {
+      const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/u
+        .exec(entry.name);
+      if (!match || !entry.isFile() || entry.isSymbolicLink()) {
+        throw new MediaStoreError("corrupt");
+      }
+      const requestId = match[1]!;
+      retainedRequestIds.add(requestId);
+      const preparation = await this.readCleanupPreparation(requestId);
+      if (!preparation) throw new MediaStoreError("corrupt");
+      const receipt = await this.readCleanupReceipt(requestId);
+      if (receipt) this.assertReceiptMatchesPreparation(receipt, preparation);
+      if (preparation.request.target.kind !== "PROTECTED_OBJECT") continue;
+      await this.withObjectLock(preparation.request.target.sha256, async () => {
+        await this.ensureProtectedObjectTombstone(preparation);
+        await this.validateRetainedProtectedCleanupState(preparation);
+        await this.resumeCompletedRetainedProtectedCleanup(preparation);
+      });
+    }
+    for (const entry of await readdir(this.#cleanupReceipts, { withFileTypes: true })) {
+      const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/u
+        .exec(entry.name);
+      if (
+        !match ||
+        !entry.isFile() ||
+        entry.isSymbolicLink() ||
+        !retainedRequestIds.has(match[1]!)
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      if (!(await this.readCleanupReceipt(match[1]!))) throw new MediaStoreError("corrupt");
+    }
+    for (const entry of await readdir(this.#merginPromotionOutcomes, { withFileTypes: true })) {
+      const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/u
+        .exec(entry.name);
+      if (!match || !entry.isFile() || entry.isSymbolicLink()) {
+        throw new MediaStoreError("corrupt");
+      }
+      if (!(await this.readMerginProtectedPromotionOutcome(match[1]!))) {
+        throw new MediaStoreError("corrupt");
+      }
+    }
+  }
+
+  private assertReceiptMatchesPreparation(
+    receipt: MediaCleanupGatewayReceipt,
+    preparation: CleanupPreparation,
+  ): void {
+    this.assertReceiptMatchesRequest(receipt, preparation.request);
+    if (
+      receipt.leaseToken !== preparation.request.leaseToken ||
+      receipt.workerInstanceId !== preparation.request.workerInstanceId ||
+      receipt.preparedAt !== preparation.preparedAt ||
+      receipt.outcome !== (preparation.disposition === "PRESENT" ? "DELETED" : "ABSENT") ||
+      new Date(receipt.completedAt).getTime() < new Date(receipt.preparedAt).getTime()
+    ) {
+      throw new MediaStoreError("corrupt");
+    }
+  }
+
+  private async validateRetainedProtectedCleanupState(
+    preparation: CleanupPreparation,
+  ): Promise<void> {
+    const target = preparation.request.target;
+    if (target.kind !== "PROTECTED_OBJECT" || preparation.objectMetadata === null) {
+      throw new MediaStoreError("corrupt");
+    }
+    const bytes = await this.readOptionalFile(
+      this.objectPath(target.sha256),
+      this.maximumObjectBytes,
+    );
+    const metadata = await this.readOptionalObjectMetadata(target.sha256);
+    if (
+      bytes &&
+      (bytes.length !== target.byteSize ||
+        createHash("sha256").update(bytes).digest("hex") !== target.sha256)
+    ) {
+      throw new MediaStoreError("corrupt");
+    }
+    if (metadata) {
+      this.assertSameObjectEvidence(metadata, preparation.objectMetadata);
+    }
+  }
+
+  private async resumeCompletedRetainedProtectedCleanup(
+    preparation: CleanupPreparation,
+  ): Promise<void> {
+    const target = preparation.request.target;
+    if (target.kind !== "PROTECTED_OBJECT" || preparation.objectMetadata === null) {
+      throw new MediaStoreError("corrupt");
+    }
+    const bytes = await this.readOptionalFile(
+      this.objectPath(target.sha256),
+      this.maximumObjectBytes,
+    );
+    if (bytes) {
+      if (
+        bytes.length !== target.byteSize ||
+        createHash("sha256").update(bytes).digest("hex") !== target.sha256
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      await this.removeFileAndSync(this.objectPath(target.sha256));
+    }
+    const metadata = await this.readOptionalObjectMetadata(target.sha256);
+    if (metadata) {
+      this.assertSameObjectEvidence(metadata, preparation.objectMetadata);
+      await this.removeFileAndSync(this.objectMetadataPath(target.sha256));
     }
   }
 

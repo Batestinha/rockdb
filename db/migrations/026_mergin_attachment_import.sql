@@ -71,7 +71,10 @@ CREATE TYPE rockdev.mergin_attachment_import_event_kind AS ENUM (
   'FAILED',
   'STALE',
   'QUARANTINED',
-  'RECEIPT_BOUND',
+  'SOURCE_RECEIPT_BOUND',
+  'PROMOTION_INTENT_STARTED',
+  'PROTECTED_RECEIPT_BOUND',
+  'PROMOTION_REJECTED',
   'COMPLETED',
   'REPLAYED'
 );
@@ -155,6 +158,14 @@ CREATE TABLE rockdev.mergin_attachment_imports (
   last_failure_at timestamptz,
   next_attempt_at timestamptz,
   version_created_at timestamptz,
+  manifest_file_change_kind rockdev.mergin_source_change_kind CHECK (
+    manifest_file_change_kind IS NULL
+    OR manifest_file_change_kind IN ('ADDED', 'UPDATED')
+  ),
+  previous_manifest_file_sha1 text CHECK (
+    previous_manifest_file_sha1 IS NULL
+    OR previous_manifest_file_sha1 ~ '^[a-f0-9]{40}$'
+  ),
   manifest_file_sha1 text CHECK (
     manifest_file_sha1 IS NULL OR manifest_file_sha1 ~ '^[a-f0-9]{40}$'
   ),
@@ -190,11 +201,33 @@ CREATE TABLE rockdev.mergin_attachment_imports (
   gateway_request_sha256 text CHECK (
     gateway_request_sha256 IS NULL OR gateway_request_sha256 ~ '^[a-f0-9]{64}$'
   ),
-  gateway_receipt jsonb CHECK (
-    gateway_receipt IS NULL OR jsonb_typeof(gateway_receipt) = 'object'
+  source_gateway_receipt jsonb CHECK (
+    source_gateway_receipt IS NULL OR jsonb_typeof(source_gateway_receipt) = 'object'
   ),
-  gateway_receipt_sha256 text CHECK (
-    gateway_receipt_sha256 IS NULL OR gateway_receipt_sha256 ~ '^[a-f0-9]{64}$'
+  source_gateway_receipt_sha256 text CHECK (
+    source_gateway_receipt_sha256 IS NULL
+    OR source_gateway_receipt_sha256 ~ '^[a-f0-9]{64}$'
+  ),
+  promotion_intent jsonb CHECK (
+    promotion_intent IS NULL OR jsonb_typeof(promotion_intent) = 'object'
+  ),
+  promotion_intent_sha256 text CHECK (
+    promotion_intent_sha256 IS NULL OR promotion_intent_sha256 ~ '^[a-f0-9]{64}$'
+  ),
+  protected_gateway_receipt jsonb CHECK (
+    protected_gateway_receipt IS NULL
+    OR jsonb_typeof(protected_gateway_receipt) = 'object'
+  ),
+  protected_gateway_receipt_sha256 text CHECK (
+    protected_gateway_receipt_sha256 IS NULL
+    OR protected_gateway_receipt_sha256 ~ '^[a-f0-9]{64}$'
+  ),
+  promotion_rejection jsonb CHECK (
+    promotion_rejection IS NULL OR jsonb_typeof(promotion_rejection) = 'object'
+  ),
+  promotion_rejection_sha256 text CHECK (
+    promotion_rejection_sha256 IS NULL
+    OR promotion_rejection_sha256 ~ '^[a-f0-9]{64}$'
   ),
   quarantine_code rockdev.mergin_attachment_quarantine_code,
   terminal_evidence jsonb CHECK (
@@ -225,6 +258,7 @@ CREATE TABLE rockdev.mergin_attachment_imports (
   CHECK (
     (gateway_request IS NULL) = (gateway_request_sha256 IS NULL)
     AND (gateway_request IS NULL) = (version_created_at IS NULL)
+    AND (gateway_request IS NULL) = (manifest_file_change_kind IS NULL)
     AND (gateway_request IS NULL) = (manifest_file_sha1 IS NULL)
     AND (gateway_request IS NULL) = (manifest_file_byte_size IS NULL)
     AND (gateway_request IS NULL) = (derived_sha256 IS NULL)
@@ -236,19 +270,73 @@ CREATE TABLE rockdev.mergin_attachment_imports (
     AND (gateway_request IS NULL) = (pixel_decoder_sha256 IS NULL)
   ),
   CHECK (
+    (gateway_request IS NULL AND previous_manifest_file_sha1 IS NULL)
+    OR (
+      gateway_request IS NOT NULL
+      AND (
+        (
+          manifest_file_change_kind = 'ADDED'
+          AND previous_manifest_file_sha1 IS NULL
+        )
+        OR (
+          manifest_file_change_kind = 'UPDATED'
+          AND previous_manifest_file_sha1 IS NOT NULL
+          AND previous_manifest_file_sha1 <> manifest_file_sha1
+        )
+      )
+    )
+  ),
+  CHECK (
     gateway_request IS NULL
     OR gateway_request_sha256 = catalog.canonical_json_sha256(gateway_request)
   ),
-  CHECK ((gateway_receipt IS NULL) = (gateway_receipt_sha256 IS NULL)),
-  CHECK (gateway_receipt IS NULL OR gateway_request IS NOT NULL),
   CHECK (
-    gateway_receipt IS NULL OR (
-      gateway_receipt ? 'receiptSha256'
+    (source_gateway_receipt IS NULL) = (source_gateway_receipt_sha256 IS NULL)
+  ),
+  CHECK (source_gateway_receipt IS NULL OR gateway_request IS NOT NULL),
+  CHECK (
+    source_gateway_receipt IS NULL OR (
+      source_gateway_receipt ? 'receiptSha256'
       AND
-      gateway_receipt_sha256 =
-        catalog.canonical_json_sha256(gateway_receipt - 'receiptSha256')
-      AND gateway_receipt ->> 'receiptSha256' = gateway_receipt_sha256
+      source_gateway_receipt_sha256 =
+        catalog.canonical_json_sha256(source_gateway_receipt - 'receiptSha256')
+      AND source_gateway_receipt ->> 'receiptSha256' = source_gateway_receipt_sha256
     )
+  ),
+  CHECK ((promotion_intent IS NULL) = (promotion_intent_sha256 IS NULL)),
+  CHECK (promotion_intent IS NULL OR source_gateway_receipt IS NOT NULL),
+  CHECK (
+    promotion_intent IS NULL
+    OR promotion_intent_sha256 = catalog.canonical_json_sha256(promotion_intent)
+  ),
+  CHECK (
+    (protected_gateway_receipt IS NULL) =
+      (protected_gateway_receipt_sha256 IS NULL)
+  ),
+  CHECK (protected_gateway_receipt IS NULL OR promotion_intent IS NOT NULL),
+  CHECK (
+    protected_gateway_receipt IS NULL OR (
+      protected_gateway_receipt ? 'receiptSha256'
+      AND protected_gateway_receipt_sha256 =
+        catalog.canonical_json_sha256(protected_gateway_receipt - 'receiptSha256')
+      AND protected_gateway_receipt ->> 'receiptSha256' =
+        protected_gateway_receipt_sha256
+    )
+  ),
+  CHECK (
+    (promotion_rejection IS NULL) = (promotion_rejection_sha256 IS NULL)
+  ),
+  CHECK (promotion_rejection IS NULL OR promotion_intent IS NOT NULL),
+  CHECK (
+    promotion_rejection IS NULL OR (
+      promotion_rejection ? 'receiptSha256'
+      AND promotion_rejection_sha256 =
+        catalog.canonical_json_sha256(promotion_rejection - 'receiptSha256')
+      AND promotion_rejection ->> 'receiptSha256' = promotion_rejection_sha256
+    )
+  ),
+  CHECK (
+    protected_gateway_receipt IS NULL OR promotion_rejection IS NULL
   ),
   CHECK ((terminal_evidence IS NULL) = (terminal_evidence_sha256 IS NULL)),
   CHECK (
@@ -257,7 +345,7 @@ CREATE TABLE rockdev.mergin_attachment_imports (
   ),
   CHECK (
     (state = 'COMPLETED') = (completed_at IS NOT NULL)
-    AND (state <> 'COMPLETED' OR gateway_receipt IS NOT NULL)
+    AND (state <> 'COMPLETED' OR protected_gateway_receipt IS NOT NULL)
   ),
   CHECK (
     (state IN ('STALE', 'QUARANTINED', 'COMPLETED')) = (terminal_at IS NOT NULL)
@@ -432,6 +520,8 @@ BEGIN
     NEW.gateway_request IS DISTINCT FROM OLD.gateway_request
     OR NEW.gateway_request_sha256 IS DISTINCT FROM OLD.gateway_request_sha256
     OR NEW.version_created_at IS DISTINCT FROM OLD.version_created_at
+    OR NEW.manifest_file_change_kind IS DISTINCT FROM OLD.manifest_file_change_kind
+    OR NEW.previous_manifest_file_sha1 IS DISTINCT FROM OLD.previous_manifest_file_sha1
     OR NEW.manifest_file_sha1 IS DISTINCT FROM OLD.manifest_file_sha1
     OR NEW.manifest_file_byte_size IS DISTINCT FROM OLD.manifest_file_byte_size
     OR NEW.derived_sha256 IS DISTINCT FROM OLD.derived_sha256
@@ -444,11 +534,30 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'staged Mergin attachment evidence is immutable';
   END IF;
-  IF OLD.gateway_receipt IS NOT NULL AND (
-    NEW.gateway_receipt IS DISTINCT FROM OLD.gateway_receipt
-    OR NEW.gateway_receipt_sha256 IS DISTINCT FROM OLD.gateway_receipt_sha256
+  IF OLD.source_gateway_receipt IS NOT NULL AND (
+    NEW.source_gateway_receipt IS DISTINCT FROM OLD.source_gateway_receipt
+    OR NEW.source_gateway_receipt_sha256 IS DISTINCT FROM OLD.source_gateway_receipt_sha256
   ) THEN
-    RAISE EXCEPTION 'Mergin attachment gateway receipt is immutable';
+    RAISE EXCEPTION 'Mergin attachment source receipt is immutable';
+  END IF;
+  IF OLD.promotion_intent IS NOT NULL AND (
+    NEW.promotion_intent IS DISTINCT FROM OLD.promotion_intent
+    OR NEW.promotion_intent_sha256 IS DISTINCT FROM OLD.promotion_intent_sha256
+  ) THEN
+    RAISE EXCEPTION 'Mergin attachment promotion intent is immutable';
+  END IF;
+  IF OLD.protected_gateway_receipt IS NOT NULL AND (
+    NEW.protected_gateway_receipt IS DISTINCT FROM OLD.protected_gateway_receipt
+    OR NEW.protected_gateway_receipt_sha256 IS DISTINCT FROM
+      OLD.protected_gateway_receipt_sha256
+  ) THEN
+    RAISE EXCEPTION 'Mergin attachment protected receipt is immutable';
+  END IF;
+  IF OLD.promotion_rejection IS NOT NULL AND (
+    NEW.promotion_rejection IS DISTINCT FROM OLD.promotion_rejection
+    OR NEW.promotion_rejection_sha256 IS DISTINCT FROM OLD.promotion_rejection_sha256
+  ) THEN
+    RAISE EXCEPTION 'Mergin attachment promotion rejection is immutable';
   END IF;
   RETURN NEW;
 END;
@@ -776,6 +885,9 @@ BEGIN
   IF request.state IN ('STALE', 'QUARANTINED', 'COMPLETED') THEN
     RETURN request.state = 'STALE';
   END IF;
+  IF request.promotion_intent IS NOT NULL THEN
+    RAISE EXCEPTION 'promotion-intent Mergin attachment must resolve storage before terminal state';
+  END IF;
   detail := jsonb_build_object(
     'schemaVersion', 1,
     'reason', 'source_event_row_path_no_longer_current',
@@ -842,13 +954,17 @@ BEGIN
     LIMIT 1;
     IF NOT FOUND THEN RETURN NULL; END IF;
 
-    IF NOT rockdev.mergin_attachment_import_source_is_current(request.id) THEN
+    IF request.promotion_intent IS NULL
+       AND NOT rockdev.mergin_attachment_import_source_is_current(request.id) THEN
       PERFORM rockdev.mark_mergin_attachment_import_stale(
         request.id, target_worker_instance_id, request.active_lease_token
       );
       CONTINUE;
     END IF;
-    IF request.claim_attempts >= 10 THEN
+    -- A staged request fixes all historical and decoded evidence. Its exact
+    -- gateway replay (or receipt-bound DB completion) must remain reclaimable
+    -- even when staging used the tenth and final external-work attempt.
+    IF request.claim_attempts >= 10 AND request.gateway_request IS NULL THEN
       detail := jsonb_build_object(
         'schemaVersion', 1, 'reason', 'claim_attempts_exhausted',
         'claimAttempts', request.claim_attempts
@@ -884,7 +1000,8 @@ BEGIN
         active_lease_token = lease_token,
         active_worker_instance_id = target_worker_instance_id,
         lease_expires_at = clock_timestamp() + target_lease_duration,
-        claim_attempts = claim_attempts + 1,
+        claim_attempts = claim_attempts +
+          CASE WHEN gateway_request IS NULL THEN 1 ELSE 0 END,
         next_attempt_at = NULL
     WHERE id = request.id
     RETURNING * INTO request;
@@ -931,7 +1048,11 @@ BEGIN
         'width', request.submitted_width,
         'height', request.submitted_height
       ),
-      'stagedRequest', request.gateway_request
+      'stagedRequest', request.gateway_request,
+      'sourceReceipt', request.source_gateway_receipt,
+      'promotionIntent', request.promotion_intent,
+      'protectedReceipt', request.protected_gateway_receipt,
+      'promotionRejection', request.promotion_rejection
     );
   END LOOP;
 END;
@@ -950,9 +1071,18 @@ SET search_path = pg_catalog, rockdev, catalog
 AS $$
 DECLARE
   request rockdev.mergin_attachment_imports%ROWTYPE;
+  source_project_id rockdev.mergin_projects.id%TYPE;
   expected_gateway_request jsonb;
   evidence_key_count integer;
+  evidence_version_created_at timestamptz;
 BEGIN
+  SELECT local_project_id INTO STRICT source_project_id
+  FROM rockdev.mergin_attachment_imports
+  WHERE id = target_import_id;
+  PERFORM project.id
+  FROM rockdev.mergin_projects AS project
+  WHERE project.id = source_project_id
+  FOR UPDATE;
   SELECT * INTO STRICT request
   FROM rockdev.mergin_attachment_imports
   WHERE id = target_import_id
@@ -963,6 +1093,19 @@ BEGIN
      OR request.lease_expires_at <= clock_timestamp() THEN
     RAISE EXCEPTION 'Mergin attachment stage lease is not active';
   END IF;
+  PERFORM site.id
+  FROM rockdev.boulders AS boulder
+  JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+  WHERE boulder.id = request.source_boulder_id
+  FOR UPDATE OF site;
+  PERFORM boulder.id
+  FROM rockdev.boulders AS boulder
+  WHERE boulder.id = request.source_boulder_id
+  FOR UPDATE;
+  PERFORM submission.id
+  FROM rockdev.photo_submissions AS submission
+  WHERE submission.id = request.photo_submission_id
+  FOR UPDATE;
   IF NOT rockdev.mergin_attachment_import_source_is_current(target_import_id) THEN
     PERFORM rockdev.mark_mergin_attachment_import_stale(
       request.id, request.active_worker_instance_id, target_lease_token
@@ -974,9 +1117,25 @@ BEGIN
     RAISE EXCEPTION 'Mergin attachment derived evidence is invalid';
   END IF;
   SELECT count(*) INTO evidence_key_count FROM jsonb_object_keys(target_evidence);
-  IF evidence_key_count <> 11
+  IF jsonb_typeof(target_evidence -> 'versionCreatedAt') IS DISTINCT FROM 'string' THEN
+    RAISE EXCEPTION 'Mergin attachment versionCreatedAt is invalid';
+  END IF;
+  BEGIN
+    evidence_version_created_at := (target_evidence ->> 'versionCreatedAt')::timestamptz;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'Mergin attachment versionCreatedAt is invalid';
+  END;
+  IF NOT isfinite(evidence_version_created_at)
+     OR target_evidence ->> 'versionCreatedAt' IS DISTINCT FROM to_char(
+       evidence_version_created_at AT TIME ZONE 'UTC',
+       'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+     ) THEN
+    RAISE EXCEPTION 'Mergin attachment versionCreatedAt is not canonical UTC milliseconds';
+  END IF;
+  IF evidence_key_count <> 13
      OR jsonb_typeof(target_evidence -> 'schemaVersion') IS DISTINCT FROM 'number'
      OR jsonb_typeof(target_evidence -> 'versionCreatedAt') IS DISTINCT FROM 'string'
+     OR jsonb_typeof(target_evidence -> 'manifestFileChangeKind') IS DISTINCT FROM 'string'
      OR jsonb_typeof(target_evidence -> 'manifestFileSha1') IS DISTINCT FROM 'string'
      OR jsonb_typeof(target_evidence -> 'manifestFileByteSize') IS DISTINCT FROM 'number'
      OR jsonb_typeof(target_evidence -> 'observedSha256') IS DISTINCT FROM 'string'
@@ -987,16 +1146,31 @@ BEGIN
      OR jsonb_typeof(target_evidence -> 'canonicalPixelSha256') IS DISTINCT FROM 'string'
      OR jsonb_typeof(target_evidence -> 'pixelDecoderSha256') IS DISTINCT FROM 'string'
      OR target_evidence ->> 'schemaVersion' <> '1'
+     OR target_evidence ->> 'manifestFileChangeKind' NOT IN ('ADDED', 'UPDATED')
      OR target_evidence ->> 'manifestFileSha1' !~ '^[a-f0-9]{40}$'
      OR target_evidence ->> 'observedSha256' !~ '^[a-f0-9]{64}$'
      OR target_evidence ->> 'canonicalPixelSha256' !~ '^[a-f0-9]{64}$'
      OR target_evidence ->> 'pixelDecoderSha256' !~ '^[a-f0-9]{64}$'
      OR target_evidence ->> 'mimeType' NOT IN ('image/jpeg', 'image/png', 'image/webp')
-     OR (target_evidence ->> 'versionCreatedAt')::timestamptz IS NULL
      OR (target_evidence ->> 'manifestFileByteSize')::bigint NOT BETWEEN 1 AND 9007199254740991
      OR (target_evidence ->> 'observedByteSize')::bigint NOT BETWEEN 1 AND 9007199254740991
      OR (target_evidence ->> 'width')::integer <= 0
      OR (target_evidence ->> 'height')::integer <= 0
+     OR (
+       target_evidence ->> 'manifestFileChangeKind' = 'ADDED'
+       AND jsonb_typeof(target_evidence -> 'previousManifestFileSha1')
+         IS DISTINCT FROM 'null'
+     )
+     OR (
+       target_evidence ->> 'manifestFileChangeKind' = 'UPDATED'
+       AND (
+         jsonb_typeof(target_evidence -> 'previousManifestFileSha1')
+           IS DISTINCT FROM 'string'
+         OR target_evidence ->> 'previousManifestFileSha1' !~ '^[a-f0-9]{40}$'
+         OR target_evidence ->> 'previousManifestFileSha1' =
+              target_evidence ->> 'manifestFileSha1'
+       )
+     )
      OR (target_evidence ->> 'manifestFileByteSize')::bigint <>
           (target_evidence ->> 'observedByteSize')::bigint
      OR (request.submitted_sha256 IS NOT NULL AND
@@ -1025,6 +1199,8 @@ BEGIN
       'projectVersion', request.project_version,
       'versionManifestSha256', request.version_manifest_sha256,
       'relativePath', request.relative_path,
+      'manifestFileChangeKind', target_evidence ->> 'manifestFileChangeKind',
+      'previousManifestFileSha1', target_evidence -> 'previousManifestFileSha1',
       'manifestFileSha1', target_evidence ->> 'manifestFileSha1',
       'manifestFileByteSize', (target_evidence ->> 'manifestFileByteSize')::bigint
     ),
@@ -1039,8 +1215,11 @@ BEGIN
     IF request.gateway_request <> target_gateway_request
        OR request.gateway_request_sha256 <>
           catalog.canonical_json_sha256(target_gateway_request)
-       OR request.version_created_at <>
-          (target_evidence ->> 'versionCreatedAt')::timestamptz
+       OR request.version_created_at <> evidence_version_created_at
+       OR request.manifest_file_change_kind IS DISTINCT FROM
+          (target_evidence ->> 'manifestFileChangeKind')::rockdev.mergin_source_change_kind
+       OR request.previous_manifest_file_sha1 IS DISTINCT FROM
+          target_evidence ->> 'previousManifestFileSha1'
        OR request.manifest_file_sha1 <> target_evidence ->> 'manifestFileSha1'
        OR request.manifest_file_byte_size <>
           (target_evidence ->> 'manifestFileByteSize')::bigint
@@ -1059,7 +1238,11 @@ BEGIN
   ELSE
     UPDATE rockdev.mergin_attachment_imports
     SET state = 'PUBLISHING',
-        version_created_at = (target_evidence ->> 'versionCreatedAt')::timestamptz,
+        version_created_at = evidence_version_created_at,
+        manifest_file_change_kind =
+          (target_evidence ->> 'manifestFileChangeKind')::rockdev.mergin_source_change_kind,
+        previous_manifest_file_sha1 =
+          target_evidence ->> 'previousManifestFileSha1',
         manifest_file_sha1 = target_evidence ->> 'manifestFileSha1',
         manifest_file_byte_size =
           (target_evidence ->> 'manifestFileByteSize')::bigint,
@@ -1080,6 +1263,8 @@ BEGIN
     jsonb_build_object(
       'schemaVersion', 1,
       'gatewayRequestSha256', catalog.canonical_json_sha256(target_gateway_request),
+      'manifestFileChangeKind', target_evidence ->> 'manifestFileChangeKind',
+      'previousManifestFileSha1', target_evidence -> 'previousManifestFileSha1',
       'derivedSha256', target_evidence ->> 'observedSha256',
       'derivedByteSize', (target_evidence ->> 'observedByteSize')::bigint,
       'canonicalPixelSha256', target_evidence ->> 'canonicalPixelSha256',
@@ -1110,6 +1295,10 @@ BEGIN
   IF target_failure_code IS NULL OR target_lease_token IS NULL THEN
     RAISE EXCEPTION 'Mergin attachment failure lease is not active';
   END IF;
+  IF request.protected_gateway_receipt IS NOT NULL
+     OR request.promotion_rejection IS NOT NULL THEN
+    RAISE EXCEPTION 'promotion-outcome Mergin attachment cannot regress to failure';
+  END IF;
   IF request.last_result_lease_token = target_lease_token THEN
     IF EXISTS (
       SELECT 1
@@ -1128,18 +1317,19 @@ BEGIN
      OR request.lease_expires_at <= clock_timestamp() THEN
     RAISE EXCEPTION 'Mergin attachment failure lease is not active';
   END IF;
-  IF NOT rockdev.mergin_attachment_import_source_is_current(target_import_id) THEN
+  IF request.promotion_intent IS NULL
+     AND NOT rockdev.mergin_attachment_import_source_is_current(target_import_id) THEN
     RETURN rockdev.mark_mergin_attachment_import_stale(
       request.id, request.active_worker_instance_id, target_lease_token
     );
   END IF;
-  attempts := request.failure_attempts + 1;
+  attempts := LEAST(5, request.failure_attempts + 1);
   detail := jsonb_build_object(
     'schemaVersion', 1, 'failureCode', target_failure_code,
     'failureAttempt', attempts,
     'gatewayRequestSha256', request.gateway_request_sha256
   );
-  IF attempts >= 5 THEN
+  IF attempts >= 5 AND request.gateway_request IS NULL THEN
     detail := detail || jsonb_build_object('reason', 'failure_attempts_exhausted');
     UPDATE rockdev.mergin_attachment_imports
     SET state = 'QUARANTINED', quarantine_code = 'retry_exhausted',
@@ -1210,6 +1400,11 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Mergin attachment worker quarantine code is invalid';
   END IF;
+  IF request.promotion_intent IS NOT NULL
+     OR request.protected_gateway_receipt IS NOT NULL
+     OR request.promotion_rejection IS NOT NULL THEN
+    RAISE EXCEPTION 'promotion-intent Mergin attachment cannot regress to quarantine';
+  END IF;
   detail := jsonb_build_object(
     'schemaVersion', 1, 'quarantineCode', target_quarantine_code,
     'evidence', target_evidence,
@@ -1260,7 +1455,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION rockdev.bind_mergin_attachment_receipt(
+CREATE FUNCTION rockdev.bind_mergin_attachment_source_receipt(
   target_import_id uuid,
   target_lease_token uuid,
   target_receipt jsonb
@@ -1272,12 +1467,21 @@ SET search_path = pg_catalog, rockdev, catalog
 AS $$
 DECLARE
   request rockdev.mergin_attachment_imports%ROWTYPE;
+  source_project_id rockdev.mergin_projects.id%TYPE;
   receipt_body jsonb;
   expected_receipt jsonb;
   receipt_digest text;
   top_key_count integer;
   object_key_count integer;
+  receipt_verified_at timestamptz;
 BEGIN
+  SELECT local_project_id INTO STRICT source_project_id
+  FROM rockdev.mergin_attachment_imports
+  WHERE id = target_import_id;
+  PERFORM project.id
+  FROM rockdev.mergin_projects AS project
+  WHERE project.id = source_project_id
+  FOR UPDATE;
   SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
   WHERE id = target_import_id FOR UPDATE;
   IF request.state <> 'PUBLISHING'
@@ -1294,6 +1498,21 @@ BEGIN
   END IF;
   SELECT count(*) INTO top_key_count FROM jsonb_object_keys(target_receipt);
   SELECT count(*) INTO object_key_count FROM jsonb_object_keys(target_receipt -> 'object');
+  IF jsonb_typeof(target_receipt #> '{object,verifiedAt}') IS DISTINCT FROM 'string' THEN
+    RAISE EXCEPTION 'Mergin attachment gateway receipt verifiedAt is invalid';
+  END IF;
+  BEGIN
+    receipt_verified_at := (target_receipt #>> '{object,verifiedAt}')::timestamptz;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'Mergin attachment gateway receipt verifiedAt is invalid';
+  END;
+  IF NOT isfinite(receipt_verified_at)
+     OR target_receipt #>> '{object,verifiedAt}' IS DISTINCT FROM to_char(
+       receipt_verified_at AT TIME ZONE 'UTC',
+       'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+     ) THEN
+    RAISE EXCEPTION 'Mergin attachment gateway receipt verifiedAt is not canonical UTC milliseconds';
+  END IF;
   receipt_body := target_receipt - 'receiptSha256';
   receipt_digest := catalog.canonical_json_sha256(receipt_body);
   expected_receipt := jsonb_build_object(
@@ -1318,24 +1537,23 @@ BEGIN
     'receiptSha256', receipt_digest
   );
   IF top_key_count <> 7 OR object_key_count <> 10
-     OR (target_receipt #>> '{object,verifiedAt}')::timestamptz IS NULL
      OR target_receipt IS DISTINCT FROM expected_receipt
-     OR target_receipt ->> 'receiptSha256' <> receipt_digest THEN
+     OR target_receipt ->> 'receiptSha256' IS DISTINCT FROM receipt_digest THEN
     RAISE EXCEPTION 'Mergin attachment receipt conflicts with staged evidence';
   END IF;
-  IF request.gateway_receipt IS NOT NULL THEN
-    IF request.gateway_receipt <> target_receipt
-       OR request.gateway_receipt_sha256 <> receipt_digest THEN
-      RAISE EXCEPTION 'Mergin attachment stable receipt replay conflicts';
+  IF request.source_gateway_receipt IS NOT NULL THEN
+    IF request.source_gateway_receipt IS DISTINCT FROM target_receipt
+       OR request.source_gateway_receipt_sha256 IS DISTINCT FROM receipt_digest THEN
+      RAISE EXCEPTION 'Mergin attachment stable source receipt replay conflicts';
     END IF;
   ELSE
     UPDATE rockdev.mergin_attachment_imports
-    SET gateway_receipt = target_receipt,
-        gateway_receipt_sha256 = receipt_digest
+    SET source_gateway_receipt = target_receipt,
+        source_gateway_receipt_sha256 = receipt_digest
     WHERE id = target_import_id;
   END IF;
   PERFORM rockdev.record_mergin_attachment_import_event(
-    target_import_id, 'RECEIPT_BOUND', request.active_worker_instance_id,
+    target_import_id, 'SOURCE_RECEIPT_BOUND', request.active_worker_instance_id,
     target_lease_token,
     jsonb_build_object(
       'schemaVersion', 1, 'receiptSha256', receipt_digest,
@@ -1344,7 +1562,21 @@ BEGIN
       'objectSha256', request.derived_sha256
     )
   );
-  IF NOT rockdev.mergin_attachment_import_source_is_current(target_import_id) THEN
+  PERFORM site.id
+  FROM rockdev.boulders AS boulder
+  JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+  WHERE boulder.id = request.source_boulder_id
+  FOR UPDATE OF site;
+  PERFORM boulder.id
+  FROM rockdev.boulders AS boulder
+  WHERE boulder.id = request.source_boulder_id
+  FOR UPDATE;
+  PERFORM submission.id
+  FROM rockdev.photo_submissions AS submission
+  WHERE submission.id = request.photo_submission_id
+  FOR UPDATE;
+  IF request.promotion_intent IS NULL
+     AND NOT rockdev.mergin_attachment_import_source_is_current(target_import_id) THEN
     PERFORM rockdev.mark_mergin_attachment_import_stale(
       request.id, request.active_worker_instance_id, target_lease_token
     );
@@ -1354,7 +1586,387 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION rockdev.complete_mergin_attachment_import(
+CREATE FUNCTION rockdev.begin_mergin_attachment_promotion(
+  target_import_id uuid,
+  target_lease_token uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, rockdev, catalog
+AS $$
+DECLARE
+  request rockdev.mergin_attachment_imports%ROWTYPE;
+  source_project_id rockdev.mergin_projects.id%TYPE;
+  blob rockdev.media_blobs%ROWTYPE;
+  intent jsonb;
+  detail jsonb;
+BEGIN
+  SELECT local_project_id INTO STRICT source_project_id
+  FROM rockdev.mergin_attachment_imports
+  WHERE id = target_import_id;
+  PERFORM project.id
+  FROM rockdev.mergin_projects AS project
+  WHERE project.id = source_project_id
+  FOR UPDATE;
+  SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
+  WHERE id = target_import_id FOR UPDATE;
+  IF request.state <> 'PUBLISHING'
+     OR target_lease_token IS NULL
+     OR request.active_lease_token IS DISTINCT FROM target_lease_token
+     OR request.lease_expires_at <= clock_timestamp()
+     OR request.gateway_request IS NULL
+     OR request.source_gateway_receipt IS NULL THEN
+    RAISE EXCEPTION 'Mergin attachment promotion requires an active source-receipt lease';
+  END IF;
+  intent := jsonb_build_object(
+    'schemaVersion', 1,
+    'authority', 'MERGIN_PROTECTED_PROMOTION',
+    'requestId', request.id,
+    'sourceRequestSha256', request.gateway_request_sha256,
+    'sourceBindingSha256',
+      catalog.canonical_json_sha256(request.gateway_request -> 'sourceBinding'),
+    'sourceReceiptSha256', request.source_gateway_receipt_sha256,
+    'sourceObjectSha256', request.derived_sha256,
+    'sourceObjectByteSize', request.derived_byte_size
+  );
+  IF request.promotion_intent IS NOT NULL THEN
+    IF request.promotion_intent <> intent
+       OR request.promotion_intent_sha256 <>
+          catalog.canonical_json_sha256(intent) THEN
+      RAISE EXCEPTION 'Mergin attachment promotion intent replay conflicts';
+    END IF;
+    RETURN request.promotion_intent;
+  END IF;
+
+  PERFORM site.id
+  FROM rockdev.boulders AS boulder
+  JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+  WHERE boulder.id = request.source_boulder_id
+  FOR UPDATE OF site;
+  PERFORM boulder.id
+  FROM rockdev.boulders AS boulder
+  WHERE boulder.id = request.source_boulder_id
+  FOR UPDATE;
+  PERFORM submission.id
+  FROM rockdev.photo_submissions AS submission
+  WHERE submission.id = request.photo_submission_id
+  FOR UPDATE;
+  IF NOT rockdev.mergin_attachment_import_source_is_current(target_import_id) THEN
+    PERFORM rockdev.mark_mergin_attachment_import_stale(
+      request.id, request.active_worker_instance_id, target_lease_token
+    );
+    RETURN NULL;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('rockdev.media-blob:' || request.derived_sha256, 0)
+  );
+  SELECT * INTO blob FROM rockdev.media_blobs
+  WHERE sha256 = request.derived_sha256
+  FOR UPDATE;
+  IF FOUND AND (
+    blob.purged_at IS NOT NULL
+    OR blob.object_key <> request.source_gateway_receipt #>> '{object,objectKey}'
+    OR blob.byte_size <> request.derived_byte_size
+    OR blob.mime_type <> request.derived_mime_type
+    OR blob.width <> request.derived_width
+    OR blob.height <> request.derived_height
+    OR EXISTS (
+      SELECT 1 FROM rockdev.media_cleanup_requests AS cleanup
+      WHERE cleanup.blob_id = blob.id
+        AND cleanup.state IN (
+          'APPROVED', 'CLAIMED', 'RECONCILIATION_REQUIRED',
+          'COMPLETED', 'INTEGRITY_INCIDENT'
+        )
+    )
+  ) THEN
+    detail := jsonb_build_object(
+      'schemaVersion', 1,
+      'quarantineCode', 'storage_binding_conflict',
+      'reason', 'protected_digest_unavailable_before_promotion_intent',
+      'sourceReceiptSha256', request.source_gateway_receipt_sha256,
+      'derivedSha256', request.derived_sha256
+    );
+    UPDATE rockdev.mergin_attachment_imports
+    SET state = 'QUARANTINED', quarantine_code = 'storage_binding_conflict',
+        terminal_evidence = detail,
+        terminal_evidence_sha256 = catalog.canonical_json_sha256(detail),
+        last_result_lease_token = target_lease_token,
+        active_lease_token = NULL, active_worker_instance_id = NULL,
+        lease_expires_at = NULL, next_attempt_at = NULL,
+        terminal_at = clock_timestamp()
+    WHERE id = target_import_id;
+    PERFORM rockdev.record_mergin_attachment_import_event(
+      target_import_id, 'QUARANTINED', request.active_worker_instance_id,
+      target_lease_token, detail
+    );
+    INSERT INTO audit.events (
+      actor_user_id, actor_service, action, target_type, target_id, detail
+    ) VALUES (
+      request.uploader_user_id, 'mergin-attachment-worker',
+      'rockdev.mergin.attachment_import.quarantined',
+      'rockdev.mergin_attachment_import', target_import_id::text, detail
+    );
+    INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
+    VALUES ('rockdev.mergin.attachment_import.quarantined', target_import_id, detail);
+    RETURN NULL;
+  END IF;
+
+  UPDATE rockdev.mergin_attachment_imports
+  SET promotion_intent = intent,
+      promotion_intent_sha256 = catalog.canonical_json_sha256(intent)
+  WHERE id = target_import_id;
+  PERFORM rockdev.record_mergin_attachment_import_event(
+    target_import_id, 'PROMOTION_INTENT_STARTED', request.active_worker_instance_id,
+    target_lease_token,
+    jsonb_build_object(
+      'schemaVersion', 1,
+      'promotionIntentSha256', catalog.canonical_json_sha256(intent),
+      'sourceReceiptSha256', request.source_gateway_receipt_sha256,
+      'derivedSha256', request.derived_sha256
+    )
+  );
+  RETURN intent;
+END;
+$$;
+
+CREATE FUNCTION rockdev.bind_mergin_attachment_protected_receipt(
+  target_import_id uuid,
+  target_lease_token uuid,
+  target_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, rockdev, catalog
+AS $$
+DECLARE
+  request rockdev.mergin_attachment_imports%ROWTYPE;
+  receipt_digest text;
+  expected_receipt jsonb;
+  top_key_count integer;
+  object_key_count integer;
+  receipt_verified_at timestamptz;
+BEGIN
+  SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
+  WHERE id = target_import_id FOR UPDATE;
+  IF request.state <> 'PUBLISHING'
+     OR target_lease_token IS NULL
+     OR request.active_lease_token IS DISTINCT FROM target_lease_token
+     OR request.lease_expires_at <= clock_timestamp()
+     OR request.promotion_intent IS NULL
+     OR request.source_gateway_receipt IS NULL
+     OR request.promotion_rejection IS NOT NULL THEN
+    RAISE EXCEPTION 'Mergin attachment protected-receipt lease is not active';
+  END IF;
+  IF jsonb_typeof(target_receipt) IS DISTINCT FROM 'object'
+     OR jsonb_typeof(target_receipt -> 'object') IS DISTINCT FROM 'object'
+     OR octet_length(target_receipt::text) > 65536 THEN
+    RAISE EXCEPTION 'Mergin attachment protected receipt is invalid';
+  END IF;
+  SELECT count(*) INTO top_key_count FROM jsonb_object_keys(target_receipt);
+  SELECT count(*) INTO object_key_count FROM jsonb_object_keys(target_receipt -> 'object');
+  IF jsonb_typeof(target_receipt #> '{object,verifiedAt}') IS DISTINCT FROM 'string' THEN
+    RAISE EXCEPTION 'Mergin attachment protected receipt verifiedAt is invalid';
+  END IF;
+  BEGIN
+    receipt_verified_at := (target_receipt #>> '{object,verifiedAt}')::timestamptz;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'Mergin attachment protected receipt verifiedAt is invalid';
+  END;
+  IF NOT isfinite(receipt_verified_at)
+     OR target_receipt #>> '{object,verifiedAt}' IS DISTINCT FROM to_char(
+       receipt_verified_at AT TIME ZONE 'UTC',
+       'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+     ) THEN
+    RAISE EXCEPTION 'Mergin attachment protected receipt verifiedAt is not canonical UTC milliseconds';
+  END IF;
+  receipt_digest := catalog.canonical_json_sha256(target_receipt - 'receiptSha256');
+  expected_receipt := jsonb_build_object(
+    'schemaVersion', 1,
+    'authority', 'MERGIN_PROTECTED_PROMOTION',
+    'outcome', 'PROMOTED',
+    'requestId', request.id,
+    'promotionIntentSha256', request.promotion_intent_sha256,
+    'sourceRequestSha256', request.gateway_request_sha256,
+    'sourceBindingSha256',
+      catalog.canonical_json_sha256(request.gateway_request -> 'sourceBinding'),
+    'sourceReceiptSha256', request.source_gateway_receipt_sha256,
+    'object', jsonb_build_object(
+      'schemaVersion', 1,
+      'objectKey', request.source_gateway_receipt #>> '{object,objectKey}',
+      'sha256', request.derived_sha256,
+      'byteSize', request.derived_byte_size,
+      'mimeType', request.derived_mime_type,
+      'width', request.derived_width,
+      'height', request.derived_height,
+      'canonicalPixelSha256', request.canonical_pixel_sha256,
+      'pixelDecoderSha256', target_receipt #>> '{object,pixelDecoderSha256}',
+      'verifiedAt', target_receipt #> '{object,verifiedAt}'
+    ),
+    'receiptSha256', receipt_digest
+  );
+  IF top_key_count <> 10 OR object_key_count <> 10
+     OR COALESCE(
+       target_receipt #>> '{object,pixelDecoderSha256}' !~ '^[a-f0-9]{64}$',
+       true
+     )
+     OR target_receipt IS DISTINCT FROM expected_receipt
+     OR target_receipt ->> 'receiptSha256' IS DISTINCT FROM receipt_digest THEN
+    RAISE EXCEPTION 'Mergin attachment protected receipt conflicts with promotion intent';
+  END IF;
+  IF request.protected_gateway_receipt IS NOT NULL THEN
+    IF request.protected_gateway_receipt IS DISTINCT FROM target_receipt
+       OR request.protected_gateway_receipt_sha256 IS DISTINCT FROM receipt_digest THEN
+      RAISE EXCEPTION 'Mergin attachment protected receipt replay conflicts';
+    END IF;
+  ELSE
+    UPDATE rockdev.mergin_attachment_imports
+    SET protected_gateway_receipt = target_receipt,
+        protected_gateway_receipt_sha256 = receipt_digest
+    WHERE id = target_import_id;
+  END IF;
+  PERFORM rockdev.record_mergin_attachment_import_event(
+    target_import_id, 'PROTECTED_RECEIPT_BOUND', request.active_worker_instance_id,
+    target_lease_token,
+    jsonb_build_object(
+      'schemaVersion', 1,
+      'promotionIntentSha256', request.promotion_intent_sha256,
+      'protectedReceiptSha256', receipt_digest,
+      'objectSha256', request.derived_sha256
+    )
+  );
+  RETURN true;
+END;
+$$;
+
+CREATE FUNCTION rockdev.bind_mergin_attachment_promotion_rejection(
+  target_import_id uuid,
+  target_lease_token uuid,
+  target_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, rockdev, catalog
+AS $$
+DECLARE
+  request rockdev.mergin_attachment_imports%ROWTYPE;
+  cleanup rockdev.media_cleanup_requests%ROWTYPE;
+  cleanup_id uuid;
+  receipt_digest text;
+  expected_receipt jsonb;
+  top_key_count integer;
+BEGIN
+  SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
+  WHERE id = target_import_id FOR UPDATE;
+  IF request.state <> 'PUBLISHING'
+     OR target_lease_token IS NULL
+     OR request.active_lease_token IS DISTINCT FROM target_lease_token
+     OR request.lease_expires_at <= clock_timestamp()
+     OR request.promotion_intent IS NULL
+     OR request.source_gateway_receipt IS NULL
+     OR request.protected_gateway_receipt IS NOT NULL THEN
+    RAISE EXCEPTION 'Mergin attachment promotion-rejection lease is not active';
+  END IF;
+  IF jsonb_typeof(target_receipt) IS DISTINCT FROM 'object'
+     OR octet_length(target_receipt::text) > 65536 THEN
+    RAISE EXCEPTION 'Mergin attachment promotion rejection is invalid';
+  END IF;
+  SELECT count(*) INTO top_key_count FROM jsonb_object_keys(target_receipt);
+  IF jsonb_typeof(target_receipt -> 'cleanupRequestId') IS DISTINCT FROM 'string'
+     OR COALESCE(
+       target_receipt ->> 'cleanupRequestId' !~
+         '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+       true
+     ) THEN
+    RAISE EXCEPTION 'Mergin attachment promotion rejection cleanup ID is invalid';
+  END IF;
+  cleanup_id := (target_receipt ->> 'cleanupRequestId')::uuid;
+  SELECT cleanup_row.* INTO cleanup
+  FROM rockdev.media_cleanup_requests AS cleanup_row
+  WHERE cleanup_row.id = cleanup_id
+  FOR SHARE;
+  IF NOT FOUND
+     OR cleanup.target_kind IS DISTINCT FROM 'PROTECTED_OBJECT'
+     OR cleanup.blob_id IS NULL
+     OR cleanup.target_binding_sha256 IS DISTINCT FROM
+       target_receipt ->> 'targetBindingSha256'
+     OR cleanup.target_binding_sha256 IS DISTINCT FROM
+       rockdev.compute_media_cleanup_target_binding_sha256(
+         'PROTECTED_OBJECT', cleanup.blob_id, cleanup.storage_key,
+         cleanup.expected_sha256, cleanup.expected_byte_size,
+         cleanup.expected_mime_type, cleanup.expected_width,
+         cleanup.expected_height, cleanup.expected_verified_at,
+         NULL, NULL, NULL, NULL
+       )
+     OR cleanup.expected_sha256 IS DISTINCT FROM request.derived_sha256
+     OR cleanup.storage_key IS DISTINCT FROM
+       request.source_gateway_receipt #>> '{object,objectKey}'
+     OR cleanup.expected_byte_size IS DISTINCT FROM request.derived_byte_size
+     OR cleanup.expected_mime_type IS DISTINCT FROM request.derived_mime_type
+     OR cleanup.expected_width IS DISTINCT FROM request.derived_width
+     OR cleanup.expected_height IS DISTINCT FROM request.derived_height
+     OR NOT (
+       cleanup.state IN (
+         'CLAIMED', 'RECONCILIATION_REQUIRED', 'COMPLETED', 'INTEGRITY_INCIDENT'
+       )
+       OR (cleanup.state = 'APPROVED' AND cleanup.attempts > 0)
+     ) THEN
+    RAISE EXCEPTION 'Mergin attachment promotion rejection conflicts with retained cleanup';
+  END IF;
+  receipt_digest := catalog.canonical_json_sha256(target_receipt - 'receiptSha256');
+  expected_receipt := jsonb_build_object(
+    'schemaVersion', 1,
+    'authority', 'MERGIN_PROTECTED_PROMOTION',
+    'outcome', 'REJECTED',
+    'rejectionCode', 'PROTECTED_DIGEST_TOMBSTONED',
+    'requestId', request.id,
+    'promotionIntentSha256', request.promotion_intent_sha256,
+    'sourceRequestSha256', request.gateway_request_sha256,
+    'sourceBindingSha256',
+      catalog.canonical_json_sha256(request.gateway_request -> 'sourceBinding'),
+    'sourceReceiptSha256', request.source_gateway_receipt_sha256,
+    'sourceObjectSha256', request.derived_sha256,
+    'cleanupRequestId', cleanup.id,
+    'targetBindingSha256', cleanup.target_binding_sha256,
+    'receiptSha256', receipt_digest
+  );
+  IF top_key_count <> 13
+     OR COALESCE(target_receipt ->> 'targetBindingSha256' !~ '^[a-f0-9]{64}$', true)
+     OR target_receipt IS DISTINCT FROM expected_receipt
+     OR target_receipt ->> 'receiptSha256' IS DISTINCT FROM receipt_digest
+     THEN
+    RAISE EXCEPTION 'Mergin attachment promotion rejection conflicts with retained cleanup';
+  END IF;
+  IF request.promotion_rejection IS NOT NULL THEN
+    IF request.promotion_rejection IS DISTINCT FROM target_receipt
+       OR request.promotion_rejection_sha256 IS DISTINCT FROM receipt_digest THEN
+      RAISE EXCEPTION 'Mergin attachment promotion rejection replay conflicts';
+    END IF;
+  ELSE
+    UPDATE rockdev.mergin_attachment_imports
+    SET promotion_rejection = target_receipt,
+        promotion_rejection_sha256 = receipt_digest
+    WHERE id = target_import_id;
+  END IF;
+  PERFORM rockdev.record_mergin_attachment_import_event(
+    target_import_id, 'PROMOTION_REJECTED', request.active_worker_instance_id,
+    target_lease_token,
+    jsonb_build_object(
+      'schemaVersion', 1,
+      'promotionIntentSha256', request.promotion_intent_sha256,
+      'promotionRejectionSha256', receipt_digest,
+      'cleanupRequestId', target_receipt ->> 'cleanupRequestId',
+      'targetBindingSha256', target_receipt ->> 'targetBindingSha256'
+    )
+  );
+  RETURN true;
+END;
+$$;
+
+CREATE FUNCTION rockdev.resolve_mergin_attachment_import(
   target_import_id uuid,
   target_lease_token uuid
 )
@@ -1365,22 +1977,44 @@ SET search_path = pg_catalog, rockdev, catalog
 AS $$
 DECLARE
   request rockdev.mergin_attachment_imports%ROWTYPE;
+  source_project_id rockdev.mergin_projects.id%TYPE;
   blob rockdev.media_blobs%ROWTYPE;
+  cleanup rockdev.media_cleanup_requests%ROWTYPE;
   blob_id uuid;
+  cleanup_request_id uuid;
+  cleanup_binding_sha256 text;
+  cleanup_detail jsonb;
+  source_current boolean;
+  cleanup_found boolean := false;
+  cleanup_locked boolean := false;
+  cleanup_binding_exact boolean := false;
+  cleanup_terminal_purge_exact boolean := false;
+  cleanup_receipt_byte_size bigint;
+  cleanup_prepared_at timestamptz;
+  cleanup_gateway_completed_at timestamptz;
+  blob_inserted boolean := false;
   detail jsonb;
 BEGIN
+  SELECT local_project_id INTO STRICT source_project_id
+  FROM rockdev.mergin_attachment_imports
+  WHERE id = target_import_id;
+  PERFORM project.id
+  FROM rockdev.mergin_projects AS project
+  WHERE project.id = source_project_id
+  FOR UPDATE;
   SELECT * INTO STRICT request FROM rockdev.mergin_attachment_imports
   WHERE id = target_import_id FOR UPDATE;
-  IF request.state = 'COMPLETED' THEN
+  IF request.state IN ('STALE', 'QUARANTINED', 'COMPLETED') THEN
     IF target_lease_token IS NULL
        OR request.last_result_lease_token IS DISTINCT FROM target_lease_token THEN
-      RAISE EXCEPTION 'completed Mergin attachment replay uses an unknown lease';
+      RAISE EXCEPTION 'resolved Mergin attachment replay uses an unknown lease';
     END IF;
     PERFORM rockdev.record_mergin_attachment_import_event(
       target_import_id, 'REPLAYED', NULL, target_lease_token,
       jsonb_build_object(
         'schemaVersion', 1,
-        'receiptSha256', request.gateway_receipt_sha256
+        'protectedReceiptSha256', request.protected_gateway_receipt_sha256,
+        'promotionRejectionSha256', request.promotion_rejection_sha256
       )
     );
     RETURN true;
@@ -1389,29 +2023,83 @@ BEGIN
      OR target_lease_token IS NULL
      OR request.active_lease_token IS DISTINCT FROM target_lease_token
      OR request.lease_expires_at <= clock_timestamp()
-     OR request.gateway_receipt IS NULL THEN
-    RAISE EXCEPTION 'Mergin attachment completion requires an active receipt-bound lease';
+     OR request.promotion_intent IS NULL
+     OR ((request.protected_gateway_receipt IS NULL) =
+         (request.promotion_rejection IS NULL)) THEN
+    RAISE EXCEPTION 'Mergin attachment resolution requires one durable promotion outcome';
   END IF;
-  -- Serialize the final current-source decision with reconciliation of the
-  -- mutable photo row and with boulder/site lifecycle changes. The request,
-  -- source row, and parents stay locked through protected-photo insertion.
-  PERFORM submission.id
-  FROM rockdev.photo_submissions AS submission
-  WHERE submission.id = request.photo_submission_id
-  FOR UPDATE;
-  PERFORM boulder.id
-  FROM rockdev.boulders AS boulder
-  WHERE boulder.id = request.source_boulder_id
-  FOR UPDATE;
+
+  -- Resolve currentness under the same source-row lock order used by
+  -- reconciliation before classifying either promotion outcome.
   PERFORM site.id
   FROM rockdev.boulders AS boulder
   JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
   WHERE boulder.id = request.source_boulder_id
   FOR UPDATE OF site;
-  IF NOT rockdev.mergin_attachment_import_source_is_current(target_import_id) THEN
-    RETURN rockdev.mark_mergin_attachment_import_stale(
-      request.id, request.active_worker_instance_id, target_lease_token
+  PERFORM boulder.id
+  FROM rockdev.boulders AS boulder
+  WHERE boulder.id = request.source_boulder_id
+  FOR UPDATE;
+  PERFORM submission.id
+  FROM rockdev.photo_submissions AS submission
+  WHERE submission.id = request.photo_submission_id
+  FOR UPDATE;
+  source_current := rockdev.mergin_attachment_import_source_is_current(target_import_id);
+
+  IF request.promotion_rejection IS NOT NULL THEN
+    detail := jsonb_build_object(
+      'schemaVersion', 1,
+      'terminalKind', CASE WHEN source_current THEN 'QUARANTINED' ELSE 'STALE' END,
+      'quarantineCode', CASE WHEN source_current THEN 'storage_binding_conflict' ELSE NULL END,
+      'reason', 'protected_digest_tombstoned',
+      'promotionIntentSha256', request.promotion_intent_sha256,
+      'promotionRejectionSha256', request.promotion_rejection_sha256,
+      'derivedSha256', request.derived_sha256,
+      'cleanupRequestId', request.promotion_rejection ->> 'cleanupRequestId',
+      'targetBindingSha256', request.promotion_rejection ->> 'targetBindingSha256',
+      'sourceCurrent', source_current
     );
+    UPDATE rockdev.mergin_attachment_imports
+    SET state = CASE
+          WHEN source_current THEN 'QUARANTINED'::rockdev.mergin_attachment_import_state
+          ELSE 'STALE'::rockdev.mergin_attachment_import_state
+        END,
+        quarantine_code = CASE
+          WHEN source_current THEN 'storage_binding_conflict'::rockdev.mergin_attachment_quarantine_code
+          ELSE NULL::rockdev.mergin_attachment_quarantine_code
+        END,
+        terminal_evidence = detail,
+        terminal_evidence_sha256 = catalog.canonical_json_sha256(detail),
+        last_result_lease_token = target_lease_token,
+        active_lease_token = NULL, active_worker_instance_id = NULL,
+        lease_expires_at = NULL, next_attempt_at = NULL,
+        terminal_at = clock_timestamp()
+    WHERE id = target_import_id;
+    PERFORM rockdev.record_mergin_attachment_import_event(
+      target_import_id,
+      (CASE WHEN source_current THEN 'QUARANTINED' ELSE 'STALE' END)::rockdev.mergin_attachment_import_event_kind,
+      request.active_worker_instance_id,
+      target_lease_token, detail
+    );
+    INSERT INTO audit.events (
+      actor_user_id, actor_service, action, target_type, target_id, detail
+    ) VALUES (
+      request.uploader_user_id, 'mergin-attachment-worker',
+      CASE WHEN source_current
+        THEN 'rockdev.mergin.attachment_import.quarantined'
+        ELSE 'rockdev.mergin.attachment_import.stale'
+      END,
+      'rockdev.mergin_attachment_import', target_import_id::text, detail
+    );
+    INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
+    VALUES (
+      CASE WHEN source_current
+        THEN 'rockdev.mergin.attachment_import.quarantined'
+        ELSE 'rockdev.mergin.attachment_import.stale'
+      END,
+      target_import_id, detail
+    );
+    RETURN true;
   END IF;
 
   PERFORM pg_advisory_xact_lock(
@@ -1421,16 +2109,136 @@ BEGIN
   WHERE sha256 = request.derived_sha256
   FOR UPDATE;
   IF FOUND THEN
-    IF blob.purged_at IS NOT NULL
-       OR blob.object_key <> request.gateway_receipt #>> '{object,objectKey}'
-       OR blob.byte_size <> request.derived_byte_size
-       OR blob.mime_type <> request.derived_mime_type
-       OR blob.width <> request.derived_width
-       OR blob.height <> request.derived_height THEN
+    -- The blob row is the shared serialization point with cleanup review,
+    -- claim, and completion. Do not lock cleanup rows here: migration 023
+    -- deliberately takes cleanup before blob, so reversing that order would
+    -- introduce a deadlock.
+    SELECT cleanup_row.* INTO cleanup
+    FROM rockdev.media_cleanup_requests AS cleanup_row
+    WHERE cleanup_row.blob_id = blob.id
+      AND cleanup_row.state <> 'CANCELLED';
+    cleanup_found := FOUND;
+    cleanup_locked := cleanup_found AND cleanup.state IN (
+      'APPROVED', 'CLAIMED', 'RECONCILIATION_REQUIRED',
+      'COMPLETED', 'INTEGRITY_INCIDENT'
+    );
+    cleanup_binding_exact := cleanup_found AND COALESCE(
+      cleanup.target_kind = 'PROTECTED_OBJECT'
+      AND cleanup.blob_id = blob.id
+      AND cleanup.storage_key = blob.object_key
+      AND cleanup.expected_sha256 = blob.sha256
+      AND cleanup.expected_byte_size = blob.byte_size
+      AND cleanup.expected_mime_type = blob.mime_type
+      AND cleanup.expected_width = blob.width
+      AND cleanup.expected_height = blob.height
+      AND cleanup.expected_verified_at = blob.verified_at
+      AND cleanup.target_binding_sha256 =
+        rockdev.compute_media_cleanup_target_binding_sha256(
+          'PROTECTED_OBJECT', blob.id, blob.object_key, blob.sha256,
+          blob.byte_size, blob.mime_type, blob.width, blob.height,
+          blob.verified_at, NULL, NULL, NULL, NULL
+        ),
+      false
+    );
+    IF cleanup_binding_exact
+       AND cleanup.state IN ('COMPLETED', 'INTEGRITY_INCIDENT')
+       AND jsonb_typeof(cleanup.completion_receipt) = 'object'
+       AND jsonb_typeof(cleanup.completion_receipt -> 'byteSize') = 'number'
+       AND jsonb_typeof(cleanup.completion_receipt -> 'preparedAt') = 'string'
+       AND jsonb_typeof(cleanup.completion_receipt -> 'completedAt') = 'string'
+       AND jsonb_typeof(cleanup.completion_receipt -> 'workerInstanceId') = 'string' THEN
+      BEGIN
+        cleanup_receipt_byte_size :=
+          (cleanup.completion_receipt ->> 'byteSize')::bigint;
+        cleanup_prepared_at :=
+          (cleanup.completion_receipt ->> 'preparedAt')::timestamptz;
+        cleanup_gateway_completed_at :=
+          (cleanup.completion_receipt ->> 'completedAt')::timestamptz;
+        cleanup_terminal_purge_exact := COALESCE(
+          cleanup.completed_at IS NOT NULL
+          AND cleanup.completed_at = blob.purged_at
+          AND cleanup.completion_lease_token IS NOT NULL
+          AND cleanup.completion_receipt_sha256 = encode(
+            public.digest(
+              convert_to(cleanup.completion_receipt::text, 'UTF8'),
+              'sha256'
+            ),
+            'hex'
+          )
+          AND cleanup.completion_receipt = jsonb_build_object(
+            'schemaVersion', 1,
+            'cleanupRequestId', cleanup.id,
+            'leaseToken', cleanup.completion_lease_token,
+            'workerInstanceId', cleanup.completion_receipt -> 'workerInstanceId',
+            'targetBindingSha256', cleanup.target_binding_sha256,
+            'targetKind', 'PROTECTED_OBJECT',
+            'storageKey', cleanup.storage_key,
+            'sha256', cleanup.expected_sha256,
+            'byteSize', cleanup.expected_byte_size,
+            'outcome', 'DELETED',
+            'preparedAt', cleanup.completion_receipt -> 'preparedAt',
+            'completedAt', cleanup.completion_receipt -> 'completedAt'
+          )
+          AND cleanup_receipt_byte_size = cleanup.expected_byte_size
+          AND isfinite(cleanup_prepared_at)
+          AND isfinite(cleanup_gateway_completed_at)
+          AND cleanup_prepared_at <= cleanup_gateway_completed_at
+          AND cleanup_gateway_completed_at <= cleanup.completed_at
+          AND (
+            (cleanup.state = 'COMPLETED'
+             AND cleanup.completion_disposition IN ('ON_TIME', 'LATE_RECONCILED'))
+            OR
+            (cleanup.state = 'INTEGRITY_INCIDENT'
+             AND cleanup.completion_disposition = 'INTEGRITY_INCIDENT')
+          )
+          AND rockdev.media_cleanup_has_exact_approval(cleanup.id)
+          AND EXISTS (
+            SELECT 1
+            FROM rockdev.media_cleanup_events AS claim_event
+            WHERE claim_event.request_id = cleanup.id
+              AND claim_event.lease_token = cleanup.completion_lease_token
+              AND claim_event.worker_instance_id::text =
+                cleanup.completion_receipt ->> 'workerInstanceId'
+              AND claim_event.event_kind IN ('CLAIMED', 'LEASE_RECLAIMED')
+          ),
+          false
+        );
+      EXCEPTION WHEN OTHERS THEN
+        cleanup_terminal_purge_exact := false;
+      END;
+    END IF;
+    IF blob.object_key <> request.protected_gateway_receipt #>> '{object,objectKey}'
+       OR blob.byte_size <>
+          (request.protected_gateway_receipt #>> '{object,byteSize}')::bigint
+       OR blob.mime_type <> request.protected_gateway_receipt #>> '{object,mimeType}'
+       OR blob.width <>
+          (request.protected_gateway_receipt #>> '{object,width}')::integer
+       OR blob.height <>
+          (request.protected_gateway_receipt #>> '{object,height}')::integer
+       OR blob.verified_at <>
+          (request.protected_gateway_receipt #>> '{object,verifiedAt}')::timestamptz
+       OR (cleanup_found AND NOT cleanup_binding_exact)
+       OR (source_current AND (blob.purged_at IS NOT NULL OR cleanup_locked))
+       OR (
+         NOT source_current
+         AND blob.purged_at IS NOT NULL
+         AND NOT cleanup_terminal_purge_exact
+       )
+       OR (
+         NOT source_current
+         AND cleanup.state IN ('COMPLETED', 'INTEGRITY_INCIDENT')
+         AND NOT cleanup_terminal_purge_exact
+       ) THEN
       detail := jsonb_build_object(
         'schemaVersion', 1, 'quarantineCode', 'storage_binding_conflict',
-        'receiptSha256', request.gateway_receipt_sha256,
-        'derivedSha256', request.derived_sha256
+        'reason', 'protected_blob_binding_or_cleanup_conflict',
+        'protectedReceiptSha256', request.protected_gateway_receipt_sha256,
+        'derivedSha256', request.derived_sha256,
+        'sourceCurrent', source_current,
+        'cleanupLocked', cleanup_locked,
+        'cleanupRequestId', CASE WHEN cleanup_found THEN cleanup.id ELSE NULL END,
+        'cleanupBindingExact', cleanup_binding_exact,
+        'cleanupTerminalPurgeExact', cleanup_terminal_purge_exact
       );
       UPDATE rockdev.mergin_attachment_imports
       SET state = 'QUARANTINED', quarantine_code = 'storage_binding_conflict',
@@ -1463,30 +2271,122 @@ BEGIN
       id, object_key, sha256, byte_size, mime_type,
       width, height, verified_at
     ) VALUES (
-      blob_id, request.gateway_receipt #>> '{object,objectKey}',
-      request.derived_sha256, request.derived_byte_size,
-      request.derived_mime_type, request.derived_width,
-      request.derived_height,
-      (request.gateway_receipt #>> '{object,verifiedAt}')::timestamptz
+      blob_id, request.protected_gateway_receipt #>> '{object,objectKey}',
+      request.protected_gateway_receipt #>> '{object,sha256}',
+      (request.protected_gateway_receipt #>> '{object,byteSize}')::bigint,
+      request.protected_gateway_receipt #>> '{object,mimeType}',
+      (request.protected_gateway_receipt #>> '{object,width}')::integer,
+      (request.protected_gateway_receipt #>> '{object,height}')::integer,
+      (request.protected_gateway_receipt #>> '{object,verifiedAt}')::timestamptz
     );
+    blob_inserted := true;
   END IF;
+
+  IF NOT source_current THEN
+    IF cleanup_found THEN
+      cleanup_request_id := cleanup.id;
+      cleanup_binding_sha256 := cleanup.target_binding_sha256;
+    END IF;
+    IF cleanup_request_id IS NULL AND blob_inserted THEN
+      cleanup_request_id := gen_random_uuid();
+      cleanup_binding_sha256 := rockdev.compute_media_cleanup_target_binding_sha256(
+        'PROTECTED_OBJECT', blob_id,
+        request.protected_gateway_receipt #>> '{object,objectKey}',
+        request.protected_gateway_receipt #>> '{object,sha256}',
+        (request.protected_gateway_receipt #>> '{object,byteSize}')::bigint,
+        request.protected_gateway_receipt #>> '{object,mimeType}',
+        (request.protected_gateway_receipt #>> '{object,width}')::integer,
+        (request.protected_gateway_receipt #>> '{object,height}')::integer,
+        (request.protected_gateway_receipt #>> '{object,verifiedAt}')::timestamptz,
+        NULL, NULL, NULL, NULL
+      );
+      INSERT INTO rockdev.media_cleanup_requests (
+        id, target_kind, blob_id, storage_key, expected_sha256,
+        expected_byte_size, expected_mime_type, expected_width, expected_height,
+        expected_verified_at, target_binding_sha256, requested_by,
+        request_reason, minimum_retention
+      ) VALUES (
+        cleanup_request_id, 'PROTECTED_OBJECT', blob_id,
+        request.protected_gateway_receipt #>> '{object,objectKey}',
+        request.protected_gateway_receipt #>> '{object,sha256}',
+        (request.protected_gateway_receipt #>> '{object,byteSize}')::bigint,
+        request.protected_gateway_receipt #>> '{object,mimeType}',
+        (request.protected_gateway_receipt #>> '{object,width}')::integer,
+        (request.protected_gateway_receipt #>> '{object,height}')::integer,
+        (request.protected_gateway_receipt #>> '{object,verifiedAt}')::timestamptz,
+        cleanup_binding_sha256, request.uploader_user_id,
+        'stale Mergin attachment protected promotion', interval '30 days'
+      );
+      cleanup_detail := jsonb_build_object(
+        'schemaVersion', 1,
+        'cleanupRequestId', cleanup_request_id,
+        'targetKind', 'PROTECTED_OBJECT',
+        'blobId', blob_id,
+        'targetBindingSha256', cleanup_binding_sha256,
+        'minimumRetentionSeconds', 2592000,
+        'sourceImportId', request.id
+      );
+      PERFORM rockdev.record_media_cleanup_evidence(
+        cleanup_request_id, 'REQUESTED', request.uploader_user_id,
+        NULL, NULL, NULL, cleanup_detail
+      );
+    END IF;
+    detail := jsonb_build_object(
+      'schemaVersion', 1,
+      'reason', 'source_event_row_path_no_longer_current_after_promotion_intent',
+      'sourceBindingSha256', request.source_binding_sha256,
+      'promotionIntentSha256', request.promotion_intent_sha256,
+      'protectedReceiptSha256', request.protected_gateway_receipt_sha256,
+      'blobId', blob_id,
+      'cleanupRequestId', cleanup_request_id,
+      'cleanupTargetBindingSha256', cleanup_binding_sha256
+    );
+    UPDATE rockdev.mergin_attachment_imports
+    SET state = 'STALE', last_result_lease_token = target_lease_token,
+        active_lease_token = NULL, active_worker_instance_id = NULL,
+        lease_expires_at = NULL, next_attempt_at = NULL,
+        terminal_evidence = detail,
+        terminal_evidence_sha256 = catalog.canonical_json_sha256(detail),
+        terminal_at = clock_timestamp()
+    WHERE id = target_import_id;
+    PERFORM rockdev.record_mergin_attachment_import_event(
+      target_import_id, 'STALE', request.active_worker_instance_id,
+      target_lease_token, detail
+    );
+    INSERT INTO audit.events (
+      actor_user_id, actor_service, action, target_type, target_id, detail
+    ) VALUES (
+      request.uploader_user_id, 'mergin-attachment-worker',
+      'rockdev.mergin.attachment_import.stale',
+      'rockdev.mergin_attachment_import', target_import_id::text, detail
+    );
+    INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
+    VALUES ('rockdev.mergin.attachment_import.stale', target_import_id, detail);
+    RETURN true;
+  END IF;
+
   INSERT INTO rockdev.protected_photos (
     id, submission_id, blob_id, uploader_user_id,
     canonical_pixel_sha256, pixel_decoder_sha256
   ) VALUES (
     request.id, request.photo_submission_id, blob_id,
-    request.uploader_user_id, request.canonical_pixel_sha256,
-    request.pixel_decoder_sha256
+    request.uploader_user_id,
+    request.protected_gateway_receipt #>> '{object,canonicalPixelSha256}',
+    request.protected_gateway_receipt #>> '{object,pixelDecoderSha256}'
   );
   detail := jsonb_build_object(
     'schemaVersion', 1,
     'photoId', request.id,
     'blobId', blob_id,
-    'receiptSha256', request.gateway_receipt_sha256,
+    'sourceReceiptSha256', request.source_gateway_receipt_sha256,
+    'promotionIntentSha256', request.promotion_intent_sha256,
+    'protectedReceiptSha256', request.protected_gateway_receipt_sha256,
     'sourceBindingSha256', request.source_binding_sha256,
     'derivedSha256', request.derived_sha256,
-    'canonicalPixelSha256', request.canonical_pixel_sha256,
-    'pixelDecoderSha256', request.pixel_decoder_sha256
+    'canonicalPixelSha256',
+      request.protected_gateway_receipt #>> '{object,canonicalPixelSha256}',
+    'pixelDecoderSha256',
+      request.protected_gateway_receipt #>> '{object,pixelDecoderSha256}'
   );
   UPDATE rockdev.mergin_attachment_imports
   SET state = 'COMPLETED', last_result_lease_token = target_lease_token,
@@ -1511,6 +2411,49 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION rockdev.media_blob_is_purgeable(target_blob_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM rockdev.media_blobs AS blob
+    WHERE blob.id = target_blob_id
+      AND blob.purged_at IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM rockdev.protected_photos AS photo
+    WHERE photo.blob_id = target_blob_id
+      AND photo.deleted_at IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM rockdev.drawing_documents AS document
+    WHERE document.background_blob_id = target_blob_id
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM rockdev.promotion_snapshot_blobs AS snapshot_blob
+    WHERE snapshot_blob.blob_id = target_blob_id
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM catalog.rockdev_topo_media_checkpoints AS checkpoint
+    WHERE checkpoint.photo_source_blob_id = target_blob_id
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM rockdev.media_blobs AS blob
+    JOIN rockdev.mergin_attachment_imports AS request
+      ON request.derived_sha256 = blob.sha256
+    WHERE blob.id = target_blob_id
+      AND request.promotion_intent IS NOT NULL
+      AND request.state NOT IN ('STALE', 'QUARANTINED', 'COMPLETED')
+  );
+$$;
+
 CREATE FUNCTION rockdev.assert_mergin_attachment_worker_access()
 RETURNS boolean
 LANGUAGE plpgsql
@@ -1525,8 +2468,11 @@ DECLARE
     'rockdev.stage_mergin_attachment_import(uuid,uuid,jsonb,jsonb)'::regprocedure::oid,
     'rockdev.fail_mergin_attachment_import(uuid,uuid,rockdev.mergin_attachment_failure_code)'::regprocedure::oid,
     'rockdev.quarantine_mergin_attachment_import(uuid,uuid,rockdev.mergin_attachment_quarantine_code,jsonb)'::regprocedure::oid,
-    'rockdev.bind_mergin_attachment_receipt(uuid,uuid,jsonb)'::regprocedure::oid,
-    'rockdev.complete_mergin_attachment_import(uuid,uuid)'::regprocedure::oid
+    'rockdev.bind_mergin_attachment_source_receipt(uuid,uuid,jsonb)'::regprocedure::oid,
+    'rockdev.begin_mergin_attachment_promotion(uuid,uuid)'::regprocedure::oid,
+    'rockdev.bind_mergin_attachment_protected_receipt(uuid,uuid,jsonb)'::regprocedure::oid,
+    'rockdev.bind_mergin_attachment_promotion_rejection(uuid,uuid,jsonb)'::regprocedure::oid,
+    'rockdev.resolve_mergin_attachment_import(uuid,uuid)'::regprocedure::oid
   ];
 BEGIN
   IF session_user <> 'topomare_mergin_attachment_worker'
@@ -1541,6 +2487,10 @@ BEGIN
      OR (worker.rolvaliduntil IS NOT NULL
          AND worker.rolvaliduntil <> 'infinity'::timestamptz)
      OR worker.rolconfig IS NOT NULL
+     OR EXISTS (
+       SELECT 1 FROM pg_catalog.pg_db_role_setting
+       WHERE setrole = worker.oid
+     )
      OR NOT pg_catalog.has_database_privilege(worker.rolname, 'topomare', 'CONNECT')
      OR pg_catalog.has_database_privilege(worker.rolname, 'topomare', 'CREATE')
      OR pg_catalog.has_database_privilege(worker.rolname, 'topomare', 'TEMP')
@@ -1551,7 +2501,35 @@ BEGIN
      OR EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datdba = worker.oid)
      OR EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspowner = worker.oid)
      OR EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relowner = worker.oid)
-     OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE proowner = worker.oid) THEN
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE proowner = worker.oid)
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_namespace AS namespace
+       CROSS JOIN LATERAL pg_catalog.aclexplode(namespace.nspacl) AS privilege
+       WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_class AS relation
+       JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+       CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS privilege
+       WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_attribute AS attribute
+       JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
+       JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+       CROSS JOIN LATERAL pg_catalog.aclexplode(attribute.attacl) AS privilege
+       WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_proc AS procedure
+       JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
+       CROSS JOIN LATERAL pg_catalog.aclexplode(procedure.proacl) AS privilege
+       WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
+     ) THEN
     RAISE EXCEPTION 'Mergin attachment worker role boundary is unsafe';
   END IF;
   IF NOT pg_catalog.has_schema_privilege(worker.rolname, 'rockdev', 'USAGE')
@@ -1638,8 +2616,11 @@ REVOKE ALL ON FUNCTION
   rockdev.quarantine_mergin_attachment_import(
     uuid,uuid,rockdev.mergin_attachment_quarantine_code,jsonb
   ),
-  rockdev.bind_mergin_attachment_receipt(uuid,uuid,jsonb),
-  rockdev.complete_mergin_attachment_import(uuid,uuid),
+  rockdev.bind_mergin_attachment_source_receipt(uuid,uuid,jsonb),
+  rockdev.begin_mergin_attachment_promotion(uuid,uuid),
+  rockdev.bind_mergin_attachment_protected_receipt(uuid,uuid,jsonb),
+  rockdev.bind_mergin_attachment_promotion_rejection(uuid,uuid,jsonb),
+  rockdev.resolve_mergin_attachment_import(uuid,uuid),
   rockdev.assert_mergin_attachment_worker_access()
 FROM PUBLIC;
 
@@ -1647,7 +2628,11 @@ COMMENT ON TABLE rockdev.mergin_attachment_imports IS
   'Authoritative immutable Mergin source event/row/path attachment-import ledger with leased retries and stable source-image gateway receipts.';
 COMMENT ON FUNCTION rockdev.enqueue_mergin_attachment_import(uuid,uuid,bigint) IS
   'Mergin reconciler boundary: binds the exact intake batch, accepted event, photo row UUID, project version manifest, author, and relative path; no legacy declarations are adopted.';
-COMMENT ON FUNCTION rockdev.bind_mergin_attachment_receipt(uuid,uuid,jsonb) IS
-  'Durably binds the exact stable MERGIN_IMPORT gateway receipt before protected-photo completion.';
+COMMENT ON FUNCTION rockdev.bind_mergin_attachment_source_receipt(uuid,uuid,jsonb) IS
+  'Durably binds the exact stable MERGIN_IMPORT source-CAS receipt before any protected-store effect.';
+COMMENT ON FUNCTION rockdev.begin_mergin_attachment_promotion(uuid,uuid) IS
+  'Durably fixes the exact source-receipt-bound primary-store promotion intent before the gateway promotion route may be called.';
+COMMENT ON FUNCTION rockdev.resolve_mergin_attachment_import(uuid,uuid) IS
+  'Resolves a durable protected promotion outcome to a protected photo, a stale tracked blob with independently reviewed cleanup, or a tombstone storage conflict.';
 COMMENT ON FUNCTION rockdev.claim_mergin_attachment_import(text,interval) IS
-  'Dedicated Mergin attachment worker boundary; never grant to the shared runtime or reconciliation role.';
+  'Dedicated Mergin attachment worker boundary; returns all durable source and protected promotion checkpoints so recovery after source receipt never requires CE; never grant to the shared runtime or reconciliation role.';

@@ -249,6 +249,7 @@ export async function createMediaGatewayServer(
     server,
     config,
     store: sourceImageStore,
+    protectedStore: store,
     now,
   });
   await registerCatalogMediaRoutes({
@@ -400,7 +401,7 @@ export async function createMediaGatewayServer(
           }
           throw terminalRejectionError(rejected);
         }
-        const replay = await store.readVerifiedFinalized(pathUploadId);
+        const replay = await store.readVerifiedFinalizedWhileUploadLocked(pathUploadId);
         if (replay) {
           if (replay.stagedObjectKey !== input.stagedObjectKey) {
             throw new GatewayHttpError(409, "upload_echo_mismatch");

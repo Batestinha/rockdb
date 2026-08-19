@@ -37,7 +37,7 @@ printf '%s\n' \
   '{"login":"test-reader","password":"test-only-reader-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}' \
   >"${secret_dir}/reader-credential.json"
 printf '%s\n' \
-  'postgresql://topomare_mergin_attachment_worker:test-only-attachment-db-password@database:5432/topomare?sslmode=require' \
+  'postgresql://topomare_mergin_attachment_worker:test-only-attachment-db-password@database:5432/topomare' \
   >"${secret_dir}/attachment-worker-database-url"
 printf '%s\n' \
   '{"login":"test-attachment-reader","password":"test-only-attachment-reader-password-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"}' \
@@ -45,6 +45,9 @@ printf '%s\n' \
 printf '%s\n' \
   'test-only-mergin-import-gateway-token-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz' \
   >"${secret_dir}/mergin-import-gateway-token"
+printf '%s\n' \
+  'test-only-mergin-promotion-gateway-token-pppppppppppppppppppppppppppppppp' \
+  >"${secret_dir}/mergin-protected-promotion-gateway-token"
 chmod 0600 "${secret_dir}"/*
 
 sed \
@@ -82,6 +85,107 @@ chmod 0600 "${wrong_env}"
 if TOPOMARE_MERGIN_ENV_FILE="${wrong_env}" "${runtime_dir}/scripts/validate.sh" \
   >/dev/null 2>&1; then
   echo 'validator accepted the shared API runtime database login' >&2
+  exit 1
+fi
+
+wrong_attachment_tls_url="${secret_dir}/wrong-attachment-tls-database-url"
+wrong_attachment_tls_env="${test_dir}/wrong-attachment-tls.env"
+printf '%s\n' \
+  'postgresql://topomare_mergin_attachment_worker:test-only-attachment-db-password@database:5432/topomare?sslmode=require' \
+  >"${wrong_attachment_tls_url}"
+chmod 0600 "${wrong_attachment_tls_url}"
+sed \
+  "s|^TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE=.*|TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE=${wrong_attachment_tls_url}|" \
+  "${env_file}" >"${wrong_attachment_tls_env}"
+chmod 0600 "${wrong_attachment_tls_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${wrong_attachment_tls_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted TLS for the non-TLS internal Topomare database' >&2
+  exit 1
+fi
+
+wrong_attachment_role_url="${secret_dir}/wrong-attachment-role-database-url"
+wrong_attachment_role_env="${test_dir}/wrong-attachment-role.env"
+printf '%s\n' \
+  'postgresql://topomare_runtime:test-only-attachment-db-password@database:5432/topomare' \
+  >"${wrong_attachment_role_url}"
+chmod 0600 "${wrong_attachment_role_url}"
+sed \
+  "s|^TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE=.*|TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE=${wrong_attachment_role_url}|" \
+  "${env_file}" >"${wrong_attachment_role_env}"
+chmod 0600 "${wrong_attachment_role_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${wrong_attachment_role_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted a shared attachment database login' >&2
+  exit 1
+fi
+
+multiline_attachment_token="${secret_dir}/multiline-mergin-import-gateway-token"
+multiline_attachment_env="${test_dir}/multiline-attachment-token.env"
+printf '%s\n%s\n' \
+  'test-only-mergin-import-gateway-token-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz' \
+  'unexpected-second-line' >"${multiline_attachment_token}"
+chmod 0600 "${multiline_attachment_token}"
+sed \
+  "s|^TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE=.*|TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE=${multiline_attachment_token}|" \
+  "${env_file}" >"${multiline_attachment_env}"
+chmod 0600 "${multiline_attachment_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${multiline_attachment_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted a multiline attachment gateway token' >&2
+  exit 1
+fi
+
+shared_attachment_tokens_env="${test_dir}/shared-attachment-tokens.env"
+sed \
+  "s|^TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE=.*|TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE=${secret_dir}/mergin-import-gateway-token|" \
+  "${env_file}" >"${shared_attachment_tokens_env}"
+chmod 0600 "${shared_attachment_tokens_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${shared_attachment_tokens_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted shared source and promotion gateway credentials' >&2
+  exit 1
+fi
+
+overlong_attachment_reader="${secret_dir}/overlong-attachment-reader.json"
+overlong_attachment_env="${test_dir}/overlong-attachment-reader.env"
+node --input-type=module - "${overlong_attachment_reader}" <<'NODE'
+import { writeFileSync } from "node:fs";
+writeFileSync(process.argv[2], `${JSON.stringify({
+  login: "x".repeat(256),
+  password: "test-only-attachment-reader-password-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+})}\n`, { mode: 0o600 });
+NODE
+sed \
+  "s|^TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE=.*|TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE=${overlong_attachment_reader}|" \
+  "${env_file}" >"${overlong_attachment_env}"
+chmod 0600 "${overlong_attachment_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${overlong_attachment_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted an attachment reader login rejected at runtime' >&2
+  exit 1
+fi
+
+short_attachment_lease_env="${test_dir}/short-attachment-lease.env"
+sed \
+  -e 's/^TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS=.*/TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS=30/' \
+  -e 's/^TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS=.*/TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS=10000/' \
+  "${env_file}" >"${short_attachment_lease_env}"
+chmod 0600 "${short_attachment_lease_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${short_attachment_lease_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted an attachment lease shorter than its request sequence' >&2
+  exit 1
+fi
+
+oversized_attachment_pixels_env="${test_dir}/oversized-attachment-pixels.env"
+sed \
+  's/^TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS=.*/TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS=20000001/' \
+  "${env_file}" >"${oversized_attachment_pixels_env}"
+chmod 0600 "${oversized_attachment_pixels_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${oversized_attachment_pixels_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted an attachment pixel limit rejected at runtime' >&2
   exit 1
 fi
 
@@ -155,9 +259,21 @@ assert.deepEqual(
   ["topomare_platform", "worker_egress"],
 );
 assert.equal(
-  services["attachment-worker"].environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE,
+  services["attachment-worker"].environment.TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE,
   "/run/secrets/mergin-import-gateway-token",
 );
+assert.equal(
+  services["attachment-worker"].environment.TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE,
+  "/run/secrets/mergin-protected-promotion-gateway-token",
+);
+const attachmentSecretTargets = (services["attachment-worker"].volumes ?? [])
+  .map((volume) => volume.target).sort();
+assert.deepEqual(attachmentSecretTargets, [
+  "/run/secrets/mergin-attachment-reader-credential",
+  "/run/secrets/mergin-import-gateway-token",
+  "/run/secrets/mergin-protected-promotion-gateway-token",
+  "/run/secrets/topomare-database-url",
+]);
 assert.deepEqual(Object.keys(services.server.networks).sort(), ["mergin_backend", "mergin_edge"]);
 for (const name of ["database", "redis", "celery-worker", "celery-beat"]) {
   assert.deepEqual(Object.keys(services[name].networks), ["mergin_backend"]);

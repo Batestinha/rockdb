@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
+  MerginProtectedPromotionIntentV1Schema,
+  MerginProtectedPromotionOutcomeV1Schema,
   SourceImageReceiptV1Schema,
   SourceImageWriteRequestV1Schema,
+  type MerginProtectedPromotionIntentV1,
+  type MerginProtectedPromotionOutcomeV1,
   type SourceImageReceiptV1,
   type SourceImageWriteRequestV1,
 } from "@topomare/contracts";
@@ -44,6 +48,8 @@ export function buildMerginSourceImageRequest(
       projectVersion: historical.projectVersion,
       versionManifestSha256: historical.versionManifestSha256,
       relativePath: historical.relativePath,
+      manifestFileChangeKind: historical.manifestFileChangeKind,
+      previousManifestFileSha1: historical.previousManifestFileSha1,
       manifestFileSha1: historical.manifestFileSha1,
       manifestFileByteSize: historical.manifestFileByteSize,
     },
@@ -53,15 +59,18 @@ export function buildMerginSourceImageRequest(
 }
 
 export class MerginSourceImageGatewayClient {
-  readonly #authorization: string;
+  readonly #sourceAuthorization: string;
+  readonly #promotionAuthorization: string;
 
   constructor(
     private readonly origin: string,
-    token: string,
+    sourceToken: string,
+    promotionToken: string,
     private readonly timeoutMilliseconds: number,
     private readonly fetchImplementation: typeof fetch = fetch,
   ) {
-    this.#authorization = `Bearer ${token}`;
+    this.#sourceAuthorization = `Bearer ${sourceToken}`;
+    this.#promotionAuthorization = `Bearer ${promotionToken}`;
   }
 
   async publish(
@@ -79,7 +88,7 @@ export class MerginSourceImageGatewayClient {
           method: "PUT",
           redirect: "error",
           headers: {
-            authorization: this.#authorization,
+            authorization: this.#sourceAuthorization,
             "content-type": "application/octet-stream",
             "content-length": String(bytes.length),
             accept: "application/json",
@@ -151,6 +160,162 @@ export class MerginSourceImageGatewayClient {
     }
     return { request, receipt };
   }
+
+  async reconcileSourceReceipt(
+    requestInput: SourceImageWriteRequestV1,
+  ): Promise<SourceImageReceiptV1 | undefined> {
+    const request = SourceImageWriteRequestV1Schema.parse(requestInput);
+    let response: Response;
+    try {
+      response = await this.fetchImplementation(
+        `${this.origin}/v1/source-images/mergin-import/${encodeURIComponent(request.requestId)}/reconcile`,
+        {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            authorization: this.#sourceAuthorization,
+            accept: "application/json",
+            "x-topomare-source-request": encodeCanonicalHeader(request),
+          },
+          signal: AbortSignal.timeout(this.timeoutMilliseconds),
+        },
+      );
+    } catch {
+      throw new MerginSourceImageGatewayError("gateway_unavailable");
+    }
+    if (response.status === 404) {
+      await response.body?.cancel().catch(() => undefined);
+      return undefined;
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new MerginSourceImageGatewayError(
+        response.status === 400 || response.status === 409
+          ? "gateway_binding_rejected"
+          : "gateway_unavailable",
+      );
+    }
+    try {
+      const receipt = SourceImageReceiptV1Schema.parse(await readJsonResponse(response));
+      assertSourceReceiptMatchesRequest(receipt, request);
+      return receipt;
+    } catch {
+      throw new MerginSourceImageGatewayError("gateway_response_invalid");
+    }
+  }
+
+  async promote(
+    intentInput: MerginProtectedPromotionIntentV1,
+    sourceReceiptInput: SourceImageReceiptV1,
+  ): Promise<MerginProtectedPromotionOutcomeV1> {
+    const intent = MerginProtectedPromotionIntentV1Schema.parse(intentInput);
+    const sourceReceipt = SourceImageReceiptV1Schema.parse(sourceReceiptInput);
+    let response: Response;
+    try {
+      response = await this.fetchImplementation(
+        `${this.origin}/v1/source-images/mergin-import/${encodeURIComponent(intent.requestId)}/promote`,
+        {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            authorization: this.#promotionAuthorization,
+            accept: "application/json",
+            "x-topomare-promotion-intent": encodeCanonicalHeader(intent),
+          },
+          signal: AbortSignal.timeout(this.timeoutMilliseconds),
+        },
+      );
+    } catch {
+      throw new MerginSourceImageGatewayError("gateway_unavailable");
+    }
+    if (!response.ok && response.status !== 409) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new MerginSourceImageGatewayError("gateway_unavailable");
+    }
+    let outcome: MerginProtectedPromotionOutcomeV1;
+    try {
+      outcome = MerginProtectedPromotionOutcomeV1Schema.parse(await readJsonResponse(response));
+      assertPromotionOutcomeMatchesIntent(outcome, intent, sourceReceipt);
+    } catch {
+      throw new MerginSourceImageGatewayError("gateway_response_invalid");
+    }
+    if (
+      (response.ok && outcome.outcome !== "PROMOTED") ||
+      (response.status === 409 && outcome.outcome !== "REJECTED")
+    ) {
+      throw new MerginSourceImageGatewayError("gateway_response_invalid");
+    }
+    return outcome;
+  }
+}
+
+function encodeCanonicalHeader(value: unknown): string {
+  return Buffer.from(canonicalJson(value), "utf8").toString("base64url");
+}
+
+function canonicalSha256(value: unknown): string {
+  return createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
+}
+
+function assertSourceReceiptMatchesRequest(
+  receipt: SourceImageReceiptV1,
+  request: SourceImageWriteRequestV1,
+): void {
+  const { receiptSha256: _receiptSha256, ...receiptBody } = receipt;
+  if (
+    receipt.authority !== "MERGIN_IMPORT" ||
+    receipt.requestId !== request.requestId ||
+    receipt.requestSha256 !== canonicalSha256(request) ||
+    receipt.sourceBindingSha256 !== canonicalSha256(request.sourceBinding) ||
+    receipt.object.objectKey !==
+      `sha256/${request.expectedSha256.slice(0, 2)}/${request.expectedSha256}` ||
+    receipt.object.sha256 !== request.expectedSha256 ||
+    receipt.object.byteSize !== request.expectedByteSize ||
+    receipt.receiptSha256 !== canonicalSha256(receiptBody)
+  ) {
+    throw new Error("source receipt mismatch");
+  }
+}
+
+function assertPromotionOutcomeMatchesIntent(
+  outcome: MerginProtectedPromotionOutcomeV1,
+  intent: MerginProtectedPromotionIntentV1,
+  sourceReceipt: SourceImageReceiptV1,
+): void {
+  const { receiptSha256: _receiptSha256, ...receiptBody } = outcome;
+  if (
+    outcome.requestId !== intent.requestId ||
+    outcome.promotionIntentSha256 !== canonicalSha256(intent) ||
+    outcome.sourceRequestSha256 !== intent.sourceRequestSha256 ||
+    outcome.sourceBindingSha256 !== intent.sourceBindingSha256 ||
+    outcome.sourceReceiptSha256 !== intent.sourceReceiptSha256 ||
+    outcome.receiptSha256 !== canonicalSha256(receiptBody) ||
+    (outcome.outcome === "PROMOTED"
+      ? (
+          outcome.object.objectKey !== sourceReceipt.object.objectKey ||
+          outcome.object.sha256 !== sourceReceipt.object.sha256 ||
+          outcome.object.byteSize !== sourceReceipt.object.byteSize ||
+          outcome.object.mimeType !== sourceReceipt.object.mimeType ||
+          outcome.object.width !== sourceReceipt.object.width ||
+          outcome.object.height !== sourceReceipt.object.height ||
+          outcome.object.canonicalPixelSha256 !== sourceReceipt.object.canonicalPixelSha256
+        )
+      : outcome.sourceObjectSha256 !== sourceReceipt.object.sha256)
+  ) {
+    throw new Error("promotion outcome mismatch");
+  }
+}
+
+async function readJsonResponse(response: Response): Promise<unknown> {
+  const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
+  if (contentType !== "application/json") {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("invalid response content type");
+  }
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(
+    await readBoundedResponse(response, MAX_RECEIPT_BYTES),
+  );
+  return JSON.parse(text) as unknown;
 }
 
 async function readBoundedResponse(response: Response, maximumBytes: number): Promise<Uint8Array> {

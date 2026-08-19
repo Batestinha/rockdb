@@ -50,7 +50,7 @@ export interface DecodedSourceImageEvidence {
 
 export type SourceImageObjectState =
   | { state: "ABSENT" }
-  | { state: "BYTES_ONLY" }
+  | { state: "BYTES_ONLY"; bytes: Buffer }
   | { state: "VERIFIED"; object: SourceImageObjectEvidenceV1; bytes: Buffer };
 
 function sha256(value: string | Buffer): string {
@@ -248,28 +248,47 @@ export class SourceImageStore {
       }
 
       const stableObject = await this.putObject(request, bytes, evidence, now);
-      const receiptBody = {
-        schemaVersion: 1 as const,
-        authority: request.authority,
-        requestId: request.requestId,
-        requestSha256: sourceImageRequestSha256(request),
-        sourceBindingSha256: sourceImageBindingSha256(request),
-        object: stableObject,
-      };
-      const receipt = SourceImageReceiptV1Schema.parse({
-        ...receiptBody,
-        receiptSha256: sha256(canonicalJson(receiptBody)),
-      });
-      const receiptBytes = this.jsonBytes(receipt);
-      const receiptPath = this.receiptPath(request.authority, request.requestId);
-      if (!(await this.writeAtomicExclusive(receiptPath, receiptBytes))) {
-        const existing = await this.readReceipt(request.authority, request.requestId);
-        if (!existing || canonicalJson(existing) !== canonicalJson(receipt)) {
-          throw new MediaStoreError("corrupt");
-        }
-        return existing;
+      return this.persistReceipt(request, stableObject);
+    });
+  }
+
+  async reconcileMerginRequest(
+    requestInput: SourceImageWriteRequestV1,
+    decode: (bytes: Buffer) => Promise<DecodedSourceImageEvidence>,
+    now: () => Date = () => new Date(),
+  ): Promise<SourceImageReceiptV1 | undefined> {
+    const request = SourceImageWriteRequestV1Schema.parse(requestInput);
+    if (request.authority !== "MERGIN_IMPORT" || request.sourceBinding.kind !== "MERGIN_ATTACHMENT") {
+      throw new MediaStoreError("conflict");
+    }
+    const sourceBinding = request.sourceBinding;
+    return this.withRequestLock(request.authority, request.requestId, async () => {
+      const retained = await this.readRequest(request.authority, request.requestId);
+      if (!retained) return undefined;
+      if (canonicalJson(retained) !== canonicalJson(request)) {
+        throw new MediaStoreError("conflict");
       }
-      return receipt;
+      const replay = await this.readReceipt(request.authority, request.requestId);
+      if (replay) {
+        this.assertReceiptMatchesRequest(replay, request);
+        return replay;
+      }
+
+      const state = await this.inspectObject(request.expectedSha256);
+      if (state.state === "ABSENT") return undefined;
+      const bytes = state.bytes;
+      if (
+        bytes.length !== request.expectedByteSize ||
+        sha256(bytes) !== request.expectedSha256 ||
+        createHash("sha1").update(bytes).digest("hex") !==
+          sourceBinding.manifestFileSha1
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      const stableObject = state.state === "VERIFIED"
+        ? state.object
+        : await this.putObject(request, bytes, this.parseDecodedEvidence(await decode(bytes)), now);
+      return this.persistReceipt(request, stableObject);
     });
   }
 
@@ -289,7 +308,7 @@ export class SourceImageStore {
     if (!metadataBytes && !objectBytes) return { state: "ABSENT" };
     if (!metadataBytes && objectBytes) {
       if (sha256(objectBytes) !== digest) throw new MediaStoreError("corrupt");
-      return { state: "BYTES_ONLY" };
+      return { state: "BYTES_ONLY", bytes: objectBytes };
     }
     if (metadataBytes && !objectBytes) throw new MediaStoreError("corrupt");
     let object: SourceImageObjectEvidenceV1;
@@ -389,6 +408,34 @@ export class SourceImageStore {
       throw new MediaStoreError("corrupt");
     }
     return stable;
+  }
+
+  private async persistReceipt(
+    request: SourceImageWriteRequestV1,
+    object: SourceImageObjectEvidenceV1,
+  ): Promise<SourceImageReceiptV1> {
+    const receiptBody = {
+      schemaVersion: 1 as const,
+      authority: request.authority,
+      requestId: request.requestId,
+      requestSha256: sourceImageRequestSha256(request),
+      sourceBindingSha256: sourceImageBindingSha256(request),
+      object,
+    };
+    const receipt = SourceImageReceiptV1Schema.parse({
+      ...receiptBody,
+      receiptSha256: sha256(canonicalJson(receiptBody)),
+    });
+    const receiptBytes = this.jsonBytes(receipt);
+    const receiptPath = this.receiptPath(request.authority, request.requestId);
+    if (!(await this.writeAtomicExclusive(receiptPath, receiptBytes))) {
+      const existing = await this.readReceipt(request.authority, request.requestId);
+      if (!existing || canonicalJson(existing) !== canonicalJson(receipt)) {
+        throw new MediaStoreError("corrupt");
+      }
+      return existing;
+    }
+    return receipt;
   }
 
   private parseDecodedEvidence(input: DecodedSourceImageEvidence): DecodedSourceImageEvidence {

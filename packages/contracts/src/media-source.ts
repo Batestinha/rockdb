@@ -10,10 +10,11 @@ import { RockdevProtectedPhotoMimeTypeSchema } from "./rockdev.js";
 const Sha1Schema = z.string().regex(/^[a-f0-9]{40}$/u, "expected lowercase SHA-1 hex");
 const SafeByteSizeSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const RasterDimensionSchema = z.number().int().positive().max(2_147_483_647);
-const SourceRequestIdSchema = z.string().regex(
+const CanonicalUuidSchema = z.string().regex(
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-  "source request ID must use canonical lowercase UUID text",
+  "expected canonical lowercase UUID text",
 );
+const SourceRequestIdSchema = CanonicalUuidSchema;
 const SourceObjectKeySchema = z
   .string()
   .regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u);
@@ -50,10 +51,27 @@ export const MerginAttachmentSourceBindingV1Schema = z
     projectVersion: z.number().int().positive().safe(),
     versionManifestSha256: Sha256Schema,
     relativePath: NormalizedRelativePathSchema,
+    manifestFileChangeKind: z.enum(["ADDED", "UPDATED"]),
+    previousManifestFileSha1: Sha1Schema.nullable(),
     manifestFileSha1: Sha1Schema,
     manifestFileByteSize: SafeByteSizeSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((binding, context) => {
+    if (
+      (binding.manifestFileChangeKind === "ADDED" &&
+        binding.previousManifestFileSha1 !== null) ||
+      (binding.manifestFileChangeKind === "UPDATED" &&
+        (binding.previousManifestFileSha1 === null ||
+          binding.previousManifestFileSha1 === binding.manifestFileSha1))
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["previousManifestFileSha1"],
+        message: "Mergin path-change evidence must bind the prior manifest state",
+      });
+    }
+  });
 export type MerginAttachmentSourceBindingV1 = z.infer<
   typeof MerginAttachmentSourceBindingV1Schema
 >;
@@ -78,7 +96,7 @@ export type DrawpileExportSourceBindingV1 = z.infer<
   typeof DrawpileExportSourceBindingV1Schema
 >;
 
-export const SourceImageBindingV1Schema = z.discriminatedUnion("kind", [
+export const SourceImageBindingV1Schema = z.union([
   MerginAttachmentSourceBindingV1Schema,
   DrawpileExportSourceBindingV1Schema,
 ]);
@@ -158,6 +176,69 @@ export const SourceImageReceiptV1Schema = z
   })
   .strict();
 export type SourceImageReceiptV1 = z.infer<typeof SourceImageReceiptV1Schema>;
+
+export const MerginProtectedPromotionIntentV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    authority: z.literal("MERGIN_PROTECTED_PROMOTION"),
+    requestId: SourceRequestIdSchema,
+    sourceRequestSha256: Sha256Schema,
+    sourceBindingSha256: Sha256Schema,
+    sourceReceiptSha256: Sha256Schema,
+    sourceObjectSha256: Sha256Schema,
+    sourceObjectByteSize: SafeByteSizeSchema,
+  })
+  .strict();
+export type MerginProtectedPromotionIntentV1 = z.infer<
+  typeof MerginProtectedPromotionIntentV1Schema
+>;
+
+export const MerginProtectedPromotionReceiptV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    authority: z.literal("MERGIN_PROTECTED_PROMOTION"),
+    outcome: z.literal("PROMOTED"),
+    requestId: SourceRequestIdSchema,
+    promotionIntentSha256: Sha256Schema,
+    sourceRequestSha256: Sha256Schema,
+    sourceBindingSha256: Sha256Schema,
+    sourceReceiptSha256: Sha256Schema,
+    object: SourceImageObjectEvidenceV1Schema,
+    receiptSha256: Sha256Schema,
+  })
+  .strict();
+export type MerginProtectedPromotionReceiptV1 = z.infer<
+  typeof MerginProtectedPromotionReceiptV1Schema
+>;
+
+export const MerginProtectedPromotionRejectionV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    authority: z.literal("MERGIN_PROTECTED_PROMOTION"),
+    outcome: z.literal("REJECTED"),
+    rejectionCode: z.literal("PROTECTED_DIGEST_TOMBSTONED"),
+    requestId: SourceRequestIdSchema,
+    promotionIntentSha256: Sha256Schema,
+    sourceRequestSha256: Sha256Schema,
+    sourceBindingSha256: Sha256Schema,
+    sourceReceiptSha256: Sha256Schema,
+    sourceObjectSha256: Sha256Schema,
+    cleanupRequestId: CanonicalUuidSchema,
+    targetBindingSha256: Sha256Schema,
+    receiptSha256: Sha256Schema,
+  })
+  .strict();
+export type MerginProtectedPromotionRejectionV1 = z.infer<
+  typeof MerginProtectedPromotionRejectionV1Schema
+>;
+
+export const MerginProtectedPromotionOutcomeV1Schema = z.discriminatedUnion("outcome", [
+  MerginProtectedPromotionReceiptV1Schema,
+  MerginProtectedPromotionRejectionV1Schema,
+]);
+export type MerginProtectedPromotionOutcomeV1 = z.infer<
+  typeof MerginProtectedPromotionOutcomeV1Schema
+>;
 
 export const SourceImageReadRequestV1Schema = z
   .object({

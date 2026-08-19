@@ -54,6 +54,7 @@ sudo install -d -o 999 -g 999 -m 0700 "${postgres_data}" "${redis_data}"
 random_hex() { openssl rand -hex 32; }
 database_password="$(random_hex)"
 redis_password="$(random_hex)"
+attachment_database_password="$(random_hex)"
 printf '%s\n' "${database_password}" >"${secret_dir}/database-password.postgres"
 cp -- "${secret_dir}/database-password.postgres" "${secret_dir}/database-password.backend"
 printf '%s\n' "${redis_password}" >"${secret_dir}/redis-password.backend"
@@ -68,6 +69,14 @@ printf '%s\n' \
 printf '%s\n' \
   "{\"login\":\"smoke-reader\",\"password\":\"$(random_hex)\"}" \
   >"${secret_dir}/reader-credential.json"
+printf 'postgresql://topomare_mergin_attachment_worker:%s@database:5432/topomare\n' \
+  "${attachment_database_password}" \
+  >"${secret_dir}/attachment-worker-database-url"
+printf '%s\n' \
+  "{\"login\":\"smoke-attachment-reader\",\"password\":\"$(random_hex)\"}" \
+  >"${secret_dir}/attachment-reader-credential.json"
+random_hex >"${secret_dir}/mergin-import-gateway-token"
+random_hex >"${secret_dir}/mergin-protected-promotion-gateway-token"
 chmod 0600 "${secret_dir}"/*
 sudo chown 999:999 \
   "${secret_dir}/database-password.postgres" \
@@ -83,6 +92,11 @@ sudo chown 901:901 \
 sudo chown 10001:10001 \
   "${secret_dir}/topomare-mergin-worker-database-url" \
   "${secret_dir}/reader-credential.json"
+sudo chown 10002:10002 \
+  "${secret_dir}/attachment-worker-database-url" \
+  "${secret_dir}/attachment-reader-credential.json" \
+  "${secret_dir}/mergin-import-gateway-token" \
+  "${secret_dir}/mergin-protected-promotion-gateway-token"
 
 host_port="$(node --input-type=module -e '
   import net from "node:net";

@@ -75,18 +75,40 @@ version, full-manifest digest, Mergin author, normalized attachment path, and
 capture time. The five client metadata values are independently nullable,
 untrusted hints. A supplied mismatch quarantines; an absent hint neither blocks
 intake nor supplies an authoritative value.
+Uploader ownership is assigned when a source photo feature is first accepted.
+A later version by a different Mergin author is quarantined for curator review;
+it cannot replace the uploader or attachment binding.
 
 Only `topomare_mergin_attachment_worker` may claim that ledger. For each lease
 it rechecks the source event/row/path binding, re-fetches the exact CE 2025.7.3
 historical snapshot and version detail, verifies the full manifest and author,
-and fetches the named historical file. It independently derives SHA-256, byte
-size, MIME type, decoded dimensions, canonical pixel digest, and decoder
-digest. The immutable derived request is staged before `MERGIN_IMPORT` publish.
-The exact stable gateway receipt is committed in a separate checkpoint before
-protected-photo completion. Expired leases replay the same request ID; stale
-source, retry exhaustion, declared mismatch, decode rejection, manifest drift,
-and storage conflicts remain terminal evidence rather than alternate import
-paths. No pre-026 verification declaration is adopted.
+and proves that the named path occurs exactly once as `ADDED` or `UPDATED` and
+never as `REMOVED`. It also reads the exact preceding snapshot: an added path
+must be absent there, while an updated path must be present with a different
+SHA-1. The change descriptor, current manifest entry, and downloaded bytes must
+all agree on size and SHA-1. A path omitted from the version changes, an
+ambiguous path, a byte-identical update, or an inferred rename fails closed.
+The worker independently derives SHA-256, byte size, MIME type, decoded
+dimensions, canonical pixel digest, and decoder digest. The immutable derived
+request retains the change kind and nullable preceding SHA-1 and is staged
+before `MERGIN_IMPORT` publish.
+The exact stable source receipt is committed before any protected-storage
+effect. The database then publishes an immutable, source-receipt-bound
+promotion intent. A separately tokenized, idempotent gateway route re-verifies
+the retained source CAS and persists either the actual stable primary metadata
+or a hash-bound protected-digest tombstone rejection; its outcome is bound in a
+second database checkpoint before resolution. Expired leases replay retained
+source and promotion checkpoints without CE access. A source that changes
+before intent is safely stale. After intent, resolution must account for the
+protected effect: a current source becomes a protected photo, while a stale
+source records the accurate blob and creates an independently reviewed 30-day
+cleanup only when that resolution inserted a novel orphan. No import path
+deletes protected bytes inline, and a reviewed/purged digest cannot be
+reintroduced into primary storage. The append-only source CAS is independent
+of protected-retention tombstones. Retry exhaustion, declared mismatch, decode
+rejection, manifest drift, and storage conflicts remain terminal evidence
+rather than alternate import paths. No pre-026 verification declaration is
+adopted.
 
 Stock CE accounts receive centrally provisioned, Mergin-only application
 credentials. CE does not become a Topomare identity provider, and no

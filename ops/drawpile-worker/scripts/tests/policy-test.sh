@@ -64,6 +64,54 @@ if [[ "$(grep -c -- 'docker run --rm --interactive' \
   exit 1
 fi
 
+dockerfile="${runtime_dir}/Dockerfile.worker"
+image_smoke="${runtime_dir}/scripts/smoke-worker-image.sh"
+require_exact_line_count() {
+  local expected="$1"
+  local file="$2"
+  local line="$3"
+  local actual
+  actual="$(grep -Fxc -- "${line}" "${file}" || true)"
+  [[ "${actual}" == "${expected}" ]] || {
+    printf 'image dependency closure drifted for %s: expected %s, found %s\n' \
+      "${line}" "${expected}" "${actual}" >&2
+    exit 1
+  }
+}
+require_exact_line_count 2 "${dockerfile}" \
+  'COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json'
+require_exact_line_count 2 "${dockerfile}" \
+  'COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json'
+require_exact_line_count 1 "${dockerfile}" \
+  'COPY packages/pixel-decoder packages/pixel-decoder'
+require_exact_line_count 1 "${dockerfile}" \
+  'COPY services/mergin-attachment-worker services/mergin-attachment-worker'
+require_exact_line_count 1 "${dockerfile}" \
+  'COPY --from=build /src/packages/pixel-decoder/package.json packages/pixel-decoder/package.json'
+require_exact_line_count 1 "${dockerfile}" \
+  'COPY --from=build /src/packages/pixel-decoder/dist packages/pixel-decoder/dist'
+require_exact_line_count 1 "${dockerfile}" \
+  'COPY --from=build /src/services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json'
+require_exact_line_count 1 "${dockerfile}" \
+  'COPY --from=build /src/services/mergin-attachment-worker/dist services/mergin-attachment-worker/dist'
+grep -Fq -- 'npm --workspace @topomare/pixel-decoder run build' "${dockerfile}" || {
+  echo 'Drawpile worker image does not build the pixel decoder workspace' >&2
+  exit 1
+}
+grep -Fq -- 'npm --workspace @topomare/mergin-attachment-worker run build' "${dockerfile}" || {
+  echo 'Drawpile worker image does not build the attachment worker workspace' >&2
+  exit 1
+}
+for required_smoke in \
+  'import("@topomare/mergin-attachment-worker")' \
+  'import("@topomare/pixel-decoder")' \
+  'verifyPixelDecoderKnownAnswer()'; do
+  grep -Fq -- "${required_smoke}" "${image_smoke}" || {
+    printf 'Drawpile worker image smoke omits %s\n' "${required_smoke}" >&2
+    exit 1
+  }
+done
+
 expect_failure() {
   local name="$1"
   local mutation="$2"

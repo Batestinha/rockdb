@@ -60,7 +60,10 @@ MERGIN_ACCEPTANCE_REPORT_PATH=/tmp/mergin-acceptance-report.json ./run.sh
 
 The retained report contains no password or bearer token. In restore mode it
 also records the backup-manifest digest and the exact successful quiescence,
-empty-target, historical-evidence, and Redis-checkpoint assertions.
+empty-target, historical-evidence, and Redis-checkpoint assertions. Attachment
+evidence records the exact `ADDED`/`UPDATED` classification, nullable vN-1
+SHA-1, current SHA-1, and raw-byte SHA-256; restore mode re-proves the prior
+path state and current change descriptor rather than trusting the report.
 
 To exercise the same native-version acceptance and then prove a coordinated,
 quiesced backup against empty replacement volumes, run:
@@ -88,7 +91,8 @@ A pass establishes against the actual pinned backend that:
 - independent authenticated writers create sequential, attributed versions;
 - exact historical manifests and raw bytes remain addressable;
 - a normal GeoPackage edit produces native GeoDiff row changes;
-- an attachment and its GeoPackage reference can share one atomic version;
+- an attachment and its GeoPackage reference can share one atomic version,
+  with the attachment path absent at vN-1 and exactly `ADDED` at vN;
 - stale pushes fail instead of blending author attribution;
 - a source deletion is observable for Rockdev quarantine; and
 - no Topomare companion file is needed or present.

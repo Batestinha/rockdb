@@ -376,7 +376,7 @@ actual="$(docker exec -e "PGPASSWORD=${mergin_password}" "${test_name}" \
         ('intake_batches', ARRAY['outcome','applied_count','quarantined_count','finalized_at']::text[]),
         ('mergin_poll_attempts', ARRAY['finalized_at','outcome','intake_batch_id','change_count','applied_count','quarantined_count','error_kind','error_code','failure_fingerprint_sha256','consecutive_failure_count','retry_not_before']::text[]),
         ('mergin_projects', ARRAY['last_reconciled_version','last_changeset_sha256','last_reconciled_at','last_reconciled_batch_id']::text[]),
-        ('photo_submissions', ARRAY['boulder_id','relative_path','submitted_sha256','source_version','captured_at']::text[])
+        ('photo_submissions', ARRAY['boulder_id','relative_path','submitted_sha256','submitted_byte_size','submitted_mime_type','submitted_width','submitted_height','source_version','captured_at']::text[])
     )
     SELECT current_user,
            (SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole

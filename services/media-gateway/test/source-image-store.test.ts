@@ -44,6 +44,8 @@ async function fixture() {
       projectVersion: 7,
       versionManifestSha256: "a".repeat(64),
       relativePath: "photos/north-face.png",
+      manifestFileChangeKind: "UPDATED",
+      previousManifestFileSha1: "0".repeat(40),
       manifestFileSha1: createHash("sha1").update(bytes).digest("hex"),
       manifestFileByteSize: bytes.length,
     },
@@ -131,7 +133,9 @@ describe("source image filesystem ledger", () => {
     await Promise.all([unlink(receiptPath), unlink(metadataPath)]);
     store = new SourceImageStore(root, 1_000_000);
     await store.initialize();
-    await expect(store.inspectObject(sha256)).resolves.toEqual({ state: "BYTES_ONLY" });
+    const bytesOnly = await store.inspectObject(sha256);
+    expect(bytesOnly).toMatchObject({ state: "BYTES_ONLY" });
+    expect(bytesOnly.state === "BYTES_ONLY" && bytesOnly.bytes.equals(bytes)).toBe(true);
     const recovered = await store.put(
       request,
       bytes,
@@ -208,6 +212,18 @@ describe("source image filesystem ledger", () => {
         relativePath: "photos/another.png",
       },
     }, bytes, evidence)).rejects.toMatchObject({ code: "conflict" });
+    for (const provenanceChange of [
+      { manifestFileChangeKind: "ADDED" as const, previousManifestFileSha1: null },
+      {
+        manifestFileChangeKind: "UPDATED" as const,
+        previousManifestFileSha1: "1".repeat(40),
+      },
+    ]) {
+      await expect(store.put({
+        ...request,
+        sourceBinding: { ...request.sourceBinding, ...provenanceChange },
+      }, bytes, evidence)).rejects.toMatchObject({ code: "conflict" });
+    }
     await expect(store.put(request, Buffer.from(bytes.subarray(0, bytes.length - 1)), evidence))
       .rejects.toMatchObject({ code: "conflict" });
   });

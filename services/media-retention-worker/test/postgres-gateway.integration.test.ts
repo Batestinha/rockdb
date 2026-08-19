@@ -194,6 +194,8 @@ integrationDescribe("real PostgreSQL and protected-media gateway retention recov
       serviceToken: "api-integration-token-xxxxxxxxxxxxxxxxxxxxxx",
       retentionServiceToken: retentionToken,
       merginImportToken: "mergin-import-token-that-is-at-least-thirty-two-bytes",
+      merginProtectedPromotionToken:
+        "mergin-promotion-token-that-is-at-least-thirty-two-bytes",
       drawpileExportWriteToken: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
       catalogSourceReadToken: "catalog-source-token-that-is-at-least-thirty-two-bytes",
       capabilityHmacKey: Buffer.alloc(32, 1),

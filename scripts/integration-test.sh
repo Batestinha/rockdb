@@ -129,3 +129,4 @@ TOPOMARE_IDENTITY_CUTOVER_ADMIN_DATABASE_URL="$identity_role_admin_database_url"
 ./ops/piwigo-mariadb-reader-test/run.sh
 ./ops/drawpile-worker/scripts/tests/database-role-test.sh
 ./ops/media-retention-worker/scripts/tests/database-role-test.sh
+./ops/mergin-attachment-worker/scripts/tests/database-role-test.sh

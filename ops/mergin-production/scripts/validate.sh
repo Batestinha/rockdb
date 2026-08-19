@@ -50,7 +50,8 @@ required_values=(
   TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE MERGIN_READER_CREDENTIAL_FILE
   TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE
   TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE
-  TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE
+  TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE
+  TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE
   TOPOMARE_PLATFORM_NETWORK TOPOMARE_MERGIN_PROVIDER_NAMESPACE
   TOPOMARE_MERGIN_WORKER_INSTANCE_ID TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN
   TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID
@@ -90,6 +91,28 @@ NODE
   die 'TOPOMARE_MERGIN_WORKER_INSTANCE_ID is invalid'
 [[ "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID}" =~ ^[a-z0-9][a-z0-9._-]{0,127}$ ]] || \
   die 'TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID is invalid'
+
+node --input-type=module - \
+  "${TOPOMARE_MERGIN_ATTACHMENT_POLL_MS:-5000}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS:-300}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS:-10000}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_METADATA_MAX_BYTES:-8388608}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_MAX_BYTES:-25000000}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS:-20000000}" <<'NODE'
+const [poll, lease, timeout, metadataBytes, attachmentBytes, pixels] =
+  process.argv.slice(2).map((value) => Number(value));
+const boundedInteger = (value, minimum, maximum) =>
+  Number.isInteger(value) && value >= minimum && value <= maximum;
+if (!boundedInteger(poll, 250, 60_000) ||
+    !boundedInteger(lease, 30, 900) ||
+    !boundedInteger(timeout, 250, 30_000) ||
+    !boundedInteger(metadataBytes, 256, 33_554_432) ||
+    !boundedInteger(attachmentBytes, 256, 25_000_000) ||
+    !boundedInteger(pixels, 1, 20_000_000) ||
+    lease * 1_000 < timeout * 10 + 30_000) {
+  throw new Error("attachment worker bounds or lease coverage are invalid");
+}
+NODE
 
 node --input-type=module - \
   "${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN}" "${MERGIN_PUBLIC_ORIGIN}" <<'NODE'
@@ -143,7 +166,9 @@ assert_secret "${TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE}" \
   "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_UID}"
 assert_secret "${TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE}" \
   "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_UID}"
-assert_secret "${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE}" \
+assert_secret "${TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_UID}"
+assert_secret "${TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE}" \
   "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_UID}"
 
 cmp --silent "${MERGIN_DATABASE_PASSWORD_POSTGRES_FILE}" \
@@ -167,7 +192,8 @@ node --input-type=module - \
   "${TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE}" "${MERGIN_READER_CREDENTIAL_FILE}" \
   "${TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE}" \
   "${TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE}" \
-  "${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE}" <<'NODE'
+  "${TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE}" <<'NODE'
 import { readFileSync } from "node:fs";
 const databaseUrl = new URL(readFileSync(process.argv[2], "utf8").trim());
 if (databaseUrl.protocol !== "postgresql:" ||
@@ -183,29 +209,47 @@ if (Object.keys(credential).sort().join(",") !== "login,password" ||
     typeof credential.password !== "string" || credential.password.length < 32) {
   throw new Error("Mergin reader credential must contain only login and a strong password");
 }
-const attachmentDatabaseUrl = new URL(readFileSync(process.argv[4], "utf8").trim());
+function readAttachmentPrivateFile(path, maximumBytes) {
+  const bytes = readFileSync(path);
+  if (bytes.byteLength === 0 || bytes.byteLength > maximumBytes) {
+    throw new Error("attachment private file size is invalid");
+  }
+  const raw = bytes.toString("utf8");
+  const value = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+  if (!value || /[\0\r\n]/u.test(value)) {
+    throw new Error("attachment private file content is invalid");
+  }
+  return value;
+}
+const attachmentDatabaseValue = readAttachmentPrivateFile(process.argv[4], 4_096);
+const attachmentDatabaseUrl = new URL(attachmentDatabaseValue);
 if (attachmentDatabaseUrl.protocol !== "postgresql:" ||
     attachmentDatabaseUrl.username !== "topomare_mergin_attachment_worker" ||
-    !attachmentDatabaseUrl.password || attachmentDatabaseUrl.hostname !== "database" ||
+    !/^[A-Za-z0-9._~-]{32,255}$/u.test(attachmentDatabaseUrl.password) ||
+    attachmentDatabaseUrl.hostname !== "database" ||
     attachmentDatabaseUrl.port !== "5432" ||
     attachmentDatabaseUrl.pathname !== "/topomare" ||
-    attachmentDatabaseUrl.searchParams.size !== 1 ||
-    attachmentDatabaseUrl.searchParams.get("sslmode") !== "require" ||
+    attachmentDatabaseUrl.search ||
     attachmentDatabaseUrl.hash) {
-  throw new Error("attachment database URL must use only its dedicated login");
+  throw new Error("attachment database URL must use its dedicated login and exact internal endpoint");
 }
-const attachmentCredential = JSON.parse(readFileSync(process.argv[5], "utf8"));
+const attachmentCredential = JSON.parse(
+  readAttachmentPrivateFile(process.argv[5], 16_384),
+);
 if (Object.keys(attachmentCredential).sort().join(",") !== "login,password" ||
-    typeof attachmentCredential.login !== "string" || !attachmentCredential.login ||
+    typeof attachmentCredential.login !== "string" ||
+    attachmentCredential.login.length < 1 || attachmentCredential.login.length > 255 ||
     typeof attachmentCredential.password !== "string" ||
-    attachmentCredential.password.length < 32) {
+    attachmentCredential.password.length < 32 || attachmentCredential.password.length > 4096) {
   throw new Error("attachment reader credential must contain only login and a strong password");
 }
-const gatewayToken = readFileSync(process.argv[6], "utf8").trim();
+const sourceGatewayToken = readAttachmentPrivateFile(process.argv[6], 1_024);
+const promotionGatewayToken = readAttachmentPrivateFile(process.argv[7], 1_024);
 const values = [databaseUrl.password, credential.login, credential.password,
   attachmentDatabaseUrl.password, attachmentCredential.login,
-  attachmentCredential.password, gatewayToken];
-if (!/^[A-Za-z0-9._~-]{32,512}$/u.test(gatewayToken) ||
+  attachmentCredential.password, sourceGatewayToken, promotionGatewayToken];
+if (!/^[A-Za-z0-9._~-]{32,512}$/u.test(sourceGatewayToken) ||
+    !/^[A-Za-z0-9._~-]{32,512}$/u.test(promotionGatewayToken) ||
     new Set(values).size !== values.length) {
   throw new Error("intake, attachment, and gateway credentials must all be distinct");
 }
@@ -216,13 +260,14 @@ private_paths=(
   "${MERGIN_READER_CREDENTIAL_FILE}"
   "${TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE}"
   "${TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE}"
-  "${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE}"
+  "${TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE}"
+  "${TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE}"
 )
 private_identities=()
 for path in "${private_paths[@]}"; do
   private_identities+=("$(stat -Lc '%d:%i' -- "${path}")")
 done
-[[ "$(printf '%s\n' "${private_identities[@]}" | sort -u | wc -l)" -eq 5 ]] || \
+[[ "$(printf '%s\n' "${private_identities[@]}" | sort -u | wc -l)" -eq 6 ]] || \
   die 'intake and attachment private files must use distinct inodes and paths'
 
 canonical_paths=(

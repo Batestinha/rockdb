@@ -290,7 +290,8 @@ services:
       TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: ${TOPOMARE_MERGIN_PROVIDER_NAMESPACE:?set provider namespace}
       TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: /run/secrets/mergin-attachment-reader-credential
       TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: ${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN:?set source-image gateway origin}
-      TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE: /run/secrets/mergin-import-gateway-token
+      TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: /run/secrets/mergin-import-gateway-token
+      TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: /run/secrets/mergin-protected-promotion-gateway-token
       TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: ${TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID:?set attachment worker instance ID}
       TOPOMARE_MERGIN_ATTACHMENT_POLL_MS: ${TOPOMARE_MERGIN_ATTACHMENT_POLL_MS:-5000}
       TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS: ${TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS:-300}
@@ -310,8 +311,13 @@ services:
         read_only: true
         bind: { selinux: z }
       - type: bind
-        source: ${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE:?set MERGIN_IMPORT gateway token file}
+        source: ${TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE:?set MERGIN_IMPORT source gateway token file}
         target: /run/secrets/mergin-import-gateway-token
+        read_only: true
+        bind: { selinux: z }
+      - type: bind
+        source: ${TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE:?set MERGIN protected-promotion gateway token file}
+        target: /run/secrets/mergin-protected-promotion-gateway-token
         read_only: true
         bind: { selinux: z }
     networks: [topomare_platform, worker_egress]

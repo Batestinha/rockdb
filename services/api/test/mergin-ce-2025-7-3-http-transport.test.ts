@@ -41,7 +41,18 @@ const FIELD_SCHEMA_VERSION = "rockdev-qgis-v1";
 const FEATURE_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d";
 const SOURCE_BYTES = new Uint8Array(2048).fill(0x52);
 const SOURCE_SHA1 = createHash("sha1").update(SOURCE_BYTES).digest("hex");
+const PREVIOUS_SOURCE_SHA1 = "0".repeat(40);
 const SOURCE_SHA256 = createHash("sha256").update(SOURCE_BYTES).digest("hex");
+const ATTACHMENT_PATH = "photos/target.png";
+const ATTACHMENT_MTIME = "2026-08-16T10:30:00Z";
+const projectV3Fixture = JSON.stringify({
+  ...(JSON.parse(projectV4Fixture) as Record<string, unknown>),
+  version: "v3",
+  files: [{
+    ...((JSON.parse(projectV4Fixture) as { files: Array<Record<string, unknown>> }).files[0]!),
+    checksum: PREVIOUS_SOURCE_SHA1,
+  }],
+});
 const NATIVE_CHANGESET = [
   {
     table: "development_sites",
@@ -72,6 +83,109 @@ type FixtureOverride = (
   requestNumber: number,
 ) => Response | undefined | Promise<Response | undefined>;
 
+interface MerginFileFixture {
+  path: string;
+  size: number;
+  checksum: string;
+  mtime: string;
+}
+
+interface AttachmentHistoryFixtureInput {
+  added?: MerginFileFixture[];
+  updated?: MerginFileFixture[];
+  removed?: MerginFileFixture[];
+  previousFiles?: MerginFileFixture[];
+  snapshotFile?: MerginFileFixture;
+  versionOverrides?: Record<string, unknown>;
+  previousProjectOverrides?: Record<string, unknown>;
+}
+
+function attachmentFile(
+  checksum = SOURCE_SHA1,
+  overrides: Partial<MerginFileFixture> = {},
+): MerginFileFixture {
+  return {
+    path: ATTACHMENT_PATH,
+    size: SOURCE_BYTES.byteLength,
+    checksum,
+    mtime: ATTACHMENT_MTIME,
+    ...overrides,
+  };
+}
+
+function attachmentHistoryFixture(input: AttachmentHistoryFixtureInput): {
+  fetch: MerginCeFetch;
+  requests: CapturedRequest[];
+} {
+  const project = JSON.parse(projectV4Fixture) as {
+    files: MerginFileFixture[];
+    [key: string]: unknown;
+  };
+  const version = JSON.parse(versionV4Fixture) as {
+    changes: {
+      added: MerginFileFixture[];
+      updated: MerginFileFixture[];
+      removed: MerginFileFixture[];
+    };
+    [key: string]: unknown;
+  };
+  const previousProject = JSON.parse(projectV3Fixture) as {
+    files: MerginFileFixture[];
+    [key: string]: unknown;
+  };
+  const currentProjectBody = JSON.stringify({
+    ...project,
+    files: [...project.files, input.snapshotFile ?? attachmentFile()],
+  });
+  const versionBody = JSON.stringify({
+    ...version,
+    ...input.versionOverrides,
+    changes: {
+      added: [...version.changes.added, ...(input.added ?? [])],
+      updated: [...version.changes.updated, ...(input.updated ?? [])],
+      removed: [...version.changes.removed, ...(input.removed ?? [])],
+    },
+  });
+  const previousProjectBody = JSON.stringify({
+    ...previousProject,
+    ...input.previousProjectOverrides,
+    files: [...previousProject.files, ...(input.previousFiles ?? [])],
+  });
+  return fixtureFetch((request) => {
+    if (request.url.pathname === "/v1/project/field/rockdev") {
+      const requestedVersion = request.url.searchParams.get("version");
+      if (requestedVersion === "v4") return jsonResponse(currentProjectBody);
+      if (requestedVersion === "v3") return jsonResponse(previousProjectBody);
+    }
+    if (request.url.pathname === `/v1/project/version/${PROJECT_ID}/v4`) {
+      return jsonResponse(versionBody);
+    }
+    return undefined;
+  });
+}
+
+async function attachmentHistoryManifest(
+  instance: MerginCe2025_7_3HttpTransport,
+): Promise<string> {
+  const version = (await readV4(instance)) as { versionManifestSha256: string };
+  return version.versionManifestSha256;
+}
+
+function readAttachmentHistory(
+  instance: MerginCe2025_7_3HttpTransport,
+  expectedVersionManifestSha256: string,
+): ReturnType<MerginCe2025_7_3HttpTransport["readHistoricalAttachment"]> {
+  return instance.readHistoricalAttachment({
+    providerNamespace: PROVIDER_NAMESPACE,
+    expectedProjectId: PROJECT_ID,
+    projectPath: PROJECT_PATH,
+    expectedVersion: 4,
+    expectedVersionManifestSha256,
+    expectedMerginAuthor: "field-scout",
+    relativePath: ATTACHMENT_PATH,
+  });
+}
+
 function fixtureFetch(override?: FixtureOverride): {
   fetch: MerginCeFetch;
   requests: CapturedRequest[];
@@ -91,9 +205,10 @@ function fixtureFetch(override?: FixtureOverride): {
     if (request.url.pathname === "/config") return jsonResponse(configFixture);
     if (request.url.pathname === "/v1/auth/login") return jsonResponse(loginFixture);
     if (request.url.pathname === "/v1/project/field/rockdev") {
-      return request.url.searchParams.get("version") === "v4"
-        ? jsonResponse(projectV4Fixture)
-        : jsonResponse(currentProjectFixture);
+      const requestedVersion = request.url.searchParams.get("version");
+      if (requestedVersion === "v4") return jsonResponse(projectV4Fixture);
+      if (requestedVersion === "v3") return jsonResponse(projectV3Fixture);
+      return jsonResponse(currentProjectFixture);
     }
     if (request.url.pathname === `/v1/project/version/${PROJECT_ID}/v4`) {
       return jsonResponse(versionV4Fixture);
@@ -185,6 +300,8 @@ describe("Mergin CE 2025.7.3 HTTP transport", () => {
       merginAuthor: "field-scout",
       versionCreatedAt: "2026-08-16T10:30:00.000Z",
       relativePath: "rockdev.gpkg",
+      manifestFileChangeKind: "UPDATED",
+      previousManifestFileSha1: PREVIOUS_SOURCE_SHA1,
       manifestFileSha1: SOURCE_SHA1,
       manifestFileByteSize: SOURCE_BYTES.byteLength,
       bytes: SOURCE_BYTES,
@@ -193,6 +310,156 @@ describe("Mergin CE 2025.7.3 HTTP transport", () => {
     expect(historicalRaw?.url.pathname).toBe("/v1/project/raw/field/rockdev");
     expect(historicalRaw?.url.searchParams.get("file")).toBe("rockdev.gpkg");
     expect(historicalRaw?.url.searchParams.get("version")).toBe("v4");
+  });
+
+  it("proves an ADDED attachment was absent from the exact prior snapshot", async () => {
+    const fixture = attachmentHistoryFixture({
+      added: [attachmentFile()],
+      removed: [attachmentFile("4".repeat(40), { path: "photos/old-name.png" })],
+    });
+    const instance = transport(fixture.fetch);
+    const manifest = await attachmentHistoryManifest(instance);
+
+    await expect(readAttachmentHistory(instance, manifest)).resolves.toMatchObject({
+      relativePath: ATTACHMENT_PATH,
+      manifestFileChangeKind: "ADDED",
+      previousManifestFileSha1: null,
+      manifestFileSha1: SOURCE_SHA1,
+      manifestFileByteSize: SOURCE_BYTES.byteLength,
+      bytes: SOURCE_BYTES,
+    });
+  });
+
+  it("proves an UPDATED attachment had a distinct SHA1 in the exact prior snapshot", async () => {
+    const fixture = attachmentHistoryFixture({
+      updated: [attachmentFile()],
+      previousFiles: [attachmentFile(PREVIOUS_SOURCE_SHA1)],
+    });
+    const instance = transport(fixture.fetch);
+    const manifest = await attachmentHistoryManifest(instance);
+
+    await expect(readAttachmentHistory(instance, manifest)).resolves.toMatchObject({
+      relativePath: ATTACHMENT_PATH,
+      manifestFileChangeKind: "UPDATED",
+      previousManifestFileSha1: PREVIOUS_SOURCE_SHA1,
+      manifestFileSha1: SOURCE_SHA1,
+      manifestFileByteSize: SOURCE_BYTES.byteLength,
+      bytes: SOURCE_BYTES,
+    });
+  });
+
+  it.each([
+    ["omitted from all vN change sets", {}],
+    ["listed as REMOVED", { removed: [attachmentFile()] }],
+    [
+      "listed as both ADDED and REMOVED",
+      { added: [attachmentFile()], removed: [attachmentFile()] },
+    ],
+    [
+      "listed as both ADDED and UPDATED",
+      { added: [attachmentFile()], updated: [attachmentFile()] },
+    ],
+    [
+      "duplicated in the ADDED list",
+      { added: [attachmentFile(), attachmentFile()] },
+    ],
+    [
+      "duplicated in the UPDATED list",
+      {
+        updated: [attachmentFile(), attachmentFile()],
+        previousFiles: [attachmentFile(PREVIOUS_SOURCE_SHA1)],
+      },
+    ],
+    [
+      "declared ADDED despite a pre-existing prior path",
+      {
+        added: [attachmentFile()],
+        previousFiles: [attachmentFile(PREVIOUS_SOURCE_SHA1)],
+      },
+    ],
+    ["declared UPDATED despite a missing prior path", { updated: [attachmentFile()] }],
+    [
+      "declared UPDATED with an identical prior SHA1",
+      { updated: [attachmentFile()], previousFiles: [attachmentFile()] },
+    ],
+    [
+      "bound to a change descriptor with a different SHA1",
+      {
+        updated: [attachmentFile("1".repeat(40))],
+        previousFiles: [attachmentFile(PREVIOUS_SOURCE_SHA1)],
+      },
+    ],
+    [
+      "bound to a change descriptor with a different byte size",
+      {
+        updated: [attachmentFile(SOURCE_SHA1, { size: SOURCE_BYTES.byteLength + 1 })],
+        previousFiles: [attachmentFile(PREVIOUS_SOURCE_SHA1)],
+      },
+    ],
+  ] satisfies Array<[string, AttachmentHistoryFixtureInput]>) (
+    "rejects an attachment target $0",
+    async (_label, input) => {
+      const fixture = attachmentHistoryFixture(input);
+      const instance = transport(fixture.fetch);
+      const manifest = await attachmentHistoryManifest(instance);
+
+      await expect(readAttachmentHistory(instance, manifest)).rejects.toMatchObject({
+        code: "historical_attachment_identity_mismatch",
+      });
+    },
+  );
+
+  it.each([
+    [
+      "project UUID",
+      { id: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20" },
+      "project_version_identity_mismatch",
+    ],
+    ["project namespace", { namespace: "another-field" }, "project_identity_mismatch"],
+    ["project name", { name: "another-project" }, "project_identity_mismatch"],
+    ["project version", { version: "v2" }, "project_version_identity_mismatch"],
+  ])("rejects prior-snapshot $0 drift", async (
+    _label,
+    previousProjectOverrides,
+    expectedCode,
+  ) => {
+    const fixture = attachmentHistoryFixture({
+      updated: [attachmentFile()],
+      previousFiles: [attachmentFile(PREVIOUS_SOURCE_SHA1)],
+      previousProjectOverrides,
+    });
+    const instance = transport(fixture.fetch);
+    const manifest = await attachmentHistoryManifest(instance);
+
+    await expect(readAttachmentHistory(instance, manifest)).rejects.toMatchObject({
+      code: expectedCode,
+    });
+  });
+
+  it("rejects duplicate prior-snapshot paths and a cross-author claim", async () => {
+    const duplicateFixture = attachmentHistoryFixture({
+      updated: [attachmentFile()],
+      previousFiles: [
+        attachmentFile(PREVIOUS_SOURCE_SHA1),
+        attachmentFile("2".repeat(40)),
+      ],
+    });
+    const duplicateInstance = transport(duplicateFixture.fetch);
+    const duplicateManifest = await attachmentHistoryManifest(duplicateInstance);
+    await expect(
+      readAttachmentHistory(duplicateInstance, duplicateManifest),
+    ).rejects.toMatchObject({ code: "invalid_mergin_response" });
+
+    const authorFixture = attachmentHistoryFixture({
+      updated: [attachmentFile()],
+      previousFiles: [attachmentFile(PREVIOUS_SOURCE_SHA1)],
+      versionOverrides: { author: "another-author" },
+    });
+    const authorInstance = transport(authorFixture.fetch);
+    const authorManifest = await attachmentHistoryManifest(authorInstance);
+    await expect(readAttachmentHistory(authorInstance, authorManifest)).rejects.toMatchObject({
+      code: "historical_attachment_identity_mismatch",
+    });
   });
 
   it("rejects historical manifest, author, byte, and size drift", async () => {

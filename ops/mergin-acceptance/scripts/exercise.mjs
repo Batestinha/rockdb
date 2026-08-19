@@ -476,6 +476,7 @@ async function verifyRestoredEvidence(http, namespace, scoutA, scoutB, reportPat
   }
   for (const [member, label] of [
     ["v2GeopackageSha1", "v2 GeoPackage"],
+    ["v2PhotoSha1", "v2 attachment"],
     ["v3GeopackageSha1", "v3 GeoPackage"],
   ]) {
     assert.match(
@@ -484,11 +485,23 @@ async function verifyRestoredEvidence(http, namespace, scoutA, scoutB, reportPat
       `${label} must be a lowercase SHA-1`,
     );
   }
+  assert.equal(
+    evidence.exactVersionProofs?.v2PhotoChangeKind,
+    "ADDED",
+    "restored attachment proof must retain the ADDED classification",
+  );
+  assert.equal(
+    evidence.exactVersionProofs?.v2PhotoPreviousSha1,
+    null,
+    "an ADDED attachment must retain a null preceding SHA-1",
+  );
 
   const current = await projectSnapshot(http, scoutA.token, namespace, PROJECT_NAME);
   assert.equal(current.id, evidence.project.id, "restored project UUID changed");
   assert.equal(current.version, "v3", "restored project cursor changed");
 
+  const restoredSnapshots = new Map();
+  const restoredDetails = new Map();
   for (const version of ["v1", "v2", "v3"]) {
     const snapshot = await projectSnapshot(
       http,
@@ -498,6 +511,8 @@ async function verifyRestoredEvidence(http, namespace, scoutA, scoutB, reportPat
       version,
     );
     const detail = await projectVersion(http, scoutA.token, evidence.project.id, version);
+    restoredSnapshots.set(version, snapshot);
+    restoredDetails.set(version, detail);
     assert.equal(snapshot.id, evidence.project.id, `${version} project UUID changed`);
     assertNoCompanion(snapshot, `restored ${version}`);
     assert.equal(
@@ -506,13 +521,51 @@ async function verifyRestoredEvidence(http, namespace, scoutA, scoutB, reportPat
       `${version} immutable manifest changed after restore`,
     );
   }
+  const restoredV1 = restoredSnapshots.get("v1");
+  const restoredV2 = restoredSnapshots.get("v2");
+  const restoredV2Detail = restoredDetails.get("v2");
+  assert.ok(restoredV1 && restoredV2 && restoredV2Detail, "restored version proof is incomplete");
+  assert.equal(
+    restoredV1.files.some((file) => file.path === PHOTO_PATH),
+    false,
+    "the restored ADDED attachment path must be absent from v1",
+  );
+  assertExactChangedPaths(restoredV2Detail, "added", [PHOTO_PATH]);
+  assertExactChangedPaths(restoredV2Detail, "updated", [GEOPACKAGE_FILE]);
+  assertExactChangedPaths(restoredV2Detail, "removed", []);
+  const restoredV2PhotoManifest = manifestFile(restoredV2, PHOTO_PATH);
+  const restoredV2PhotoChanges = restoredV2Detail.changes.added.filter(
+    (file) => file.path === PHOTO_PATH,
+  );
+  assert.equal(
+    restoredV2PhotoChanges.length,
+    1,
+    "restored v2 must retain one ADDED attachment descriptor",
+  );
+  assert.equal(
+    restoredV2PhotoChanges[0].size,
+    restoredV2PhotoManifest.size,
+    "the restored attachment change descriptor no longer matches manifest size",
+  );
+  assert.equal(
+    restoredV2PhotoChanges[0].checksum,
+    restoredV2PhotoManifest.checksum,
+    "the restored attachment change descriptor no longer matches manifest SHA-1",
+  );
+  assert.equal(
+    restoredV2PhotoManifest.checksum,
+    evidence.exactVersionProofs.v2PhotoSha1,
+    "the restored v2 attachment change no longer matches its manifest SHA-1",
+  );
 
   const [v2Gpkg, v2Photo, v3Gpkg] = await Promise.all([
     rawProjectFile(http, scoutA.token, namespace, PROJECT_NAME, "v2", GEOPACKAGE_FILE),
     rawProjectFile(http, scoutA.token, namespace, PROJECT_NAME, "v2", PHOTO_PATH),
     rawProjectFile(http, scoutA.token, namespace, PROJECT_NAME, "v3", GEOPACKAGE_FILE),
   ]);
+  assertRawMatchesManifest(restoredV2, PHOTO_PATH, v2Photo);
   assert.equal(sha1(v2Gpkg), evidence.exactVersionProofs.v2GeopackageSha1);
+  assert.equal(sha1(v2Photo), evidence.exactVersionProofs.v2PhotoSha1);
   assert.equal(sha256(v2Photo), evidence.exactVersionProofs.v2PhotoSha256);
   assert.equal(sha1(v3Gpkg), evidence.exactVersionProofs.v3GeopackageSha1);
 
@@ -711,6 +764,11 @@ async function main() {
   assertRawMatchesManifest(snapshotV1, PROJECT_FILE, rawV1Qgs);
   assertRawMatchesManifest(snapshotV1, GEOPACKAGE_FILE, rawV1Gpkg);
   assert.deepEqual(rawV1Qgs, await readFile(fixture.qgsPath));
+  assert.equal(
+    snapshotV1.files.some((file) => file.path === PHOTO_PATH),
+    false,
+    "the attachment path must be absent before its ADDED version",
+  );
   const v1ManifestDigest = manifestDigest(snapshotV1, detailV1);
 
   const scoutBGpkg = join(fixture.scoutB, GEOPACKAGE_FILE);
@@ -801,6 +859,21 @@ COMMIT;`,
   assertRawMatchesManifest(snapshotV2, GEOPACKAGE_FILE, rawV2Gpkg);
   assertRawMatchesManifest(snapshotV2, PHOTO_PATH, rawV2Photo);
   assert.deepEqual(rawV2Photo, ONE_PIXEL_PNG);
+  const v2PhotoManifest = manifestFile(snapshotV2, PHOTO_PATH);
+  const v2PhotoChanges = detailV2.changes.added.filter(
+    (file) => file.path === PHOTO_PATH,
+  );
+  assert.equal(v2PhotoChanges.length, 1, "v2 must contain one ADDED attachment descriptor");
+  assert.equal(
+    v2PhotoChanges[0].size,
+    v2PhotoManifest.size,
+    "the v2 attachment change descriptor must match its manifest size",
+  );
+  assert.equal(
+    v2PhotoChanges[0].checksum,
+    v2PhotoManifest.checksum,
+    "the v2 attachment change descriptor must match its manifest SHA-1",
+  );
 
   const exactV2Gpkg = join(fixture.evidence, "rockdev-v2.gpkg");
   await writeFile(exactV2Gpkg, rawV2Gpkg, { flag: "wx" });
@@ -956,6 +1029,9 @@ COMMIT;`,
       v2ManifestSha256: manifestDigest(snapshotV2, detailV2),
       v3ManifestSha256: manifestDigest(snapshotV3, detailV3),
       v2GeopackageSha1: sha1(rawV2Gpkg),
+      v2PhotoChangeKind: "ADDED",
+      v2PhotoPreviousSha1: null,
+      v2PhotoSha1: sha1(rawV2Photo),
       v2PhotoSha256: sha256(rawV2Photo),
       v3GeopackageSha1: sha1(rawV3Gpkg),
     },

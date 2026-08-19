@@ -133,6 +133,9 @@ if (
   !dockerfile.includes("HEALTHCHECK") ||
   !dockerfile.includes("TOPOMARE_DRAWPILE_NATIVE_IMAGE") ||
   !dockerfile.includes("TOPOMARE_NODE_IMAGE") ||
+  (dockerfile.match(
+    /^COPY services\/mergin-attachment-worker\/package\.json services\/mergin-attachment-worker\/package\.json$/gmu,
+  )?.length ?? 0) !== 2 ||
   dockerfile.includes("npm install ")
 ) {
   throw new Error("combined image build policy drifted");

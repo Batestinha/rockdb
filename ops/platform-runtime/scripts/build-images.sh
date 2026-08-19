@@ -38,6 +38,7 @@ common_args=(
   --build-arg "VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=${TOPOMARE_ROCKDEV_MAP_TILE_ATTRIBUTION}"
 )
 
+api_tag=""
 media_gateway_tag=""
 media_retention_worker_tag=""
 for specification in \
@@ -55,10 +56,23 @@ for specification in \
   docker buildx build "${common_args[@]}" --target "${target}" --tag "${tag}" --load "${repository_root}"
   image_result="$(docker image inspect --format '{{.Id}}\t{{.Size}}\t{{.Config.User}}' "${tag}")"
   printf '%s\t%s\t%s\n' "${target}" "${tag}" "${image_result}" >>"${results}"
+  [[ "${target}" != api ]] || api_tag="${tag}"
   [[ "${target}" != media-gateway ]] || media_gateway_tag="${tag}"
   [[ "${target}" != media-retention-worker ]] || media_retention_worker_tag="${tag}"
 done
 
+[[ -n "${api_tag}" ]] || platform_die "API image was not built"
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges:true --entrypoint node \
+  "${api_tag}" --input-type=module --eval '
+    const [worker, decoder] = await Promise.all([
+      import("@topomare/mergin-attachment-worker"),
+      import("@topomare/pixel-decoder"),
+    ]);
+    await decoder.verifyPixelDecoderKnownAnswer();
+    if (process.getuid() !== 10001 || process.getgid() !== 10001
+      || typeof worker.MerginAttachmentWorker !== "function") process.exit(1);
+  '
 [[ -n "${media_gateway_tag}" ]] || platform_die "media gateway image was not built"
 decoder_output="$(docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges:true --entrypoint node "${media_gateway_tag}" \
@@ -87,7 +101,7 @@ node "${platform_runtime_dir}/scripts/write-build-manifest.mjs" \
   "${TOPOMARE_BUILD_MANIFEST_FILE:?set TOPOMARE_BUILD_MANIFEST_FILE}" \
   "${results}" "${source_commit}" "${source_tree}" "${version}" "${node_image}" "${nginx_image}" \
   "${decoder_digest}"
-unset decoder_output decoder_digest media_gateway_tag media_retention_worker_tag
+unset api_tag decoder_output decoder_digest media_gateway_tag media_retention_worker_tag
 cleanup
 trap - EXIT
 printf 'images built locally and recorded; push them and put immutable RepoDigests in the deploy environment\n'

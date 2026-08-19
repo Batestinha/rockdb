@@ -23,10 +23,16 @@ docker run --rm \
   --input-type=module \
   --eval '
     if (process.getuid() !== 10001 || process.getgid() !== 10001) process.exit(1);
-    const contracts = await import("./packages/contracts/dist/index.js");
-    const worker = await import("./services/api/dist/rockdev/drawpile-outbox-worker.js");
+    const [contracts, worker, attachmentWorker, decoder] = await Promise.all([
+      import("./packages/contracts/dist/index.js"),
+      import("./services/api/dist/rockdev/drawpile-outbox-worker.js"),
+      import("@topomare/mergin-attachment-worker"),
+      import("@topomare/pixel-decoder"),
+    ]);
+    await decoder.verifyPixelDecoderKnownAnswer();
     if (contracts.DrawpileSessionUlidSchema.parse("01j5a7b8c9d0e1f2g3h4jkmnpq").length !== 26) process.exit(1);
     if (typeof worker.DrawpileOutboxWorker !== "function") process.exit(1);
+    if (typeof attachmentWorker.MerginAttachmentWorker !== "function") process.exit(1);
     if (contracts.drawpileRouteLayerName("R000001", "North Arete") !== "R000001 North Arete") process.exit(1);
     process.stdout.write("Drawpile outbox worker image smoke passed.\n");
   '

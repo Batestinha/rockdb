@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { canonicalJson } from "@topomare/contracts";
 import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -59,6 +60,10 @@ interface TestProject {
   projectId: string;
   userId: string;
   username: string;
+  secondaryAuthor: {
+    userId: string;
+    username: string;
+  } | null;
   providerNamespace: string;
   upstreamProjectId: string;
   projectPath: string;
@@ -67,21 +72,40 @@ interface TestProject {
   service: MerginReconciliationService;
 }
 
-async function createTestProject(): Promise<TestProject> {
+async function createTestProject(
+  options: { includeSecondaryAuthor?: boolean } = {},
+): Promise<TestProject> {
   const projectId = `mergin-integration-${randomUUID()}`;
   const userId = randomUUID();
   const username = `tm-${userId.replaceAll("-", "").toLowerCase()}`;
+  const secondaryUserId = options.includeSecondaryAuthor ? randomUUID() : null;
+  const secondaryAuthor = secondaryUserId
+    ? {
+        userId: secondaryUserId,
+        username: `tm-${secondaryUserId.replaceAll("-", "").toLowerCase()}`,
+      }
+    : null;
+  const authors = [
+    { userId, username, upstreamUserId: 17 },
+    ...(secondaryAuthor
+      ? [{ ...secondaryAuthor, upstreamUserId: 18 }]
+      : []),
+  ];
   const providerNamespace = `ce-${randomUUID()}`;
   const upstreamProjectId = randomUUID();
   const projectPath = `field/${randomUUID()}`;
   const fieldSchemaVersion = "rockdev-qgis-v1";
   const transport = new FakeMerginTransport();
 
-  await pool.query("INSERT INTO iam.principals (id, kind) VALUES ($1, 'USER')", [userId]);
-  await pool.query(
-    "INSERT INTO iam.users (id, status, display_name) VALUES ($1, 'ACTIVE', $2)",
-    [userId, "Mergin reconciliation integration scout"],
-  );
+  for (const [index, author] of authors.entries()) {
+    await pool.query("INSERT INTO iam.principals (id, kind) VALUES ($1, 'USER')", [
+      author.userId,
+    ]);
+    await pool.query(
+      "INSERT INTO iam.users (id, status, display_name) VALUES ($1, 'ACTIVE', $2)",
+      [author.userId, `Mergin reconciliation integration scout ${index + 1}`],
+    );
+  }
   await pool.query("UPDATE iam.applications SET enabled = true WHERE key = 'rockdev'");
   await pool.query(
     `
@@ -92,22 +116,37 @@ async function createTestProject(): Promise<TestProject> {
     `,
     [userId],
   );
+  for (const author of authors) {
+    await pool.query(
+      `
+        INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
+        SELECT $1, role_row.id, 'mergin-reconciliation-integration', $2
+        FROM iam.roles AS role_row
+        WHERE role_row.application_key = 'rockdev' AND role_row.key = 'contributor'
+      `,
+      [author.userId, userId],
+    );
+  }
   const ledger = await prepareActiveMerginLedgerFixture(pool, {
     providerNamespace,
     workspaceName: "field",
     actorUserId: userId,
-    accounts: [{
-      userId,
-      upstreamUserId: 17,
-      credentialSecretRef: `secret://integration-only/mergin/${username}`,
-    }],
+    accounts: authors.map((author) => ({
+      userId: author.userId,
+      upstreamUserId: author.upstreamUserId,
+      credentialSecretRef: `secret://integration-only/mergin/${author.username}`,
+    })),
     projects: [{
       projectId,
       upstreamProjectId,
       projectPath,
       fieldSchemaVersion,
       creatorUpstreamUserId: 17,
-      memberships: [{ userId, upstreamUserId: 17, role: "writer" }],
+      memberships: authors.map((author) => ({
+        userId: author.userId,
+        upstreamUserId: author.upstreamUserId,
+        role: "writer" as const,
+      })),
     }],
   });
   await new MerginProjectRegistrationService(pool).register({
@@ -120,23 +159,33 @@ async function createTestProject(): Promise<TestProject> {
     provisioningOperationId: ledger.projectCreateOperations.get(projectId),
     enabled: false,
   });
-  await pool.query(
-    `SELECT rockdev.apply_mergin_account_projection(
-       $1::uuid, $2::text, 17::bigint, $3::text, $1::uuid, $4::bigint
-     )`,
-    [
-      userId,
-      providerNamespace,
-      `secret://integration-only/mergin/${username}`,
-      ledger.accountCreateOperations.get(userId),
-    ],
-  );
-  await pool.query(
-    `SELECT rockdev.apply_mergin_project_membership(
-       $1::text, $2::uuid, 17::bigint, 'writer'::text, $2::uuid, $3::bigint
-     )`,
-    [projectId, userId, ledger.membershipGrantOperations.get(`${projectId}:${userId}`)],
-  );
+  for (const author of authors) {
+    await pool.query(
+      `SELECT rockdev.apply_mergin_account_projection(
+         $1::uuid, $2::text, $3::bigint, $4::text, $5::uuid, $6::bigint
+       )`,
+      [
+        author.userId,
+        providerNamespace,
+        author.upstreamUserId,
+        `secret://integration-only/mergin/${author.username}`,
+        userId,
+        ledger.accountCreateOperations.get(author.userId),
+      ],
+    );
+    await pool.query(
+      `SELECT rockdev.apply_mergin_project_membership(
+         $1::text, $2::uuid, $3::bigint, 'writer'::text, $4::uuid, $5::bigint
+       )`,
+      [
+        projectId,
+        author.userId,
+        author.upstreamUserId,
+        userId,
+        ledger.membershipGrantOperations.get(`${projectId}:${author.userId}`),
+      ],
+    );
+  }
   await finalizeMerginLedgerFixture(pool, ledger.runId, userId);
   await pool.query("SELECT rockdev.activate_mergin_project($1::text, $2::uuid)", [
     projectId,
@@ -163,15 +212,6 @@ async function createTestProject(): Promise<TestProject> {
 
   await pool.query(
     `
-      INSERT INTO iam.role_grants (principal_id, role_id, source, created_by)
-      SELECT $1, role_row.id, 'mergin-reconciliation-integration', $1
-      FROM iam.roles AS role_row
-      WHERE role_row.application_key = 'rockdev' AND role_row.key = 'contributor'
-    `,
-    [userId],
-  );
-  await pool.query(
-    `
       DELETE FROM iam.role_grants
       WHERE principal_id = $1 AND source = 'mergin-registration-integration'
     `,
@@ -182,6 +222,7 @@ async function createTestProject(): Promise<TestProject> {
     projectId,
     userId,
     username,
+    secondaryAuthor,
     providerNamespace,
     upstreamProjectId,
     projectPath,
@@ -219,6 +260,266 @@ function version(
     sourceChangeKind: "UPDATED",
     nativeChangesetSha256: (input.projectVersion + 16).toString(16).padStart(64, "0"),
     changes: input.changes,
+  };
+}
+
+interface AttachmentResolutionFixture {
+  importId: string;
+  leaseToken: string;
+  blobId: string;
+  cleanupRequestId: string;
+  siteId: string;
+  boulderId: string;
+  photoSubmissionId: string;
+}
+
+async function prepareAttachmentResolutionFixture(
+  project: TestProject,
+  relativePath: string,
+  digest: string,
+): Promise<AttachmentResolutionFixture> {
+  const areaFeatureId = randomUUID();
+  const siteFeatureId = randomUUID();
+  const boulderFeatureId = randomUUID();
+  const photoFeatureId = randomUUID();
+  const observedAt = "2026-08-19T10:00:00.000Z";
+  project.transport.finalVersion = version(project, {
+    projectVersion: 1,
+    changes: [
+      {
+        operation: "UPSERT",
+        entityKind: "AREA",
+        featureId: areaFeatureId,
+        payload: { name: "Attachment lock area", observedAt },
+      },
+      {
+        operation: "UPSERT",
+        entityKind: "SITE",
+        featureId: siteFeatureId,
+        payload: {
+          areaFeatureId,
+          name: "Attachment lock site",
+          location: { type: "Point", coordinates: [-9.14, 38.72] },
+          state: "POTENTIAL_UNVISITED",
+          observedAt,
+        },
+      },
+      {
+        operation: "UPSERT",
+        entityKind: "BOULDER",
+        featureId: boulderFeatureId,
+        payload: { siteFeatureId, name: "Attachment lock boulder", observedAt },
+      },
+      {
+        operation: "UPSERT",
+        entityKind: "PHOTO_SUBMISSION",
+        featureId: photoFeatureId,
+        payload: { boulderFeatureId, relativePath, capturedAt: observedAt },
+      },
+    ],
+  });
+  await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+    status: "APPLIED",
+    appliedCount: 4,
+  });
+  const attachment = await pool.query<{
+    import_id: string;
+    photo_submission_id: string;
+    boulder_id: string;
+    site_id: string;
+  }>(
+    `
+      SELECT request.id AS import_id,
+             request.photo_submission_id,
+             request.source_boulder_id AS boulder_id,
+             boulder.site_id
+      FROM rockdev.mergin_attachment_imports AS request
+      JOIN rockdev.boulders AS boulder ON boulder.id = request.source_boulder_id
+      WHERE request.local_project_id = $1
+        AND request.source_feature_id = $2::uuid
+    `,
+    [project.projectId, photoFeatureId],
+  );
+  const row = attachment.rows[0];
+  if (!row) throw new Error("attachment resolution fixture was not enqueued");
+  const leaseToken = randomUUID();
+  await pool.query(
+    `
+      UPDATE rockdev.mergin_attachment_imports
+      SET state = 'CLAIMED', active_lease_token = $2::uuid,
+          active_worker_instance_id = 'attachment.lock-order',
+          lease_expires_at = clock_timestamp() + interval '10 minutes',
+          claim_attempts = 1
+      WHERE id = $1::uuid
+    `,
+    [row.import_id, leaseToken],
+  );
+  const gatewayRequest = {
+    schemaVersion: 1,
+    authority: "MERGIN_IMPORT",
+    requestId: row.import_id,
+    sourceBinding: {
+      schemaVersion: 1,
+      kind: "MERGIN_ATTACHMENT",
+      providerNamespace: project.providerNamespace,
+      upstreamProjectId: project.upstreamProjectId,
+      projectPath: project.projectPath,
+      projectVersion: 1,
+      versionManifestSha256: "a".repeat(64),
+      relativePath,
+      manifestFileChangeKind: "UPDATED",
+      previousManifestFileSha1: "5".repeat(40),
+      manifestFileSha1: "6".repeat(40),
+      manifestFileByteSize: 95,
+    },
+    expectedSha256: digest,
+    expectedByteSize: 95,
+  };
+  await pool.query(
+    `SELECT rockdev.stage_mergin_attachment_import(
+       $1::uuid, $2::uuid, $3::jsonb, $4::jsonb
+     )`,
+    [
+      row.import_id,
+      leaseToken,
+      JSON.stringify({
+        schemaVersion: 1,
+        versionCreatedAt: "2026-08-19T09:59:00.000Z",
+        manifestFileChangeKind: "UPDATED",
+        previousManifestFileSha1: "5".repeat(40),
+        manifestFileSha1: "6".repeat(40),
+        manifestFileByteSize: 95,
+        observedSha256: digest,
+        observedByteSize: 95,
+        mimeType: "image/png",
+        width: 2,
+        height: 2,
+        canonicalPixelSha256: "8".repeat(64),
+        pixelDecoderSha256: "9".repeat(64),
+      }),
+      JSON.stringify(gatewayRequest),
+    ],
+  );
+  const sourceReceiptBody = {
+    schemaVersion: 1,
+    authority: "MERGIN_IMPORT",
+    requestId: row.import_id,
+    requestSha256: createHash("sha256")
+      .update(canonicalJson(gatewayRequest))
+      .digest("hex"),
+    sourceBindingSha256: createHash("sha256")
+      .update(canonicalJson(gatewayRequest.sourceBinding))
+      .digest("hex"),
+    object: {
+      schemaVersion: 1,
+      objectKey: `sha256/${digest.slice(0, 2)}/${digest}`,
+      sha256: digest,
+      byteSize: 95,
+      mimeType: "image/png",
+      width: 2,
+      height: 2,
+      canonicalPixelSha256: "8".repeat(64),
+      pixelDecoderSha256: "9".repeat(64),
+      verifiedAt: "2026-08-19T10:00:01.000Z",
+    },
+  };
+  const sourceReceipt = {
+    ...sourceReceiptBody,
+    receiptSha256: createHash("sha256")
+      .update(canonicalJson(sourceReceiptBody))
+      .digest("hex"),
+  };
+  await pool.query(
+    `SELECT rockdev.bind_mergin_attachment_source_receipt(
+       $1::uuid, $2::uuid, $3::jsonb
+     )`,
+    [row.import_id, leaseToken, JSON.stringify(sourceReceipt)],
+  );
+  const intentResult = await pool.query<{ intent: unknown }>(
+    `SELECT rockdev.begin_mergin_attachment_promotion($1::uuid, $2::uuid) AS intent`,
+    [row.import_id, leaseToken],
+  );
+  const intent = intentResult.rows[0]?.intent;
+  if (!intent) throw new Error("attachment resolution fixture lacked promotion intent");
+  const protectedReceiptBody = {
+    schemaVersion: 1,
+    authority: "MERGIN_PROTECTED_PROMOTION",
+    outcome: "PROMOTED",
+    requestId: row.import_id,
+    promotionIntentSha256: createHash("sha256")
+      .update(canonicalJson(intent))
+      .digest("hex"),
+    sourceRequestSha256: sourceReceipt.requestSha256,
+    sourceBindingSha256: sourceReceipt.sourceBindingSha256,
+    sourceReceiptSha256: sourceReceipt.receiptSha256,
+    object: {
+      ...sourceReceipt.object,
+      pixelDecoderSha256: "a".repeat(64),
+      verifiedAt: "2026-08-19T09:58:00.000Z",
+    },
+  };
+  const protectedReceipt = {
+    ...protectedReceiptBody,
+    receiptSha256: createHash("sha256")
+      .update(canonicalJson(protectedReceiptBody))
+      .digest("hex"),
+  };
+  await pool.query(
+    `SELECT rockdev.bind_mergin_attachment_protected_receipt(
+       $1::uuid, $2::uuid, $3::jsonb
+     )`,
+    [row.import_id, leaseToken, JSON.stringify(protectedReceipt)],
+  );
+  const blobId = randomUUID();
+  await pool.query(
+    `
+      INSERT INTO rockdev.media_blobs (
+        id, object_key, sha256, byte_size, mime_type, width, height, verified_at
+      ) VALUES ($1::uuid, $2, $3, 95, 'image/png', 2, 2, $4::timestamptz)
+    `,
+    [blobId, protectedReceipt.object.objectKey, digest, protectedReceipt.object.verifiedAt],
+  );
+  const bindingResult = await pool.query<{ binding: string }>(
+    `
+      SELECT rockdev.compute_media_cleanup_target_binding_sha256(
+        'PROTECTED_OBJECT', $1::uuid, $2, $3, 95, 'image/png', 2, 2,
+        $4::timestamptz, NULL, NULL, NULL, NULL
+      ) AS binding
+    `,
+    [blobId, protectedReceipt.object.objectKey, digest, protectedReceipt.object.verifiedAt],
+  );
+  const cleanupRequestId = randomUUID();
+  await pool.query(
+    `
+      INSERT INTO rockdev.media_cleanup_requests (
+        id, target_kind, blob_id, storage_key, expected_sha256,
+        expected_byte_size, expected_mime_type, expected_width, expected_height,
+        expected_verified_at, target_binding_sha256, requested_by,
+        request_reason, minimum_retention
+      ) VALUES (
+        $1::uuid, 'PROTECTED_OBJECT', $2::uuid, $3, $4, 95,
+        'image/png', 2, 2, $5::timestamptz, $6, $7::uuid,
+        'attachment lock-order regression', interval '30 days'
+      )
+    `,
+    [
+      cleanupRequestId,
+      blobId,
+      protectedReceipt.object.objectKey,
+      digest,
+      protectedReceipt.object.verifiedAt,
+      bindingResult.rows[0]!.binding,
+      project.userId,
+    ],
+  );
+  return {
+    importId: row.import_id,
+    leaseToken,
+    blobId,
+    cleanupRequestId,
+    siteId: row.site_id,
+    boulderId: row.boulder_id,
+    photoSubmissionId: row.photo_submission_id,
   };
 }
 
@@ -734,6 +1035,319 @@ describe("Mergin reconciliation", () => {
       relative_path: "photos/first-boulder.jpg",
       source_binding_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
     });
+  });
+
+  it("keeps attachment resolution behind the project lock before source-row locks", async () => {
+    const project = await createTestProject();
+    const fixture = await prepareAttachmentResolutionFixture(
+      project,
+      "photos/attachment-project-lock.png",
+      createHash("sha256").update(randomUUID()).digest("hex"),
+    );
+    const locker = await pool.connect();
+    const resolver = await pool.connect();
+    let lockerCommitted = false;
+    let resolverCommitted = false;
+    try {
+      await locker.query("BEGIN");
+      await resolver.query("BEGIN");
+      await resolver.query("SET LOCAL lock_timeout = '3s'");
+      const lockerPid = (await locker.query<{ pid: number }>(
+        "SELECT pg_backend_pid() AS pid",
+      )).rows[0]!.pid;
+      const resolverPid = (await resolver.query<{ pid: number }>(
+        "SELECT pg_backend_pid() AS pid",
+      )).rows[0]!.pid;
+      await locker.query(
+        "SELECT id FROM rockdev.mergin_projects WHERE id = $1 FOR UPDATE",
+        [project.projectId],
+      );
+      const resolving = resolver.query<{ resolved: boolean }>(
+        `SELECT rockdev.resolve_mergin_attachment_import(
+           $1::uuid, $2::uuid
+         ) AS resolved`,
+        [fixture.importId, fixture.leaseToken],
+      ).then(
+        (result) => ({ status: "fulfilled" as const, result }),
+        (error: unknown) => ({ status: "rejected" as const, error }),
+      );
+
+      let blockedOnProject = false;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const blocked = await pool.query<{ blocked: boolean }>(
+          "SELECT $1::integer = ANY(pg_blocking_pids($2::integer)) AS blocked",
+          [lockerPid, resolverPid],
+        );
+        if (blocked.rows[0]?.blocked) {
+          blockedOnProject = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blockedOnProject).toBe(true);
+
+      // If resolve had taken import/source locks before the project lock, one
+      // of these NOWAIT acquisitions would fail and expose the cross-boundary
+      // lock inversion with reconciliation.
+      await locker.query(
+        `
+          SELECT site.id
+          FROM rockdev.boulders AS boulder
+          JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+          WHERE boulder.id = $1::uuid
+          FOR UPDATE OF site NOWAIT
+        `,
+        [fixture.boulderId],
+      );
+      await locker.query(
+        "SELECT id FROM rockdev.boulders WHERE id = $1::uuid FOR UPDATE NOWAIT",
+        [fixture.boulderId],
+      );
+      await locker.query(
+        `SELECT id FROM rockdev.photo_submissions
+         WHERE id = $1::uuid FOR UPDATE NOWAIT`,
+        [fixture.photoSubmissionId],
+      );
+      await locker.query("COMMIT");
+      lockerCommitted = true;
+
+      const outcome = await resolving;
+      if (outcome.status === "rejected") throw outcome.error;
+      expect(outcome.result.rows[0]?.resolved).toBe(true);
+      await resolver.query("COMMIT");
+      resolverCommitted = true;
+      const completed = await pool.query<{ state: string; photos: string }>(
+        `
+          SELECT request.state::text,
+                 (SELECT count(*)::text FROM rockdev.protected_photos AS photo
+                  WHERE photo.id = request.id) AS photos
+          FROM rockdev.mergin_attachment_imports AS request
+          WHERE request.id = $1::uuid
+        `,
+        [fixture.importId],
+      );
+      expect(completed.rows[0]).toEqual({ state: "COMPLETED", photos: "1" });
+    } finally {
+      if (!lockerCommitted) await locker.query("ROLLBACK").catch(() => undefined);
+      if (!resolverCommitted) await resolver.query("ROLLBACK").catch(() => undefined);
+      locker.release();
+      resolver.release();
+    }
+  });
+
+  it("preserves the first photo author and quarantines cross-author ownership changes", async () => {
+    const project = await createTestProject({ includeSecondaryAuthor: true });
+    const secondaryAuthor = project.secondaryAuthor;
+    if (!secondaryAuthor) throw new Error("secondary Mergin author fixture was not created");
+    const areaFeatureId = randomUUID();
+    const siteFeatureId = randomUUID();
+    const boulderFeatureId = randomUUID();
+    const photoFeatureId = randomUUID();
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 1,
+      changes: [
+        {
+          operation: "UPSERT",
+          entityKind: "AREA",
+          featureId: areaFeatureId,
+          payload: {
+            name: "First-author area",
+            observedAt: "2026-08-16T12:00:00+00:00",
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "SITE",
+          featureId: siteFeatureId,
+          payload: {
+            areaFeatureId,
+            name: "First-author site",
+            location: { type: "Point", coordinates: [-9.14, 38.72] },
+            state: "POTENTIAL_UNVISITED",
+            observedAt: "2026-08-16T12:00:00+00:00",
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "BOULDER",
+          featureId: boulderFeatureId,
+          payload: {
+            siteFeatureId,
+            name: "First-author boulder",
+            observedAt: "2026-08-16T12:00:00+00:00",
+          },
+        },
+        {
+          operation: "UPSERT",
+          entityKind: "PHOTO_SUBMISSION",
+          featureId: photoFeatureId,
+          payload: {
+            boulderFeatureId,
+            relativePath: "photos/first-author.jpg",
+            capturedAt: "2026-08-16T12:00:00+00:00",
+          },
+        },
+      ],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+      appliedCount: 4,
+      quarantinedCount: 0,
+    });
+
+    const firstImport = await pool.query<{
+      id: string;
+      uploader_user_id: string;
+      source_is_current: boolean;
+    }>(
+      `
+        SELECT request.id, request.uploader_user_id,
+               rockdev.mergin_attachment_import_source_is_current(request.id)
+                 AS source_is_current
+        FROM rockdev.mergin_attachment_imports AS request
+        JOIN rockdev.photo_submissions AS submission
+          ON submission.id = request.photo_submission_id
+        WHERE submission.source_project_id = $1
+          AND submission.source_feature_id = $2
+      `,
+      [project.projectId, photoFeatureId],
+    );
+    expect(firstImport.rows).toEqual([{
+      id: expect.any(String),
+      uploader_user_id: project.userId,
+      source_is_current: true,
+    }]);
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 2,
+      author: secondaryAuthor.username,
+      manifest: "b".repeat(64),
+      changes: [{
+        operation: "UPSERT",
+        entityKind: "PHOTO_SUBMISSION",
+        featureId: photoFeatureId,
+        payload: {
+          boulderFeatureId,
+          relativePath: "photos/cross-author.jpg",
+          capturedAt: "2026-08-16T13:00:00+00:00",
+        },
+      }],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED_WITH_QUARANTINE",
+      appliedCount: 0,
+      quarantinedCount: 1,
+    });
+
+    const rejectedTransfer = await pool.query<{
+      uploader_user_id: string;
+      source_version: string;
+      relative_path: string;
+      accepted_count: string;
+      import_count: string;
+      original_source_is_current: boolean;
+      actor_user_id: string;
+      mergin_author: string;
+      reason_code: string;
+      attempted_relative_path: string;
+    }>(
+      `
+        SELECT submission.uploader_user_id, submission.source_version::text,
+               submission.relative_path,
+               (SELECT count(*)::text FROM rockdev.accepted_events AS event
+                WHERE event.entity_type = 'photo_submission'
+                  AND event.entity_id = submission.id) AS accepted_count,
+               (SELECT count(*)::text FROM rockdev.mergin_attachment_imports AS request
+                WHERE request.photo_submission_id = submission.id) AS import_count,
+               rockdev.mergin_attachment_import_source_is_current($3::uuid)
+                 AS original_source_is_current,
+               batch.actor_user_id::text, batch.mergin_author,
+               quarantine.reason_code,
+               quarantine.payload #>> '{payload,relativePath}' AS attempted_relative_path
+        FROM rockdev.photo_submissions AS submission
+        JOIN rockdev.intake_batches AS batch
+          ON batch.project_id = submission.source_project_id
+         AND batch.project_version = 2
+        JOIN rockdev.quarantined_changes AS quarantine
+          ON quarantine.intake_batch_id = batch.id
+         AND quarantine.entity_kind = 'PHOTO_SUBMISSION'
+         AND quarantine.feature_id = submission.source_feature_id
+        WHERE submission.source_project_id = $1
+          AND submission.source_feature_id = $2
+      `,
+      [project.projectId, photoFeatureId, firstImport.rows[0]!.id],
+    );
+    expect(rejectedTransfer.rows[0]).toEqual({
+      uploader_user_id: project.userId,
+      source_version: "1",
+      relative_path: "photos/first-author.jpg",
+      accepted_count: "1",
+      import_count: "1",
+      original_source_is_current: true,
+      actor_user_id: secondaryAuthor.userId,
+      mergin_author: secondaryAuthor.username,
+      reason_code: "photo_uploader_mismatch",
+      attempted_relative_path: "photos/cross-author.jpg",
+    });
+
+    project.transport.finalVersion = version(project, {
+      projectVersion: 3,
+      manifest: "c".repeat(64),
+      changes: [{
+        operation: "UPSERT",
+        entityKind: "PHOTO_SUBMISSION",
+        featureId: photoFeatureId,
+        payload: {
+          boulderFeatureId,
+          relativePath: "photos/first-author-updated.jpg",
+          capturedAt: "2026-08-16T14:00:00+00:00",
+        },
+      }],
+    });
+    await expect(project.service.reconcileNext(project.projectId)).resolves.toMatchObject({
+      status: "APPLIED",
+      appliedCount: 1,
+      quarantinedCount: 0,
+    });
+
+    const ownerUpdates = await pool.query<{
+      uploader_user_id: string;
+      source_version: string;
+      relative_path: string;
+      project_version: string;
+      source_is_current: boolean;
+    }>(
+      `
+        SELECT submission.uploader_user_id, submission.source_version::text,
+               submission.relative_path, request.project_version::text,
+               rockdev.mergin_attachment_import_source_is_current(request.id)
+                 AS source_is_current
+        FROM rockdev.photo_submissions AS submission
+        JOIN rockdev.mergin_attachment_imports AS request
+          ON request.photo_submission_id = submission.id
+        WHERE submission.source_project_id = $1
+          AND submission.source_feature_id = $2
+        ORDER BY request.project_version
+      `,
+      [project.projectId, photoFeatureId],
+    );
+    expect(ownerUpdates.rows).toEqual([
+      {
+        uploader_user_id: project.userId,
+        source_version: "3",
+        relative_path: "photos/first-author-updated.jpg",
+        project_version: "1",
+        source_is_current: false,
+      },
+      {
+        uploader_user_id: project.userId,
+        source_version: "3",
+        relative_path: "photos/first-author-updated.jpg",
+        project_version: "3",
+        source_is_current: true,
+      },
+    ]);
   });
 
   it("invalidates both site aggregates when the dedicated worker moves a boulder", async () => {

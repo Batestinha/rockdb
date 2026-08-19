@@ -1,4 +1,11 @@
-import type { SourceImageReceiptV1, SourceImageWriteRequestV1 } from "@topomare/contracts";
+import {
+  MerginProtectedPromotionIntentV1Schema,
+  type MerginProtectedPromotionIntentV1,
+  type MerginProtectedPromotionReceiptV1,
+  type MerginProtectedPromotionRejectionV1,
+  type SourceImageReceiptV1,
+  type SourceImageWriteRequestV1,
+} from "@topomare/contracts";
 import type { Pool } from "pg";
 import { z } from "zod";
 import {
@@ -96,12 +103,12 @@ export class MerginAttachmentDatabase {
     BooleanResultSchema.parse(result.rows);
   }
 
-  async complete(
+  async resolve(
     claim: MerginAttachmentImportClaim,
   ): Promise<void> {
     const result = await this.pool.query<{ result: boolean }>(
       `
-        SELECT rockdev.complete_mergin_attachment_import(
+        SELECT rockdev.resolve_mergin_attachment_import(
           $1::uuid, $2::uuid
         ) AS result
       `,
@@ -110,18 +117,65 @@ export class MerginAttachmentDatabase {
     BooleanResultSchema.parse(result.rows);
   }
 
-  async bindReceipt(
+  async bindSourceReceipt(
     claim: MerginAttachmentImportClaim,
     receipt: SourceImageReceiptV1,
   ): Promise<boolean> {
     const result = await this.pool.query<{ result: boolean }>(
       `
-        SELECT rockdev.bind_mergin_attachment_receipt(
+        SELECT rockdev.bind_mergin_attachment_source_receipt(
           $1::uuid, $2::uuid, $3::jsonb
         ) AS result
       `,
       [claim.importId, claim.leaseToken, JSON.stringify(receipt)],
     );
     return OutcomeResultSchema.parse(result.rows)[0].result;
+  }
+
+  async beginPromotion(
+    claim: MerginAttachmentImportClaim,
+  ): Promise<MerginProtectedPromotionIntentV1 | undefined> {
+    const result = await this.pool.query<{ intent: unknown }>(
+      `
+        SELECT rockdev.begin_mergin_attachment_promotion(
+          $1::uuid, $2::uuid
+        ) AS intent
+      `,
+      [claim.importId, claim.leaseToken],
+    );
+    const intent = result.rows[0]?.intent;
+    return intent === null || intent === undefined
+      ? undefined
+      : MerginProtectedPromotionIntentV1Schema.parse(intent);
+  }
+
+  async bindProtectedReceipt(
+    claim: MerginAttachmentImportClaim,
+    receipt: MerginProtectedPromotionReceiptV1,
+  ): Promise<void> {
+    const result = await this.pool.query<{ result: boolean }>(
+      `
+        SELECT rockdev.bind_mergin_attachment_protected_receipt(
+          $1::uuid, $2::uuid, $3::jsonb
+        ) AS result
+      `,
+      [claim.importId, claim.leaseToken, JSON.stringify(receipt)],
+    );
+    BooleanResultSchema.parse(result.rows);
+  }
+
+  async bindPromotionRejection(
+    claim: MerginAttachmentImportClaim,
+    receipt: MerginProtectedPromotionRejectionV1,
+  ): Promise<void> {
+    const result = await this.pool.query<{ result: boolean }>(
+      `
+        SELECT rockdev.bind_mergin_attachment_promotion_rejection(
+          $1::uuid, $2::uuid, $3::jsonb
+        ) AS result
+      `,
+      [claim.importId, claim.leaseToken, JSON.stringify(receipt)],
+    );
+    BooleanResultSchema.parse(result.rows);
   }
 }

@@ -169,7 +169,7 @@ GRANT UPDATE (
 GRANT UPDATE (
   boulder_id, relative_path, submitted_sha256, submitted_byte_size,
   submitted_mime_type, submitted_width, submitted_height,
-  uploader_user_id, source_version, captured_at
+  source_version, captured_at
 ) ON rockdev.photo_submissions TO topomare_mergin_worker;
 GRANT USAGE, SELECT ON SEQUENCE
   audit.events_id_seq,

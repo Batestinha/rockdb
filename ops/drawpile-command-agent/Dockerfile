@@ -17,6 +17,7 @@ COPY services/api/package.json services/api/package.json
 COPY services/drawpile-command-agent/package.json services/drawpile-command-agent/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
+COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY apps/hub-web/package.json apps/hub-web/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
@@ -40,6 +41,7 @@ COPY services/api/package.json services/api/package.json
 COPY services/drawpile-command-agent/package.json services/drawpile-command-agent/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
+COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY apps/hub-web/package.json apps/hub-web/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json

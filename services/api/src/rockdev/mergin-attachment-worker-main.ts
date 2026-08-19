@@ -28,7 +28,8 @@ const worker = new MerginAttachmentWorker(
   transport,
   new MerginSourceImageGatewayClient(
     config.gatewayOrigin,
-    config.gatewayToken,
+    config.sourceGatewayToken,
+    config.promotionGatewayToken,
     config.requestTimeoutMilliseconds,
   ),
   {

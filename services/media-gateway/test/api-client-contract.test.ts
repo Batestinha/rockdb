@@ -47,6 +47,8 @@ describe("Rockdev API client to protected-media gateway contract", () => {
       serviceToken,
       retentionServiceToken: "retention-service-token-that-is-at-least-thirty-two-bytes",
       merginImportToken: "mergin-import-token-that-is-at-least-thirty-two-bytes",
+      merginProtectedPromotionToken:
+        "mergin-promotion-token-that-is-at-least-thirty-two-bytes",
       drawpileExportWriteToken: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
       catalogSourceReadToken: "catalog-source-token-that-is-at-least-thirty-two-bytes",
       catalogCopyToken: "catalog-copy-token-that-is-at-least-thirty-two-bytes",

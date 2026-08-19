@@ -93,6 +93,7 @@ media_gateway_secrets=(
   TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE
+  TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE
   TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE
@@ -175,10 +176,12 @@ media_retention_token_size="$(stat -c '%s' -- \
    || "${media_retention_token_size}" -eq $((${#media_retention_token} + 1)) ]] ||
   platform_die "media gateway retention token must have at most one trailing newline"
 media_mergin_token="$(<"${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE}")"
+media_mergin_promotion_token="$(<"${TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE}")"
 media_drawpile_token="$(<"${TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE}")"
 media_catalog_token="$(<"${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE}")"
 media_catalog_copy_token="$(<"${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE}")"
-for value in "${media_mergin_token}" "${media_drawpile_token}" "${media_catalog_token}" \
+for value in "${media_mergin_token}" "${media_mergin_promotion_token}" \
+  "${media_drawpile_token}" "${media_catalog_token}" \
   "${media_catalog_copy_token}"; do
   [[ "${value}" =~ ^[A-Za-z0-9._~-]{32,512}$ ]] ||
     platform_die "media gateway source authority token has an invalid format"
@@ -187,13 +190,15 @@ media_authority_files=(
   "${TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE}"
   "${TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE}"
   "${TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE}"
+  "${TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE}"
   "${TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE}"
   "${TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE}"
   "${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE}"
 )
 media_authority_values=(
   "${media_service_token}" "${media_retention_token}" "${media_mergin_token}"
-  "${media_drawpile_token}" "${media_catalog_token}" "${media_catalog_copy_token}"
+  "${media_mergin_promotion_token}" "${media_drawpile_token}" "${media_catalog_token}"
+  "${media_catalog_copy_token}"
 )
 for ((left = 0; left < ${#media_authority_files[@]}; left++)); do
   for ((right = left + 1; right < ${#media_authority_files[@]}; right++)); do
@@ -232,7 +237,8 @@ media_capability_key="$(<"${TOPOMARE_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE}")"
   platform_die "media gateway capability key must be canonical base64 for 32 bytes"
 [[ "$(printf '%s' "${media_capability_key}" | base64 --decode | wc -c)" -eq 32 ]] ||
   platform_die "media gateway capability key must decode to exactly 32 bytes"
-unset media_service_token media_retention_token media_mergin_token media_drawpile_token \
+unset media_service_token media_retention_token media_mergin_token \
+  media_mergin_promotion_token media_drawpile_token \
   media_catalog_token media_catalog_copy_token media_capability_key media_authority_files media_authority_values value \
   media_retention_database_password media_retention_database_password_size \
   media_retention_token_size left right

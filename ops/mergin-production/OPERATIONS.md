@@ -27,7 +27,8 @@ epoch before performing a state-changing step.
   derive authoritative SHA-256, byte size, media type, width, and height from
   exact historical attachment bytes. Provision its dedicated database role
   through `../mergin-attachment-worker`, and provide database, historical CE
-  reader, and `MERGIN_IMPORT` token files with distinct inodes and values.
+  reader, source-only `MERGIN_IMPORT`, and protected-promotion token files with
+  distinct inodes and values.
 
 ## First initialization
 
@@ -107,9 +108,13 @@ opaque Topomare IDs in redacted evidence. Then perform, in order:
    requiring freehand SHA-256, size, media type, or dimensions.
 3. Download each historical attachment, independently compute its byte length,
    SHA-256, media type, and decoded dimensions. Prove the migration-026 worker
-   persists those derived values as the authoritative facts. Compare an
-   optional hint only when it was supplied; a mismatch fails the lane and is
-   never corrected by trusting or rewriting the hint.
+   persists those derived values as the authoritative facts. Prove the target
+   is exactly `ADDED` or `UPDATED` in vN, absent from `REMOVED`, and agrees with
+   its vN manifest entry. Read vN-1 as well: `ADDED` requires absence there;
+   `UPDATED` requires a different prior SHA-1. Confirm the persisted source
+   request/receipt binds that classification and nullable prior SHA-1. Compare
+   an optional hint only when it was supplied; a mismatch fails the lane and
+   is never corrected by trusting or rewriting the hint.
 4. Exercise two separately linked field actors offline from the same baseline.
    Prove the supported concurrent-edit result, stale-client rejection,
    retry/rebase UX, sequential author attribution, and stable relations after

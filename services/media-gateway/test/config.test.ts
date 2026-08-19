@@ -25,6 +25,7 @@ describe("media gateway configuration", () => {
     const tokenFile = await privateFile(directory, "token", "T".repeat(48));
     const retentionTokenFile = await privateFile(directory, "retention-token", "R".repeat(48));
     const merginTokenFile = await privateFile(directory, "mergin-token", "M".repeat(48));
+    const promotionTokenFile = await privateFile(directory, "promotion-token", "O".repeat(48));
     const drawpileTokenFile = await privateFile(directory, "drawpile-token", "D".repeat(48));
     const catalogTokenFile = await privateFile(directory, "catalog-token", "C".repeat(48));
     const catalogCopyTokenFile = await privateFile(directory, "catalog-copy-token", "P".repeat(48));
@@ -38,6 +39,7 @@ describe("media gateway configuration", () => {
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: tokenFile,
       TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: retentionTokenFile,
       TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: merginTokenFile,
+      TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: promotionTokenFile,
       TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: drawpileTokenFile,
       TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: catalogTokenFile,
       TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE: catalogCopyTokenFile,
@@ -61,6 +63,7 @@ describe("media gateway configuration", () => {
     const tokenFile = await privateFile(directory, "token", "T".repeat(48));
     const retentionTokenFile = await privateFile(directory, "retention-token", "R".repeat(48));
     const merginTokenFile = await privateFile(directory, "mergin-token", "M".repeat(48));
+    const promotionTokenFile = await privateFile(directory, "promotion-token", "O".repeat(48));
     const drawpileTokenFile = await privateFile(directory, "drawpile-token", "D".repeat(48));
     const catalogTokenFile = await privateFile(directory, "catalog-token", "C".repeat(48));
     const catalogCopyTokenFile = await privateFile(directory, "catalog-copy-token", "P".repeat(48));
@@ -72,6 +75,7 @@ describe("media gateway configuration", () => {
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: tokenFile,
       TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: retentionTokenFile,
       TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: merginTokenFile,
+      TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: promotionTokenFile,
       TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: drawpileTokenFile,
       TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: catalogTokenFile,
       TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE: catalogCopyTokenFile,
@@ -98,6 +102,10 @@ describe("media gateway configuration", () => {
     await expect(loadMediaGatewayConfig({
       ...base,
       TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: merginTokenFile,
+    })).rejects.toThrow(/distinct service tokens/u);
+    await expect(loadMediaGatewayConfig({
+      ...base,
+      TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: merginTokenFile,
     })).rejects.toThrow(/distinct service tokens/u);
     await expect(loadMediaGatewayConfig({
       ...base,

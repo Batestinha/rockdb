@@ -27,6 +27,7 @@ secret_names=(
   wabp-gallery-service-oidc-client-secret piwigo-gallery-callback-oidc-client-secret
   drawpile-signing-private.pem rockdev-media-gateway-token media-gateway-service-token
   media-gateway-retention-service-token media-gateway-mergin-import-token
+  media-gateway-mergin-protected-promotion-token
   media-gateway-drawpile-export-write-token media-gateway-catalog-source-read-token
   media-gateway-catalog-copy-token catalog-media-gateway-copy-token
   media-gateway-capability-hmac-key
@@ -47,6 +48,7 @@ printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' | base64 >"${secret_dir}/media-gateway
 chmod 0600 "${secret_dir}/media-gateway-service-token" \
   "${secret_dir}/media-gateway-retention-service-token" \
   "${secret_dir}/media-gateway-mergin-import-token" \
+  "${secret_dir}/media-gateway-mergin-protected-promotion-token" \
   "${secret_dir}/media-gateway-drawpile-export-write-token" \
   "${secret_dir}/media-gateway-catalog-source-read-token" \
   "${secret_dir}/media-gateway-catalog-copy-token" \
@@ -114,6 +116,42 @@ TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" "${runtime_dir}/scripts/render-realm
 
 TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
   "${runtime_dir}/scripts/validate.sh" >/dev/null
+
+dockerfile="${runtime_dir}/Dockerfile"
+build_images="${runtime_dir}/scripts/build-images.sh"
+require_exact_line_count() {
+  local expected="$1"
+  local file="$2"
+  local line="$3"
+  local actual
+  actual="$(grep -Fxc -- "${line}" "${file}" || true)"
+  [[ "${actual}" == "${expected}" ]] || {
+    printf 'image dependency closure drifted for %s: expected %s, found %s\n' \
+      "${line}" "${expected}" "${actual}" >&2
+    exit 1
+  }
+}
+require_exact_line_count 4 "${dockerfile}" \
+  'COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json'
+require_exact_line_count 4 "${dockerfile}" \
+  'COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json'
+require_exact_line_count 2 "${dockerfile}" \
+  'COPY --from=build /src/packages/pixel-decoder/package.json packages/pixel-decoder/package.json'
+require_exact_line_count 2 "${dockerfile}" \
+  'COPY --from=build /src/packages/pixel-decoder/dist packages/pixel-decoder/dist'
+require_exact_line_count 1 "${dockerfile}" \
+  'COPY --from=build /src/services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json'
+require_exact_line_count 1 "${dockerfile}" \
+  'COPY --from=build /src/services/mergin-attachment-worker/dist services/mergin-attachment-worker/dist'
+for required_smoke in \
+  'import("@topomare/mergin-attachment-worker")' \
+  'import("@topomare/pixel-decoder")' \
+  'verifyPixelDecoderKnownAnswer()'; do
+  grep -Fq -- "${required_smoke}" "${build_images}" || {
+    printf 'platform API image smoke omits %s\n' "${required_smoke}" >&2
+    exit 1
+  }
+done
 
 build_results="${test_dir}/build-results.tsv"
 build_manifest="${test_dir}/build-manifest.json"
@@ -185,6 +223,11 @@ exceed_media_upload_capacity() {
 reuse_mergin_drawpile_source_token() {
   sed -i \
     "s|^TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE=.*|TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE=${secret_dir}/media-gateway-mergin-import-token|" \
+    "$1"
+}
+reuse_mergin_promotion_token() {
+  sed -i \
+    "s|^TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE=.*|TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE=${secret_dir}/media-gateway-mergin-import-token|" \
     "$1"
 }
 reuse_source_read_catalog_copy_token() {
@@ -265,6 +308,7 @@ expect_validation_failure reserved-media-url replace_reserved_media_url
 expect_validation_failure shared-media-cookie-host reuse_rockdev_media_hostname
 expect_validation_failure excessive-media-upload-capacity exceed_media_upload_capacity
 expect_validation_failure shared-source-authority-token reuse_mergin_drawpile_source_token
+expect_validation_failure shared-mergin-promotion-token reuse_mergin_promotion_token
 expect_validation_failure shared-source-read-copy-token reuse_source_read_catalog_copy_token
 expect_validation_failure weak-retention-lease weaken_retention_lease
 expect_validation_failure retention-database-tls-query add_retention_database_tls_query
@@ -300,6 +344,7 @@ grep -q 'target: /run/secrets/climbing-ingest-oidc-client-secret' <<<"${rendered
 grep -q 'target: /run/secrets/catalog-database-url' <<<"${rendered}"
 grep -q 'target: /run/secrets/mergin-worker-database-password' <<<"${rendered}"
 grep -q 'target: /run/secrets/mergin-import-token' <<<"${rendered}"
+grep -q 'target: /run/secrets/mergin-protected-promotion-token' <<<"${rendered}"
 grep -q 'target: /run/secrets/drawpile-export-write-token' <<<"${rendered}"
 grep -q 'target: /run/secrets/catalog-source-read-token' <<<"${rendered}"
 grep -q 'target: /run/secrets/catalog-copy-token' <<<"${rendered}"
@@ -323,6 +368,7 @@ const expectedGatewayMounts = new Map([
   ["/run/secrets/service-token", true],
   ["/run/secrets/retention-service-token", true],
   ["/run/secrets/mergin-import-token", true],
+  ["/run/secrets/mergin-protected-promotion-token", true],
   ["/run/secrets/drawpile-export-write-token", true],
   ["/run/secrets/catalog-source-read-token", true],
   ["/run/secrets/catalog-copy-token", true],
@@ -330,9 +376,9 @@ const expectedGatewayMounts = new Map([
 ]);
 const gatewayVolumes = gateway?.volumes ?? [];
 const gatewayTargets = gatewayVolumes.map((volume) => volume.target);
-const gatewayMountsComply = gatewayVolumes.length === 8
-  && expectedGatewayMounts.size === 8
-  && new Set(gatewayTargets).size === 8
+const gatewayMountsComply = gatewayVolumes.length === 9
+  && expectedGatewayMounts.size === 9
+  && new Set(gatewayTargets).size === 9
   && gatewayVolumes.every((volume) => {
     if (!expectedGatewayMounts.has(volume.target)) return false;
     return volume.type === "bind"

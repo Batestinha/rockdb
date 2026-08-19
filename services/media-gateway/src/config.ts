@@ -35,6 +35,7 @@ const EnvironmentSchema = z
     TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: z.string().min(1),
+    TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE: z.string().min(1),
@@ -113,6 +114,7 @@ export interface MediaGatewayConfig {
   serviceToken: string;
   retentionServiceToken: string;
   merginImportToken: string;
+  merginProtectedPromotionToken: string;
   drawpileExportWriteToken: string;
   catalogSourceReadToken: string;
   catalogCopyToken: string;
@@ -168,6 +170,8 @@ export async function loadMediaGatewayConfig(
       environment.TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE,
     TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE:
       environment.TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE,
+    TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE:
+      environment.TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE,
     TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE:
       environment.TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE,
     TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE:
@@ -218,6 +222,7 @@ export async function loadMediaGatewayConfig(
     serviceTokenText,
     retentionServiceTokenText,
     merginImportTokenText,
+    merginProtectedPromotionTokenText,
     drawpileExportWriteTokenText,
     catalogSourceReadTokenText,
     catalogCopyTokenText,
@@ -226,6 +231,10 @@ export async function loadMediaGatewayConfig(
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE, 1_024),
+    readPrivateFile(
+      parsed.TOPOMARE_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE,
+      1_024,
+    ),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_CATALOG_SOURCE_READ_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE, 1_024),
@@ -234,6 +243,9 @@ export async function loadMediaGatewayConfig(
   const serviceToken = ServiceTokenSchema.parse(serviceTokenText);
   const retentionServiceToken = ServiceTokenSchema.parse(retentionServiceTokenText);
   const merginImportToken = ServiceTokenSchema.parse(merginImportTokenText);
+  const merginProtectedPromotionToken = ServiceTokenSchema.parse(
+    merginProtectedPromotionTokenText,
+  );
   const drawpileExportWriteToken = ServiceTokenSchema.parse(drawpileExportWriteTokenText);
   const catalogSourceReadToken = ServiceTokenSchema.parse(catalogSourceReadTokenText);
   const catalogCopyToken = ServiceTokenSchema.parse(catalogCopyTokenText);
@@ -242,10 +254,11 @@ export async function loadMediaGatewayConfig(
       serviceToken,
       retentionServiceToken,
       merginImportToken,
+      merginProtectedPromotionToken,
       drawpileExportWriteToken,
       catalogSourceReadToken,
       catalogCopyToken,
-    ]).size !== 6
+    ]).size !== 7
   ) {
     throw new Error("media gateway authorities require distinct service tokens");
   }
@@ -274,6 +287,7 @@ export async function loadMediaGatewayConfig(
     serviceToken,
     retentionServiceToken,
     merginImportToken,
+    merginProtectedPromotionToken,
     drawpileExportWriteToken,
     catalogSourceReadToken,
     catalogCopyToken,

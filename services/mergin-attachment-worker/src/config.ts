@@ -38,7 +38,8 @@ const EnvironmentSchema = z
     TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
     TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: z.string().min(1),
     TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: ExactOriginSchema,
-    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE: z.string().min(1),
+    TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: z.string().min(1),
+    TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: z
       .string()
       .regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u),
@@ -68,7 +69,8 @@ export interface MerginAttachmentWorkerConfig {
   providerNamespace: string;
   readCredential: () => Promise<{ login: string; password: string }>;
   gatewayOrigin: string;
-  gatewayToken: string;
+  sourceGatewayToken: string;
+  promotionGatewayToken: string;
   workerInstanceId: string;
   pollMilliseconds: number;
   leaseSeconds: number;
@@ -131,8 +133,10 @@ export async function loadMerginAttachmentWorkerConfig(
       environment.TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE,
     TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN:
       environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN,
-    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE,
+    TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE:
+      environment.TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE,
+    TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE:
+      environment.TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE,
     TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID:
       environment.TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID,
     TOPOMARE_MERGIN_ATTACHMENT_POLL_MS:
@@ -149,16 +153,18 @@ export async function loadMerginAttachmentWorkerConfig(
       environment.TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS,
   });
 
-  const [databaseFile, credentialFile, gatewayTokenFile] = await Promise.all([
+  const [databaseFile, credentialFile, sourceTokenFile, promotionTokenFile] = await Promise.all([
     readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE, 4_096),
     readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE, 16_384),
-    readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE, 1_024),
+    readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE, 1_024),
+    readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE, 1_024),
   ]);
   if (new Set([
     databaseFile.identity,
     credentialFile.identity,
-    gatewayTokenFile.identity,
-  ]).size !== 3) {
+    sourceTokenFile.identity,
+    promotionTokenFile.identity,
+  ]).size !== 4) {
     throw new Error("Mergin attachment private configuration files must be distinct");
   }
 
@@ -168,21 +174,19 @@ export async function loadMerginAttachmentWorkerConfig(
   } catch {
     throw new Error("Mergin attachment database URL is invalid");
   }
-  const loopbackDatabase = ["localhost", "127.0.0.1", "[::1]"].includes(
-    database.hostname.toLowerCase(),
-  );
   if (
-    !["postgres:", "postgresql:"].includes(database.protocol) ||
-    !database.hostname ||
+    database.protocol !== "postgresql:" ||
     database.username !== "topomare_mergin_attachment_worker" ||
     !/^[A-Za-z0-9._~-]{32,255}$/u.test(database.password) ||
+    database.hostname !== "database" ||
+    database.port !== "5432" ||
     database.pathname !== "/topomare" ||
+    database.search ||
     database.hash ||
-    database.searchParams.size !== 1 ||
-    database.searchParams.get("sslmode") !== (loopbackDatabase ? "disable" : "require")
+    database.searchParams.size !== 0
   ) {
     throw new Error(
-      "Mergin attachment database URL must use only the dedicated worker login and TLS policy",
+      "Mergin attachment database URL must use only the dedicated worker login on the exact internal database endpoint",
     );
   }
 
@@ -192,9 +196,16 @@ export async function loadMerginAttachmentWorkerConfig(
   } catch {
     throw new Error("Mergin attachment reader credential is invalid");
   }
-  const gatewayToken = ServiceTokenSchema.parse(gatewayTokenFile.value);
+  const sourceGatewayToken = ServiceTokenSchema.parse(sourceTokenFile.value);
+  const promotionGatewayToken = ServiceTokenSchema.parse(promotionTokenFile.value);
   if (
-    new Set([database.password, credential.login, credential.password, gatewayToken]).size !== 4
+    new Set([
+      database.password,
+      credential.login,
+      credential.password,
+      sourceGatewayToken,
+      promotionGatewayToken,
+    ]).size !== 5
   ) {
     throw new Error("Mergin attachment database, reader, and gateway credentials must differ");
   }
@@ -205,6 +216,9 @@ export async function loadMerginAttachmentWorkerConfig(
     throw new Error("Mergin and source-image gateway origins must be distinct");
   }
   if (
+    // Worst-case recovery performs source-receipt reconciliation; CE config,
+    // login, current, vN, version-detail, vN-1, and raw reads; source PUT; and
+    // protected promotion: ten independently bounded HTTP operations.
     parsed.TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS * 1_000 <
       parsed.TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS * 10 + 30_000
   ) {
@@ -232,8 +246,9 @@ export async function loadMerginAttachmentWorkerConfig(
           database.password,
           rotated.login,
           rotated.password,
-          gatewayToken,
-        ]).size !== 4) {
+          sourceGatewayToken,
+          promotionGatewayToken,
+        ]).size !== 5) {
           throw new Error("credential reuse");
         }
         return rotated;
@@ -242,7 +257,8 @@ export async function loadMerginAttachmentWorkerConfig(
       }
     },
     gatewayOrigin: parsed.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN,
-    gatewayToken,
+    sourceGatewayToken,
+    promotionGatewayToken,
     workerInstanceId: parsed.TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID,
     pollMilliseconds: parsed.TOPOMARE_MERGIN_ATTACHMENT_POLL_MS,
     leaseSeconds: parsed.TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS,

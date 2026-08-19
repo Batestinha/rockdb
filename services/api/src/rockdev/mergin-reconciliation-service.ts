@@ -1281,6 +1281,12 @@ export class MerginReconciliationService {
     );
     const photo = existing.rows[0];
     this.assertMutableSourceRecord(photo, finalVersion.projectVersion, "photo_submission");
+    if (photo && photo.uploader_user_id !== actorUserId) {
+      throw new ChangeQuarantineError(
+        "photo_uploader_mismatch",
+        "Source photo submission is owned by a different Mergin author and requires curator review",
+      );
+    }
     const boulderId = await this.resolveBoulderId(
       client,
       project.id,
@@ -1313,9 +1319,8 @@ export class MerginReconciliationService {
               submitted_mime_type = $6,
               submitted_width = $7,
               submitted_height = $8,
-              uploader_user_id = $9,
-              source_version = $10,
-              captured_at = $11
+              source_version = $9,
+              captured_at = $10
           WHERE id = $1
         `,
         [
@@ -1327,7 +1332,6 @@ export class MerginReconciliationService {
           submittedMimeType,
           submittedWidth,
           submittedHeight,
-          photo.protected ? photo.uploader_user_id : actorUserId,
           finalVersion.projectVersion,
           change.payload.capturedAt,
         ],
