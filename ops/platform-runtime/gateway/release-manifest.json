@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "release": "1.0.0-precutover.1",
+  "release": "1.0.0-precutover.2",
   "cutoverReadiness": {
     "status": "ready",
     "mediaBearerControlBoundary": "internal-compose-network-only"
   },
   "caddyVersion": "2.10.2",
-  "caddyfileSha256": "d1061b8d5a29bf363573a42660c46b17eb522dbf83be0ffd96c6511576d299ae",
+  "caddyfileSha256": "b8d54a64be5ad5db09737257cdb31258a71e2db05cd8b477419221b4a4792f10",
   "publicTransport": {
     "tlsBoundary": "cloudflare-tunnel",
     "publicCaddyListener": "127.0.0.1:80",
@@ -18,16 +18,7 @@
     "unknownHostStatus": 404,
     "accessLogEnabled": false
   },
-  "requiredEnvironment": {
-    "TOPOMARE_GATEWAY_DRAWPILE_WEBSOCKET_UPSTREAM": {
-      "format": "private-rfc1918-ipv4:27751",
-      "purpose": "Reviewed Drawpile WebSocket bridge endpoint"
-    },
-    "TOPOMARE_GATEWAY_DRAWPILE_WEB_UPSTREAM": {
-      "format": "loopback-or-private-rfc1918-ipv4:unprivileged-non-drawpile-service-port",
-      "purpose": "Reviewed self-hosted Drawpile client and browser-handoff endpoint"
-    }
-  },
+  "requiredEnvironment": {},
   "hosts": [
     {
       "host": "topomare.de",
@@ -54,6 +45,7 @@
         "GET /api/v1/auth/login",
         "GET /api/v1/auth/callback",
         "GET /api/v1/auth/session",
+        "GET /api/v1/integrations/piwigo/session-projection",
         "POST /api/v1/auth/logout"
       ]
     },
@@ -80,28 +72,15 @@
     },
     {
       "host": "rockdevdraw.topomare.de",
-      "websocketPath": "/drawpile-web/ws",
-      "websocketUpstreamEnvironment": "TOPOMARE_GATEWAY_DRAWPILE_WEBSOCKET_UPSTREAM",
-      "webUpstreamEnvironment": "TOPOMARE_GATEWAY_DRAWPILE_WEB_UPSTREAM",
-      "webPaths": [
-        "/drawpile/",
-        "/drawpile-auth/"
-      ],
-      "centralUpstream": "127.0.0.1:3200",
-      "centralRoutes": [
-        "GET /api/v1/auth/login",
-        "GET /api/v1/auth/callback",
-        "GET /api/v1/auth/session",
-        "POST /api/v1/auth/logout",
-        "GET /api/v1/drawpile/identity",
-        "POST /api/v1/drawpile/auth",
-        "GET /api/v1/drawpile/auth/contract"
-      ],
-      "allowedBrowserOrigins": [
-        "https://rockdevdraw.topomare.de"
-      ],
-      "absentOriginAllowed": false,
-      "rootRedirect": "/drawpile/"
+      "status": "deferred",
+      "responseStatus": 404,
+      "enablementRequirements": [
+        "ops/drawpile/scripts/validate.sh succeeds without --offline",
+        "ops/drawpile/OPERATIONS.md release gate passes while the public WebSocket remains gated",
+        "ops/drawpile/README.md self-host client manifest and complete pinned artifact inventory are published",
+        "ops/drawpile/scripts/configure-server.sh succeeds before reopening the exact-Origin gateway",
+        "ops/drawpile/scripts/healthcheck.sh succeeds after reviewed route enablement"
+      ]
     },
     {
       "host": "wabp.topomare.de",
@@ -111,6 +90,7 @@
         "GET /api/v1/auth/login",
         "GET /api/v1/auth/callback",
         "GET /api/v1/auth/session",
+        "GET /api/v1/integrations/operator-console/session",
         "POST /api/v1/auth/logout"
       ]
     },

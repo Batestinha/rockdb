@@ -43,6 +43,16 @@ assert.equal(catchAll.terminal, true);
 assert.ok(JSON.stringify(catchAll).includes('"status_code":404'));
 assert.ok(!JSON.stringify(catchAll).includes("reverse_proxy"));
 
+const drawpileRoute = hostRoutes.find(
+  (route) => route.match[0].host[0] === "rockdevdraw.topomare.de",
+);
+assert.ok(drawpileRoute, "adapted config must retain the deferred Drawpile exact host");
+const drawpileJson = JSON.stringify(drawpileRoute);
+assert.ok(drawpileJson.includes('"status_code":404'));
+assert.ok(!drawpileJson.includes("reverse_proxy"));
+assert.ok(!drawpileJson.includes('"handler":"rewrite"'));
+assert.ok(!drawpileJson.includes('"handler":"redir"'));
+
 function objects(value, output = []) {
   if (Array.isArray(value)) {
     for (const item of value) objects(item, output);
@@ -54,6 +64,16 @@ function objects(value, output = []) {
 }
 
 const allObjects = objects(config);
+assert.deepEqual(
+  new Set(objects(drawpileRoute).filter(({ handler }) => handler).map(({ handler }) => handler)),
+  new Set(["subroute", "headers", "static_response"]),
+  "deferred Drawpile host may only set response headers and return its static 404",
+);
+assert.equal(
+  objects(drawpileRoute).filter(({ match }) => match).length,
+  1,
+  "deferred Drawpile host must not contain path, method, or header matchers",
+);
 const proxies = allObjects.filter(({ handler }) => handler === "reverse_proxy");
 assert.ok(proxies.length > 0);
 for (const proxy of proxies) {
@@ -79,8 +99,6 @@ assert.deepEqual(dials, new Set([
   "127.0.0.1:3212",
   "127.0.0.1:58300",
   "127.0.0.1:3213",
-  process.env.TOPOMARE_GATEWAY_DRAWPILE_WEBSOCKET_UPSTREAM,
-  process.env.TOPOMARE_GATEWAY_DRAWPILE_WEB_UPSTREAM,
   "127.0.0.1:3100",
   "127.0.0.1:5174",
   "127.0.0.1:3211",

@@ -46,7 +46,7 @@ function includesAll(value, fragments, label) {
   }
 }
 
-assert.equal(version, "1.0.0-precutover.1");
+assert.equal(version, "1.0.0-precutover.2");
 assert.equal(manifest.release, version);
 assert.deepEqual(
   {
@@ -59,6 +59,7 @@ assert.deepEqual(
   },
 );
 assert.equal(manifest.caddyVersion, "2.10.2");
+assert.deepEqual(manifest.requiredEnvironment, {});
 assert.equal(
   manifest.caddyfileSha256,
   createHash("sha256").update(caddyfile).digest("hex"),
@@ -75,6 +76,7 @@ for (const host of expectedHosts) {
 }
 assert.doesNotMatch(caddyfile, /bind (?:0\.0\.0\.0|::)(?:\s|$)/u, "gateway must not bind broadly");
 assert.doesNotMatch(caddyfile, /TOPOMARE_GATEWAY_MEDIA_(?:BIND|PRIVATE_SOURCE)/u);
+assert.doesNotMatch(caddyfile, /\{\$[A-Z][A-Z0-9_]*\}/u, "reduced launch must not have unresolved environment routes");
 
 includesAll(caddyfile, [
   "trusted_proxies static 127.0.0.1/32 ::1/128",
@@ -113,7 +115,7 @@ assert.match(site("www.topomare.de"), /redir https:\/\/topomare\.de\{uri\} 308/u
 const gallery = site("gallery.topomare.de");
 includesAll(gallery, [
   "method GET",
-  "/api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session",
+  "/api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/piwigo/session-projection",
   "method POST",
   "/api/v1/auth/logout",
   "@gallery_reserved_api path /api /api/*",
@@ -125,6 +127,11 @@ includesAll(gallery, [
   "gallery_wabp_upload",
   "path /galleries/*",
 ], "Gallery");
+assert.ok(
+  manifest.hosts
+    .find(({ host }) => host === "gallery.topomare.de")
+    .centralRoutes.includes("GET /api/v1/integrations/piwigo/session-projection"),
+);
 
 for (const [host, webPort] of [["rockdev.topomare.de", "3212"], ["rockdb.topomare.de", "3211"]]) {
   const body = site(host);
@@ -146,32 +153,48 @@ assert.doesNotMatch(media, /media_private|upload-authorizations|read-authorizati
 
 const drawpile = site("rockdevdraw.topomare.de");
 includesAll(drawpile, [
-  "path /drawpile-web/ws",
-  "header Origin https://rockdevdraw.topomare.de",
-  "reverse_proxy {$TOPOMARE_GATEWAY_DRAWPILE_WEBSOCKET_UPSTREAM}",
-  "/api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session",
-  "/api/v1/drawpile/identity /api/v1/drawpile/auth/contract",
-  "/api/v1/auth/logout /api/v1/drawpile/auth",
-  "@drawpile_reserved_api path /api /api/*",
-  "uri strip_prefix /api",
-  "reverse_proxy 127.0.0.1:3200",
-  "path /drawpile /drawpile/* /drawpile-auth /drawpile-auth/*",
-  "reverse_proxy {$TOPOMARE_GATEWAY_DRAWPILE_WEB_UPSTREAM}",
-  "redir \"/drawpile/?{query}\" 302",
-  "redir \"/drawpile/\" 302",
-], "Drawpile");
-assert.doesNotMatch(drawpile, /172\.29\.0\.2/u, "Drawpile address must remain an environment prerequisite");
-assert.doesNotMatch(drawpile, /web\.(?:drawpile\.net|foxdice\.cn)/u, "Drawpile must stay self-hosted");
+  "bind 127.0.0.1",
+  "respond \"Not Found\\n\" 404",
+  "every ops/drawpile release gate must pass first",
+], "deferred Drawpile host");
+assert.doesNotMatch(
+  drawpile,
+  /(?:reverse_proxy|redir|\broute\b|\bhandle\b|\bmethod\b|\bpath\b|\buri\b|\$\{|\/api\/|\/drawpile\/)/u,
+  "deferred Drawpile host must remain an unconditional 404",
+);
+const drawpileManifest = manifest.hosts.find(({ host }) => host === "rockdevdraw.topomare.de");
+assert.deepEqual(
+  {
+    status: drawpileManifest.status,
+    responseStatus: drawpileManifest.responseStatus,
+  },
+  { status: "deferred", responseStatus: 404 },
+);
+assert.ok(drawpileManifest.enablementRequirements.length >= 5);
+assert.ok(
+  drawpileManifest.enablementRequirements.every((requirement) => requirement.startsWith("ops/drawpile/")),
+  "Drawpile enablement requirements must reference its owned release gates",
+);
+assert.equal(
+  Object.keys(drawpileManifest).some((key) => /upstream|route|path|origin|redirect/iu.test(key)),
+  false,
+  "deferred Drawpile manifest must not expose a dormant route or enablement setting",
+);
 
 const wabp = site("wabp.topomare.de");
 includesAll(wabp, [
-  "/api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session",
+  "/api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/operator-console/session",
   "/api/v1/auth/logout",
   "@wabp_reserved_api path /api /api/*",
   "uri strip_prefix /api",
   "127.0.0.1:3200",
   "127.0.0.1:3100",
 ], "WABP");
+assert.ok(
+  manifest.hosts
+    .find(({ host }) => host === "wabp.topomare.de")
+    .centralRoutes.includes("GET /api/v1/integrations/operator-console/session"),
+);
 
 const ingest = site("rockingest.topomare.de");
 includesAll(ingest, [

@@ -80,7 +80,7 @@ http://gallery.topomare.de {
 	route {
 		@gallery_auth_get {
 			method GET
-			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session
+			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/piwigo/session-projection
 		}
 		handle @gallery_auth_get {
 			uri strip_prefix /api
@@ -213,7 +213,6 @@ http://rockdevphotos.topomare.de {
 
 http://rockdevdraw.topomare.de {
 	bind 127.0.0.1
-	encode zstd gzip
 	header {
 		Cache-Control "no-store"
 		Referrer-Policy "no-referrer"
@@ -221,76 +220,9 @@ http://rockdevdraw.topomare.de {
 		X-Robots-Tag "noindex, nofollow"
 	}
 
-	route {
-		@drawpile_websocket {
-			path /drawpile-web/ws
-			header Origin https://rockdevdraw.topomare.de
-		}
-		handle @drawpile_websocket {
-			reverse_proxy {$TOPOMARE_GATEWAY_DRAWPILE_WEBSOCKET_UPSTREAM} {
-				import proxy_headers rockdevdraw.topomare.de
-				stream_close_delay 5m
-			}
-		}
-
-		@drawpile_rejected_websocket path /drawpile-web/ws
-		handle @drawpile_rejected_websocket {
-			respond "Forbidden\n" 403
-		}
-
-		@drawpile_central_get {
-			method GET
-			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/drawpile/identity /api/v1/drawpile/auth/contract
-		}
-		handle @drawpile_central_get {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
-				import proxy_headers rockdevdraw.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@drawpile_central_post {
-			method POST
-			path /api/v1/auth/logout /api/v1/drawpile/auth
-		}
-		handle @drawpile_central_post {
-			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
-				import proxy_headers rockdevdraw.topomare.de
-				header_up -Authorization
-			}
-		}
-
-		@drawpile_reserved_api path /api /api/*
-		handle @drawpile_reserved_api {
-			respond "Not Found\n" 404
-		}
-
-		@drawpile_web path /drawpile /drawpile/* /drawpile-auth /drawpile-auth/*
-		handle @drawpile_web {
-			reverse_proxy {$TOPOMARE_GATEWAY_DRAWPILE_WEB_UPSTREAM} {
-				import proxy_headers rockdevdraw.topomare.de
-			}
-		}
-
-		@drawpile_session_invite {
-			path /
-			query session=*
-		}
-		handle @drawpile_session_invite {
-			redir "/drawpile/?{query}" 302
-		}
-
-		@drawpile_entry path /
-		handle @drawpile_entry {
-			redir "/drawpile/" 302
-		}
-
-		handle {
-			respond "Not Found\n" 404
-		}
-	}
+	# Drawpile is intentionally absent from the reduced launch. Do not add
+	# partial routes here: every ops/drawpile release gate must pass first.
+	respond "Not Found\n" 404
 }
 
 http://wabp.topomare.de {
@@ -300,7 +232,7 @@ http://wabp.topomare.de {
 	route {
 		@wabp_auth_get {
 			method GET
-			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session
+			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/operator-console/session
 		}
 		handle @wabp_auth_get {
 			uri strip_prefix /api
