@@ -205,6 +205,7 @@ services:
       <<: *mergin-environment
       MERGIN_GATE_OPERATOR_LOGIN: ${MERGIN_GATE_OPERATOR_LOGIN:?set MERGIN_GATE_OPERATOR_LOGIN}
       MERGIN_GATE_OPERATOR_EMAIL: ${MERGIN_GATE_OPERATOR_EMAIL:?set MERGIN_GATE_OPERATOR_EMAIL}
+      PYTHONPATH: /app
     volumes:
       - type: volume
         source: mergin_data

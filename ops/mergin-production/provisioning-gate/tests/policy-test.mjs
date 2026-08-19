@@ -166,6 +166,10 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(compose, /topomare\.gate\.run/u);
   assert.match(
     compose,
+    /bootstrap-operator:[\s\S]*?PYTHONPATH: \/app[\s\S]*?bootstrap-operator\.py/u,
+  );
+  assert.match(
+    compose,
     /redis:\n[\s\S]*?user: "999:999"[\s\S]*?cap_drop: \[ALL\][\s\S]*?security_opt: \["no-new-privileges:true"\]/u,
   );
   assert.match(compose, /python3 \/opt\/topomare\/bootstrap-operator\.py/u);
