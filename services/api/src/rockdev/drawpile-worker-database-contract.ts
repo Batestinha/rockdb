@@ -190,8 +190,9 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
     JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = sequence.relnamespace
     CROSS JOIN unnest(ARRAY['SELECT', 'USAGE', 'UPDATE']::text[]) AS privilege(name)
     WHERE namespace.nspname IN ('iam', 'catalog', 'rockdev', 'audit', 'platform')
-      AND sequence.relkind = 'S'
-      AND has_sequence_privilege(current_user, sequence.oid, privilege.name)
+      AND CASE WHEN sequence.relkind = 'S' THEN
+        has_sequence_privilege(current_user, sequence.oid, privilege.name)
+      ELSE false END
     ORDER BY object_name, privilege.name
   `);
   const sequencePrivileges = z.array(SequencePrivilegeSchema).parse(sequenceResult.rows);

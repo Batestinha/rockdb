@@ -126,7 +126,7 @@ owner_query() {
     'GRANT topomare_mergin_attachment_worker TO topomare_runtime;' \
     "ALTER ROLE topomare_mergin_attachment_worker SET application_name = 'dirty-global';" \
     "ALTER ROLE topomare_mergin_attachment_worker IN DATABASE topomare SET lock_timeout = '2s';" \
-    'GRANT CREATE,TEMP ON DATABASE topomare TO topomare_mergin_attachment_worker;' \
+    'GRANT CONNECT,CREATE,TEMP ON DATABASE topomare TO topomare_mergin_attachment_worker;' \
     'CREATE TABLE public.mergin_attachment_role_guard (id integer);' \
     'CREATE SEQUENCE public.mergin_attachment_role_guard_sequence;' \
     "CREATE FUNCTION public.mergin_attachment_role_guard() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';" \
@@ -319,10 +319,11 @@ assert_clean_role() {
          JOIN pg_catalog.pg_namespace AS namespace
            ON namespace.oid = sequence.relnamespace
          WHERE namespace.nspname IN ('iam','catalog','rockdev','audit','platform')
-           AND sequence.relkind = 'S'
-           AND pg_catalog.has_sequence_privilege(
-             worker.rolname, sequence.oid, 'SELECT,USAGE,UPDATE'
-           )
+           AND CASE WHEN sequence.relkind = 'S' THEN
+             pg_catalog.has_sequence_privilege(
+               worker.rolname, sequence.oid, 'SELECT,USAGE,UPDATE'
+             )
+           ELSE false END
        )
        AND (SELECT count(*) FROM executable_function) = 10
        AND NOT EXISTS (
@@ -474,7 +475,7 @@ revoked_exact="$(owner_query "
      AND NOT worker.rolbypassrls
      AND worker.rolconnlimit = 4
      AND worker.rolpassword IS NULL
-     AND worker.rolconfig IS NULL
+     AND role_view.rolconfig IS NULL
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.pg_db_role_setting
        WHERE setrole = worker.oid
@@ -513,6 +514,7 @@ revoked_exact="$(owner_query "
        WHERE namespace.nspname = 'public' AND privilege.grantee = worker.oid
      )
   FROM pg_catalog.pg_authid AS worker
+  JOIN pg_catalog.pg_roles AS role_view ON role_view.oid = worker.oid
   WHERE worker.rolname = 'topomare_mergin_attachment_worker';
 ")"
 [[ "${revoked_exact}" == t ]]

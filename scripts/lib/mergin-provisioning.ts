@@ -1277,8 +1277,12 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
               NOT EXISTS (
                 SELECT 1 FROM pg_catalog.pg_class AS sequence
                 JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = sequence.relnamespace
-                WHERE namespace.nspname = 'public' AND sequence.relkind = 'S'
-                  AND has_sequence_privilege(current_user, sequence.oid, 'USAGE,SELECT,UPDATE')
+                WHERE namespace.nspname = 'public'
+                  AND CASE WHEN sequence.relkind = 'S' THEN
+                    has_sequence_privilege(
+                      current_user, sequence.oid, 'USAGE,SELECT,UPDATE'
+                    )
+                  ELSE false END
               ) AS no_sequences,
               NOT EXISTS (
                 SELECT 1 FROM pg_catalog.pg_class WHERE relowner = role.oid

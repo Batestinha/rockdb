@@ -154,10 +154,11 @@ BEGIN
        JOIN pg_catalog.pg_namespace AS namespace
          ON namespace.oid = sequence.relnamespace
        WHERE namespace.nspname IN ('iam', 'catalog', 'rockdev', 'audit', 'platform')
-         AND sequence.relkind = 'S'
-         AND pg_catalog.has_sequence_privilege(
-           worker.rolname, sequence.oid, 'SELECT,USAGE,UPDATE'
-         )
+         AND CASE WHEN sequence.relkind = 'S' THEN
+           pg_catalog.has_sequence_privilege(
+             worker.rolname, sequence.oid, 'SELECT,USAGE,UPDATE'
+           )
+         ELSE false END
      )
      OR EXISTS (
        SELECT 1
