@@ -67,5 +67,9 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(compose, /internal: true/u);
   assert.match(compose, /pull_policy: never/u);
   assert.match(compose, /topomare\.gate\.run/u);
+  assert.match(
+    compose,
+    /redis:\n[\s\S]*?user: "999:999"[\s\S]*?cap_drop: \[ALL\][\s\S]*?security_opt: \["no-new-privileges:true"\]/u,
+  );
   assert.doesNotMatch(compose, /^\s*ports:/mu);
 });

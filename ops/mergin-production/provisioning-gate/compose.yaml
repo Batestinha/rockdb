@@ -119,6 +119,7 @@ services:
   redis:
     image: ${MERGIN_GATE_REDIS_IMAGE:?set MERGIN_GATE_REDIS_IMAGE}
     pull_policy: never
+    user: "999:999"
     command:
       - redis-server
       - --aclfile
