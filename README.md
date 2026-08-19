@@ -54,3 +54,8 @@ Reviewed Mergin desktop/mobile acceptance, account/project provisioning,
 attachment-import deployment rehearsal, coordinated backup/restore rehearsal, the reviewed Drawpile
 browser/agent build and export verifier, Catalog topo-media import, production
 deployment, and the coordinated Piwigo/WABP cutover remain release gates.
+
+An explicitly reduced supported launch may proceed with the unfinished media
+producer/import paths hard-disabled. Its exact scope, database precondition,
+and operator-owned cutover evidence are defined in
+[`ops/platform-runtime/SUPPORTED-LAUNCH.md`](ops/platform-runtime/SUPPORTED-LAUNCH.md).

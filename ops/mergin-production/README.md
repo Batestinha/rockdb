@@ -148,10 +148,16 @@ The detailed runbook is in [OPERATIONS.md](OPERATIONS.md). In summary:
 5. expose only the loopback Gunicorn port through the reviewed HTTPS gateway;
 6. register the immutable upstream project UUID and explicit account links in
    Rockdev;
-7. complete desktop/mobile acceptance; and only then
+7. complete desktop/mobile acceptance; and, for the later full media release,
+   only then
 8. start the `polling` and `attachments` profiles and observe v0, v1,
    quarantine, retry, receipt-bind, and replay evidence before admitting
-   ordinary field work.
+ordinary field work.
+
+The reduced supported launch stops before step 8 and keeps both profiles
+absent. See `../platform-runtime/SUPPORTED-LAUNCH.md`; this is an explicit
+feature deferral, not permission to substitute another intake or attachment
+path.
 
 The existing disposable proof in `ops/mergin-acceptance` remains the native CE
 API compatibility test. It does not use this production volume and must never

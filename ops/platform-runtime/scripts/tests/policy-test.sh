@@ -296,6 +296,11 @@ restore_operator_console_tailscale_placeholder() {
     's|^TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=.*|TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.tailnet-name.ts.net|' \
     "$1"
 }
+enable_deferred_catalog_media_import() {
+  sed -i \
+    's|^TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED=.*|TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED=1|' \
+    "$1"
+}
 reuse_runtime_catalog_credentials() {
   sed -i \
     -e "s|^TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE=.*|TOPOMARE_CATALOG_DATABASE_PASSWORD_FILE=${secret_dir}/runtime-database-password|" \
@@ -326,6 +331,7 @@ expect_validation_failure unknown-environment-key append_unknown_key
 expect_validation_failure environment-test-control append_test_control
 expect_validation_failure operator-console-placeholder restore_operator_console_tailscale_placeholder
 expect_validation_failure climbing-ingest-placeholder restore_climbing_ingest_tailscale_placeholder
+expect_validation_failure deferred-catalog-media-import enable_deferred_catalog_media_import
 expect_validation_failure shared-runtime-catalog-credentials reuse_runtime_catalog_credentials
 expect_validation_failure shared-runtime-mergin-password reuse_runtime_mergin_password
 
@@ -347,6 +353,7 @@ grep -q 'published: "3213"' <<<"${rendered}"
 grep -q 'media.topomare.de=host-gateway' <<<"${rendered}"
 grep -q 'TOPOMARE_CLIMBING_INGEST_ORIGIN: https://ingest.topomare.de' <<<"${rendered}"
 grep -q 'TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: https://climbing-ingest.reviewed-tailnet.ts.net' <<<"${rendered}"
+grep -q 'TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED: "0"' <<<"${rendered}"
 grep -q 'target: /run/secrets/climbing-ingest-oidc-client-secret' <<<"${rendered}"
 grep -q 'target: /run/secrets/catalog-database-url' <<<"${rendered}"
 grep -q 'target: /run/secrets/mergin-worker-database-password' <<<"${rendered}"

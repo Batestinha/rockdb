@@ -143,6 +143,10 @@ or the coordinated production restore rehearsal.
 
 ## Enabling intake
 
+This section applies only to the later full media release. The reduced launch
+defined in `../platform-runtime/SUPPORTED-LAUNCH.md` must not run either command
+below.
+
 Do not start the polling or attachment profiles until migration 026 is applied
 and the exact historical-attachment verifier/importer has passed the
 byte-derivation lane above. The parser and Central ledger accept independently

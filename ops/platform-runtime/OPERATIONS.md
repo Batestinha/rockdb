@@ -1,5 +1,11 @@
 # Platform runtime operations and cutover gates
 
+The deliberately reduced launch that leaves attachment polling, Drawpile
+export, and Catalog topo media disabled is defined in
+[SUPPORTED-LAUNCH.md](SUPPORTED-LAUNCH.md). Its hard-disable and empty-ledger
+preconditions apply in addition to the relevant identity, backup, gateway, and
+operator checks below. It does not claim completion of the full media release.
+
 ## Release gate
 
 Publishing any Topomare hostname requires all of the following from one source
@@ -58,9 +64,11 @@ destinations. The Compose network by itself is not an egress allowlist.
    browser/API negative tests through a local exact-Host gateway route.
 6. Apply the already-approved signed identity ledger through the dedicated
    one-shot importer role; revoke that role immediately afterward.
-7. Deploy Piwigo, WABP, callback, media, Mergin and Drawpile workers from the
-   matching release set. Old login/register/link endpoints must be absent, not
-   redirected.
+7. Deploy Piwigo, WABP, callback, media, and Mergin components from the
+   matching release set. For the reduced launch, leave both Mergin worker
+   profiles and every Drawpile worker/agent absent as required by
+   `SUPPORTED-LAUNCH.md`. Old login/register/link endpoints must be absent,
+   not redirected.
 8. Atomically switch the versioned gateway release. Publish DNS/tunnel routes
    only after local exact-host smoke succeeds.
 9. Verify hub 0/1/many application behavior, Piwigo same-user projection,

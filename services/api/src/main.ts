@@ -41,11 +41,13 @@ const rockdevMediaGateway = config.rockdevMediaGateway
       config.rockdevMediaGateway.timeoutMs,
     )
   : undefined;
-const catalogMediaObjectImporter = new HttpCatalogMediaObjectImporter(
-  config.catalogMediaGateway.origin,
-  config.catalogMediaGateway.copyToken,
-  config.catalogMediaGateway.timeoutMs,
-);
+const catalogMediaObjectImporter = config.catalogMediaImportEnabled
+  ? new HttpCatalogMediaObjectImporter(
+      config.catalogMediaGateway.origin,
+      config.catalogMediaGateway.copyToken,
+      config.catalogMediaGateway.timeoutMs,
+    )
+  : undefined;
 const server = createServer({
   pool,
   catalogPool,
@@ -59,7 +61,7 @@ const server = createServer({
   galleryServiceIdentityVerifier,
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
   ...(rockdevMediaGateway ? { rockdevMediaGateway } : {}),
-  catalogMediaObjectImporter,
+  ...(catalogMediaObjectImporter ? { catalogMediaObjectImporter } : {}),
 });
 
 const shutdown = async (): Promise<void> => {

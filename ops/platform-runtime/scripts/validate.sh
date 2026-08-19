@@ -333,6 +333,8 @@ unset url
 [[ "${TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN}" == \
    "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN}" ]] ||
   platform_die "Catalog-copy and protected-media clients must use one exact gateway origin"
+[[ "${TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED:-}" == 0 ]] ||
+  platform_die "Catalog topo-media import must remain disabled for the supported launch"
 [[ "${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID:-}" =~ \
    ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$ ]] ||
   platform_die "Catalog-copy verifier ID has an invalid format"

@@ -168,6 +168,10 @@ const ConfigSchema = z
       .min(250)
       .max(30_000)
       .default(10_000),
+    TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED: z
+      .enum(["0", "1"])
+      .default("0")
+      .transform((value) => value === "1"),
     TOPOMARE_SESSION_IDLE_SECONDS: z.coerce.number().int().min(60).max(86_400).default(1_800),
     TOPOMARE_SESSION_ABSOLUTE_SECONDS: z.coerce
       .number()
@@ -206,6 +210,7 @@ export interface ApiConfig {
     copyToken: string;
     timeoutMs: number;
   };
+  catalogMediaImportEnabled: boolean;
   sessionIdleSeconds: number;
   sessionAbsoluteSeconds: number;
 }
@@ -322,6 +327,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE,
     TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS:
       environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS,
+    TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED:
+      environment.TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED,
     TOPOMARE_SESSION_IDLE_SECONDS: environment.TOPOMARE_SESSION_IDLE_SECONDS,
     TOPOMARE_SESSION_ABSOLUTE_SECONDS: environment.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   });
@@ -540,6 +547,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       copyToken: catalogCopyToken,
       timeoutMs: parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS,
     },
+    catalogMediaImportEnabled: parsed.TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED,
     sessionIdleSeconds: parsed.TOPOMARE_SESSION_IDLE_SECONDS,
     sessionAbsoluteSeconds: parsed.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
   };

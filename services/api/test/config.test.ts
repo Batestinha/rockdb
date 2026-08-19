@@ -292,6 +292,7 @@ describe("API configuration", () => {
         TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
         TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: catalogCopyTokenFile,
         TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS: "3500",
+        TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED: "1",
       });
 
       expect(config.webApplications.map((application) => application.applicationKey)).toEqual([
@@ -362,6 +363,7 @@ describe("API configuration", () => {
         copyToken: "catalog-copy-token-that-is-at-least-thirty-two-bytes",
         timeoutMs: 3_500,
       });
+      expect(config.catalogMediaImportEnabled).toBe(true);
       expect(config.piwigoProviderNamespace).toBe("piwigo-production");
       expect(config.wabpGalleryService).toEqual({
         providerNamespace: "wabp-production",
