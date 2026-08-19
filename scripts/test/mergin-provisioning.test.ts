@@ -1277,6 +1277,7 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
     expect(query).toHaveBeenCalledWith(expect.stringMatching(
       /namespace\.nspname = 'public'[\s\S]*relation\.relkind IN \('r', 'p', 'v', 'm', 'f'\)/u,
     ));
+    expect(query).toHaveBeenCalledWith(expect.stringMatching(/host\(inet_server_addr\(\)\)/u));
     expect(query).not.toHaveBeenCalledWith(expect.stringMatching(/format_type\(attribute\.atttypid/u));
     expect(client.release).toHaveBeenCalledOnce();
   });

@@ -1187,7 +1187,7 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
     }>(
       `SELECT current_user,
               current_database() AS current_database,
-              inet_server_addr()::text AS server_address,
+              host(inet_server_addr()) AS server_address,
               inet_server_port() AS server_port,
               current_setting('transaction_read_only') AS transaction_read_only,
               (NOT role.rolsuper AND NOT role.rolcreatedb AND NOT role.rolcreaterole
