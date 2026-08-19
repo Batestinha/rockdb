@@ -589,6 +589,7 @@ services:
 
   media-gateway:
     image: ${TOPOMARE_MEDIA_GATEWAY_IMAGE:?set protected-media gateway image}
+    dns: [127.0.0.1]
     environment:
       TOPOMARE_MEDIA_GATEWAY_HTTP_HOST: 0.0.0.0
       TOPOMARE_MEDIA_GATEWAY_HTTP_PORT: 59090
@@ -664,7 +665,7 @@ services:
         bind: { selinux: z, create_host_path: false }
     ports:
       - 127.0.0.1:${TOPOMARE_MEDIA_GATEWAY_LOOPBACK_PORT:?set media gateway loopback port}:59090
-    networks: [media-control]
+    networks: [media-control, host-publication]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m"]
     mem_limit: 768m
@@ -710,8 +711,9 @@ services:
 
   hub-web:
     image: ${TOPOMARE_HUB_WEB_IMAGE:?set hub web image}
+    dns: [127.0.0.1]
     ports: ["127.0.0.1:${TOPOMARE_HUB_LOOPBACK_PORT:?set hub port}:8080"]
-    networks: [frontend]
+    networks: [frontend, host-publication]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m", "/var/cache/nginx:rw,noexec,nosuid,nodev,size=16m", "/var/run:rw,noexec,nosuid,nodev,size=1m"]
     mem_limit: 256m
@@ -722,8 +724,9 @@ services:
 
   catalog-web:
     image: ${TOPOMARE_CATALOG_WEB_IMAGE:?set catalog web image}
+    dns: [127.0.0.1]
     ports: ["127.0.0.1:${TOPOMARE_CATALOG_LOOPBACK_PORT:?set catalog port}:8080"]
-    networks: [frontend]
+    networks: [frontend, host-publication]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m", "/var/cache/nginx:rw,noexec,nosuid,nodev,size=16m", "/var/run:rw,noexec,nosuid,nodev,size=1m"]
     mem_limit: 256m
@@ -734,8 +737,9 @@ services:
 
   rockdev-web:
     image: ${TOPOMARE_ROCKDEV_WEB_IMAGE:?set Rockdev web image}
+    dns: [127.0.0.1]
     ports: ["127.0.0.1:${TOPOMARE_ROCKDEV_LOOPBACK_PORT:?set Rockdev port}:8080"]
-    networks: [frontend]
+    networks: [frontend, host-publication]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m", "/var/cache/nginx:rw,noexec,nosuid,nodev,size=16m", "/var/run:rw,noexec,nosuid,nodev,size=1m"]
     mem_limit: 256m
@@ -758,5 +762,8 @@ networks:
     name: topomare-browser-control
     internal: true
     enable_ipv6: false
+  host-publication:
+    name: topomare-host-publication
+    external: true
   egress:
     enable_ipv6: false

@@ -53,7 +53,8 @@ API Catalog publisher -> the same control origin using a dedicated copy-only tok
 API -> exact `topomare-central-api` alias on the dedicated internal browser-control network;
        only the climbing-ingest API may join that named network to relay guarded browser requests
 retention worker -> private Postgres + the same isolated media-control network (no egress)
-media gateway -> host-loopback publication for the exact public HTTPS gateway route
+media gateway + static web images -> dedicated host-publication bridge for loopback port mapping;
+                                     new container-originated host/external flows are dropped
 ```
 
 Postgres is never published. All runtime and management ports bind host
@@ -66,6 +67,19 @@ downloads, offline maps, or prefetching.
 Static containers, the API, and the gateway root filesystem are read-only,
 capability-free,
 and have `no-new-privileges`. No service mounts the Docker socket.
+
+Docker does not activate a published port for a container attached only to an
+`internal: true` bridge. The four otherwise-no-egress services therefore also
+join the externally declared `topomare-host-publication` bridge. Its fixed
+`topomare-pub0` interface is guarded by an nftables table at a priority before
+Docker/firewalld: only conntrack **reply-direction** traffic is accepted, so a
+host-initiated loopback request can return while every new container-initiated
+host or forwarded flow is dropped. Inter-container communication and IP
+masquerading are disabled on that bridge. Their Docker DNS upstream is fixed
+to container loopback; even a direct UDP or TCP query to Docker's
+`127.0.0.11` resolver must return `SERVFAIL` with zero answers. The persistent
+systemd unit is a required dependency of future Docker starts, so a reboot
+cannot restore these containers before the guard.
 
 Postgres initializes distinct owner/migrator, API runtime, Catalog publisher,
 Mergin intake worker, and Keycloak roles. The API receives separate
@@ -179,11 +193,22 @@ account cannot read the complete credential set.
 4. Create `/var/lib/topomare/postgres` (or `/srv/topomare/postgres`) as a
    dedicated mode-`0700` non-symlink directory. Prepare the complete
    application-registry declaration with all applications disabled except the
-   hub until their individual backends are ready. All runtime starts use
-   `scripts/compose.sh`. That root-only wrapper verifies enforcing SELinux and
-   applies `container_file_t:s0` only to the exact validated bind sources before
-   invoking Compose. This is required because the long bind API preserves
-   `create_host_path:false` but does not reliably apply its `z`/`Z` request.
+   hub until their individual backends are ready. Install the persistent
+   host-publication firewall and external bridge before any normal runtime
+   service is created:
+
+   ```bash
+   sudo ops/platform-runtime/scripts/host-publication.sh install
+   ```
+
+   This installs only the dedicated nftables policy, its systemd unit and the
+   Docker ordering drop-in; it does not restart Docker. All runtime starts use
+   `scripts/compose.sh`. That root-only wrapper refuses to invoke Compose unless
+   the installed guard, live nftables table, bridge options and persistent
+   files exactly match this release. It also verifies enforcing SELinux and
+   applies `container_file_t:s0` only to the exact validated bind sources. This
+   is required because the long bind API preserves `create_host_path:false`
+   but does not reliably apply its `z`/`Z` request.
 5. On a first installation only, create the exact one-use sentinel named in
    `TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE`, owned by the configured
    Postgres UID, mode `0600`, containing only
@@ -230,8 +255,17 @@ TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/compose.sh up -d keycloak api media-gateway media-retention-worker hub-web catalog-web rockdev-web
 TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
+  ops/platform-runtime/scripts/validate.sh --require-running-bindings
+TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
   ops/platform-runtime/scripts/smoke.sh
 ```
+
+The running-binding gate reads `NetworkSettings.Ports`, not only the requested
+Compose model. It therefore fails if Docker records `HostConfig.PortBindings`
+but silently omits the active mapping. It also proves the exact seven
+loopback-only listeners, the four-member publication network, inert DNS
+upstream and live external-TCP/direct-embedded-DNS denial before any public
+gateway route is switched.
 
 The one-use database initialization described above precedes this sequence on
 a first install only. The dedicated service-role one-shot is required on both
@@ -321,6 +355,8 @@ enabled:
 ops/platform-runtime/scripts/tests/policy-test.sh
 ops/platform-runtime/scripts/tests/database-role-test.sh
 sudo ops/platform-runtime/scripts/tests/startup-test.sh
+sudo env TOPOMARE_PLATFORM_ENV_FILE=/etc/topomare/platform-runtime.env \
+  ops/platform-runtime/scripts/tests/host-publication-boundary-test.sh
 ```
 
 The startup test uses a uniquely named disposable `/tmp` root, the production
@@ -330,5 +366,9 @@ the authorization sentinel is single-use, and the initialized cluster accepts
 migrations and the restricted runtime role. The initializer's disposable path
 exception is available only to root, only when the test control is supplied
 outside the environment file, and only below that exact startup-test prefix.
+The host-publication boundary test uses one uniquely named disposable bridge,
+container and nftables table. It proves positive loopback publication and
+negative Internet TCP, host-gateway, and explicit `127.0.0.11` UDP/TCP DNS
+flows, then removes only those labelled disposable resources.
 
 [ghcr-auth]: https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry

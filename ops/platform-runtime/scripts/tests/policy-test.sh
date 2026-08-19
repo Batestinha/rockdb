@@ -106,6 +106,36 @@ TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" "${runtime_dir}/scripts/render-realm
 
 TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
   "${runtime_dir}/scripts/validate.sh" >/dev/null
+node "${runtime_dir}/scripts/tests/runtime-binding-validator-test.mjs" >/dev/null
+
+layout_root="${test_dir}/installed-host-publication"
+layout_runtime="${layout_root}/usr/local/libexec/topomare-platform"
+install -d -m 0755 \
+  "${layout_runtime}/scripts" \
+  "${layout_runtime}/systemd/docker.service.d" \
+  "${layout_root}/etc/systemd/system/docker.service.d"
+install -m 0755 "${runtime_dir}/scripts/host-publication.sh" \
+  "${layout_runtime}/scripts/host-publication.sh"
+install -m 0644 "${runtime_dir}/host-publication-firewall.nft" \
+  "${layout_runtime}/host-publication-firewall.nft"
+install -m 0644 "${runtime_dir}/systemd/topomare-host-publication-firewall.service" \
+  "${layout_runtime}/systemd/topomare-host-publication-firewall.service"
+install -m 0644 "${runtime_dir}/systemd/docker.service.d/20-topomare-host-publication-firewall.conf" \
+  "${layout_runtime}/systemd/docker.service.d/20-topomare-host-publication-firewall.conf"
+install -m 0644 "${runtime_dir}/systemd/topomare-host-publication-firewall.service" \
+  "${layout_root}/etc/systemd/system/topomare-host-publication-firewall.service"
+install -m 0644 "${runtime_dir}/systemd/docker.service.d/20-topomare-host-publication-firewall.conf" \
+  "${layout_root}/etc/systemd/system/docker.service.d/20-topomare-host-publication-firewall.conf"
+TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 \
+TOPOMARE_HOST_PUBLICATION_LAYOUT_TEST_ROOT="${layout_root}" \
+  "${layout_runtime}/scripts/host-publication.sh" validate-files >/dev/null
+printf '\n' >>"${layout_root}/etc/systemd/system/topomare-host-publication-firewall.service"
+if TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 \
+  TOPOMARE_HOST_PUBLICATION_LAYOUT_TEST_ROOT="${layout_root}" \
+  "${layout_runtime}/scripts/host-publication.sh" validate-files >/dev/null 2>&1; then
+  printf '%s\n' 'installed-copy validator accepted a drifted systemd unit' >&2
+  exit 1
+fi
 
 dockerfile="${runtime_dir}/Dockerfile"
 build_images="${runtime_dir}/scripts/build-images.sh"
@@ -470,16 +500,24 @@ const expectedFixtureUser = process.argv[3];
 const api = model.services?.api;
 const worker = model.services?.["media-retention-worker"];
 const gateway = model.services?.["media-gateway"];
+const hub = model.services?.["hub-web"];
+const catalog = model.services?.["catalog-web"];
+const rockdev = model.services?.["rockdev-web"];
 const serviceRoleProvisioner = model.services?.["provision-service-database-roles"];
 const retentionRoleProvisioner = model.services?.["provision-media-retention-access"];
 const mediaControlNetwork = model.networks?.["media-control"];
 const browserControlNetwork = model.networks?.["browser-control"];
+const hostPublicationNetwork = model.networks?.["host-publication"];
 const mediaControlMembers = Object.entries(model.services ?? {})
   .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "media-control"))
   .map(([name]) => name)
   .sort();
 const browserControlMembers = Object.entries(model.services ?? {})
   .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "browser-control"))
+  .map(([name]) => name)
+  .sort();
+const hostPublicationMembers = Object.entries(model.services ?? {})
+  .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "host-publication"))
   .map(([name]) => name)
   .sort();
 const expectedGatewayMounts = new Map([
@@ -510,12 +548,15 @@ const apiCatalogCopyMountComplies = apiCatalogCopyMounts.length === 1
   && apiCatalogCopyMounts[0].type === "bind"
   && apiCatalogCopyMounts[0].read_only === true
   && apiCatalogCopyMounts[0].bind?.create_host_path === false;
-if (!api || !worker || !gateway
+if (!api || !worker || !gateway || !hub || !catalog || !rockdev
   || mediaControlNetwork?.internal !== true
   || mediaControlMembers.join(",") !== "api,media-gateway,media-retention-worker"
   || browserControlNetwork?.internal !== true
   || browserControlNetwork?.name !== "topomare-browser-control"
   || browserControlMembers.join(",") !== "api"
+  || hostPublicationNetwork?.external !== true
+  || hostPublicationNetwork?.name !== "topomare-host-publication"
+  || hostPublicationMembers.join(",") !== "catalog-web,hub-web,media-gateway,rockdev-web"
   || !serviceRoleProvisioner || serviceRoleProvisioner.read_only !== true
   || serviceRoleProvisioner.privileged === true
   || serviceRoleProvisioner.ports !== undefined
@@ -553,7 +594,13 @@ if (!api || !worker || !gateway
   || Object.keys(worker.networks ?? {}).sort().join(",") !== "backend,media-control"
   || worker.extra_hosts !== undefined
   || worker.environment?.TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN !== "http://media-gateway:59090"
-  || Object.keys(gateway.networks ?? {}).join(",") !== "media-control"
+  || Object.keys(gateway.networks ?? {}).sort().join(",") !== "host-publication,media-control"
+  || JSON.stringify(gateway.dns) !== JSON.stringify(["127.0.0.1"])
+  || Object.keys(hub.networks ?? {}).sort().join(",") !== "frontend,host-publication"
+  || Object.keys(catalog.networks ?? {}).sort().join(",") !== "frontend,host-publication"
+  || Object.keys(rockdev.networks ?? {}).sort().join(",") !== "frontend,host-publication"
+  || [hub, catalog, rockdev].some((service) =>
+    JSON.stringify(service.dns) !== JSON.stringify(["127.0.0.1"]))
   || gateway.environment?.TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN !== "https://rockdevphotos.topomare.de"
   || worker.volumes?.length !== 2
   || worker.volumes.some((volume) => volume.type !== "bind"
@@ -561,7 +608,7 @@ if (!api || !worker || !gateway
   || !apiCatalogCopyMountComplies
   || !gatewayMountsComply
   || JSON.stringify(model).includes("/var/run/docker.sock")) {
-  throw new Error("operator role provisioner, API, retention worker, or gateway Compose isolation drifted");
+  throw new Error("operator, runtime, or host-publication Compose isolation drifted");
 }
 NODE
 

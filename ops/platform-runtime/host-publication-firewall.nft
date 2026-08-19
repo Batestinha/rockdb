@@ -1,0 +1,15 @@
+destroy table inet topomare_host_publication
+
+table inet topomare_host_publication {
+  chain deny_new_forward {
+    type filter hook forward priority -1; policy accept;
+    iifname "topomare-pub0" ct direction reply ct state established,related accept
+    iifname "topomare-pub0" counter drop
+  }
+
+  chain deny_new_host_input {
+    type filter hook input priority -1; policy accept;
+    iifname "topomare-pub0" ct direction reply ct state established,related accept
+    iifname "topomare-pub0" counter drop
+  }
+}

@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const validator = fileURLToPath(new URL("../validate-runtime-bindings.mjs", import.meta.url));
+const project = "topomare-runtime-binding-test";
+const specifications = [
+  "database=",
+  "keycloak=8080/tcp@127.0.0.1:58080,9000/tcp@127.0.0.1:59000",
+  "api=3200/tcp@127.0.0.1:13200",
+  "media-gateway=59090/tcp@127.0.0.1:3213",
+  "media-retention-worker=",
+  "hub-web=8080/tcp@127.0.0.1:3210",
+  "catalog-web=8080/tcp@127.0.0.1:3211",
+  "rockdev-web=8080/tcp@127.0.0.1:3212",
+];
+const publicationServices = new Set(["media-gateway", "hub-web", "catalog-web", "rockdev-web"]);
+const expectedNetworks = new Map([
+  ["database", [`${project}_backend`]],
+  ["keycloak", [`${project}_backend`, `${project}_egress`]],
+  ["api", [
+    `${project}_backend`,
+    `${project}_egress`,
+    `${project}_media-control`,
+    "topomare-browser-control",
+  ]],
+  ["media-gateway", [`${project}_media-control`, "topomare-host-publication"]],
+  ["media-retention-worker", [`${project}_backend`, `${project}_media-control`]],
+  ["hub-web", [`${project}_frontend`, "topomare-host-publication"]],
+  ["catalog-web", [`${project}_frontend`, "topomare-host-publication"]],
+  ["rockdev-web", [`${project}_frontend`, "topomare-host-publication"]],
+]);
+
+function parsedBindings(specification) {
+  const value = specification.slice(specification.indexOf("=") + 1);
+  const ports = {};
+  if (value === "") return ports;
+  for (const item of value.split(",")) {
+    const [containerPort, host] = item.split("@");
+    const separator = host.lastIndexOf(":");
+    ports[containerPort] = [{ HostIp: host.slice(0, separator), HostPort: host.slice(separator + 1) }];
+  }
+  return ports;
+}
+
+const inspections = specifications.map((specification, index) => {
+  const service = specification.slice(0, specification.indexOf("="));
+  const ports = parsedBindings(specification);
+  return {
+    Id: (index + 1).toString(16).padStart(64, "0"),
+    Config: { Labels: {
+      "com.docker.compose.project": project,
+      "com.docker.compose.service": service,
+    } },
+    State: { Running: true },
+    HostConfig: {
+      Dns: publicationServices.has(service) ? ["127.0.0.1"] : [],
+      PortBindings: structuredClone(ports),
+    },
+    NetworkSettings: {
+      Ports: structuredClone(ports),
+      Networks: Object.fromEntries(expectedNetworks.get(service).map((network) => [network, {}])),
+    },
+  };
+});
+const networkContainers = Object.fromEntries(inspections
+  .filter((inspection) => publicationServices.has(
+    inspection.Config.Labels["com.docker.compose.service"],
+  ))
+  .map((inspection) => [inspection.Id, { Name: inspection.Config.Labels["com.docker.compose.service"] }]));
+
+function validate(candidateInspections = inspections, candidateMembers = networkContainers) {
+  return spawnSync(process.execPath, [
+    validator,
+    project,
+    JSON.stringify(candidateMembers),
+    ...specifications,
+  ], {
+    encoding: "utf8",
+    input: JSON.stringify(candidateInspections),
+  });
+}
+
+const valid = validate();
+assert.equal(valid.status, 0, valid.stderr);
+
+const inactiveEffectivePort = structuredClone(inspections);
+inactiveEffectivePort.find((inspection) =>
+  inspection.Config.Labels["com.docker.compose.service"] === "hub-web")
+  .NetworkSettings.Ports["8080/tcp"] = null;
+assert.notEqual(validate(inactiveEffectivePort).status, 0,
+  "validator accepted a requested but inactive engine port mapping");
+
+const externalDns = structuredClone(inspections);
+externalDns.find((inspection) =>
+  inspection.Config.Labels["com.docker.compose.service"] === "media-gateway")
+  .HostConfig.Dns = [];
+assert.notEqual(validate(externalDns).status, 0,
+  "validator accepted Docker external DNS forwarding");
+
+const unexpectedMember = structuredClone(networkContainers);
+unexpectedMember["f".repeat(64)] = { Name: "unexpected" };
+assert.notEqual(validate(inspections, unexpectedMember).status, 0,
+  "validator accepted an unexpected publication-network member");
+
+const extraEgressNetwork = structuredClone(inspections);
+extraEgressNetwork.find((inspection) =>
+  inspection.Config.Labels["com.docker.compose.service"] === "hub-web")
+  .NetworkSettings.Networks[`${project}_egress`] = {};
+assert.notEqual(validate(extraEgressNetwork).status, 0,
+  "validator accepted an extra ordinary-egress attachment");
+
+process.stdout.write("effective runtime binding validator tests passed\n");

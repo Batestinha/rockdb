@@ -49,6 +49,12 @@ commit and one versioned deployment manifest:
 The host firewall or an authenticated egress proxy must also constrain the
 ordinary Docker egress network to reviewed OIDC, media, Mergin, mail, and map
 destinations. The Compose network by itself is not an egress allowlist.
+The separate `topomare-host-publication` bridge is never ordinary egress: its
+versioned nftables guard, systemd-before-Docker ordering, disabled masquerade
+and inter-container communication, inert DNS upstream, exact four-member set,
+and live negative probes are mandatory. A requested `ports:` entry in rendered
+Compose is not evidence of publication; the release gate requires the matching
+active `NetworkSettings.Ports` entries and loopback smoke.
 
 ## Upgrade order
 
@@ -65,7 +71,11 @@ destinations. The Compose network by itself is not an egress allowlist.
    `reconcile-applications`, in that order. Review every receipt. Keep
    application and worker processes stopped until both role rotators have
    terminated stale sessions and the grants are complete.
-5. Start Keycloak/API/web behind loopback, run `smoke.sh`, and run authenticated
+5. Install/validate the host-publication guard without restarting Docker, then
+   start Keycloak/API/web behind loopback. On an existing deployment, recreate
+   exactly `media-gateway`, `hub-web`, `catalog-web`, and `rockdev-web` after
+   the external bridge exists; a restart cannot add a network attachment.
+   Run `validate.sh --require-running-bindings`, `smoke.sh`, and authenticated
    browser/API negative tests through a local exact-Host gateway route.
 6. Apply the already-approved signed identity ledger through the dedicated
    one-shot importer role; revoke that role immediately afterward.

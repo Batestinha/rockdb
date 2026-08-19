@@ -8,6 +8,7 @@ source "${script_dir}/lib.sh"
 
 platform_require_command curl
 platform_load_env
+"${script_dir}/validate-runtime-bindings.sh" >/dev/null
 
 curl --fail --silent --show-error --max-time 10 \
   "http://127.0.0.1:${TOPOMARE_API_LOOPBACK_PORT}/health" |

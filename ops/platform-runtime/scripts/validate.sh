@@ -6,6 +6,16 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "${script_dir}/lib.sh"
 
+require_running_bindings=0
+case "${1:-}" in
+  '') ;;
+  --require-running-bindings)
+    [[ "$#" -eq 1 ]] || platform_die "usage: validate.sh [--require-running-bindings]"
+    require_running_bindings=1
+    ;;
+  *) platform_die "usage: validate.sh [--require-running-bindings]" ;;
+esac
+
 platform_require_command docker
 platform_require_command base64
 platform_require_command cmp
@@ -33,6 +43,9 @@ validate_exact_tailscale_origin() {
 test_disposable="${TOPOMARE_RUNTIME_TEST_DISPOSABLE:-0}"
 if [[ "${test_disposable}" != 1 && "${EUID}" -ne 0 ]]; then
   platform_die "production validation requires the narrowly scoped deployment root"
+fi
+if [[ "${test_disposable}" != 1 ]]; then
+  "${script_dir}/host-publication.sh" validate >/dev/null
 fi
 
 [[ "${TOPOMARE_API_LOOPBACK_PORT:-}" == 13200 ]] ||
@@ -492,7 +505,39 @@ rendered="$(platform_compose --profile operator config)"
 grep -q 'selinux: z' <<<"${rendered}" || platform_die "shared SELinux relabel policy is absent"
 grep -q 'selinux: Z' <<<"${rendered}" || platform_die "private PGDATA SELinux relabel policy is absent"
 grep -q 'no-new-privileges:true' <<<"${rendered}" || platform_die "no-new-privileges policy is absent"
+rendered_json="$(platform_compose --profile operator config --format json)"
+printf '%s' "${rendered_json}" | node --input-type=module --eval '
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const model = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const publication = model.networks?.["host-publication"];
+  const expectedNetworks = new Map([
+    ["media-gateway", ["host-publication", "media-control"]],
+    ["hub-web", ["frontend", "host-publication"]],
+    ["catalog-web", ["frontend", "host-publication"]],
+    ["rockdev-web", ["frontend", "host-publication"]],
+  ]);
+  if (publication?.external !== true || publication?.name !== "topomare-host-publication") {
+    process.exit(1);
+  }
+  for (const [name, expected] of expectedNetworks) {
+    const service = model.services?.[name];
+    if (!service
+      || JSON.stringify(Object.keys(service.networks ?? {}).sort())
+        !== JSON.stringify(expected.sort())
+      || JSON.stringify(service.dns) !== JSON.stringify(["127.0.0.1"])) process.exit(1);
+  }
+' || platform_die "host-publication Compose boundary drifted"
+unset rendered_json
 
 cleanup
 trap - EXIT
-printf 'platform runtime target validated offline; registry SHA-256 %s; no service was started\n' "${registry_sha}"
+if [[ "${require_running_bindings}" == 1 ]]; then
+  [[ "${test_disposable}" != 1 ]] || platform_die "running-binding validation is production-only"
+  "${script_dir}/validate-runtime-bindings.sh" >/dev/null
+  printf 'platform runtime target and effective loopback bindings validated; registry SHA-256 %s\n' \
+    "${registry_sha}"
+else
+  printf 'platform runtime target validated offline; registry SHA-256 %s; no service was started\n' \
+    "${registry_sha}"
+fi
