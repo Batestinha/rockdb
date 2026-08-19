@@ -966,7 +966,7 @@ BEGIN
     RAISE EXCEPTION 'missing protected receipt field was accepted';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM = 'missing protected receipt field was accepted'
-       OR position('conflicts with promotion intent' IN SQLERRM) = 0 THEN
+       OR position('protected receipt verifiedAt is invalid' IN SQLERRM) = 0 THEN
       RAISE;
     END IF;
   END;
@@ -2054,7 +2054,7 @@ DECLARE
   lease_token uuid;
   protected_receipt jsonb;
   request rockdev.mergin_attachment_imports%ROWTYPE;
-  blob_id uuid;
+  fixture_blob_id uuid;
 BEGIN
   fixture := pg_temp.prepare_attachment_promotion_fixture(
     'photos/stale-novel-success.png', repeat('d', 64),
@@ -2104,11 +2104,11 @@ BEGIN
   lease_token := (fixture ->> 'leaseToken')::uuid;
   SELECT * INTO STRICT request
   FROM rockdev.mergin_attachment_imports WHERE id = import_id;
-  blob_id := gen_random_uuid();
+  fixture_blob_id := gen_random_uuid();
   INSERT INTO rockdev.media_blobs (
     id, object_key, sha256, byte_size, mime_type, width, height, verified_at
   ) VALUES (
-    blob_id, 'sha256/ee/' || repeat('e', 64), repeat('e', 64), 95,
+    fixture_blob_id, 'sha256/ee/' || repeat('e', 64), repeat('e', 64), 95,
     'image/png', 2, 2, '2026-08-19T10:00:02.000Z'
   );
   protected_receipt := pg_temp.bind_attachment_protected_fixture(
@@ -2121,10 +2121,11 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM rockdev.mergin_attachment_imports
     WHERE id = import_id AND state = 'STALE'
-      AND (terminal_evidence ->> 'blobId')::uuid = blob_id
+      AND (terminal_evidence ->> 'blobId')::uuid = fixture_blob_id
       AND terminal_evidence ->> 'cleanupRequestId' IS NULL
   ) OR EXISTS (
-    SELECT 1 FROM rockdev.media_cleanup_requests WHERE blob_id = blob_id
+    SELECT 1 FROM rockdev.media_cleanup_requests AS cleanup
+    WHERE cleanup.blob_id = fixture_blob_id
   ) THEN
     RAISE EXCEPTION 'stale existing blob created duplicate cleanup authority';
   END IF;
@@ -2136,11 +2137,11 @@ BEGIN
   import_id := (fixture ->> 'importId')::uuid;
   submission_id := (fixture ->> 'photoSubmissionId')::uuid;
   lease_token := (fixture ->> 'leaseToken')::uuid;
-  blob_id := gen_random_uuid();
+  fixture_blob_id := gen_random_uuid();
   INSERT INTO rockdev.media_blobs (
     id, object_key, sha256, byte_size, mime_type, width, height, verified_at
   ) VALUES (
-    blob_id, 'sha256/ff/' || repeat('f', 64), repeat('f', 64), 95,
+    fixture_blob_id, 'sha256/ff/' || repeat('f', 64), repeat('f', 64), 95,
     'image/png', 2, 2, '2026-08-19T10:00:03.000Z'
   );
   protected_receipt := pg_temp.bind_attachment_protected_fixture(
