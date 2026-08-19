@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "release": "1.0.0-precutover.7-mfa",
+  "baseRelease": {
+    "release": "1.0.0-precutover.6",
+    "caddyfileSha256": "3ab6b744f314f30a62b10144744137faa0e0422a3ada8e085487d87d446a47be",
+    "behaviorPreservedForHosts": [
+      "topomare.de",
+      "www.topomare.de",
+      "gallery.topomare.de",
+      "rockdev.topomare.de",
+      "rockdevmap.topomare.de",
+      "rockdevphotos.topomare.de",
+      "rockdevdraw.topomare.de",
+      "wabp.topomare.de",
+      "rockingest.topomare.de",
+      "rockdb.topomare.de"
+    ]
+  },
+  "cutoverReadiness": {
+    "status": "ready",
+    "mode": "temporary-mfa-enrollment-window",
+    "expiresAfterSeconds": 1800,
+    "expiryMode": "independent-systemd-timer-hash-guarded-fail-closed",
+    "adminRoutes": "disabled",
+    "allUnlistedRoutes": "fail-closed"
+  },
+  "caddyVersion": "2.10.2",
+  "keycloakVersion": "26.7.0",
+  "caddyfileSha256": "2d26116720d688383c7d9905d311cb8e0f4168932b5c173ce6188e42ce435112",
+  "artifactSha256": {
+    "scripts/arm-expiry.sh": "50d64fc4781062a488484a04d2fef5e03e62d2207406539085f4b25f2e49c8fa",
+    "scripts/expire-window.sh": "ead79d8956378a28511e1777ff53e49f6147790f72ebc7c6c4b25141fd8ea4e6",
+    "scripts/open-window.sh": "bbb8fd5c3c78b68546934cee213ace7ce02ea93bffe3cfec3b13240087ee4722",
+    "scripts/smoke-mfa-window.sh": "38a5f319c03089f78ee03ecfbdd87bad1ed7abdbe64ac6d60ea0885378c9f38e",
+    "systemd/topomare-mfa-window-expiry.service": "11906eb7ca7365b74dd68c120d541a1d2e764c8cd3e2094a402c807ed9282fa1",
+    "systemd/topomare-mfa-window-fail-closed.service": "88868754ef6748a4fb7756f80edf1260432d68363d321ecb6a2bbe0882eccf01"
+  },
+  "requiredUpstreams": [
+    "127.0.0.1:8080",
+    "127.0.0.1:58080"
+  ],
+  "publicTransport": {
+    "tlsBoundary": "cloudflare-tunnel",
+    "publicCaddyListener": "127.0.0.1:80",
+    "trustedConnectorCidrs": ["127.0.0.1/32", "::1/128"],
+    "forwardedScheme": "https",
+    "unknownHostStatus": 404,
+    "accessLogEnabled": false
+  },
+  "authSurface": {
+    "host": "auth.topomare.de",
+    "realms": ["master", "topomare"],
+    "accountMethods": ["GET", "HEAD"],
+    "accountPaths": ["/realms/{realm}/account", "/realms/{realm}/account/*"],
+    "oidcReadPaths": [
+      "/realms/{realm}/protocol/openid-connect/auth",
+      "/realms/{realm}/protocol/openid-connect/logout",
+      "/realms/{realm}/protocol/openid-connect/login-status-iframe.html",
+      "/realms/{realm}/protocol/openid-connect/login-status-iframe.html/init",
+      "/realms/{realm}/protocol/openid-connect/3p-cookies/step1.html"
+    ],
+    "oidcPostPaths": ["/realms/{realm}/protocol/openid-connect/token"],
+    "loginActions": [
+      {"path": "/realms/{realm}/login-actions/authenticate", "methods": ["POST"]},
+      {"path": "/realms/{realm}/login-actions/required-action", "methods": ["GET", "POST"]},
+      {"path": "/realms/{realm}/login-actions/restart", "methods": ["GET"]}
+    ],
+    "resourceMethods": ["GET", "HEAD"],
+    "resourceNamespaces": [
+      "/resources/{version}/login/keycloak.v2/*",
+      "/resources/{version}/account/keycloak.v3/*",
+      "/resources/{version}/common/keycloak/*"
+    ],
+    "adminResponseStatus": 404,
+    "unlistedResponseStatus": 404,
+    "upstream": "127.0.0.1:58080",
+    "rateLimiting": "not-configured-pinned-standard-caddy-has-no-native-rate-limit-module"
+  }
+}

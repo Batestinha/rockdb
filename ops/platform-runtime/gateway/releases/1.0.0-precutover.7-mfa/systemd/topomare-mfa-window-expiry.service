@@ -1,0 +1,8 @@
+[Unit]
+Description=Fail-closed Topomare MFA enrollment window expiry
+OnFailure=topomare-mfa-window-fail-closed.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60s
+ExecStart=/usr/local/libexec/topomare/expire-mfa-window-1.0.0-precutover.7-mfa

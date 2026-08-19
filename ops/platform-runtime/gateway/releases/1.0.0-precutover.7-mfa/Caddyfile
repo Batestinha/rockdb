@@ -1,0 +1,256 @@
+{
+	admin 127.0.0.1:2019
+	auto_https off
+
+	# Cloudflare Tunnel is the public TLS boundary. Only its loopback connector
+	# may supply the original client address.
+	servers {
+		trusted_proxies static 127.0.0.1/32 ::1/128
+		trusted_proxies_strict
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+(proxy_headers) {
+	# Erase forwarding metadata that is not part of the reviewed contract, then
+	# set every trusted value from Caddy's exact-host and trusted-proxy state.
+	header_up -Forwarded
+	header_up -X-Forwarded-Port
+	header_up -X-Forwarded-Scheme
+	header_up -X-Forwarded-Server
+	header_up Host {args[0]}
+	header_up X-Forwarded-Host {args[0]}
+	header_up X-Forwarded-Proto https
+	header_up X-Forwarded-For {client_ip}
+	header_up X-Real-IP {client_ip}
+	header_up CF-Connecting-IP {client_ip}
+}
+
+(fail_closed) {
+	header {
+		Cache-Control "no-store"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Robots-Tag "noindex, nofollow"
+	}
+	respond "Not Found\n" 404
+}
+
+(keycloak_mfa_proxy) {
+	reverse_proxy 127.0.0.1:58080 {
+		import proxy_headers auth.topomare.de
+		# The smoke gate uses this only to distinguish an allowlisted upstream
+		# response from the local fail-closed response.
+		header_down X-Topomare-Auth-Surface "mfa-enrollment"
+	}
+}
+
+http://topomare.de {
+	bind 127.0.0.1
+	encode zstd gzip
+	header {
+		Cache-Control "no-store"
+		Content-Security-Policy "default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; manifest-src 'none'; worker-src 'none'"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), geolocation=(), microphone=()"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		-Set-Cookie
+	}
+
+	route {
+		# This is the unchanged standalone .6 release asset, not the Hub SPA.
+		@landing_public {
+			method GET HEAD
+			path / /index.html /style.css
+		}
+		handle @landing_public {
+			root * /usr/share/caddy/topomare/1.0.0-precutover.6
+			file_server
+		}
+
+		handle {
+			import fail_closed
+		}
+	}
+}
+
+http://www.topomare.de {
+	bind 127.0.0.1
+	redir https://topomare.de{uri} 308
+}
+
+http://gallery.topomare.de {
+	bind 127.0.0.1
+	encode zstd gzip
+
+	route {
+		# Gallery intentionally retains the existing legacy Piwigo behavior for
+		# this temporary window. It has no Central auth/session-projection route.
+		@gallery_reserved_api path /api /api/*
+		handle @gallery_reserved_api {
+			import fail_closed
+		}
+
+		@gallery_local_config path_regexp gallery_local_config (?i)(?:^|/)local/config(?:/|$)
+		handle @gallery_local_config {
+			import fail_closed
+		}
+
+		@gallery_pre_edit_copy path_regexp gallery_pre_edit_copy (?i)(?:^|/)[^/]*\.(?:pre|bak)-[^/]*(?:/|$)
+		handle @gallery_pre_edit_copy {
+			import fail_closed
+		}
+
+		@gallery_raw_upload path_regexp gallery_raw_upload (?i)^/upload/[0-9]{4}/[0-9]{2}/[0-9]{2}/(?:pwg_representative/)?[0-9]{14}-[0-9a-f]{8}\.[a-z0-9]{1,16}$
+		handle @gallery_raw_upload {
+			import fail_closed
+		}
+
+		@gallery_wabp_upload path_regexp gallery_wabp_upload (?i)^/upload/wabp/[0-9a-f]{2}/(?:pwg_representative/)?[0-9a-f]{64}\.[a-z0-9]{1,16}$
+		handle @gallery_wabp_upload {
+			import fail_closed
+		}
+
+		@gallery_raw_tree path /galleries/*
+		handle @gallery_raw_tree {
+			import fail_closed
+		}
+
+		handle {
+			reverse_proxy 127.0.0.1:8080 {
+				import proxy_headers gallery.topomare.de
+			}
+		}
+	}
+}
+
+# Every deferred application host remains byte-for-byte equivalent in behavior
+# to .6: no upstream, redirect, or dormant identity route exists.
+http://rockdev.topomare.de {
+	bind 127.0.0.1
+	import fail_closed
+}
+
+http://rockdevmap.topomare.de {
+	bind 127.0.0.1
+	import fail_closed
+}
+
+http://rockdevphotos.topomare.de {
+	bind 127.0.0.1
+	import fail_closed
+}
+
+http://rockdevdraw.topomare.de {
+	bind 127.0.0.1
+	import fail_closed
+}
+
+http://wabp.topomare.de {
+	bind 127.0.0.1
+	import fail_closed
+}
+
+http://rockingest.topomare.de {
+	bind 127.0.0.1
+	import fail_closed
+}
+
+http://rockdb.topomare.de {
+	bind 127.0.0.1
+	import fail_closed
+}
+
+http://auth.topomare.de {
+	bind 127.0.0.1
+	header {
+		Cache-Control "no-store"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Robots-Tag "noindex, nofollow"
+	}
+
+	route {
+		# Static theme assets are constrained to the three namespaces observed in
+		# the pinned Keycloak 26.7.0 account and required-action flows. Admin
+		# console assets and arbitrary provider resources do not match.
+		@keycloak_mfa_resources {
+			method GET HEAD
+			path_regexp keycloak_mfa_resources ^/resources/[A-Za-z0-9_-]+/(?:login/keycloak\.v2|account/keycloak\.v3|common/keycloak)/.+$
+		}
+		handle @keycloak_mfa_resources {
+			import keycloak_mfa_proxy
+		}
+
+		# The account shell and authenticated read API are sufficient to trigger
+		# and verify the two required actions. Mutating account APIs remain closed;
+		# password/TOTP forms use login-actions below.
+		@keycloak_mfa_account_read {
+			method GET HEAD
+			path /realms/master/account /realms/master/account/* /realms/topomare/account /realms/topomare/account/*
+		}
+		handle @keycloak_mfa_account_read {
+			import keycloak_mfa_proxy
+		}
+
+		# Keycloak's browser adapter uses only this OIDC subset for the account
+		# console. Registration, reset-credentials, device authorization,
+		# introspection, revocation, userinfo, and every other protocol route close.
+		@keycloak_mfa_oidc_read {
+			method GET HEAD
+			path /realms/master/protocol/openid-connect/auth /realms/master/protocol/openid-connect/logout /realms/master/protocol/openid-connect/login-status-iframe.html /realms/master/protocol/openid-connect/login-status-iframe.html/init /realms/master/protocol/openid-connect/3p-cookies/step1.html /realms/topomare/protocol/openid-connect/auth /realms/topomare/protocol/openid-connect/logout /realms/topomare/protocol/openid-connect/login-status-iframe.html /realms/topomare/protocol/openid-connect/login-status-iframe.html/init /realms/topomare/protocol/openid-connect/3p-cookies/step1.html
+		}
+		handle @keycloak_mfa_oidc_read {
+			import keycloak_mfa_proxy
+		}
+
+		@keycloak_mfa_oidc_post {
+			method POST
+			path /realms/master/protocol/openid-connect/token /realms/topomare/protocol/openid-connect/token
+		}
+		handle @keycloak_mfa_oidc_post {
+			import keycloak_mfa_proxy
+		}
+
+		# Query strings, cookies, and form bodies pass through unchanged. Only the
+		# endpoints used by username/password and required-action execution exist.
+		@keycloak_mfa_authenticate {
+			method POST
+			path /realms/master/login-actions/authenticate /realms/topomare/login-actions/authenticate
+		}
+		handle @keycloak_mfa_authenticate {
+			import keycloak_mfa_proxy
+		}
+
+		@keycloak_mfa_required_action {
+			method GET POST
+			path /realms/master/login-actions/required-action /realms/topomare/login-actions/required-action
+		}
+		handle @keycloak_mfa_required_action {
+			import keycloak_mfa_proxy
+		}
+
+		@keycloak_mfa_restart {
+			method GET
+			path /realms/master/login-actions/restart /realms/topomare/login-actions/restart
+		}
+		handle @keycloak_mfa_restart {
+			import keycloak_mfa_proxy
+		}
+
+		# This terminal response also covers /admin, all admin REST/console paths,
+		# unreviewed realms, password reset, registration, and method mismatch.
+		handle {
+			import fail_closed
+		}
+	}
+}
+
+# Mandatory last-resort virtual host. It has no upstream by design.
+:80 {
+	bind 127.0.0.1
+	import fail_closed
+}
