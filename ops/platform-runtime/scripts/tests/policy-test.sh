@@ -430,8 +430,13 @@ const worker = model.services?.["media-retention-worker"];
 const gateway = model.services?.["media-gateway"];
 const serviceRoleProvisioner = model.services?.["provision-service-database-roles"];
 const mediaControlNetwork = model.networks?.["media-control"];
+const browserControlNetwork = model.networks?.["browser-control"];
 const mediaControlMembers = Object.entries(model.services ?? {})
   .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "media-control"))
+  .map(([name]) => name)
+  .sort();
+const browserControlMembers = Object.entries(model.services ?? {})
+  .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "browser-control"))
   .map(([name]) => name)
   .sort();
 const expectedGatewayMounts = new Map([
@@ -465,6 +470,9 @@ const apiCatalogCopyMountComplies = apiCatalogCopyMounts.length === 1
 if (!api || !worker || !gateway
   || mediaControlNetwork?.internal !== true
   || mediaControlMembers.join(",") !== "api,media-gateway,media-retention-worker"
+  || browserControlNetwork?.internal !== true
+  || browserControlNetwork?.name !== "topomare-browser-control"
+  || browserControlMembers.join(",") !== "api"
   || !serviceRoleProvisioner || serviceRoleProvisioner.read_only !== true
   || serviceRoleProvisioner.privileged === true
   || serviceRoleProvisioner.ports !== undefined
@@ -481,7 +489,8 @@ if (!api || !worker || !gateway
   || worker.pids_limit !== 128 || worker.mem_limit !== "536870912"
   || worker.cap_drop?.join(",") !== "ALL"
   || !worker.security_opt?.includes("no-new-privileges:true")
-  || Object.keys(api.networks ?? {}).sort().join(",") !== "backend,egress,media-control"
+  || Object.keys(api.networks ?? {}).sort().join(",") !== "backend,browser-control,egress,media-control"
+  || api.networks?.["browser-control"]?.aliases?.join(",") !== "topomare-central-api"
   || api.extra_hosts !== undefined
   || api.environment?.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN !== "http://media-gateway:59090"
   || api.environment?.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN !== "https://rockdevphotos.topomare.de"

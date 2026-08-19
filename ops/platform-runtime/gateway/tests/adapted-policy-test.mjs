@@ -53,6 +53,11 @@ assert.ok(!drawpileJson.includes("reverse_proxy"));
 assert.ok(!drawpileJson.includes('"handler":"rewrite"'));
 assert.ok(!drawpileJson.includes('"handler":"redir"'));
 
+const ingestRoute = hostRoutes.find(
+  (route) => route.match[0].host[0] === "rockingest.topomare.de",
+);
+assert.ok(ingestRoute, "adapted config must retain the climbing-ingest exact host");
+
 function objects(value, output = []) {
   if (Array.isArray(value)) {
     for (const item of value) objects(item, output);
@@ -64,6 +69,44 @@ function objects(value, output = []) {
 }
 
 const allObjects = objects(config);
+const guardedProposalRoute = objects(ingestRoute).find(({ match }) => (
+  match?.length === 1
+  && match[0]?.method?.length === 1
+  && match[0].method[0] === "POST"
+  && match[0]?.path?.length === 1
+  && match[0].path[0] === "/api/v1/catalog/proposals"
+));
+assert.ok(guardedProposalRoute, "adapted config must retain the exact guarded proposal matcher");
+const guardedProposalObjects = objects(guardedProposalRoute);
+const guardedProposalProxies = guardedProposalObjects.filter(({ handler }) => handler === "reverse_proxy");
+assert.equal(guardedProposalProxies.length, 1, "guarded proposals need exactly one ingest proxy");
+assert.deepEqual(guardedProposalProxies[0].upstreams, [{ dial: "127.0.0.1:5174" }]);
+assert.equal(
+  guardedProposalObjects.some(({ handler }) => handler === "rewrite"),
+  false,
+  "guarded proposals must retain their /api path for climbing-ingest",
+);
+const reviewRoutes = [
+  objects(ingestRoute).find(({ match }) => match?.[0]?.method?.[0] === "GET"
+    && match[0]?.path?.length === 1
+    && match[0].path[0] === "/api/review/catalog-proposals"),
+  objects(ingestRoute).find(({ match }) => match?.[0]?.method?.[0] === "GET"
+    && match[0]?.path_regexp?.name === "ingest_review_image"),
+  objects(ingestRoute).find(({ match }) => match?.[0]?.method?.[0] === "POST"
+    && match[0]?.path_regexp?.name === "ingest_review_mutation"),
+];
+assert.ok(reviewRoutes.every(Boolean), "adapted config must retain every reviewed local API matcher");
+for (const route of reviewRoutes) {
+  const routeObjects = objects(route);
+  const routeProxies = routeObjects.filter(({ handler }) => handler === "reverse_proxy");
+  assert.equal(routeProxies.length, 1, "each reviewed local API matcher needs one proxy");
+  assert.deepEqual(routeProxies[0].upstreams, [{ dial: "127.0.0.1:5174" }]);
+  assert.equal(
+    routeObjects.some(({ handler }) => handler === "rewrite"),
+    false,
+    "reviewed local API routes must retain their /api paths for climbing-ingest",
+  );
+}
 assert.deepEqual(
   new Set(objects(drawpileRoute).filter(({ handler }) => handler).map(({ handler }) => handler)),
   new Set(["subroute", "headers", "static_response"]),

@@ -46,7 +46,7 @@ function includesAll(value, fragments, label) {
   }
 }
 
-assert.equal(version, "1.0.0-precutover.3");
+assert.equal(version, "1.0.0-precutover.4");
 assert.equal(manifest.release, version);
 assert.deepEqual(
   {
@@ -223,6 +223,51 @@ includesAll(ingest, [
   "127.0.0.1:13200",
   "127.0.0.1:5174",
 ], "climbing ingest");
+const proposalMarker = "@ingest_guarded_post";
+const proposalStart = ingest.indexOf(proposalMarker);
+const centralGetStart = ingest.indexOf("@ingest_central_get");
+const centralPostStart = ingest.indexOf("@ingest_central_post");
+assert.ok(proposalStart >= 0, "climbing ingest must declare its guarded proposal route");
+assert.ok(
+  proposalStart < centralGetStart && centralGetStart < centralPostStart,
+  "the guarded proposal route must run before Central and reserved API handlers",
+);
+const proposalRoute = ingest.slice(proposalStart, centralGetStart);
+includesAll(proposalRoute, [
+  "method POST",
+  "path /api/v1/catalog/proposals",
+  "reverse_proxy 127.0.0.1:5174",
+  "header_up -Authorization",
+], "climbing ingest guarded proposal route");
+assert.doesNotMatch(
+  proposalRoute,
+  /uri strip_prefix \/api|127\.0\.0\.1:13200/u,
+  "guarded proposal submissions must retain /api and never bypass ingest to Central",
+);
+const ingestManifest = manifest.hosts.find(({ host }) => host === "rockingest.topomare.de");
+assert.equal(ingestManifest.guardedIngestUpstream, "127.0.0.1:5174");
+assert.deepEqual(ingestManifest.guardedIngestRoutes, ["POST /api/v1/catalog/proposals"]);
+assert.deepEqual(ingestManifest.ingestReviewRoutes, [
+  "GET /api/review/catalog-proposals",
+  "GET /api/review/source-pages/:uuid/image",
+  "POST /api/review/catalog-proposals/:uuid/finalize",
+  "POST /api/review/catalog-proposals/:uuid/submit",
+]);
+includesAll(ingest, [
+  "@ingest_review_list",
+  "method GET",
+  "path /api/review/catalog-proposals",
+  "@ingest_review_image",
+  "^/api/review/source-pages/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/image$",
+  "@ingest_review_mutation",
+  "method POST",
+  "^/api/review/catalog-proposals/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:finalize|submit)$",
+], "climbing ingest reviewed local API");
+assert.equal(
+  ingestManifest.centralRoutes.includes("POST /api/v1/catalog/proposals"),
+  false,
+  "the manifest must not classify guarded proposals as direct Central routes",
+);
 
 const keycloak = site("auth.topomare.de");
 includesAll(keycloak, [

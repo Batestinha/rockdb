@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "release": "1.0.0-precutover.3",
+  "release": "1.0.0-precutover.4",
   "cutoverReadiness": {
     "status": "ready",
     "mediaBearerControlBoundary": "internal-compose-network-only"
   },
   "caddyVersion": "2.10.2",
-  "caddyfileSha256": "566dfa291b85f3a72e1e184797fe85f2d83bd166cc826ad86711d54ea67c2e9c",
+  "caddyfileSha256": "cfeef82aa29df1d7a3dcc72c7a453a8c1f7c6abe3d4918037bc108bdd36f8ff7",
   "publicTransport": {
     "tlsBoundary": "cloudflare-tunnel",
     "publicCaddyListener": "127.0.0.1:80",
@@ -98,6 +98,16 @@
       "host": "rockingest.topomare.de",
       "defaultUpstream": "127.0.0.1:5174",
       "centralUpstream": "127.0.0.1:13200",
+      "guardedIngestUpstream": "127.0.0.1:5174",
+      "guardedIngestRoutes": [
+        "POST /api/v1/catalog/proposals"
+      ],
+      "ingestReviewRoutes": [
+        "GET /api/review/catalog-proposals",
+        "GET /api/review/source-pages/:uuid/image",
+        "POST /api/review/catalog-proposals/:uuid/finalize",
+        "POST /api/review/catalog-proposals/:uuid/submit"
+      ],
       "centralRoutes": [
         "GET /api/v1/auth/login",
         "GET /api/v1/auth/callback",
@@ -105,8 +115,7 @@
         "POST /api/v1/auth/logout",
         "GET /api/v1/integrations/climbing-ingest/submission-authorization",
         "GET /api/v1/catalog/search",
-        "GET /api/v1/catalog/tree",
-        "POST /api/v1/catalog/proposals"
+        "GET /api/v1/catalog/tree"
       ]
     },
     {

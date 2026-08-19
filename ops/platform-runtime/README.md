@@ -50,6 +50,8 @@ API + Keycloak -> private Postgres network
 API + Keycloak -> ordinary outbound network (restricted by the release firewall/proxy gate)
 API -> exact internal media-gateway control origin on the dedicated media-control network
 API Catalog publisher -> the same control origin using a dedicated copy-only token
+API -> exact `topomare-central-api` alias on the dedicated internal browser-control network;
+       only the climbing-ingest API may join that named network to relay guarded browser requests
 retention worker -> private Postgres + the same isolated media-control network (no egress)
 media gateway -> host-loopback publication for the exact public HTTPS gateway route
 ```
@@ -233,8 +235,13 @@ administration REST surfaces. The operator console remains a separate WABP
 surface at `wabp.topomare.de`; its browser-auth endpoints use this API.
 The sole climbing-ingest origin must route only its external `/api/v1/auth/*`,
 `/api/v1/integrations/climbing-ingest/submission-authorization`, and reviewed
-Catalog API paths through a same-origin reverse proxy that strips `/api` and
-preserves the exact Host. The browser sends the opaque session cookie and, for
+Catalog read paths directly to Central. `POST /api/v1/catalog/proposals` must
+instead traverse climbing-ingest's exact-receipt/Final Stamp guard; that guard
+relays to exact internal origin `http://topomare-central-api:3200` over the
+two-service `topomare-browser-control` network. The exact reviewed local
+proposal list, source-image, finalize, and submit routes likewise proxy to the
+ingest console before the default `/api/*` denial. The browser sends the opaque
+session cookie and, for
 mutations, the readable CSRF cookie value in `X-Topomare-CSRF`; Central rejects
 any mismatched Host or Origin. The climbing-ingest frontend must never receive,
 persist, or forward an OIDC bearer token or the confidential-client secret.

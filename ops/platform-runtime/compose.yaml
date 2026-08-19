@@ -526,7 +526,12 @@ services:
       database: { condition: service_healthy }
       keycloak: { condition: service_healthy }
       media-gateway: { condition: service_started }
-    networks: [backend, egress, media-control]
+    networks:
+      backend: {}
+      egress: {}
+      media-control: {}
+      browser-control:
+        aliases: [topomare-central-api]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
     mem_limit: 1g
@@ -700,6 +705,10 @@ networks:
     internal: true
     enable_ipv6: false
   media-control:
+    internal: true
+    enable_ipv6: false
+  browser-control:
+    name: topomare-browser-control
     internal: true
     enable_ipv6: false
   egress:

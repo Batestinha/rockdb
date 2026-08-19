@@ -272,6 +272,52 @@ http://rockingest.topomare.de {
 	encode zstd gzip
 
 	route {
+		# Catalog submissions must traverse climbing-ingest's exact-receipt and
+		# Final Stamp guard before that service forwards them to Central.
+		@ingest_guarded_post {
+			method POST
+			path /api/v1/catalog/proposals
+		}
+		handle @ingest_guarded_post {
+			reverse_proxy 127.0.0.1:5174 {
+				import proxy_headers rockingest.topomare.de
+				header_up -Authorization
+			}
+		}
+
+		@ingest_review_list {
+			method GET
+			path /api/review/catalog-proposals
+		}
+		handle @ingest_review_list {
+			reverse_proxy 127.0.0.1:5174 {
+				import proxy_headers rockingest.topomare.de
+				header_up -Authorization
+			}
+		}
+
+		@ingest_review_image {
+			method GET
+			path_regexp ingest_review_image ^/api/review/source-pages/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/image$
+		}
+		handle @ingest_review_image {
+			reverse_proxy 127.0.0.1:5174 {
+				import proxy_headers rockingest.topomare.de
+				header_up -Authorization
+			}
+		}
+
+		@ingest_review_mutation {
+			method POST
+			path_regexp ingest_review_mutation ^/api/review/catalog-proposals/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:finalize|submit)$
+		}
+		handle @ingest_review_mutation {
+			reverse_proxy 127.0.0.1:5174 {
+				import proxy_headers rockingest.topomare.de
+				header_up -Authorization
+			}
+		}
+
 		@ingest_central_get {
 			method GET
 			path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/climbing-ingest/submission-authorization /api/v1/catalog/search /api/v1/catalog/tree
@@ -286,7 +332,7 @@ http://rockingest.topomare.de {
 
 		@ingest_central_post {
 			method POST
-			path /api/v1/auth/logout /api/v1/catalog/proposals
+			path /api/v1/auth/logout
 		}
 		handle @ingest_central_post {
 			uri strip_prefix /api
