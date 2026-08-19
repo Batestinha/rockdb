@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
+set +x
 set -Eeuo pipefail
 umask 077
 unset \
   BASH_ENV CDPATH ENV \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_WORK_TREE \
   NODE_OPTIONS NODE_PATH \
-  NPM_CONFIG_NODE_OPTIONS NPM_CONFIG_SCRIPT_SHELL NPM_CONFIG_USERCONFIG \
+  NPM_CONFIG_GLOBALCONFIG NPM_CONFIG_NODE_OPTIONS NPM_CONFIG_PREFIX \
+  NPM_CONFIG_SCRIPT_SHELL NPM_CONFIG_USERCONFIG \
   TSX_TSCONFIG_PATH \
-  npm_config_node_options npm_config_script_shell npm_config_userconfig
+  npm_config_globalconfig npm_config_node_options npm_config_prefix \
+  npm_config_script_shell npm_config_userconfig
 export NPM_CONFIG_USERCONFIG=/dev/null
+export NPM_CONFIG_GLOBALCONFIG=/dev/null
+export NPM_CONFIG_NODE_OPTIONS=''
+export NPM_CONFIG_SCRIPT_SHELL=/bin/sh
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 die() {
   printf 'Mergin provisioning gate failed: %s\n' "$*" >&2
@@ -72,7 +79,12 @@ run_stage_one() {
   [[ -O "${stage_one_test_root}" && ! -L "${stage_one_test_root}" ]] &&
     [[ "$(stat -c '%a' "${stage_one_test_root}")" == '700' ]] ||
     die 'the private gate root has an invalid identity'
-  mkdir -m 0700 -- "${stage_one_snapshot}"
+  mkdir -m 0700 -- \
+    "${stage_one_snapshot}" \
+    "${stage_one_test_root}/home" \
+    "${stage_one_test_root}/tmp" \
+    "${stage_one_test_root}/npm-cache" \
+    "${stage_one_test_root}/npm-prefix"
 
   git -C "${checkout_root}" archive --format=tar "${commit_sha}" |
     tar --extract --file=- --directory="${stage_one_snapshot}"
@@ -115,7 +127,19 @@ run_stage_one() {
     [[ "$(git -C "${checkout_root}" rev-parse --verify HEAD)" == "${commit_sha}" ]] ||
     die 'the source checkout changed while preparing the immutable gate snapshot'
 
-  exec env \
+  exec env -i \
+    HOME="${stage_one_test_root}/home" \
+    LC_ALL=C \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    TMPDIR="${stage_one_test_root}/tmp" \
+    NPM_CONFIG_CACHE="${stage_one_test_root}/npm-cache" \
+    NPM_CONFIG_GLOBALCONFIG=/dev/null \
+    NPM_CONFIG_NODE_OPTIONS='' \
+    NPM_CONFIG_PREFIX="${stage_one_test_root}/npm-prefix" \
+    NPM_CONFIG_SCRIPT_SHELL=/bin/sh \
+    NPM_CONFIG_USERCONFIG=/dev/null \
+    MERGIN_PROVISIONING_GATE_REPORT_PATH="${MERGIN_PROVISIONING_GATE_REPORT_PATH:-}" \
+    TOPOMARE_MERGIN_GATE_POSTGIS_IMAGE="${TOPOMARE_MERGIN_GATE_POSTGIS_IMAGE:-}" \
     TOPOMARE_MERGIN_GATE_INTERNAL_STAGE='archived-v1' \
     TOPOMARE_MERGIN_GATE_STAGE_TEST_ROOT="${stage_one_test_root}" \
     TOPOMARE_MERGIN_GATE_STAGE_CHECKOUT_ROOT="${checkout_root}" \
