@@ -14,6 +14,16 @@ The reviewed public gateway origin is exactly
 `https://rockdevphotos.topomare.de`. It is a technical Rockdev origin, not an
 additional application-registry key or browser-login origin.
 
+Service control traffic uses the distinct exact origin
+`http://media-gateway:59090` on an internal Compose network. Only the API,
+media gateway, and retention worker join that network. The gateway does not
+join the shared frontend, backend, or egress networks, and the retention worker
+has no egress attachment. Plain HTTP is accepted only for that exact service
+origin (or exact port-59090 loopback during development); it is not exposed as
+a browser origin. Upload and read capabilities returned to the API must have
+the exact configured public HTTPS origin, so changing the control path cannot
+leak an internal service name to a browser.
+
 1. the API creates an immutable upload declaration through a bearer-authenticated
    service request;
 2. the browser receives a short-lived HMAC capability for one exact `PUT` from
@@ -58,6 +68,10 @@ are `no-store`, and the Rockdev image element sends no referrer.
 The production gateway must run as one non-root instance over a dedicated
 mode-0700 persistent root. The API and gateway share only the gateway service
 credential; browser capabilities cannot authorize service endpoints. The
+Catalog-copy and retention credentials remain separate, least-privilege
+authorities even though all three clients share the isolated control network.
+No API or retention request depends on public DNS, Cloudflare hairpinning, a
+host-gateway mapping, or local TLS termination. The
 gateway never autonomously deletes expired staged bytes. Expiry and physical
 purge remain separate retained, audited outbox commands with a retention delay
 and must be completed and restore-tested before public deployment. Gateway

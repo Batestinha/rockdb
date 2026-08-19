@@ -48,9 +48,10 @@ host Caddy / Cloudflare Tunnel
 
 API + Keycloak -> private Postgres network
 API + Keycloak -> ordinary outbound network (restricted by the release firewall/proxy gate)
-API -> media gateway canonical HTTPS host through an exact host-gateway split-DNS entry
-API Catalog publisher -> the same gateway using a dedicated copy-only token
-retention worker -> private Postgres + the same exact HTTPS media-gateway route
+API -> exact internal media-gateway control origin on the dedicated media-control network
+API Catalog publisher -> the same control origin using a dedicated copy-only token
+retention worker -> private Postgres + the same isolated media-control network (no egress)
+media gateway -> host-loopback publication for the exact public HTTPS gateway route
 ```
 
 Postgres is never published. All runtime and management ports bind host
@@ -104,9 +105,10 @@ account cannot read the complete credential set.
    gateway-owned copies of the service token must be byte-identical; the
    independent retention-worker token is mounted only in the gateway and the
    audited cleanup worker and must never equal that API token. The capability
-   key is canonical base64 for exactly 32 bytes. The explicit media
-   gateway hostname must exactly match the hostname of its canonical HTTPS
-   origin and must differ from the Rockdev cookie hostname.
+   key is canonical base64 for exactly 32 bytes. Set the public media origin to
+   exactly `https://rockdevphotos.topomare.de` and the container-only control
+   origin to exactly `http://media-gateway:59090`; the validator rejects any
+   alternate production value.
 2. Pin the Node and Nginx build bases, set the seven local build tags, and run:
 
    ```bash
@@ -234,11 +236,14 @@ persist, or forward an OIDC bearer token or the confidential-client secret.
 The exact route, header, cookie, and permission contract is documented in
 [the climbing-ingest browser-session boundary](../../docs/integrations/climbing-ingest-browser-session.md).
 The exact protected-media origin proxies only to the media-gateway loopback
-port. The API container resolves that exact hostname to Docker's host gateway,
-so its service calls traverse the same reviewed TLS certificate without public
-DNS hairpinning or an alternate plaintext origin. The host firewall and gateway
-must admit the bearer-protected authorization/finalization routes only from the
-dedicated API bridge source; public clients receive only `OPTIONS`/`PUT`
+port. Browser capability URLs are pinned to the exact public HTTPS origin.
+Bearer-authenticated API, Catalog-copy, and retention requests instead use
+`http://media-gateway:59090` on an internal Docker network whose only members
+are the API, media gateway, and retention worker. The gateway has no attachment
+to the shared frontend, backend, or egress networks; the retention worker has no
+egress network. The control origin is intentionally plaintext only inside that
+isolated bridge and is never a browser URL or host-gateway route. Public clients
+receive only `OPTIONS`/`PUT`
 `/v1/uploads/*/content` and `GET /v1/objects/*`. Those browser routes require
 their short-lived, method-bound capabilities. Gateway access logs must redact
 the entire query string because it contains those capabilities.

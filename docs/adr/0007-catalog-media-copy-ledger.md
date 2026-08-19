@@ -79,7 +79,7 @@ validator requires separate files and inodes. The gateway's source-read token
 has a different file, inode, and value.
 
 ```text
-TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN=https://media.example.invalid
+TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN=http://media-gateway:59090
 TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE=/path/to/api-owned-copy-token
 TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS=10000
 TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_TOKEN_FILE=/path/to/gateway-owned-copy-token
@@ -87,5 +87,9 @@ TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID=media-gateway-catalog-copy-v1
 TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_CATALOG_COPIES=2
 ```
 
-The origins and paths above are examples. Production values are deployment
-inputs and the two API media-gateway origins must identify one exact endpoint.
+The paths above are examples. Production pins the control origin to the exact
+container service endpoint shown. Protected-photo and Catalog-copy API clients
+must use that same control origin, but keep distinct tokens. The gateway still
+mints browser capabilities only at the separate exact public origin
+`https://rockdevphotos.topomare.de`. Control traffic runs on the dedicated
+internal network; it does not use public DNS or a host-gateway mapping.

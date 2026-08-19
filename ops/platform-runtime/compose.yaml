@@ -455,10 +455,11 @@ services:
       TOPOMARE_DRAWPILE_EXTAUTH_GROUP: ${TOPOMARE_DRAWPILE_EXTAUTH_GROUP:?set Drawpile auth group}
       TOPOMARE_DRAWPILE_SIGNING_KEY_ID: ${TOPOMARE_DRAWPILE_SIGNING_KEY_ID:?set Drawpile signing key ID}
       TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: /run/secrets/drawpile-signing-private-key
-      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN:?set media gateway origin}
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: ${TOPOMARE_MEDIA_GATEWAY_CONTROL_ORIGIN:?set media gateway control origin}
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: ${TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN:?set media gateway public origin}
       TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: /run/secrets/rockdev-media-gateway-token
       TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS:-10000}
-      TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: ${TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN:?set Catalog media gateway origin}
+      TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN: ${TOPOMARE_MEDIA_GATEWAY_CONTROL_ORIGIN:?set media gateway control origin}
       TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: /run/secrets/catalog-copy-token
       TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS: ${TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS:-10000}
       TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED: ${TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED:-0}
@@ -525,9 +526,8 @@ services:
     depends_on:
       database: { condition: service_healthy }
       keycloak: { condition: service_healthy }
-    extra_hosts:
-      - ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME:?set exact media gateway hostname}:host-gateway
-    networks: [backend, egress]
+      media-gateway: { condition: service_started }
+    networks: [backend, egress, media-control]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
     mem_limit: 1g
@@ -541,7 +541,7 @@ services:
     environment:
       TOPOMARE_MEDIA_GATEWAY_HTTP_HOST: 0.0.0.0
       TOPOMARE_MEDIA_GATEWAY_HTTP_PORT: 59090
-      TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN:?set media gateway origin}
+      TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN: ${TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN:?set media gateway public origin}
       TOPOMARE_MEDIA_GATEWAY_ROCKDEV_ORIGIN: ${TOPOMARE_ROCKDEV_ORIGIN:?set Rockdev origin}
       TOPOMARE_MEDIA_GATEWAY_DATA_ROOT: /data
       TOPOMARE_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: /run/secrets/service-token
@@ -613,7 +613,7 @@ services:
         bind: { selinux: z, create_host_path: false }
     ports:
       - 127.0.0.1:${TOPOMARE_MEDIA_GATEWAY_LOOPBACK_PORT:?set media gateway loopback port}:59090
-    networks: [frontend]
+    networks: [media-control]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m"]
     mem_limit: 768m
@@ -626,7 +626,7 @@ services:
     image: ${TOPOMARE_MEDIA_RETENTION_WORKER_IMAGE:?set audited media-retention worker image}
     environment:
       TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: /run/secrets/database-url
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN:?set media gateway origin}
+      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: ${TOPOMARE_MEDIA_GATEWAY_CONTROL_ORIGIN:?set media gateway control origin}
       TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: /run/secrets/gateway-token
       TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS: ${TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS:?set retention poll interval}
       TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS: ${TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS:?set retention lease}
@@ -646,9 +646,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
       media-gateway: { condition: service_started }
-    extra_hosts:
-      - ${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME:?set exact media gateway hostname}:host-gateway
-    networks: [backend, egress]
+    networks: [backend, media-control]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m"]
     init: true
@@ -700,6 +698,9 @@ networks:
     internal: true
     enable_ipv6: false
   frontend:
+    internal: true
+    enable_ipv6: false
+  media-control:
     internal: true
     enable_ipv6: false
   egress:

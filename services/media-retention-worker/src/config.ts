@@ -1,31 +1,15 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, normalize } from "node:path";
+import { MediaGatewayControlOriginSchema } from "@topomare/contracts";
 import { z } from "zod";
 
 const ServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
 const DatabasePasswordSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,255}$/u);
-const InternalOriginSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase());
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "gateway origin must use HTTPS except on an exact loopback host",
-    });
-  }
-  if (value !== url.origin || url.username || url.password || url.search || url.hash) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "gateway origin must be one exact credential-free origin",
-    });
-  }
-});
-
 const EnvironmentSchema = z
   .object({
     TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: z.string().min(1),
-    TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: InternalOriginSchema,
+    TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema,
     TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS: z.coerce
       .number().int().min(250).max(60_000).default(5_000),
@@ -38,7 +22,7 @@ const EnvironmentSchema = z
 
 export interface MediaRetentionWorkerConfig {
   databaseUrl: string;
-  gatewayOrigin: string;
+  gatewayControlOrigin: string;
   gatewayToken: string;
   pollMilliseconds: number;
   leaseSeconds: number;
@@ -83,8 +67,8 @@ export async function loadMediaRetentionWorkerConfig(
   const parsed = EnvironmentSchema.parse({
     TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE:
       environment.TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE,
-    TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN:
-      environment.TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN,
+    TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN:
+      environment.TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN,
     TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE:
       environment.TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE,
     TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS:
@@ -135,7 +119,7 @@ export async function loadMediaRetentionWorkerConfig(
   }
   return {
     databaseUrl: databaseUrl.toString(),
-    gatewayOrigin: parsed.TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN,
+    gatewayControlOrigin: parsed.TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN,
     gatewayToken,
     pollMilliseconds: parsed.TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS,
     leaseSeconds: parsed.TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS,

@@ -32,14 +32,15 @@ const drawpileExternalAuth = config.drawpileExternalAuth
   : undefined;
 const rockdevMediaGateway = config.rockdevMediaGateway
   ? new HttpRockdevMediaGateway(
-      config.rockdevMediaGateway.origin,
+      config.rockdevMediaGateway.controlOrigin,
+      config.rockdevMediaGateway.publicOrigin,
       config.rockdevMediaGateway.serviceToken,
       config.rockdevMediaGateway.timeoutMs,
     )
   : undefined;
 const catalogMediaObjectImporter = config.catalogMediaImportEnabled
   ? new HttpCatalogMediaObjectImporter(
-      config.catalogMediaGateway.origin,
+      config.catalogMediaGateway.controlOrigin,
       config.catalogMediaGateway.copyToken,
       config.catalogMediaGateway.timeoutMs,
     )

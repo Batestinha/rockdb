@@ -207,14 +207,17 @@ replace_placeholder_owner() {
 }
 replace_reserved_media_url() {
   sed -i \
-    's|^TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=.*|TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=https://media-gateway.example.invalid|' \
+    's|^TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN=.*|TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN=https://media-gateway.example.invalid|' \
     "$1"
 }
 replace_canonical_media_origin() {
   sed -i \
-    -e 's|^TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=.*|TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=https://media.topomare.de|' \
-    -e 's|^TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME=.*|TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME=media.topomare.de|' \
-    -e 's|^TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN=.*|TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN=https://media.topomare.de|' \
+    's|^TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN=.*|TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN=https://media.topomare.de|' \
+    "$1"
+}
+replace_media_control_origin() {
+  sed -i \
+    's|^TOPOMARE_MEDIA_GATEWAY_CONTROL_ORIGIN=.*|TOPOMARE_MEDIA_GATEWAY_CONTROL_ORIGIN=http://media-gateway:59091|' \
     "$1"
 }
 replace_canonical_mergin_url() {
@@ -239,8 +242,7 @@ replace_canonical_catalog_review_url() {
 }
 reuse_rockdev_media_hostname() {
   sed -i \
-    -e 's|^TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=.*|TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN=https://rockdev.topomare.de|' \
-    -e 's|^TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME=.*|TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME=rockdev.topomare.de|' \
+    's|^TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN=.*|TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN=https://rockdev.topomare.de|' \
     "$1"
 }
 exceed_media_upload_capacity() {
@@ -344,6 +346,7 @@ expect_validation_failure reserved-image replace_reserved_image
 expect_validation_failure placeholder-owner replace_placeholder_owner
 expect_validation_failure reserved-media-url replace_reserved_media_url
 expect_validation_failure noncanonical-media-origin replace_canonical_media_origin
+expect_validation_failure noncanonical-media-control-origin replace_media_control_origin
 expect_validation_failure noncanonical-mergin-url replace_canonical_mergin_url
 expect_validation_failure noncanonical-drawpile-origin replace_canonical_drawpile_origin
 expect_validation_failure noncanonical-rockdev-origin replace_canonical_rockdev_origin
@@ -382,7 +385,11 @@ grep -q 'published: "3200"' <<<"${rendered}"
 grep -q 'published: "58080"' <<<"${rendered}"
 grep -q 'published: "59000"' <<<"${rendered}"
 grep -q 'published: "3213"' <<<"${rendered}"
-grep -q 'rockdevphotos.topomare.de=host-gateway' <<<"${rendered}"
+[[ "${rendered}" != *'host-gateway'* ]]
+grep -q 'TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: http://media-gateway:59090' <<<"${rendered}"
+grep -q 'TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: https://rockdevphotos.topomare.de' <<<"${rendered}"
+grep -q 'TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN: http://media-gateway:59090' <<<"${rendered}"
+grep -q 'TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: http://media-gateway:59090' <<<"${rendered}"
 grep -q 'TOPOMARE_OPERATOR_CONSOLE_ORIGIN: https://wabp.topomare.de' <<<"${rendered}"
 grep -q 'TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: https://wa-bot-operator-console.tailfc55f6.ts.net' <<<"${rendered}"
 grep -q 'TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL: https://rockdevdraw.topomare.de' <<<"${rendered}"
@@ -412,6 +419,11 @@ const api = model.services?.api;
 const worker = model.services?.["media-retention-worker"];
 const gateway = model.services?.["media-gateway"];
 const serviceRoleProvisioner = model.services?.["provision-service-database-roles"];
+const mediaControlNetwork = model.networks?.["media-control"];
+const mediaControlMembers = Object.entries(model.services ?? {})
+  .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "media-control"))
+  .map(([name]) => name)
+  .sort();
 const expectedGatewayMounts = new Map([
   ["/data", false],
   ["/run/secrets/service-token", true],
@@ -441,6 +453,8 @@ const apiCatalogCopyMountComplies = apiCatalogCopyMounts.length === 1
   && apiCatalogCopyMounts[0].read_only === true
   && apiCatalogCopyMounts[0].bind?.create_host_path === false;
 if (!api || !worker || !gateway
+  || mediaControlNetwork?.internal !== true
+  || mediaControlMembers.join(",") !== "api,media-gateway,media-retention-worker"
   || !serviceRoleProvisioner || serviceRoleProvisioner.read_only !== true
   || serviceRoleProvisioner.privileged === true
   || serviceRoleProvisioner.ports !== undefined
@@ -457,7 +471,16 @@ if (!api || !worker || !gateway
   || worker.pids_limit !== 128 || worker.mem_limit !== "536870912"
   || worker.cap_drop?.join(",") !== "ALL"
   || !worker.security_opt?.includes("no-new-privileges:true")
-  || Object.keys(worker.networks ?? {}).sort().join(",") !== "backend,egress"
+  || Object.keys(api.networks ?? {}).sort().join(",") !== "backend,egress,media-control"
+  || api.extra_hosts !== undefined
+  || api.environment?.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN !== "http://media-gateway:59090"
+  || api.environment?.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN !== "https://rockdevphotos.topomare.de"
+  || api.environment?.TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN !== "http://media-gateway:59090"
+  || Object.keys(worker.networks ?? {}).sort().join(",") !== "backend,media-control"
+  || worker.extra_hosts !== undefined
+  || worker.environment?.TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN !== "http://media-gateway:59090"
+  || Object.keys(gateway.networks ?? {}).join(",") !== "media-control"
+  || gateway.environment?.TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN !== "https://rockdevphotos.topomare.de"
   || worker.volumes?.length !== 2
   || worker.volumes.some((volume) => volume.type !== "bind"
     || volume.read_only !== true || volume.bind?.create_host_path !== false)

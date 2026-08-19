@@ -6,6 +6,8 @@ import {
   ClimbingIngestOriginSchema,
   DrawpileGroupSchema,
   DrawpileKeyIdSchema,
+  MediaGatewayControlOriginSchema,
+  MediaGatewayPublicOriginSchema,
   NonEmptyIdentifierSchema,
   OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
   OperatorConsoleOriginSchema,
@@ -156,7 +158,8 @@ const ConfigSchema = z
     TOPOMARE_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
     TOPOMARE_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
     TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: z.string().min(1).optional(),
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: HttpOriginSchema.optional(),
+    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema.optional(),
+    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: MediaGatewayPublicOriginSchema.optional(),
     TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: z.string().min(1).optional(),
     TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: z.coerce
       .number()
@@ -164,7 +167,7 @@ const ConfigSchema = z
       .min(250)
       .max(30_000)
       .default(10_000),
-    TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: HttpOriginSchema,
+    TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema,
     TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: z.string().min(1),
     TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS: z.coerce
       .number()
@@ -206,12 +209,13 @@ export interface ApiConfig {
     privateKey: string;
   };
   rockdevMediaGateway?: {
-    origin: string;
+    controlOrigin: string;
+    publicOrigin: string;
     serviceToken: string;
     timeoutMs: number;
   };
   catalogMediaGateway: {
-    origin: string;
+    controlOrigin: string;
     copyToken: string;
     timeoutMs: number;
   };
@@ -322,14 +326,16 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     TOPOMARE_DRAWPILE_SIGNING_KEY_ID: environment.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
     TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE:
       environment.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN:
-      environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN,
+    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN:
+      environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
+    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN:
+      environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN,
     TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE:
       environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
     TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS:
       environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS,
-    TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN:
-      environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN,
+    TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN:
+      environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN,
     TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE:
       environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE,
     TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS:
@@ -422,20 +428,30 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   ) {
     throw new Error("Drawpile external authentication configuration must be provided as a complete set");
   }
+  const rockdevMediaConfiguration = [
+    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
+    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN,
+    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
+  ];
+  const configuredRockdevMediaValues = rockdevMediaConfiguration.filter(
+    (value) => value !== undefined,
+  );
   if (
-    (parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN === undefined) !==
-    (parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE === undefined)
+    configuredRockdevMediaValues.length !== 0 &&
+    configuredRockdevMediaValues.length !== rockdevMediaConfiguration.length
   ) {
     throw new Error(
-      "Rockdev protected-media gateway origin and token file must be provided together",
+      "Rockdev protected-media control origin, public origin, and token file must be provided together",
     );
   }
   if (
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN !== undefined &&
-    new URL(parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN).origin !==
-      new URL(parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN).origin
+    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN !== undefined &&
+    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN !==
+      parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN
   ) {
-    throw new Error("protected-media and Catalog-copy clients must use one exact media gateway");
+    throw new Error(
+      "protected-media and Catalog-copy clients must use one exact media gateway control origin",
+    );
   }
   if (
     parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE ===
@@ -546,11 +562,13 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
           },
         }
       : {}),
-    ...(parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN &&
+    ...(parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN &&
+    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN &&
     parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE
       ? {
           rockdevMediaGateway: {
-            origin: new URL(parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN).origin,
+            controlOrigin: parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
+            publicOrigin: parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN,
             serviceToken: await readSecret(
               parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
             ),
@@ -559,7 +577,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         }
       : {}),
     catalogMediaGateway: {
-      origin: new URL(parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN).origin,
+      controlOrigin: parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN,
       copyToken: catalogCopyToken,
       timeoutMs: parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS,
     },

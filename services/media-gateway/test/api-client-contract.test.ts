@@ -36,12 +36,14 @@ describe("Rockdev API client to protected-media gateway contract", () => {
     const root = await mkdtemp(join(tmpdir(), "topomare-media-contract-"));
     temporaryDirectories.push(root);
     const port = await reserveLoopbackPort();
-    const origin = `http://127.0.0.1:${port}`;
+    const controlOrigin = "http://127.0.0.1:59090";
+    const actualControlOrigin = `http://127.0.0.1:${port}`;
+    const publicOrigin = "https://rockdevphotos.topomare.de";
     const serviceToken = "service-token-that-is-at-least-thirty-two-bytes";
     const config: MediaGatewayConfig = {
       httpHost: "127.0.0.1",
       httpPort: port,
-      publicOrigin: origin,
+      publicOrigin,
       rockdevOrigin: "https://rockdev.test.invalid",
       dataRoot: root,
       serviceToken,
@@ -70,7 +72,22 @@ describe("Rockdev API client to protected-media gateway contract", () => {
     const server = await createMediaGatewayServer({ config, now: () => now });
     await server.listen({ host: "127.0.0.1", port });
     try {
-      const client = new HttpRockdevMediaGateway(origin, serviceToken, 5_000);
+      const client = new HttpRockdevMediaGateway(
+        controlOrigin,
+        publicOrigin,
+        serviceToken,
+        5_000,
+        async (input, init) => {
+          const requestedUrl = new URL(
+            input instanceof Request ? input.url : input.toString(),
+          );
+          expect(requestedUrl.origin).toBe(controlOrigin);
+          return fetch(
+            `${actualControlOrigin}${requestedUrl.pathname}${requestedUrl.search}`,
+            init,
+          );
+        },
+      );
       const uploadId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
       const photoId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b";
       const bytes = Buffer.from(KNOWN_ANSWER_PNG_BASE64, "base64");
@@ -86,14 +103,19 @@ describe("Rockdev API client to protected-media gateway contract", () => {
         expectedHeight: 2,
         expiresAt: "2026-08-17T18:10:00.000Z",
       });
-      const uploaded = await fetch(authorization.uploadUrl, {
-        method: authorization.uploadMethod,
-        headers: {
-          origin: config.rockdevOrigin,
-          ...authorization.requiredHeaders,
+      expect(new URL(authorization.uploadUrl).origin).toBe(publicOrigin);
+      const uploadUrl = new URL(authorization.uploadUrl);
+      const uploaded = await fetch(
+        `${actualControlOrigin}${uploadUrl.pathname}${uploadUrl.search}`,
+        {
+          method: authorization.uploadMethod,
+          headers: {
+            origin: config.rockdevOrigin,
+            ...authorization.requiredHeaders,
+          },
+          body: bytes,
         },
-        body: bytes,
-      });
+      );
       expect(uploaded.status).toBe(204);
 
       const finalized = await client.finalizeUpload({ uploadId, stagedObjectKey });
@@ -110,7 +132,9 @@ describe("Rockdev API client to protected-media gateway contract", () => {
         objectKey: finalized.objectKey,
         sha256,
       });
-      const read = await fetch(readAuthorization.url);
+      expect(new URL(readAuthorization.url).origin).toBe(publicOrigin);
+      const readUrl = new URL(readAuthorization.url);
+      const read = await fetch(`${actualControlOrigin}${readUrl.pathname}${readUrl.search}`);
       expect(read.status).toBe(200);
       expect(Buffer.from(await read.arrayBuffer())).toEqual(bytes);
     } finally {

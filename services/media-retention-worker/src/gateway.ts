@@ -21,7 +21,7 @@ export class MediaRetentionGatewayClient {
   readonly #authorization: string;
 
   constructor(
-    private readonly origin: string,
+    private readonly controlOrigin: string,
     token: string,
     private readonly timeoutMilliseconds: number,
     private readonly fetchImplementation: typeof fetch = fetch,
@@ -42,7 +42,7 @@ export class MediaRetentionGatewayClient {
     let response: Response;
     try {
       response = await this.fetchImplementation(
-        `${this.origin}/v1/media-cleanup/${encodeURIComponent(claim.cleanupRequestId)}/purge`,
+        `${this.controlOrigin}/v1/media-cleanup/${encodeURIComponent(claim.cleanupRequestId)}/purge`,
         {
           method: "POST",
           redirect: "error",

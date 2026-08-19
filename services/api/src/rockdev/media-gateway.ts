@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
+  MediaGatewayControlOriginSchema,
+  MediaGatewayPublicOriginSchema,
   Sha256Schema,
   UploadGatewayRejectionReceiptSchema,
   UuidSchema,
@@ -11,19 +13,27 @@ import {
   type RockdevMediaGateway,
 } from "./photo-service.js";
 
-const HttpUrlSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase());
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+const PublicCapabilityUrlSchema = z.string().superRefine((value, context) => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "media URL must use HTTPS except on an exact loopback host",
+      message: "media capability URL must be a valid URL",
+    });
+    return;
+  }
+  if (url.protocol !== "https:") {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "media capability URL must use HTTPS",
     });
   }
   if (url.username || url.password || url.hash) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "media URL must not contain credentials or a fragment",
+      message: "media capability URL must not contain credentials or a fragment",
     });
   }
 });
@@ -38,7 +48,7 @@ const UploadAuthorizationResponseSchema = z
     schemaVersion: z.literal(1),
     uploadId: UuidSchema,
     stagedObjectKey: z.string().min(1).max(1_000),
-    uploadUrl: HttpUrlSchema,
+    uploadUrl: PublicCapabilityUrlSchema,
     uploadMethod: z.literal("PUT"),
     requiredHeaders: RequiredHeadersSchema,
     expiresAt: z.string().datetime({ offset: true }),
@@ -68,7 +78,7 @@ const ReadAuthorizationResponseSchema = z
     photoId: UuidSchema,
     objectKey: z.string().min(1).max(1_000),
     sha256: Sha256Schema,
-    url: HttpUrlSchema,
+    url: PublicCapabilityUrlSchema,
     expiresAt: z.string().datetime({ offset: true }),
   })
   .strict();
@@ -118,26 +128,26 @@ export class RockdevMediaGatewayError extends Error {
 
 export class HttpRockdevMediaGateway implements RockdevMediaGateway {
   readonly #origin: string;
+  readonly #publicOrigin: string;
   readonly #authorization: string;
 
   constructor(
-    origin: string,
+    controlOrigin: string,
+    publicOrigin: string,
     serviceToken: string,
     private readonly timeoutMs = 10_000,
     private readonly fetchImplementation: typeof fetch = fetch,
   ) {
-    const parsedOrigin = HttpUrlSchema.parse(origin);
-    const url = new URL(parsedOrigin);
-    if (url.pathname !== "/" || url.search) {
-      throw new Error("Rockdev media gateway origin must not contain a path or query");
-    }
+    const parsedControlOrigin = MediaGatewayControlOriginSchema.parse(controlOrigin);
+    const parsedPublicOrigin = MediaGatewayPublicOriginSchema.parse(publicOrigin);
     if (!serviceToken || serviceToken !== serviceToken.trim() || /[\r\n]/u.test(serviceToken)) {
       throw new Error("Rockdev media gateway token must be non-empty single-line text");
     }
     if (!Number.isInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 30_000) {
       throw new Error("Rockdev media gateway timeout must be from 250 to 30000 milliseconds");
     }
-    this.#origin = url.origin;
+    this.#origin = parsedControlOrigin;
+    this.#publicOrigin = parsedPublicOrigin;
     this.#authorization = `Bearer ${serviceToken}`;
   }
 
@@ -155,6 +165,7 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
     ) {
       throw new RockdevMediaGatewayError("media gateway upload authorization echo mismatch");
     }
+    this.assertPublicCapabilityOrigin(response.uploadUrl, "upload");
     return {
       uploadUrl: response.uploadUrl,
       uploadMethod: response.uploadMethod,
@@ -203,7 +214,14 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
     ) {
       throw new RockdevMediaGatewayError("media gateway read authorization echo mismatch");
     }
+    this.assertPublicCapabilityOrigin(response.url, "read");
     return { url: response.url, expiresAt: response.expiresAt };
+  }
+
+  private assertPublicCapabilityOrigin(value: string, kind: "upload" | "read"): void {
+    if (new URL(value).origin !== this.#publicOrigin) {
+      throw new RockdevMediaGatewayError(`media gateway ${kind} capability origin mismatch`);
+    }
   }
 
   private async request(path: string, body: unknown): Promise<unknown> {

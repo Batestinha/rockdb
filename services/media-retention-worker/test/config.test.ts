@@ -31,17 +31,17 @@ describe("media retention worker configuration", () => {
     const tokenFile = await privateFile(directory, "gateway-token", "R".repeat(48));
     await expect(loadMediaRetentionWorkerConfig({
       TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: "https://media-internal.test.invalid",
+      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
       TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     })).resolves.toMatchObject({
-      gatewayOrigin: "https://media-internal.test.invalid",
+      gatewayControlOrigin: "http://media-gateway:59090",
       databaseUrl,
       leaseSeconds: 300,
       pollMilliseconds: 5_000,
     });
   });
 
-  it("rejects plaintext remote origins and permissive or symlink secrets", async () => {
+  it("rejects any non-dedicated remote origin and permissive or symlink secrets", async () => {
     const directory = await mkdtemp(join(tmpdir(), "topomare-retention-config-"));
     temporaryDirectories.push(directory);
     const databaseFile = await privateFile(
@@ -52,13 +52,13 @@ describe("media retention worker configuration", () => {
     const tokenFile = await privateFile(directory, "gateway-token", "R".repeat(48));
     const base = {
       TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: "https://media-internal.test.invalid",
+      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
       TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     };
     await expect(loadMediaRetentionWorkerConfig({
       ...base,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: "http://media-internal.test.invalid",
-    })).rejects.toThrow(/HTTPS/u);
+      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-internal.test.invalid",
+    })).rejects.toThrow(/dedicated service/u);
     await chmod(tokenFile, 0o644);
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/could not be read/u);
     await chmod(tokenFile, 0o600);
@@ -81,7 +81,7 @@ describe("media retention worker configuration", () => {
     );
     const base = {
       TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: "https://media-internal.test.invalid",
+      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
       TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     };
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/database URL/u);
@@ -141,7 +141,7 @@ describe("media retention worker configuration", () => {
     await link(databaseFile, tokenFile);
     const base = {
       TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: "https://media-internal.test.invalid",
+      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
       TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     };
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/must be distinct/u);
@@ -167,7 +167,7 @@ describe("media retention worker configuration", () => {
     const tokenFile = await privateFile(directory, "gateway-token", databasePassword);
     await expect(loadMediaRetentionWorkerConfig({
       TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: "https://media-internal.test.invalid",
+      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
       TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     })).rejects.toThrow(/credentials must differ/u);
   });
@@ -179,7 +179,7 @@ describe("media retention worker configuration", () => {
     const tokenFile = await privateFile(directory, "gateway-token", `${"R".repeat(48)}\n\n`);
     await expect(loadMediaRetentionWorkerConfig({
       TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_ORIGIN: "https://media-internal.test.invalid",
+      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
       TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     })).rejects.toThrow(/could not be read/u);
   });

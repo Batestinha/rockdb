@@ -13,6 +13,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("Rockdev protected-media HTTP gateway", () => {
+  const controlOrigin = "http://media-gateway:59090";
+  const publicOrigin = "https://rockdevphotos.topomare.de";
   const uploadId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
   const photoId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b";
   const sha256 = "a".repeat(64);
@@ -24,14 +26,15 @@ describe("Rockdev protected-media HTTP gateway", () => {
         schemaVersion: 1,
         uploadId,
         stagedObjectKey,
-        uploadUrl: `https://objects.test.invalid/staged/${uploadId}`,
+        uploadUrl: `${publicOrigin}/v1/uploads/${uploadId}/content?cap=test-capability`,
         uploadMethod: "PUT",
         requiredHeaders: { "x-content-sha256": sha256 },
         expiresAt: "2026-08-17T12:15:00.000Z",
       }),
     );
     const gateway = new HttpRockdevMediaGateway(
-      "https://media.test.invalid",
+      controlOrigin,
+      publicOrigin,
       "test-service-token",
       1_000,
       fetchMock,
@@ -48,13 +51,13 @@ describe("Rockdev protected-media HTTP gateway", () => {
         expiresAt: "2026-08-17T12:15:00.000Z",
       }),
     ).resolves.toEqual({
-      uploadUrl: `https://objects.test.invalid/staged/${uploadId}`,
+      uploadUrl: `${publicOrigin}/v1/uploads/${uploadId}/content?cap=test-capability`,
       uploadMethod: "PUT",
       requiredHeaders: { "x-content-sha256": sha256 },
     });
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://media.test.invalid/v1/upload-authorizations");
+    expect(url).toBe("http://media-gateway:59090/v1/upload-authorizations");
     expect(init).toMatchObject({ method: "POST", redirect: "error" });
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-service-token");
     expect(JSON.parse(String(init?.body))).toMatchObject({
@@ -90,12 +93,13 @@ describe("Rockdev protected-media HTTP gateway", () => {
           photoId,
           objectKey: `sha256/aa/${sha256}`,
           sha256,
-          url: `https://objects.test.invalid/read/${photoId}`,
+          url: `${publicOrigin}/v1/objects/${sha256}?photoId=${photoId}&cap=test-capability`,
           expiresAt: "2026-08-17T12:05:00.000Z",
         }),
       );
     const gateway = new HttpRockdevMediaGateway(
-      "https://media.test.invalid",
+      controlOrigin,
+      publicOrigin,
       "test-service-token",
       1_000,
       fetchMock,
@@ -111,18 +115,30 @@ describe("Rockdev protected-media HTTP gateway", () => {
         sha256,
       }),
     ).resolves.toEqual({
-      url: `https://objects.test.invalid/read/${photoId}`,
+      url: `${publicOrigin}/v1/objects/${sha256}?photoId=${photoId}&cap=test-capability`,
       expiresAt: "2026-08-17T12:05:00.000Z",
     });
   });
 
   it("fails closed on extra fields, echo mismatch, plaintext, or upstream errors", async () => {
-    expect(() => new HttpRockdevMediaGateway("http://media.test.invalid", "token"))
-      .toThrow(/HTTPS/u);
-    expect(() => new HttpRockdevMediaGateway("https://media.test.invalid/path", "token"))
-      .toThrow(/origin/u);
-    const extraFieldGateway = new HttpRockdevMediaGateway(
+    expect(() => new HttpRockdevMediaGateway(
+      "http://media.test.invalid:59090",
+      publicOrigin,
+      "token",
+    )).toThrow(/dedicated service/u);
+    expect(() => new HttpRockdevMediaGateway(
+      `${controlOrigin}/path`,
+      publicOrigin,
+      "token",
+    )).toThrow(/exact credential-free origin/u);
+    expect(() => new HttpRockdevMediaGateway(
+      controlOrigin,
       "https://media.test.invalid",
+      "token",
+    )).toThrow();
+    const extraFieldGateway = new HttpRockdevMediaGateway(
+      controlOrigin,
+      publicOrigin,
       "token",
       1_000,
       vi.fn<typeof fetch>().mockResolvedValue(
@@ -130,7 +146,7 @@ describe("Rockdev protected-media HTTP gateway", () => {
           schemaVersion: 1,
           uploadId,
           stagedObjectKey,
-          uploadUrl: "https://objects.test.invalid/upload",
+          uploadUrl: `${publicOrigin}/upload`,
           uploadMethod: "PUT",
           requiredHeaders: {},
           expiresAt: "2026-08-17T12:15:00.000Z",
@@ -152,7 +168,8 @@ describe("Rockdev protected-media HTTP gateway", () => {
     ).rejects.toThrow();
 
     const rejectedGateway = new HttpRockdevMediaGateway(
-      "https://media.test.invalid",
+      controlOrigin,
+      publicOrigin,
       "token",
       1_000,
       vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ error: "denied" }, 403)),
@@ -162,9 +179,44 @@ describe("Rockdev protected-media HTTP gateway", () => {
     ).rejects.toBeInstanceOf(RockdevMediaGatewayError);
   });
 
+  it("rejects capability URLs from plaintext or any other HTTPS origin", async () => {
+    for (const uploadUrl of [
+      `http://rockdevphotos.topomare.de/v1/uploads/${uploadId}/content?cap=test`,
+      `https://objects.test.invalid/v1/uploads/${uploadId}/content?cap=test`,
+      "not-a-url",
+    ]) {
+      const gateway = new HttpRockdevMediaGateway(
+        controlOrigin,
+        publicOrigin,
+        "token",
+        1_000,
+        vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
+          schemaVersion: 1,
+          uploadId,
+          stagedObjectKey,
+          uploadUrl,
+          uploadMethod: "PUT",
+          requiredHeaders: {},
+          expiresAt: "2026-08-17T12:15:00.000Z",
+        })),
+      );
+      await expect(gateway.authorizeUpload({
+        uploadId,
+        stagedObjectKey,
+        expectedSha256: sha256,
+        expectedByteSize: 100,
+        expectedMimeType: "image/jpeg",
+        expectedWidth: 10,
+        expectedHeight: 10,
+        expiresAt: "2026-08-17T12:15:00.000Z",
+      })).rejects.toThrow();
+    }
+  });
+
   it("preserves only reviewed deterministic finalization rejections for domain handling", async () => {
     const expiredGateway = new HttpRockdevMediaGateway(
-      "https://media.test.invalid",
+      controlOrigin,
+      publicOrigin,
       "token",
       1_000,
       vi.fn<typeof fetch>().mockResolvedValue(
@@ -179,7 +231,8 @@ describe("Rockdev protected-media HTTP gateway", () => {
     });
 
     const unknownRejectionGateway = new HttpRockdevMediaGateway(
-      "https://media.test.invalid",
+      controlOrigin,
+      publicOrigin,
       "token",
       1_000,
       vi.fn<typeof fetch>().mockResolvedValue(

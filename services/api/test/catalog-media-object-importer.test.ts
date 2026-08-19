@@ -68,7 +68,7 @@ describe("HTTP Catalog media object importer", () => {
     const expected = receipt();
     const fetchImplementation = vi.fn<typeof fetch>(async (url, init) => {
       expect(url).toBe(
-        `https://media.test.invalid/v1/catalog-media/copies/${request.requestId}`,
+        `http://media-gateway:59090/v1/catalog-media/copies/${request.requestId}`,
       );
       expect(init).toMatchObject({
         method: "POST",
@@ -87,7 +87,7 @@ describe("HTTP Catalog media object importer", () => {
       });
     });
     const importer = new HttpCatalogMediaObjectImporter(
-      "https://media.test.invalid",
+      "http://media-gateway:59090",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
       1_500,
       fetchImplementation,
@@ -100,23 +100,23 @@ describe("HTTP Catalog media object importer", () => {
     expect(() => new HttpCatalogMediaObjectImporter(
       "http://media.test.invalid",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
-    )).toThrow(/HTTPS/u);
+    )).toThrow(/dedicated service/u);
     expect(() => new HttpCatalogMediaObjectImporter(
-      "https://media.test.invalid/path",
+      "http://media-gateway:59090/path",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
     )).toThrow(/origin/u);
     expect(() => new HttpCatalogMediaObjectImporter(
-      "https://media.test.invalid",
+      "http://media-gateway:59090",
       "short",
     )).toThrow();
     expect(() => new HttpCatalogMediaObjectImporter(
-      "https://media.test.invalid",
+      "http://media-gateway:59090",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
       31_000,
     )).toThrow(/250 to 30000/u);
 
     const failed = new HttpCatalogMediaObjectImporter(
-      "https://media.test.invalid",
+      "http://media-gateway:59090",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
       1_000,
       async () => new Response("unavailable", { status: 503 }),
@@ -126,7 +126,7 @@ describe("HTTP Catalog media object importer", () => {
     const unbound = receipt();
     unbound.requestSha256 = "f".repeat(64);
     const invalid = new HttpCatalogMediaObjectImporter(
-      "https://media.test.invalid",
+      "http://media-gateway:59090",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
       1_000,
       async () => new Response(JSON.stringify(unbound), {

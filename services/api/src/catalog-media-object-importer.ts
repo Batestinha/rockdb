@@ -3,27 +3,12 @@ import {
   canonicalJson,
   CatalogMediaCopyReceiptV1Schema,
   CatalogMediaCopyRequestV1Schema,
+  MediaGatewayControlOriginSchema,
   type CatalogMediaCopyRequestV1,
 } from "@topomare/contracts";
 import { z } from "zod";
 import type { CatalogMediaObjectImporter } from "./catalog-media-import-service.js";
 
-const OriginSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase());
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "Catalog media gateway origin must use HTTPS except on an exact loopback host",
-    });
-  }
-  if (value !== url.origin || url.username || url.password || url.search || url.hash) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "Catalog media gateway origin must be one exact credential-free origin",
-    });
-  }
-});
 const TokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
 
 function sha256(value: string): string {
@@ -42,7 +27,7 @@ export class HttpCatalogMediaObjectImporter implements CatalogMediaObjectImporte
     private readonly timeoutMs = 10_000,
     private readonly fetchImplementation: typeof fetch = fetch,
   ) {
-    this.#origin = OriginSchema.parse(origin);
+    this.#origin = MediaGatewayControlOriginSchema.parse(origin);
     this.#authorization = `Bearer ${TokenSchema.parse(token)}`;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 30_000) {
       throw new Error("Catalog media gateway timeout must be from 250 to 30000 milliseconds");

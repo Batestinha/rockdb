@@ -18,7 +18,7 @@ const database = new MediaRetentionDatabase(pool);
 const worker = new MediaRetentionWorker(
   database,
   new MediaRetentionGatewayClient(
-    config.gatewayOrigin,
+    config.gatewayControlOrigin,
     config.gatewayToken,
     config.gatewayTimeoutMilliseconds,
   ),

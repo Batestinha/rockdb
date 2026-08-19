@@ -38,7 +38,7 @@ const baseEnvironment = {
     "https://climbing-ingest.example.ts.net",
   TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: "topomare-climbing-ingest",
   TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: "/not-read-for-invalid-config",
-  TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+  TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
   TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: "/not-read-for-invalid-config",
 };
 
@@ -231,9 +231,21 @@ describe("API configuration", () => {
     await expect(
       loadConfig({
         ...baseEnvironment,
-        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
       }),
     ).rejects.toThrow(/provided together/u);
+    await expect(loadConfig({
+      ...baseEnvironment,
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: "https://media.test.invalid",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: "/not-read-for-invalid-config-2",
+    })).rejects.toThrow();
+    await expect(loadConfig({
+      ...baseEnvironment,
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59091",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: "https://rockdevphotos.topomare.de",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: "/not-read-for-invalid-config-2",
+    })).rejects.toThrow();
   });
 
   it("requires a private dedicated Catalog-copy client credential", async () => {
@@ -243,13 +255,15 @@ describe("API configuration", () => {
     })).rejects.toThrow();
     await expect(loadConfig({
       ...baseEnvironment,
-      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: "https://rockdevphotos.topomare.de",
       TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE:
         baseEnvironment.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE,
     })).rejects.toThrow(/distinct token files/u);
     await expect(loadConfig({
       ...baseEnvironment,
-      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://other-media.test.invalid",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://127.0.0.1:59090",
+      TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: "https://rockdevphotos.topomare.de",
       TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: "/not-read-for-invalid-config-2",
     })).rejects.toThrow(/one exact media gateway/u);
   });
@@ -296,10 +310,11 @@ describe("API configuration", () => {
         TOPOMARE_DRAWPILE_EXTAUTH_GROUP: "topomare-rockdev",
         TOPOMARE_DRAWPILE_SIGNING_KEY_ID: "drawpile-test-1",
         TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: drawpileKeyFile,
-        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+        TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: "https://rockdevphotos.topomare.de",
         TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: mediaGatewayTokenFile,
         TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: "2500",
-        TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN: "https://media.test.invalid",
+        TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
         TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: catalogCopyTokenFile,
         TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS: "3500",
         TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED: "1",
@@ -372,12 +387,13 @@ describe("API configuration", () => {
         privateKey: privateKey.trim(),
       });
       expect(config.rockdevMediaGateway).toEqual({
-        origin: "https://media.test.invalid",
+        controlOrigin: "http://media-gateway:59090",
+        publicOrigin: "https://rockdevphotos.topomare.de",
         serviceToken: "media-gateway-token",
         timeoutMs: 2_500,
       });
       expect(config.catalogMediaGateway).toEqual({
-        origin: "https://media.test.invalid",
+        controlOrigin: "http://media-gateway:59090",
         copyToken: "catalog-copy-token-that-is-at-least-thirty-two-bytes",
         timeoutMs: 3_500,
       });

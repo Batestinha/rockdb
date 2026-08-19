@@ -321,7 +321,7 @@ validate_exact_tailscale_origin "${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:-}"
    'https://climbing-ingest.tailnet-name.ts.net' ]] ||
   platform_die "climbing-ingest alternate still uses the example Tailscale hostname"
 
-for url_key in TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN \
+for url_key in TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN \
   TOPOMARE_ROCKDEV_MERGIN_URL TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL \
   TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE TOPOMARE_ROCKDEV_MAP_TILE_URL_TEMPLATE; do
   url="${!url_key:-}"
@@ -330,9 +330,12 @@ for url_key in TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN TOPOMARE_CATALOG_MEDIA_GATE
     platform_die "${url_key} must be a non-reserved HTTPS URL"
 done
 unset url
-[[ "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN}" == \
+[[ "${TOPOMARE_MEDIA_GATEWAY_PUBLIC_ORIGIN}" == \
    'https://rockdevphotos.topomare.de' ]] ||
   platform_die "protected-media origin must be https://rockdevphotos.topomare.de"
+[[ "${TOPOMARE_MEDIA_GATEWAY_CONTROL_ORIGIN:-}" == \
+   'http://media-gateway:59090' ]] ||
+  platform_die "media gateway control origin must be http://media-gateway:59090"
 [[ "${TOPOMARE_ROCKDEV_MERGIN_URL}" == \
    'https://rockdevmap.topomare.de/projects/topomare/rockdev' ]] ||
   platform_die "Rockdev Mergin URL must identify the canonical project"
@@ -342,28 +345,11 @@ unset url
 [[ "${TOPOMARE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE}" == \
    'https://rockdb.topomare.de/review/proposals/{proposalId}' ]] ||
   platform_die "Rockdev Catalog review URL must use the canonical Catalog origin"
-[[ "${TOPOMARE_CATALOG_MEDIA_GATEWAY_ORIGIN}" == \
-   "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN}" ]] ||
-  platform_die "Catalog-copy and protected-media clients must use one exact gateway origin"
 [[ "${TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED:-}" == 0 ]] ||
   platform_die "Catalog topo-media import must remain disabled for the supported launch"
 [[ "${TOPOMARE_MEDIA_GATEWAY_CATALOG_COPY_VERIFIER_ID:-}" =~ \
    ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$ ]] ||
   platform_die "Catalog-copy verifier ID has an invalid format"
-
-media_origin_hostname="$(node -e '
-  const value = process.argv[1];
-  const url = new URL(value);
-  if (value !== url.origin || url.protocol !== "https:" || url.username || url.password) process.exit(64);
-  process.stdout.write(url.hostname);
-' "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_ORIGIN}")" ||
-  platform_die "protected-media origin must be one canonical credential-free HTTPS origin"
-[[ "${TOPOMARE_ROCKDEV_MEDIA_GATEWAY_HOSTNAME:-}" == "${media_origin_hostname}" ]] ||
-  platform_die "protected-media split-DNS hostname must exactly match its public origin"
-[[ "${media_origin_hostname}" != "$(node -e 'process.stdout.write(new URL(process.argv[1]).hostname)' \
-  "${TOPOMARE_ROCKDEV_ORIGIN}")" ]] ||
-  platform_die "protected-media and Rockdev must use distinct hostnames"
-unset media_origin_hostname
 
 for numeric_contract in \
   TOPOMARE_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS \

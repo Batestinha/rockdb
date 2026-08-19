@@ -31,8 +31,13 @@ the internal `database:5432` endpoint with no query or fragment, and live in a
 different private inode from the gateway retention token. The isolated backend
 network is the trust boundary; the stock PostGIS service is not configured for
 TLS, so adding `sslmode` would make the worker unavailable rather than improve
-transport security. The lease must exceed the HTTP timeout by at least 30
-seconds. Never reuse the API runtime database URL or the gateway API token.
+transport security. The media gateway control origin is likewise pinned to
+`http://media-gateway:59090` on the separate internal `media-control` network.
+Only the API, gateway, and this worker join that network; this worker has no
+egress attachment. The control origin is not the public capability origin and
+must never be replaced with a public-DNS or host-gateway route. The lease must
+exceed the HTTP timeout by at least 30 seconds. Never reuse the API runtime
+database URL or the gateway API token.
 
 Cleanup starts in `REQUESTED`. A named active user with `rockdev.admin` must
 review it through `rockdev.review_media_cleanup_request`; approval starts a new
