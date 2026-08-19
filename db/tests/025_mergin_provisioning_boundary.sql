@@ -1002,6 +1002,40 @@ SELECT rockdev.activate_mergin_project(
   '95000000-0000-4000-8000-000000000001'
 );
 
+-- Cursor-only resource updates must not require the intake worker to read the
+-- operator-only provisioning ledger.  The deferred closure still runs for an
+-- insert or any change to its operation/audit linkage columns.
+SET CONSTRAINTS rockdev.rockdev_mergin_project_registration_operation_closure IMMEDIATE;
+SET CONSTRAINTS rockdev.rockdev_mergin_project_registration_operation_closure DEFERRED;
+CREATE ROLE mergin_cursor_closure_test NOLOGIN NOINHERIT;
+GRANT USAGE ON SCHEMA rockdev TO mergin_cursor_closure_test;
+GRANT SELECT ON rockdev.mergin_projects TO mergin_cursor_closure_test;
+GRANT UPDATE (
+  last_reconciled_version, last_changeset_sha256, last_reconciled_at,
+  last_reconciled_batch_id
+) ON rockdev.mergin_projects TO mergin_cursor_closure_test;
+SET LOCAL ROLE mergin_cursor_closure_test;
+DO $test$
+BEGIN
+  IF has_table_privilege(
+    current_user,
+    'rockdev.mergin_provisioning_operations',
+    'SELECT'
+  ) THEN
+    RAISE EXCEPTION 'cursor closure test role can read the provisioning ledger';
+  END IF;
+END;
+$test$;
+UPDATE rockdev.mergin_projects
+SET last_reconciled_version = last_reconciled_version,
+    last_changeset_sha256 = last_changeset_sha256,
+    last_reconciled_at = last_reconciled_at,
+    last_reconciled_batch_id = last_reconciled_batch_id
+WHERE id = 'mergin-provisioning-test';
+SET CONSTRAINTS rockdev.rockdev_mergin_project_registration_operation_closure IMMEDIATE;
+RESET ROLE;
+SET CONSTRAINTS rockdev.rockdev_mergin_project_registration_operation_closure DEFERRED;
+
 UPDATE iam.users
 SET status = 'SUSPENDED'
 WHERE id = '95000000-0000-4000-8000-000000000001';

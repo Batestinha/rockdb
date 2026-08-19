@@ -2655,7 +2655,28 @@ DECLARE
   target_operation_id bigint;
   expected_resource_audit_event_id bigint;
   target_operation rockdev.mergin_provisioning_operations%ROWTYPE;
+  closure_column text;
+  closure_changed boolean := false;
 BEGIN
+  -- This constraint trigger also fires for ordinary resource updates such as
+  -- the intake worker advancing mergin_projects' reconciliation cursor.  The
+  -- operation/audit closure was already proved when the resource row was
+  -- inserted or when one of those linkage columns last changed.  Avoid both a
+  -- redundant ledger read and an accidental requirement that resource writers
+  -- receive SELECT on the operator-only provisioning ledger.
+  IF TG_OP = 'UPDATE' THEN
+    FOREACH closure_column IN ARRAY TG_ARGV LOOP
+      IF (to_jsonb(NEW) -> closure_column) IS DISTINCT FROM
+         (to_jsonb(OLD) -> closure_column) THEN
+        closure_changed := true;
+        EXIT;
+      END IF;
+    END LOOP;
+    IF NOT closure_changed THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+
   target_operation_id := nullif(to_jsonb(NEW) ->> TG_ARGV[0], '')::bigint;
   IF target_operation_id IS NULL THEN
     RETURN NULL;
