@@ -397,15 +397,20 @@ random_hex() {
   openssl rand -hex 32
 }
 
+random_ce_password() {
+  # Pinned CE validates password character classes in addition to entropy.
+  printf 'Aa1!%s\n' "$(random_hex)"
+}
+
 ce_database_password="$(random_hex)"
 redis_password="$(random_hex)"
 flask_secret="$(random_hex)"
 bearer_salt="$(random_hex)"
 email_salt="$(random_hex)"
 password_salt="$(random_hex)"
-operator_password="$(random_hex)"
-writer_password="$(random_hex)"
-reader_password="$(random_hex)"
+operator_password="$(random_ce_password)"
+writer_password="$(random_ce_password)"
+reader_password="$(random_ce_password)"
 ce_audit_password="$(random_hex)"
 topomare_owner_password="$(random_hex)"
 topomare_runtime_password="$(random_hex)"
