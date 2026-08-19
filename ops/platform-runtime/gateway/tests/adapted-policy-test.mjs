@@ -93,7 +93,7 @@ for (const proxy of proxies) {
 
 const dials = new Set(proxies.map((proxy) => proxy.upstreams[0].dial));
 assert.deepEqual(dials, new Set([
-  "127.0.0.1:3200",
+  "127.0.0.1:13200",
   "127.0.0.1:3210",
   "127.0.0.1:8080",
   "127.0.0.1:3212",

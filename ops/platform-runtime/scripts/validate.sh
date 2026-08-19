@@ -35,6 +35,9 @@ if [[ "${test_disposable}" != 1 && "${EUID}" -ne 0 ]]; then
   platform_die "production validation requires the narrowly scoped deployment root"
 fi
 
+[[ "${TOPOMARE_API_LOOPBACK_PORT:-}" == 13200 ]] ||
+  platform_die "API host-loopback port must be 13200 for the versioned gateway"
+
 required_images=(
   TOPOMARE_POSTGRES_IMAGE TOPOMARE_KEYCLOAK_IMAGE TOPOMARE_API_IMAGE
   TOPOMARE_OPERATOR_IMAGE TOPOMARE_HUB_WEB_IMAGE TOPOMARE_CATALOG_WEB_IMAGE

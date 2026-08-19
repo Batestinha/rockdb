@@ -220,6 +220,11 @@ replace_media_control_origin() {
     's|^TOPOMARE_MEDIA_GATEWAY_CONTROL_ORIGIN=.*|TOPOMARE_MEDIA_GATEWAY_CONTROL_ORIGIN=http://media-gateway:59091|' \
     "$1"
 }
+replace_api_loopback_port() {
+  sed -i \
+    's|^TOPOMARE_API_LOOPBACK_PORT=.*|TOPOMARE_API_LOOPBACK_PORT=3200|' \
+    "$1"
+}
 replace_canonical_mergin_url() {
   sed -i \
     's|^TOPOMARE_ROCKDEV_MERGIN_URL=.*|TOPOMARE_ROCKDEV_MERGIN_URL=https://mergin.topomare.de/projects/topomare/rockdev|' \
@@ -347,6 +352,7 @@ expect_validation_failure placeholder-owner replace_placeholder_owner
 expect_validation_failure reserved-media-url replace_reserved_media_url
 expect_validation_failure noncanonical-media-origin replace_canonical_media_origin
 expect_validation_failure noncanonical-media-control-origin replace_media_control_origin
+expect_validation_failure colliding-api-loopback-port replace_api_loopback_port
 expect_validation_failure noncanonical-mergin-url replace_canonical_mergin_url
 expect_validation_failure noncanonical-drawpile-origin replace_canonical_drawpile_origin
 expect_validation_failure noncanonical-rockdev-origin replace_canonical_rockdev_origin
@@ -381,7 +387,7 @@ TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" "${runtime_dir}/scripts/render-realm
 rendered="$(docker compose --env-file "${fixture_env}" --file "${runtime_dir}/compose.yaml" --profile operator config)"
 [[ "$(grep -c 'host_ip: 127.0.0.1' <<<"${rendered}")" -eq 7 ]]
 [[ "$(grep -c 'published:' <<<"${rendered}")" -eq 7 ]]
-grep -q 'published: "3200"' <<<"${rendered}"
+grep -q 'published: "13200"' <<<"${rendered}"
 grep -q 'published: "58080"' <<<"${rendered}"
 grep -q 'published: "59000"' <<<"${rendered}"
 grep -q 'published: "3213"' <<<"${rendered}"

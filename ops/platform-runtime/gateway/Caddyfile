@@ -37,7 +37,7 @@ http://topomare.de {
 		}
 		handle @hub_central_get {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers topomare.de
 				header_up -Authorization
 			}
@@ -49,7 +49,7 @@ http://topomare.de {
 		}
 		handle @hub_central_post {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers topomare.de
 				header_up -Authorization
 			}
@@ -84,7 +84,7 @@ http://gallery.topomare.de {
 		}
 		handle @gallery_auth_get {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers gallery.topomare.de
 				header_up -Authorization
 			}
@@ -96,7 +96,7 @@ http://gallery.topomare.de {
 		}
 		handle @gallery_auth_logout {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers gallery.topomare.de
 				header_up -Authorization
 			}
@@ -150,7 +150,7 @@ http://rockdev.topomare.de {
 		@central_api path /api /api/*
 		handle @central_api {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers rockdev.topomare.de
 				header_up -Authorization
 			}
@@ -236,7 +236,7 @@ http://wabp.topomare.de {
 		}
 		handle @wabp_auth_get {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers wabp.topomare.de
 				header_up -Authorization
 			}
@@ -248,7 +248,7 @@ http://wabp.topomare.de {
 		}
 		handle @wabp_auth_logout {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers wabp.topomare.de
 				header_up -Authorization
 			}
@@ -278,7 +278,7 @@ http://rockingest.topomare.de {
 		}
 		handle @ingest_central_get {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers rockingest.topomare.de
 				header_up -Authorization
 			}
@@ -290,7 +290,7 @@ http://rockingest.topomare.de {
 		}
 		handle @ingest_central_post {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers rockingest.topomare.de
 				header_up -Authorization
 			}
@@ -317,7 +317,7 @@ http://rockdb.topomare.de {
 		@central_api path /api /api/*
 		handle @central_api {
 			uri strip_prefix /api
-			reverse_proxy 127.0.0.1:3200 {
+			reverse_proxy 127.0.0.1:13200 {
 				import proxy_headers rockdb.topomare.de
 				header_up -Authorization
 			}

@@ -41,7 +41,7 @@ host Caddy / Cloudflare Tunnel
   -> 127.0.0.1:3210  Hub static image
   -> 127.0.0.1:3211  Catalog static image
   -> 127.0.0.1:3212  Rockdev static image
-  -> 127.0.0.1:3200  Topomare API
+  -> 127.0.0.1:13200 Topomare API (mapped to container port 3200)
   -> 127.0.0.1:3213  protected-media gateway
   -> 127.0.0.1:58080 Keycloak
   -> 127.0.0.1:59000 Keycloak health management (never gateway-routed)
@@ -218,7 +218,8 @@ comparison before restart.
 ## Gateway boundary
 
 The versioned host gateway owns TLS and exact host routing. It must strip the
-external `/api` prefix before proxying to port 3200, preserve the exact Host,
+external `/api` prefix before proxying to host-loopback port 13200, which maps
+to API container port 3200, preserve the exact Host,
 set the public HTTPS scheme, reject unknown hosts, and overwrite rather than
 append trusted client-IP headers. Static application hosts proxy their other
 paths to the corresponding loopback web port. `auth.topomare.de` proxies only

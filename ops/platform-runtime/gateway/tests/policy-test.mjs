@@ -46,7 +46,7 @@ function includesAll(value, fragments, label) {
   }
 }
 
-assert.equal(version, "1.0.0-precutover.2");
+assert.equal(version, "1.0.0-precutover.3");
 assert.equal(manifest.release, version);
 assert.deepEqual(
   {
@@ -66,6 +66,13 @@ assert.equal(
   "manifest Caddyfile digest drifted",
 );
 assert.deepEqual(manifest.hosts.map(({ host }) => host), expectedHosts);
+for (const host of manifest.hosts.filter(({ centralUpstream }) => centralUpstream)) {
+  assert.equal(
+    host.centralUpstream,
+    "127.0.0.1:13200",
+    `${host.host} must use the collision-free Central host-loopback port`,
+  );
+}
 assert.deepEqual(
   [...caddyfile.matchAll(/^http:\/\/([a-z0-9.-]+) \{$/gmu)].map((match) => match[1]),
   expectedHosts,
@@ -75,6 +82,11 @@ for (const host of expectedHosts) {
   assert.match(site(host), /\{\n\tbind 127\.0\.0\.1\n/u, `${host} must bind only loopback`);
 }
 assert.doesNotMatch(caddyfile, /bind (?:0\.0\.0\.0|::)(?:\s|$)/u, "gateway must not bind broadly");
+assert.doesNotMatch(
+  caddyfile,
+  /127\.0\.0\.1:3200/u,
+  "gateway must not target the WABP-owned host port",
+);
 assert.doesNotMatch(caddyfile, /TOPOMARE_GATEWAY_MEDIA_(?:BIND|PRIVATE_SOURCE)/u);
 assert.doesNotMatch(caddyfile, /\{\$[A-Z][A-Z0-9_]*\}/u, "reduced launch must not have unresolved environment routes");
 
@@ -106,7 +118,7 @@ includesAll(hub, [
   "/api/v1/auth/logout",
   "@hub_reserved_api path /api /api/*",
   "uri strip_prefix /api",
-  "127.0.0.1:3200",
+  "127.0.0.1:13200",
   "127.0.0.1:3210",
 ], "Hub");
 
@@ -120,7 +132,7 @@ includesAll(gallery, [
   "/api/v1/auth/logout",
   "@gallery_reserved_api path /api /api/*",
   "uri strip_prefix /api",
-  "127.0.0.1:3200",
+  "127.0.0.1:13200",
   "127.0.0.1:8080",
   "local/config",
   "gallery_raw_upload",
@@ -135,7 +147,7 @@ assert.ok(
 
 for (const [host, webPort] of [["rockdev.topomare.de", "3212"], ["rockdb.topomare.de", "3211"]]) {
   const body = site(host);
-  includesAll(body, ["path /api /api/*", "uri strip_prefix /api", "127.0.0.1:3200", `127.0.0.1:${webPort}`], host);
+  includesAll(body, ["path /api /api/*", "uri strip_prefix /api", "127.0.0.1:13200", `127.0.0.1:${webPort}`], host);
 }
 assert.match(site("rockdevmap.topomare.de"), /reverse_proxy 127\.0\.0\.1:58300/u);
 
@@ -187,7 +199,7 @@ includesAll(wabp, [
   "/api/v1/auth/logout",
   "@wabp_reserved_api path /api /api/*",
   "uri strip_prefix /api",
-  "127.0.0.1:3200",
+  "127.0.0.1:13200",
   "127.0.0.1:3100",
 ], "WABP");
 assert.ok(
@@ -208,7 +220,7 @@ includesAll(ingest, [
   "/api/v1/catalog/proposals",
   "@ingest_reserved_api path /api /api/*",
   "uri strip_prefix /api",
-  "127.0.0.1:3200",
+  "127.0.0.1:13200",
   "127.0.0.1:5174",
 ], "climbing ingest");
 
