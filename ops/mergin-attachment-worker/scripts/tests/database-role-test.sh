@@ -324,7 +324,7 @@ assert_clean_role() {
              worker.rolname, sequence.oid, 'SELECT,USAGE,UPDATE'
            )
        )
-       AND (SELECT count(*) FROM executable_function) = 7
+       AND (SELECT count(*) FROM executable_function) = 10
        AND NOT EXISTS (
          SELECT function_oid FROM executable_function
          EXCEPT SELECT function_oid FROM expected_function
@@ -519,4 +519,4 @@ revoked_exact="$(owner_query "
 [[ "$(owner_query 'SELECT current_user')" == topomare_owner ]]
 
 printf '%s\n' \
-  'Mergin attachment worker adopted-role, settings, seven-function, rotation, and revocation contract passed.'
+  'Mergin attachment worker adopted-role, settings, ten-function, rotation, and revocation contract passed.'
