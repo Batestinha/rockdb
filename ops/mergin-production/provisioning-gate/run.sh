@@ -807,25 +807,26 @@ run_provision() {
 capture_initial_counts() {
   local output_path="$1" partial
   partial="${output_path}.partial"
-  docker container exec "${topomare_database_id}" \
+  docker container exec --interactive "${topomare_database_id}" \
     psql --no-psqlrc --username topomare_owner --dbname topomare \
       --tuples-only --no-align --set=ON_ERROR_STOP=1 \
       --set="provider_namespace=${provider_namespace}" \
-      --set="local_project_id=${local_project_id}" \
-      --command="SELECT json_build_object(
-        'accounts', (SELECT count(*) FROM rockdev.mergin_account_projections WHERE provider_namespace = :'provider_namespace'),
-        'projects', (SELECT count(*) FROM rockdev.mergin_projects WHERE provider_namespace = :'provider_namespace'),
-        'memberships', (SELECT count(*) FROM rockdev.mergin_project_memberships WHERE project_id = :'local_project_id'),
-        'audits', (SELECT count(*) FROM audit.events WHERE action = ANY(ARRAY[
-          'rockdev.mergin.account.disabled',
-          'rockdev.mergin.account.provisioned',
-          'rockdev.mergin.membership.granted',
-          'rockdev.mergin.membership.revoked',
-          'rockdev.mergin.project.activated',
-          'rockdev.mergin.project.disabled',
-          'rockdev.mergin.project.registered'
-        ]::text[]))
-      );" >"${partial}"
+      --set="local_project_id=${local_project_id}" >"${partial}" <<'SQL'
+SELECT json_build_object(
+  'accounts', (SELECT count(*) FROM rockdev.mergin_account_projections WHERE provider_namespace = :'provider_namespace'),
+  'projects', (SELECT count(*) FROM rockdev.mergin_projects WHERE provider_namespace = :'provider_namespace'),
+  'memberships', (SELECT count(*) FROM rockdev.mergin_project_memberships WHERE project_id = :'local_project_id'),
+  'audits', (SELECT count(*) FROM audit.events WHERE action = ANY(ARRAY[
+    'rockdev.mergin.account.disabled',
+    'rockdev.mergin.account.provisioned',
+    'rockdev.mergin.membership.granted',
+    'rockdev.mergin.membership.revoked',
+    'rockdev.mergin.project.activated',
+    'rockdev.mergin.project.disabled',
+    'rockdev.mergin.project.registered'
+  ]::text[]))
+);
+SQL
   node --input-type=module - "${partial}" <<'NODE'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

@@ -91,6 +91,16 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
     wrapper,
     /capture_initial_counts\(\) \{\n\s+local output_path="\$1" partial\n\s+partial="\$\{output_path\}\.partial"/u,
   );
+  const countCapture = wrapper.match(/capture_initial_counts\(\) \{[\s\S]*?\n\}/u)?.[0];
+  assert.ok(countCapture);
+  assert.match(countCapture, /docker container exec --interactive/u);
+  assert.match(countCapture, /--set="provider_namespace=\$\{provider_namespace\}"/u);
+  assert.match(countCapture, /--set="local_project_id=\$\{local_project_id\}"/u);
+  assert.match(
+    countCapture,
+    /<<'SQL'[\s\S]*provider_namespace = :'provider_namespace'[\s\S]*project_id = :'local_project_id'/u,
+  );
+  assert.doesNotMatch(countCapture, /--command=|(?:^|\s)-c(?:\s|$)/u);
   assert.match(wrapper, /node "\$\{publish_report\}" "\$\{report_file\}" "\$\{report_path\}"/u);
   assert.match(wrapper, /git -C "\$\{checkout_root\}" archive --format=tar "\$\{commit_sha\}"/u);
   assert.match(
