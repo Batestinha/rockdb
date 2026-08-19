@@ -45,8 +45,9 @@ separate CE audit credential is read-only: it has column-level `SELECT` only on
 the pinned CE user, project, and direct-ACL identity columns, and no DML,
 sequence, object ownership, role membership, schema/database creation, or
 temporary-table authority. The tool verifies that role, endpoint, and exact
-fresh-init CE 2025.7.3 schema before reading all managed users, projects, and
-active or inactive ACL rows in one repeatable-read, read-only transaction.
+fresh-init CE 2025.7.3 schema before reading every CE user (including inactive
+administrators and non-managed accounts), every project, and every active or
+inactive ACL row in one repeatable-read, read-only transaction.
 HTTP collaborator lists omit inactive ACL rows and are therefore used only as
 an active-identity cross-check, never as the completeness authority.
 
@@ -120,7 +121,18 @@ path.
 
 Before production, exercise this exact commit against fresh disposable
 Topomare and pinned CE stores on an internal network with only a temporary
-loopback forwarder. The gate must:
+loopback forwarder. Run the checked-in gate from a clean checkout. The PostGIS
+image must already be cached and supplied by exact digest; the gate never pulls
+or accepts a mutable tag:
+
+```bash
+TOPOMARE_MERGIN_GATE_POSTGIS_IMAGE='postgis/postgis:16-3.4@sha256:REVIEWED_64_HEX_DIGEST' \
+MERGIN_PROVISIONING_GATE_REPORT_PATH=/absolute/path/mergin-provisioning-gate.json \
+./ops/mergin-production/provisioning-gate/run.sh
+```
+
+The report path is optional, absolute, and must not already exist. When set,
+the secret-free report is retained with mode `0600`. The gate must:
 
 1. migrate an empty Topomare database through 025 and create one active
    Rockdev administrator plus two ordinary Topomare users;

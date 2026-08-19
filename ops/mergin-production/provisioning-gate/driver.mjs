@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S node --import=tsx
 
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -479,6 +479,12 @@ async function preflight(input) {
   assert.equal(compatibility.server_configured, true);
   assert.equal(compatibility.user_self_registration, false);
   const auditSnapshot = await readCeAuditSnapshot(input.ceAuditDatabase);
+  assert.equal(auditSnapshot.allAccounts.length, 1, "fresh CE all-account inventory");
+  assert.deepEqual(
+    auditSnapshot.allAccounts,
+    auditSnapshot.activeAdmins,
+    "fresh CE must contain only the exact active operator account",
+  );
   assert.deepEqual(auditSnapshot.managedAccounts, [], "fresh CE managed-account inventory");
   assert.deepEqual(auditSnapshot.projects, [], "fresh CE project inventory");
   assert.deepEqual(auditSnapshot.directAcls, [], "fresh CE direct-ACL inventory");
@@ -497,6 +503,7 @@ async function preflight(input) {
     operator: { upstreamUserId: operator.upstreamUserId, username: operator.username },
     workspace: { id: operator.workspaceId, name: config.workspaceName },
     ceAudit: {
+      allAccounts: auditSnapshot.allAccounts.length,
       managedAccounts: auditSnapshot.managedAccounts.length,
       activeAdmins: auditSnapshot.activeAdmins.length,
       projects: auditSnapshot.projects.length,
@@ -794,6 +801,31 @@ async function finalEvidence(input) {
       [{ id: operator.id, username: operator.username, active: true, isAdmin: true }],
       "exact active CE administrator inventory",
     );
+    const allAccounts = new Map(
+      ceSnapshot.allAccounts.map((account) => [account.username, account]),
+    );
+    assert.equal(allAccounts.size, 3, "exact complete CE account inventory");
+    assert.deepEqual(allAccounts.get(operator.username), {
+      upstream_user_id: operator.id,
+      username: operator.username,
+      email: operator.email,
+      active: true,
+      is_admin: true,
+    });
+    assert.deepEqual(allAccounts.get(config.writerUsername), {
+      upstream_user_id: writerAdmin.id,
+      username: config.writerUsername,
+      email: writerAdmin.email,
+      active: true,
+      is_admin: false,
+    });
+    assert.deepEqual(allAccounts.get(config.readerUsername), {
+      upstream_user_id: readerAdmin.id,
+      username: config.readerUsername,
+      email: readerAdmin.email,
+      active: false,
+      is_admin: false,
+    });
     const managedAccounts = new Map(
       ceSnapshot.managedAccounts.map((account) => [account.username, account]),
     );
@@ -897,6 +929,7 @@ async function finalEvidence(input) {
         })),
         immutableAuthors: { v1: v1.author, v2: v2.author },
         auditInventory: {
+          allAccountCount: ceSnapshot.allAccounts.length,
           managedAccountCount: ceSnapshot.managedAccounts.length,
           activeAdminCount: ceSnapshot.activeAdmins.length,
           projectCount: ceSnapshot.projects.length,

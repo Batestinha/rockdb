@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import type { DatabasePool } from "../../services/api/src/database.js";
 import {
+  MerginCe2025_7_3AuditDatabaseInventory,
   MerginCe2025_7_3ProvisioningTransport,
   MerginProvisioningManifestSchema,
   MerginProvisioningService,
@@ -152,21 +153,24 @@ function auditInventoryForTransport(
             })),
         ))
       ).flat();
+      const managedAccounts = accounts.map((account) => ({
+        upstream_user_id: account.id,
+        username: account.username,
+        email: account.email,
+        active: account.active,
+        is_admin: account.is_admin,
+      }));
+      const operatorAccount = {
+        upstream_user_id: OPERATOR_ID,
+        username: "operator",
+        email: "operator@example.invalid",
+        active: true,
+        is_admin: true,
+      };
       return {
-        managedAccounts: accounts.map((account) => ({
-          upstream_user_id: account.id,
-          username: account.username,
-          email: account.email,
-          active: account.active,
-          is_admin: account.is_admin,
-        })),
-        activeAdmins: [{
-          upstream_user_id: OPERATOR_ID,
-          username: "operator",
-          email: "operator@example.invalid",
-          active: true,
-          is_admin: true,
-        }],
+        allAccounts: [operatorAccount, ...managedAccounts],
+        managedAccounts,
+        activeAdmins: [operatorAccount],
         projects: projects.map((projectRow) => ({
           upstream_project_id: projectRow.id,
           name: projectRow.name,
@@ -1204,6 +1208,78 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
     expect(inspect(malformedError)).not.toContain("upstream-must-not-escape");
     expect(malformedError).toMatchObject({ code: "compatibility_document_invalid_invalid_json" });
   });
+
+  it("rejects CE audit SELECT authority outside the exact pinned column allowlist", async () => {
+    const allowedColumns = [
+      "user.id", "user.username", "user.email", "user.active", "user.is_admin",
+      "user.inactive_since", "user.registration_date",
+      "project.id", "project.name", "project.workspace_id", "project.creator_id",
+      "project.created", "project.updated", "project.latest_version", "project.public",
+      "project.removed_at", "project.removed_by", "project.locked_until",
+      "project.storage_params",
+      "project_member.project_id", "project_member.user_id", "project_member.role",
+    ];
+    const query = vi.fn(async (sql: string) => {
+      if (/^BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY$/u.test(sql)) return { rows: [] };
+      if (/SELECT current_user,/u.test(sql)) {
+        return {
+          rows: [{
+            current_user: "topomare_mergin_auditor",
+            current_database: "mergin",
+            server_address: "127.0.0.1",
+            server_port: 5432,
+            transaction_read_only: "on",
+            role_exact: true,
+            no_memberships: true,
+            database_exact: true,
+            schema_exact: true,
+            no_dml: true,
+            no_sequences: true,
+            no_owned_objects: true,
+            no_security_definer_execute: true,
+            no_rls: true,
+          }],
+        };
+      }
+      if (/has_column_privilege/u.test(sql)) {
+        return {
+          rows: [...allowedColumns, "unrelated_private_table.secret_value"].map((qualified) => {
+            const separator = qualified.indexOf(".");
+            return {
+              relation_name: qualified.slice(0, separator),
+              column_name: qualified.slice(separator + 1),
+              can_select: true,
+              can_insert: false,
+              can_update: false,
+              can_references: false,
+            };
+          }),
+        };
+      }
+      if (sql === "ROLLBACK") return { rows: [] };
+      throw new Error(`unexpected CE audit query: ${sql}`);
+    });
+    const client = { query, release: vi.fn() };
+    const pool = {
+      connect: vi.fn().mockResolvedValue(client),
+    } as unknown as DatabasePool;
+    const inventory = new MerginCe2025_7_3AuditDatabaseInventory(pool, {
+      databaseUrl: `postgresql://topomare_mergin_auditor:${"x".repeat(32)}@127.0.0.1:5432/mergin`,
+      expectedDatabase: "mergin",
+      expectedUser: "topomare_mergin_auditor",
+      expectedServerAddress: "127.0.0.1",
+      expectedServerPort: 5432,
+    });
+
+    await expect(inventory.readSnapshot()).rejects.toThrow(
+      /Mergin CE read-only audit inventory could not be verified/u,
+    );
+    expect(query).toHaveBeenCalledWith(expect.stringMatching(
+      /namespace\.nspname = 'public'[\s\S]*relation\.relkind IN \('r', 'p', 'v', 'm', 'f'\)/u,
+    ));
+    expect(query).not.toHaveBeenCalledWith(expect.stringMatching(/format_type\(attribute\.atttypid/u));
+    expect(client.release).toHaveBeenCalledOnce();
+  });
 });
 
 describe("Mergin provisioning orchestration", () => {
@@ -1438,6 +1514,22 @@ describe("Mergin provisioning orchestration", () => {
       state.membershipRow.revocation_reason = "field assignment retired";
       const auditInventory: MerginCeAuditInventory = {
         readSnapshot: vi.fn(async () => ({
+          allAccounts: [
+            {
+              upstream_user_id: OPERATOR_ID,
+              username: "operator",
+              email: "operator@example.invalid",
+              active: true,
+              is_admin: true,
+            },
+            {
+              upstream_user_id: ACCOUNT_ID,
+              username: accountUsername,
+              email: accountEmail,
+              active: reactivated,
+              is_admin: false,
+            },
+          ],
           managedAccounts: [{
             upstream_user_id: ACCOUNT_ID,
             username: accountUsername,
@@ -2017,8 +2109,8 @@ describe("Mergin provisioning orchestration", () => {
     expect(transport.removeProjectMember).not.toHaveBeenCalled();
   });
 
-  it.each(["account", "project"] as const)(
-    "rejects an undeclared managed CE %s before mutation",
+  it.each(["account", "nonmanaged-account", "inactive-admin", "project"] as const)(
+    "rejects an undeclared CE %s before mutation",
     async (drift) => {
       const query = vi.fn(async (sql: string) => {
         if (/SELECT current_user/u.test(sql)) {
@@ -2076,11 +2168,35 @@ describe("Mergin provisioning orchestration", () => {
         projects: [],
       });
 
+      const baseAuditInventory = auditInventoryForTransport(transport);
+      const auditInventory: MerginCeAuditInventory = drift === "nonmanaged-account" || drift === "inactive-admin"
+        ? {
+            readSnapshot: vi.fn(async () => {
+              const snapshot = await baseAuditInventory.readSnapshot();
+              return {
+                ...snapshot,
+                allAccounts: [
+                  ...snapshot.allAccounts,
+                  {
+                    upstream_user_id: 99,
+                    username: drift === "inactive-admin" ? "retired-admin" : "untracked-user",
+                    email: drift === "inactive-admin"
+                      ? "retired-admin@example.com"
+                      : "untracked-user@example.com",
+                    active: drift !== "inactive-admin",
+                    is_admin: drift === "inactive-admin",
+                  },
+                ],
+              };
+            }),
+          }
+        : baseAuditInventory;
+
       await expect(
         new MerginProvisioningService(
           pool,
           transport,
-          auditInventoryForTransport(transport),
+          auditInventory,
         ).run({
           manifest,
           operatorCredential: { login: "operator", password: "o".repeat(32) },
@@ -2088,7 +2204,7 @@ describe("Mergin provisioning orchestration", () => {
           mode: "apply",
         }),
       ).rejects.toThrow(
-        /manifest omits or conflicts with a managed Mergin CE account|manifest omits or conflicts with a Mergin CE workspace project/u,
+        /manifest omits or conflicts with a (?:managed )?Mergin CE account|Mergin CE administrator inventory, including inactive accounts, is not exact|manifest omits or conflicts with a Mergin CE workspace project/u,
       );
       expect(transport.createAccount).not.toHaveBeenCalled();
       expect(transport.createProject).not.toHaveBeenCalled();

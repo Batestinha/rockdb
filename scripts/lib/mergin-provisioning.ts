@@ -1052,6 +1052,7 @@ export type MerginCeAuditProject = z.infer<typeof CeAuditProjectSchema>;
 export type MerginCeAuditAcl = z.infer<typeof CeAuditAclSchema>;
 
 export interface MerginCeAuditSnapshot {
+  allAccounts: MerginCeAuditManagedAccount[];
   managedAccounts: MerginCeAuditManagedAccount[];
   activeAdmins: MerginCeAuditManagedAccount[];
   projects: MerginCeAuditProject[];
@@ -1108,22 +1109,19 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
       transactionOpen = true;
       await this.#assertConnectionAndPrivileges(client);
       await this.#assertPinnedSchema(client);
-      const managedAccounts = CeAuditManagedAccountSchema.array().max(100_000).parse((
+      const allAccounts = CeAuditManagedAccountSchema.array().max(100_000).parse((
         await client.query(
           `SELECT id AS upstream_user_id, username, email, active, is_admin
            FROM public."user"
-           WHERE lower(username) LIKE 'tm-%'
            ORDER BY lower(username), id`,
         )
       ).rows);
-      const activeAdmins = CeAuditManagedAccountSchema.array().max(100_000).parse((
-        await client.query(
-          `SELECT id AS upstream_user_id, username, email, active, is_admin
-           FROM public."user"
-           WHERE active IS TRUE AND is_admin IS TRUE
-           ORDER BY lower(username), id`,
-        )
-      ).rows);
+      const managedAccounts = allAccounts.filter(
+        (account) => account.username.toLowerCase().startsWith("tm-"),
+      );
+      const activeAdmins = allAccounts.filter(
+        (account) => account.active && account.is_admin,
+      );
       const projects = CeAuditProjectSchema.array().max(100_000).parse((
         await client.query(
           `SELECT project.id::text AS upstream_project_id,
@@ -1159,7 +1157,7 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
       ).rows);
       await client.query("COMMIT");
       transactionOpen = false;
-      return { managedAccounts, activeAdmins, projects, directAcls };
+      return { allAccounts, managedAccounts, activeAdmins, projects, directAcls };
     } catch {
       if (transactionOpen) await client.query("ROLLBACK").catch(() => undefined);
       throw new MerginProvisioningError(
@@ -1271,6 +1269,7 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
       can_select: boolean;
       can_insert: boolean;
       can_update: boolean;
+      can_references: boolean;
     }>(
       `SELECT relation.relname AS relation_name,
               attribute.attname AS column_name,
@@ -1279,12 +1278,14 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
               has_column_privilege(current_user, relation.oid, attribute.attnum, 'INSERT')
                 AS can_insert,
               has_column_privilege(current_user, relation.oid, attribute.attnum, 'UPDATE')
-                AS can_update
+                AS can_update,
+              has_column_privilege(current_user, relation.oid, attribute.attnum, 'REFERENCES')
+                AS can_references
        FROM pg_catalog.pg_class AS relation
        JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
        JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid = relation.oid
        WHERE namespace.nspname = 'public'
-         AND relation.relname IN ('user', 'project', 'project_member')
+         AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
          AND attribute.attnum > 0 AND NOT attribute.attisdropped
        ORDER BY relation.relname, attribute.attnum`,
     );
@@ -1305,7 +1306,9 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
     if (
       selected.size !== allowed.size ||
       [...allowed].some((column) => !selected.has(column)) ||
-      columnPrivileges.rows.some((column) => column.can_insert || column.can_update)
+      columnPrivileges.rows.some(
+        (column) => column.can_insert || column.can_update || column.can_references,
+      )
     ) {
       throw new MerginProvisioningError(
         "Mergin CE audit database column privileges are not exact",
@@ -3480,6 +3483,35 @@ export class MerginProvisioningService {
         account,
       ]),
     );
+    const administratorAccounts = snapshot.allAccounts.filter((account) => account.is_admin);
+    if (
+      administratorAccounts.length !== 1 ||
+      administratorAccounts[0]?.upstream_user_id !== operator.upstreamUserId ||
+      administratorAccounts[0]?.username !== operator.username ||
+      !administratorAccounts[0]?.active
+    ) {
+      throw new MerginProvisioningError(
+        "Mergin CE administrator inventory, including inactive accounts, is not exact",
+      );
+    }
+    for (const account of snapshot.allAccounts) {
+      if (account.upstream_user_id === operator.upstreamUserId) {
+        if (account.username !== operator.username || !account.active || !account.is_admin) {
+          throw new MerginProvisioningError("Mergin CE operator account identity is not exact");
+        }
+        continue;
+      }
+      const declaration = accountsByUsername.get(account.username);
+      if (
+        declaration === undefined ||
+        account.email !== merginEmailForUser(declaration.topomareUserId) ||
+        account.is_admin
+      ) {
+        throw new MerginProvisioningError(
+          "manifest omits or conflicts with a Mergin CE account",
+        );
+      }
+    }
     for (const account of snapshot.managedAccounts) {
       const declaration = accountsByUsername.get(account.username);
       if (
@@ -3554,6 +3586,9 @@ export class MerginProvisioningService {
     snapshot: MerginCeAuditSnapshot,
   ): void {
     this.#assertAuditInventoryPreflight(manifest, operator, snapshot);
+    if (snapshot.allAccounts.length !== manifest.accounts.length + 1) {
+      throw new MerginProvisioningError("complete Mergin CE account set is not exact");
+    }
     if (snapshot.managedAccounts.length !== manifest.accounts.length) {
       throw new MerginProvisioningError("managed Mergin CE account set is not exact");
     }
