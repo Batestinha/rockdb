@@ -16,6 +16,54 @@ INSERT INTO iam.permission_overrides (
   '17000000-0000-4000-8000-000000000001'
 )
 ON CONFLICT DO NOTHING;
+SELECT run_id AS direct_mergin_run_id, operation_ids AS direct_mergin_operation_ids
+FROM pg_temp.prepare_mergin_provisioning_ledger_fixture(
+  'database-test-provider',
+  jsonb_build_object(
+    'schemaVersion', 1,
+    'providerNamespace', 'database-test-provider',
+    'merginOrigin', 'https://mergin-test.example.com',
+    'workspaceName', 'database-test',
+    'accounts', '[]'::jsonb,
+    'projects', jsonb_build_array(jsonb_build_object(
+      'localProjectId', 'direct-workflow-busted-policy',
+      'projectName', 'direct-workflow-busted-policy',
+      'fieldSchemaVersion', 'rockdev-qgis-v1',
+      'state', 'active',
+      'disableReason', NULL,
+      'memberships', '[]'::jsonb
+    ))
+  ),
+  'database-test',
+  'https://mergin-test.example.com',
+  false,
+  '17000000-0000-4000-8000-000000000001',
+  jsonb_build_array(jsonb_build_object(
+    'operationKey', 'project:create:direct-workflow-busted-policy',
+    'operationType', 'PROJECT_CREATE',
+    'intent', jsonb_build_object(
+      'schemaVersion', 1,
+      'providerNamespace', 'database-test-provider',
+      'localProjectId', 'direct-workflow-busted-policy',
+      'projectPath', 'database-test/direct-workflow-busted-policy',
+      'fieldSchemaVersion', 'rockdev-qgis-v1',
+      'creatorUpstreamUserId', 171,
+      'desiredState', 'active',
+      'compensationReason', 'database fixture provisioning interrupted'
+    ),
+    'outcome', 'APPLIED',
+    'evidence', jsonb_build_object(
+      'upstreamProjectId', '17000000-0000-4000-8000-000000000002'::uuid,
+      'projectPath', 'database-test/direct-workflow-busted-policy',
+      'creatorUpstreamUserId', 171,
+      'public', false,
+      'version', 'v0',
+      'fileCount', 0,
+      'filesSha256', repeat('0', 64)
+    )
+  ))
+) \gset
+
 SELECT rockdev.register_mergin_project(
   'direct-workflow-busted-policy',
   'database-test-provider',
@@ -23,7 +71,13 @@ SELECT rockdev.register_mergin_project(
   'database-test/direct-workflow-busted-policy',
   'rockdev-qgis-v1',
   '17000000-0000-4000-8000-000000000001',
+  (:'direct_mergin_operation_ids'::jsonb
+    ->> 'project:create:direct-workflow-busted-policy')::bigint,
   false
+);
+SELECT rockdev.finalize_mergin_provisioning_run(
+  :direct_mergin_run_id,
+  '17000000-0000-4000-8000-000000000001'
 );
 SELECT rockdev.activate_mergin_project(
   'direct-workflow-busted-policy',

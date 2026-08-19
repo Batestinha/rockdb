@@ -20,6 +20,15 @@ cleanup() {
     docker compose --project-name "$project_name" -f compose.test.yaml down --remove-orphans >/dev/null 2>&1 || true
 }
 
+run_mergin_sql_test() {
+  local test_file="$1"
+  {
+    cat db/tests/support/mergin-provisioning-ledger-fixture.sql
+    cat "$test_file"
+  } | docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+    psql --username topomare_test --dbname topomare_test --no-psqlrc
+}
+
 finish() {
   status=$?
   if (( status != 0 )); then
@@ -39,9 +48,7 @@ TOPOMARE_POSTGRES_IMAGE="$postgres_image" \
 
 TOPOMARE_DATABASE_URL="$database_url" npm run db:migrate
 TOPOMARE_DATABASE_URL="$database_url" npm run db:verify
-docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
-  psql --username topomare_test --dbname topomare_test --no-psqlrc \
-  < db/tests/007_rockdev_workflow.sql
+run_mergin_sql_test db/tests/007_rockdev_workflow.sql
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/008_catalog_publication_invariants.sql
@@ -60,21 +67,15 @@ docker compose --project-name "$project_name" -f compose.test.yaml exec -T datab
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/013_audit_event_immutability.sql
-docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
-  psql --username topomare_test --dbname topomare_test --no-psqlrc \
-  < db/tests/014_mergin_native_geopackage_provenance.sql
-docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
-  psql --username topomare_test --dbname topomare_test --no-psqlrc \
-  < db/tests/017_rockdev_direct_site_workflow.sql
+run_mergin_sql_test db/tests/014_mergin_native_geopackage_provenance.sql
+run_mergin_sql_test db/tests/017_rockdev_direct_site_workflow.sql
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/018_rockdev_media_and_topo_lifecycle.sql
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/019_rockdev_promotion_snapshot_sealing.sql
-docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
-  psql --username topomare_test --dbname topomare_test --no-psqlrc \
-  < db/tests/020_mergin_poller_evidence.sql
+run_mergin_sql_test db/tests/020_mergin_poller_evidence.sql
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/021_drawpile_outbox_worker.sql

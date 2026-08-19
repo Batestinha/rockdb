@@ -13,6 +13,7 @@ const request: MerginProjectRegistrationRequest = {
   projectPath: "field/rockdev",
   fieldSchemaVersion: "rockdev-qgis-v1",
   registrarUserId: "91000000-0000-4000-8000-000000000001",
+  provisioningOperationId: 41,
   enabled: false,
 };
 
@@ -41,7 +42,7 @@ describe("MerginProjectRegistrationService", () => {
     expect(query).toHaveBeenCalledTimes(1);
     const [sql, values] = query.mock.calls[0] ?? [];
     expect(compactSql(sql)).toBe(
-      "SELECT rockdev.register_mergin_project( $1::text, $2::text, $3::uuid, $4::text, $5::text, $6::uuid, $7::boolean ) AS project_id",
+      "SELECT rockdev.register_mergin_project( $1::text, $2::text, $3::uuid, $4::text, $5::text, $6::uuid, $7::bigint, $8::boolean ) AS project_id",
     );
     expect(values).toEqual([
       request.projectId,
@@ -50,6 +51,7 @@ describe("MerginProjectRegistrationService", () => {
       request.projectPath,
       request.fieldSchemaVersion,
       request.registrarUserId,
+      request.provisioningOperationId,
       request.enabled,
     ]);
   });

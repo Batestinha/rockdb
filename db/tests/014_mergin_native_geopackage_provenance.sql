@@ -21,6 +21,111 @@ SELECT
 FROM iam.roles AS role_row
 WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin';
 
+SELECT run_id AS native_mergin_run_id, operation_ids AS native_mergin_operation_ids
+FROM pg_temp.prepare_mergin_provisioning_ledger_fixture(
+  'mergin-native-test-provider',
+  jsonb_build_object(
+    'schemaVersion', 1,
+    'providerNamespace', 'mergin-native-test-provider',
+    'merginOrigin', 'https://mergin-test.example.com',
+    'workspaceName', 'test',
+    'accounts', jsonb_build_array(jsonb_build_object(
+      'topomareUserId', 'a1000000-0000-4000-8000-000000000001'::uuid,
+      'credentialSecretRef', 'secret://test-only/mergin/native-provenance-author',
+      'state', 'active',
+      'disableReason', NULL
+    )),
+    'projects', jsonb_build_array(jsonb_build_object(
+      'localProjectId', 'native-provenance-test',
+      'projectName', 'native-provenance',
+      'fieldSchemaVersion', 'rockdev-qgis-v1',
+      'state', 'active',
+      'disableReason', NULL,
+      'memberships', jsonb_build_array(jsonb_build_object(
+        'topomareUserId', 'a1000000-0000-4000-8000-000000000001'::uuid,
+        'role', 'writer',
+        'state', 'active',
+        'revokeReason', NULL
+      ))
+    ))
+  ),
+  'test',
+  'https://mergin-test.example.com',
+  false,
+  'a1000000-0000-4000-8000-000000000001',
+  jsonb_build_array(
+    jsonb_build_object(
+      'operationKey', 'account:create:a1000000-0000-4000-8000-000000000001',
+      'operationType', 'ACCOUNT_CREATE',
+      'intent', jsonb_build_object(
+        'schemaVersion', 1,
+        'providerNamespace', 'mergin-native-test-provider',
+        'topomareUserId', 'a1000000-0000-4000-8000-000000000001'::uuid,
+        'merginUsername', 'tm-a1000000000040008000000000000001',
+        'email', 'tm-a1000000000040008000000000000001@example.com',
+        'credentialSecretRef', 'secret://test-only/mergin/native-provenance-author',
+        'desiredState', 'active',
+        'compensationReason', 'database fixture provisioning interrupted'
+      ),
+      'outcome', 'APPLIED',
+      'evidence', jsonb_build_object(
+        'upstreamUserId', 141,
+        'merginUsername', 'tm-a1000000000040008000000000000001',
+        'email', 'tm-a1000000000040008000000000000001@example.com',
+        'active', true,
+        'isAdmin', false
+      )
+    ),
+    jsonb_build_object(
+      'operationKey', 'project:create:native-provenance-test',
+      'operationType', 'PROJECT_CREATE',
+      'intent', jsonb_build_object(
+        'schemaVersion', 1,
+        'providerNamespace', 'mergin-native-test-provider',
+        'localProjectId', 'native-provenance-test',
+        'projectPath', 'test/native-provenance',
+        'fieldSchemaVersion', 'rockdev-qgis-v1',
+        'creatorUpstreamUserId', 141,
+        'desiredState', 'active',
+        'compensationReason', 'database fixture provisioning interrupted'
+      ),
+      'outcome', 'APPLIED',
+      'evidence', jsonb_build_object(
+        'upstreamProjectId', 'a2000000-0000-4000-8000-000000000001'::uuid,
+        'projectPath', 'test/native-provenance',
+        'creatorUpstreamUserId', 141,
+        'public', false,
+        'version', 'v0',
+        'fileCount', 0,
+        'filesSha256', repeat('0', 64)
+      )
+    ),
+    jsonb_build_object(
+      'operationKey',
+        'membership:grant:native-provenance-test:a1000000-0000-4000-8000-000000000001',
+      'operationType', 'MEMBERSHIP_GRANT',
+      'intent', jsonb_build_object(
+        'schemaVersion', 1,
+        'providerNamespace', 'mergin-native-test-provider',
+        'localProjectId', 'native-provenance-test',
+        'topomareUserId', 'a1000000-0000-4000-8000-000000000001'::uuid,
+        'merginUsername', 'tm-a1000000000040008000000000000001',
+        'role', 'writer',
+        'compensationReason', 'database fixture provisioning interrupted',
+        'retireAccountOnCompensation', true
+      ),
+      'outcome', 'APPLIED',
+      'evidence', jsonb_build_object(
+        'upstreamProjectId', 'a2000000-0000-4000-8000-000000000001'::uuid,
+        'upstreamUserId', 141,
+        'merginUsername', 'tm-a1000000000040008000000000000001',
+        'role', 'writer',
+        'present', true
+      )
+    )
+  )
+) \gset
+
 SELECT rockdev.register_mergin_project(
   'native-provenance-test',
   'mergin-native-test-provider',
@@ -28,6 +133,8 @@ SELECT rockdev.register_mergin_project(
   'test/native-provenance',
   'rockdev-qgis-v1',
   'a1000000-0000-4000-8000-000000000001',
+  (:'native_mergin_operation_ids'::jsonb
+    ->> 'project:create:native-provenance-test')::bigint,
   false
 );
 
@@ -36,13 +143,21 @@ SELECT rockdev.apply_mergin_account_projection(
   'mergin-native-test-provider',
   141,
   'secret://test-only/mergin/native-provenance-author',
-  'a1000000-0000-4000-8000-000000000001'
+  'a1000000-0000-4000-8000-000000000001',
+  (:'native_mergin_operation_ids'::jsonb
+    ->> 'account:create:a1000000-0000-4000-8000-000000000001')::bigint
 );
 SELECT rockdev.apply_mergin_project_membership(
   'native-provenance-test',
   'a1000000-0000-4000-8000-000000000001',
   141,
   'writer',
+  'a1000000-0000-4000-8000-000000000001',
+  (:'native_mergin_operation_ids'::jsonb ->>
+    'membership:grant:native-provenance-test:a1000000-0000-4000-8000-000000000001')::bigint
+);
+SELECT rockdev.finalize_mergin_provisioning_run(
+  :native_mergin_run_id,
   'a1000000-0000-4000-8000-000000000001'
 );
 SELECT rockdev.activate_mergin_project(

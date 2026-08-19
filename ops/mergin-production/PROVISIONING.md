@@ -28,6 +28,10 @@ absolute, a regular non-symlink, and mode `0600`. The files are strict JSON:
 ```
 
 ```json
+{"databaseUrl":"postgresql://topomare_mergin_auditor:REDACTED@192.0.2.10:5432/mergin","expectedDatabase":"mergin","expectedUser":"topomare_mergin_auditor","expectedServerAddress":"192.0.2.10","expectedServerPort":5432}
+```
+
+```json
 {"login":"mergin-release-operator","password":"REDACTED"}
 ```
 
@@ -35,8 +39,18 @@ absolute, a regular non-symlink, and mode `0600`. The files are strict JSON:
 {"password":"REDACTED-ACCOUNT-PASSWORD"}
 ```
 
-The database credential must be the reviewed migration/operator owner, never a
-runtime or Mergin intake-worker login. The CE operator must be an active global
+The first database credential must be the reviewed Topomare
+migration/operator owner, never a runtime or Mergin intake-worker login. The
+separate CE audit credential is read-only: it has column-level `SELECT` only on
+the pinned CE user, project, and direct-ACL identity columns, and no DML,
+sequence, object ownership, role membership, schema/database creation, or
+temporary-table authority. The tool verifies that role, endpoint, and exact
+fresh-init CE 2025.7.3 schema before reading all managed users, projects, and
+active or inactive ACL rows in one repeatable-read, read-only transaction.
+HTTP collaborator lists omit inactive ACL rows and are therefore used only as
+an active-identity cross-check, never as the completeness authority.
+
+The CE operator must be an active global
 administrator and an owner or administrator of the exact declared workspace.
 That workspace must not grant inherited project access to another owner,
 administrator, writer, editor, or reader: CE reports those workspace members as
@@ -63,7 +77,11 @@ run all three modes from the same reviewed commit:
 Migration 025 refuses provisional account, project, or membership rows because
 their upstream identities and lifecycle audits cannot be reconstructed without
 inventing provenance. Export and explicitly map any such pre-release state
-before retrying; there is no automatic legacy adoption.
+before retrying; there is no automatic legacy adoption. It also refuses a
+matching CE account, project, or ACL that has no ledger-backed Topomare row and
+no unresolved migration-025 operation. Resolve that condition through a
+separately reviewed offline cleanup/cutover evidence step before using this
+tool.
 
 ```bash
 npm run mergin:provision -- \
@@ -81,9 +99,11 @@ npm run mergin:provision -- \
 applies exact direct collaborator roles, then records the verified upstream
 numeric account IDs and project UUIDs in one serializable Topomare transaction.
 Projects are registered disabled and activated only after every active account
-and membership projection is complete. An interrupted create can be rerun: a
-matching upstream identity is adopted, while path reuse, UUID drift, role
-drift, unexpected direct collaborators, and changed secret references fail.
+and membership projection is complete. Every CE mutation is preceded by a
+sealed durable operation intent, so an interrupted migration-025 run can be
+retried or safely compensated. An otherwise matching CE identity without that
+ledger evidence is not adopted; path reuse, UUID drift, role drift, unexpected
+direct collaborators, and changed secret references fail closed.
 `--check` requires no pending action and re-reads both authorities.
 
 For removal, change a membership to `"revoked"` with a stable reason before

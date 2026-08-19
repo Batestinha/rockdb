@@ -13,6 +13,12 @@ import {
   MerginReconciliationService,
 } from "../src/rockdev/mergin-reconciliation-service.js";
 import { MerginProjectRegistrationService } from "../src/rockdev/mergin-project-registration-service.js";
+import {
+  compensateAbsentMerginOperation,
+  finalizeMerginLedgerFixture,
+  prepareActiveMerginLedgerFixture,
+  prepareMerginAccessRetirementLedgerFixture,
+} from "./mergin-provisioning-ledger-fixture.js";
 
 const { Pool } = pg;
 const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
@@ -86,6 +92,24 @@ async function createTestProject(): Promise<TestProject> {
     `,
     [userId],
   );
+  const ledger = await prepareActiveMerginLedgerFixture(pool, {
+    providerNamespace,
+    workspaceName: "field",
+    actorUserId: userId,
+    accounts: [{
+      userId,
+      upstreamUserId: 17,
+      credentialSecretRef: `secret://integration-only/mergin/${username}`,
+    }],
+    projects: [{
+      projectId,
+      upstreamProjectId,
+      projectPath,
+      fieldSchemaVersion,
+      creatorUpstreamUserId: 17,
+      memberships: [{ userId, upstreamUserId: 17, role: "writer" }],
+    }],
+  });
   await new MerginProjectRegistrationService(pool).register({
     projectId,
     providerNamespace,
@@ -93,8 +117,27 @@ async function createTestProject(): Promise<TestProject> {
     projectPath,
     fieldSchemaVersion,
     registrarUserId: userId,
+    provisioningOperationId: ledger.projectCreateOperations.get(projectId),
     enabled: false,
   });
+  await pool.query(
+    `SELECT rockdev.apply_mergin_account_projection(
+       $1::uuid, $2::text, 17::bigint, $3::text, $1::uuid, $4::bigint
+     )`,
+    [
+      userId,
+      providerNamespace,
+      `secret://integration-only/mergin/${username}`,
+      ledger.accountCreateOperations.get(userId),
+    ],
+  );
+  await pool.query(
+    `SELECT rockdev.apply_mergin_project_membership(
+       $1::text, $2::uuid, 17::bigint, 'writer'::text, $2::uuid, $3::bigint
+     )`,
+    [projectId, userId, ledger.membershipGrantOperations.get(`${projectId}:${userId}`)],
+  );
+  await finalizeMerginLedgerFixture(pool, ledger.runId, userId);
   await pool.query("SELECT rockdev.activate_mergin_project($1::text, $2::uuid)", [
     projectId,
     userId,
@@ -126,18 +169,6 @@ async function createTestProject(): Promise<TestProject> {
       WHERE role_row.application_key = 'rockdev' AND role_row.key = 'contributor'
     `,
     [userId],
-  );
-  await pool.query(
-    `SELECT rockdev.apply_mergin_account_projection(
-       $1::uuid, $2::text, 17::bigint, $3::text, $1::uuid
-     )`,
-    [userId, providerNamespace, `secret://integration-only/mergin/${username}`],
-  );
-  await pool.query(
-    `SELECT rockdev.apply_mergin_project_membership(
-       $1::text, $2::uuid, 17::bigint, 'writer'::text, $2::uuid
-     )`,
-    [projectId, userId],
   );
   await pool.query(
     `
@@ -222,18 +253,33 @@ describe("Mergin reconciliation", () => {
       [registrarUserId],
     );
 
+    const exactProjectPath = `field/${randomUUID()}`;
+    const exactLedger = await prepareActiveMerginLedgerFixture(pool, {
+      providerNamespace,
+      workspaceName: "field",
+      actorUserId: registrarUserId,
+      projects: [{
+        projectId,
+        upstreamProjectId,
+        projectPath: exactProjectPath,
+        fieldSchemaVersion: "rockdev-qgis-v1",
+        creatorUpstreamUserId: 71,
+      }],
+    });
     const exactRequest = {
       projectId,
       providerNamespace,
       upstreamProjectId,
-      projectPath: `field/${randomUUID()}`,
+      projectPath: exactProjectPath,
       fieldSchemaVersion: "rockdev-qgis-v1",
       registrarUserId,
+      provisioningOperationId: exactLedger.projectCreateOperations.get(projectId),
       enabled: false,
     };
     await expect(
       Promise.all([registration.register(exactRequest), registration.register(exactRequest)]),
     ).resolves.toEqual([{ projectId }, { projectId }]);
+    await finalizeMerginLedgerFixture(pool, exactLedger.runId, registrarUserId);
 
     const exactAudit = await pool.query<{ count: string }>(
       `
@@ -246,18 +292,46 @@ describe("Mergin reconciliation", () => {
     expect(exactAudit.rows[0]?.count).toBe("1");
 
     const conflictingUpstreamId = randomUUID();
-    const conflictingRegistrations = await Promise.allSettled([
-      registration.register({
-        ...exactRequest,
+    const conflictingUpstreamProjects = [
+      {
         projectId: `mergin-registration-a-${randomUUID()}`,
         upstreamProjectId: conflictingUpstreamId,
         projectPath: `field/${randomUUID()}`,
-      }),
-      registration.register({
-        ...exactRequest,
+        fieldSchemaVersion: "rockdev-qgis-v1",
+        creatorUpstreamUserId: 71,
+      },
+      {
         projectId: `mergin-registration-b-${randomUUID()}`,
         upstreamProjectId: conflictingUpstreamId,
         projectPath: `field/${randomUUID()}`,
+        fieldSchemaVersion: "rockdev-qgis-v1",
+        creatorUpstreamUserId: 71,
+      },
+    ];
+    const conflictingUpstreamLedger = await prepareActiveMerginLedgerFixture(pool, {
+      providerNamespace,
+      workspaceName: "field",
+      actorUserId: registrarUserId,
+      projects: conflictingUpstreamProjects,
+    });
+    const conflictingRegistrations = await Promise.allSettled([
+      registration.register({
+        ...exactRequest,
+        projectId: conflictingUpstreamProjects[0]!.projectId,
+        upstreamProjectId: conflictingUpstreamProjects[0]!.upstreamProjectId,
+        projectPath: conflictingUpstreamProjects[0]!.projectPath,
+        provisioningOperationId: conflictingUpstreamLedger.projectCreateOperations.get(
+          conflictingUpstreamProjects[0]!.projectId,
+        ),
+      }),
+      registration.register({
+        ...exactRequest,
+        projectId: conflictingUpstreamProjects[1]!.projectId,
+        upstreamProjectId: conflictingUpstreamProjects[1]!.upstreamProjectId,
+        projectPath: conflictingUpstreamProjects[1]!.projectPath,
+        provisioningOperationId: conflictingUpstreamLedger.projectCreateOperations.get(
+          conflictingUpstreamProjects[1]!.projectId,
+        ),
       }),
     ]);
     expect(conflictingRegistrations.map((result) => result.status).sort()).toEqual([
@@ -270,6 +344,21 @@ describe("Mergin reconciliation", () => {
         message: expect.stringContaining("conflicts with immutable project identity"),
       }),
     });
+    const rejectedUpstreamIndex = conflictingRegistrations.findIndex(
+      (result) => result.status === "rejected",
+    );
+    await compensateAbsentMerginOperation(
+      pool,
+      conflictingUpstreamLedger.projectCreateOperations.get(
+        conflictingUpstreamProjects[rejectedUpstreamIndex]!.projectId,
+      )!,
+      registrarUserId,
+    );
+    await finalizeMerginLedgerFixture(
+      pool,
+      conflictingUpstreamLedger.runId,
+      registrarUserId,
+    );
     const upstreamRows = await pool.query<{ project_count: string; audit_count: string }>(
       `
         SELECT
@@ -285,20 +374,50 @@ describe("Mergin reconciliation", () => {
     expect(upstreamRows.rows[0]).toEqual({ project_count: "1", audit_count: "1" });
 
     const conflictingLocalProjectId = `mergin-registration-local-${randomUUID()}`;
+    const conflictingLocalProjects = [
+      {
+        providerNamespace: `ce-local-a-${randomUUID()}`,
+        upstreamProjectId: randomUUID(),
+        projectPath: `field/${randomUUID()}`,
+      },
+      {
+        providerNamespace: `ce-local-b-${randomUUID()}`,
+        upstreamProjectId: randomUUID(),
+        projectPath: `field/${randomUUID()}`,
+      },
+    ];
+    const conflictingLocalLedgers = await Promise.all(
+      conflictingLocalProjects.map((project) =>
+        prepareActiveMerginLedgerFixture(pool, {
+          providerNamespace: project.providerNamespace,
+          workspaceName: "field",
+          actorUserId: registrarUserId,
+          projects: [{
+            projectId: conflictingLocalProjectId,
+            upstreamProjectId: project.upstreamProjectId,
+            projectPath: project.projectPath,
+            fieldSchemaVersion: "rockdev-qgis-v1",
+            creatorUpstreamUserId: 71,
+          }],
+        }),
+      ),
+    );
     const conflictingLocalRegistrations = await Promise.allSettled([
       registration.register({
         ...exactRequest,
         projectId: conflictingLocalProjectId,
-        providerNamespace: `ce-local-a-${randomUUID()}`,
-        upstreamProjectId: randomUUID(),
-        projectPath: `field/${randomUUID()}`,
+        ...conflictingLocalProjects[0]!,
+        provisioningOperationId: conflictingLocalLedgers[0]!.projectCreateOperations.get(
+          conflictingLocalProjectId,
+        ),
       }),
       registration.register({
         ...exactRequest,
         projectId: conflictingLocalProjectId,
-        providerNamespace: `ce-local-b-${randomUUID()}`,
-        upstreamProjectId: randomUUID(),
-        projectPath: `field/${randomUUID()}`,
+        ...conflictingLocalProjects[1]!,
+        provisioningOperationId: conflictingLocalLedgers[1]!.projectCreateOperations.get(
+          conflictingLocalProjectId,
+        ),
       }),
     ]);
     expect(conflictingLocalRegistrations.map((result) => result.status).sort()).toEqual([
@@ -313,6 +432,21 @@ describe("Mergin reconciliation", () => {
         message: expect.stringContaining("conflicts with immutable project identity"),
       }),
     });
+    const rejectedLocalIndex = conflictingLocalRegistrations.findIndex(
+      (result) => result.status === "rejected",
+    );
+    await compensateAbsentMerginOperation(
+      pool,
+      conflictingLocalLedgers[rejectedLocalIndex]!.projectCreateOperations.get(
+        conflictingLocalProjectId,
+      )!,
+      registrarUserId,
+    );
+    await Promise.all(
+      conflictingLocalLedgers.map((ledger) =>
+        finalizeMerginLedgerFixture(pool, ledger.runId, registrarUserId),
+      ),
+    );
     const localRows = await pool.query<{ project_count: string; audit_count: string }>(
       `
         SELECT
@@ -809,18 +943,39 @@ describe("Mergin reconciliation", () => {
       `,
       [project.userId],
     );
+    const retirementLedger = await prepareMerginAccessRetirementLedgerFixture(pool, {
+      providerNamespace: project.providerNamespace,
+      workspaceName: "field",
+      actorUserId: project.userId,
+      userId: project.userId,
+      upstreamUserId: 17,
+      credentialSecretRef: `secret://integration-only/mergin/${project.username}`,
+      accountReason: "integration Mergin account retired",
+      projectId: project.projectId,
+      projectName: project.projectPath.split("/")[1]!,
+      fieldSchemaVersion: project.fieldSchemaVersion,
+      membershipRole: "writer",
+      membershipReason: "integration author access retired",
+      upstreamProjectId: project.upstreamProjectId,
+    });
     await pool.query(
       `SELECT rockdev.revoke_mergin_project_membership(
-         $1::text, $2::uuid, $2::uuid, 'integration author access retired'::text
+         $1::text, $2::uuid, $2::uuid, 'integration author access retired'::text,
+         $3::bigint
        )`,
-      [project.projectId, project.userId],
+      [
+        project.projectId,
+        project.userId,
+        retirementLedger.membershipRevokeOperationId,
+      ],
     );
     await pool.query(
       `SELECT rockdev.disable_mergin_account_projection(
-         $1::uuid, $1::uuid, 'integration Mergin account retired'::text
+         $1::uuid, $1::uuid, 'integration Mergin account retired'::text, $2::bigint
        )`,
-      [project.userId],
+      [project.userId, retirementLedger.accountDisableOperationId],
     );
+    await finalizeMerginLedgerFixture(pool, retirementLedger.runId, project.userId);
     await pool.query(
       `
         DELETE FROM iam.role_grants

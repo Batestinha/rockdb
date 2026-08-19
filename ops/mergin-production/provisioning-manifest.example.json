@@ -3,6 +3,7 @@
   "providerNamespace": "topomare-ce",
   "merginOrigin": "https://mergin.example.invalid",
   "databaseCredentialFile": "/deployment/secrets/topomare-owner-database.json",
+  "ceAuditDatabaseCredentialFile": "/deployment/secrets/mergin-ce-audit-database.json",
   "operatorCredentialFile": "/deployment/secrets/mergin-operator.json",
   "operatorTopomareUserId": "00000000-0000-4000-8000-000000000001",
   "workspaceName": "topomare",

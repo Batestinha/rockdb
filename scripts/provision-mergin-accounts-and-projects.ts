@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 import { createDatabasePool } from "../services/api/src/database.js";
 import {
   MerginCe2025_7_3ProvisioningTransport,
+  MerginCe2025_7_3AuditDatabaseInventory,
   MerginProvisioningService,
   readMerginProvisioningInputs,
   type MerginProvisioningMode,
@@ -28,11 +29,16 @@ if (
 const mode = modeArguments[0]!.slice(2) as MerginProvisioningMode;
 const inputs = await readMerginProvisioningInputs(manifestPath);
 const pool = createDatabasePool(inputs.databaseUrl);
+const ceAuditPool = createDatabasePool(inputs.ceAuditDatabaseCredential.databaseUrl);
 try {
   const transport = new MerginCe2025_7_3ProvisioningTransport({
     merginOrigin: inputs.manifest.merginOrigin,
   });
-  const report = await new MerginProvisioningService(pool, transport).run({
+  const auditInventory = new MerginCe2025_7_3AuditDatabaseInventory(
+    ceAuditPool,
+    inputs.ceAuditDatabaseCredential,
+  );
+  const report = await new MerginProvisioningService(pool, transport, auditInventory).run({
     manifest: inputs.manifest,
     operatorCredential: inputs.operatorCredential,
     accountCredentials: inputs.accountCredentials,
@@ -40,5 +46,5 @@ try {
   });
   process.stdout.write(`${JSON.stringify(report)}\n`);
 } finally {
-  await pool.end();
+  await Promise.all([pool.end(), ceAuditPool.end()]);
 }

@@ -19,30 +19,195 @@ SELECT
 FROM iam.roles AS role_row
 WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin';
 
+SELECT run_id AS workflow_mergin_run_id, operation_ids AS workflow_mergin_operation_ids
+FROM pg_temp.prepare_mergin_provisioning_ledger_fixture(
+  'test-ce',
+  jsonb_build_object(
+    'schemaVersion', 1,
+    'providerNamespace', 'test-ce',
+    'merginOrigin', 'https://mergin-test.example.com',
+    'workspaceName', 'test',
+    'accounts', jsonb_build_array(jsonb_build_object(
+      'topomareUserId', '10000000-0000-4000-8000-000000000001'::uuid,
+      'credentialSecretRef', 'secret://test-only/mergin/migration-scout',
+      'state', 'active',
+      'disableReason', NULL
+    )),
+    'projects', jsonb_build_array(
+      jsonb_build_object(
+        'localProjectId', 'migration-project-one',
+        'projectName', 'project-one',
+        'fieldSchemaVersion', 'rockdev-qgis-v1',
+        'state', 'active',
+        'disableReason', NULL,
+        'memberships', jsonb_build_array(jsonb_build_object(
+          'topomareUserId', '10000000-0000-4000-8000-000000000001'::uuid,
+          'role', 'writer',
+          'state', 'active',
+          'revokeReason', NULL
+        ))
+      ),
+      jsonb_build_object(
+        'localProjectId', 'migration-project-two',
+        'projectName', 'project-two',
+        'fieldSchemaVersion', 'rockdev-qgis-v1',
+        'state', 'active',
+        'disableReason', NULL,
+        'memberships', jsonb_build_array(jsonb_build_object(
+          'topomareUserId', '10000000-0000-4000-8000-000000000001'::uuid,
+          'role', 'writer',
+          'state', 'active',
+          'revokeReason', NULL
+        ))
+      )
+    )
+  ),
+  'test',
+  'https://mergin-test.example.com',
+  false,
+  '10000000-0000-4000-8000-000000000001',
+  jsonb_build_array(
+    jsonb_build_object(
+      'operationKey', 'account:create:10000000-0000-4000-8000-000000000001',
+      'operationType', 'ACCOUNT_CREATE',
+      'intent', jsonb_build_object(
+        'schemaVersion', 1, 'providerNamespace', 'test-ce',
+        'topomareUserId', '10000000-0000-4000-8000-000000000001'::uuid,
+        'merginUsername', 'tm-10000000000040008000000000000001',
+        'email', 'tm-10000000000040008000000000000001@example.com',
+        'credentialSecretRef', 'secret://test-only/mergin/migration-scout',
+        'desiredState', 'active',
+        'compensationReason', 'database fixture provisioning interrupted'
+      ),
+      'outcome', 'APPLIED',
+      'evidence', jsonb_build_object(
+        'upstreamUserId', 101,
+        'merginUsername', 'tm-10000000000040008000000000000001',
+        'email', 'tm-10000000000040008000000000000001@example.com',
+        'active', true, 'isAdmin', false
+      )
+    ),
+    jsonb_build_object(
+      'operationKey', 'project:create:migration-project-one',
+      'operationType', 'PROJECT_CREATE',
+      'intent', jsonb_build_object(
+        'schemaVersion', 1, 'providerNamespace', 'test-ce',
+        'localProjectId', 'migration-project-one',
+        'projectPath', 'test/project-one',
+        'fieldSchemaVersion', 'rockdev-qgis-v1',
+        'creatorUpstreamUserId', 101, 'desiredState', 'active',
+        'compensationReason', 'database fixture provisioning interrupted'
+      ),
+      'outcome', 'APPLIED',
+      'evidence', jsonb_build_object(
+        'upstreamProjectId', '11000000-0000-4000-8000-000000000001'::uuid,
+        'projectPath', 'test/project-one', 'creatorUpstreamUserId', 101,
+        'public', false, 'version', 'v0', 'fileCount', 0,
+        'filesSha256', repeat('0', 64)
+      )
+    ),
+    jsonb_build_object(
+      'operationKey', 'project:create:migration-project-two',
+      'operationType', 'PROJECT_CREATE',
+      'intent', jsonb_build_object(
+        'schemaVersion', 1, 'providerNamespace', 'test-ce',
+        'localProjectId', 'migration-project-two',
+        'projectPath', 'test/project-two',
+        'fieldSchemaVersion', 'rockdev-qgis-v1',
+        'creatorUpstreamUserId', 101, 'desiredState', 'active',
+        'compensationReason', 'database fixture provisioning interrupted'
+      ),
+      'outcome', 'APPLIED',
+      'evidence', jsonb_build_object(
+        'upstreamProjectId', '11000000-0000-4000-8000-000000000002'::uuid,
+        'projectPath', 'test/project-two', 'creatorUpstreamUserId', 101,
+        'public', false, 'version', 'v0', 'fileCount', 0,
+        'filesSha256', repeat('0', 64)
+      )
+    ),
+    jsonb_build_object(
+      'operationKey',
+        'membership:grant:migration-project-one:10000000-0000-4000-8000-000000000001',
+      'operationType', 'MEMBERSHIP_GRANT',
+      'intent', jsonb_build_object(
+        'schemaVersion', 1, 'providerNamespace', 'test-ce',
+        'localProjectId', 'migration-project-one',
+        'topomareUserId', '10000000-0000-4000-8000-000000000001'::uuid,
+        'merginUsername', 'tm-10000000000040008000000000000001',
+        'role', 'writer',
+        'compensationReason', 'database fixture provisioning interrupted',
+        'retireAccountOnCompensation', true
+      ),
+      'outcome', 'APPLIED',
+      'evidence', jsonb_build_object(
+        'upstreamProjectId', '11000000-0000-4000-8000-000000000001'::uuid,
+        'upstreamUserId', 101,
+        'merginUsername', 'tm-10000000000040008000000000000001',
+        'role', 'writer', 'present', true
+      )
+    ),
+    jsonb_build_object(
+      'operationKey',
+        'membership:grant:migration-project-two:10000000-0000-4000-8000-000000000001',
+      'operationType', 'MEMBERSHIP_GRANT',
+      'intent', jsonb_build_object(
+        'schemaVersion', 1, 'providerNamespace', 'test-ce',
+        'localProjectId', 'migration-project-two',
+        'topomareUserId', '10000000-0000-4000-8000-000000000001'::uuid,
+        'merginUsername', 'tm-10000000000040008000000000000001',
+        'role', 'writer',
+        'compensationReason', 'database fixture provisioning interrupted',
+        'retireAccountOnCompensation', true
+      ),
+      'outcome', 'APPLIED',
+      'evidence', jsonb_build_object(
+        'upstreamProjectId', '11000000-0000-4000-8000-000000000002'::uuid,
+        'upstreamUserId', 101,
+        'merginUsername', 'tm-10000000000040008000000000000001',
+        'role', 'writer', 'present', true
+      )
+    )
+  )
+) \gset
+
 SELECT rockdev.apply_mergin_account_projection(
   '10000000-0000-4000-8000-000000000001',
   'test-ce',
   101,
   'secret://test-only/mergin/migration-scout',
-  '10000000-0000-4000-8000-000000000001'
+  '10000000-0000-4000-8000-000000000001',
+  (:'workflow_mergin_operation_ids'::jsonb
+    ->> 'account:create:10000000-0000-4000-8000-000000000001')::bigint
 );
 SELECT rockdev.register_mergin_project(
   'migration-project-one', 'test-ce',
   '11000000-0000-4000-8000-000000000001', 'test/project-one',
-  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001', false
+  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001',
+  (:'workflow_mergin_operation_ids'::jsonb
+    ->> 'project:create:migration-project-one')::bigint, false
 );
 SELECT rockdev.register_mergin_project(
   'migration-project-two', 'test-ce',
   '11000000-0000-4000-8000-000000000002', 'test/project-two',
-  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001', false
+  'rockdev-qgis-v1', '10000000-0000-4000-8000-000000000001',
+  (:'workflow_mergin_operation_ids'::jsonb
+    ->> 'project:create:migration-project-two')::bigint, false
 );
 SELECT rockdev.apply_mergin_project_membership(
   'migration-project-one', '10000000-0000-4000-8000-000000000001',
-  101, 'writer', '10000000-0000-4000-8000-000000000001'
+  101, 'writer', '10000000-0000-4000-8000-000000000001',
+  (:'workflow_mergin_operation_ids'::jsonb ->>
+    'membership:grant:migration-project-one:10000000-0000-4000-8000-000000000001')::bigint
 );
 SELECT rockdev.apply_mergin_project_membership(
   'migration-project-two', '10000000-0000-4000-8000-000000000001',
-  101, 'writer', '10000000-0000-4000-8000-000000000001'
+  101, 'writer', '10000000-0000-4000-8000-000000000001',
+  (:'workflow_mergin_operation_ids'::jsonb ->>
+    'membership:grant:migration-project-two:10000000-0000-4000-8000-000000000001')::bigint
+);
+SELECT rockdev.finalize_mergin_provisioning_run(
+  :workflow_mergin_run_id,
+  '10000000-0000-4000-8000-000000000001'
 );
 SELECT rockdev.activate_mergin_project(
   'migration-project-one', '10000000-0000-4000-8000-000000000001'

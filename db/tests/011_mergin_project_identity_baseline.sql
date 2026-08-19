@@ -76,7 +76,7 @@ BEGIN
     PERFORM rockdev.register_mergin_project(
       'mergin-denied-registration', 'mergin-baseline-test-provider',
       '92000000-0000-4000-8000-000000000010', 'test/denied',
-      'rockdev-qgis-v1', '91000000-0000-4000-8000-000000000002', false
+      'rockdev-qgis-v1', '91000000-0000-4000-8000-000000000002', NULL, false
     );
     RAISE EXCEPTION 'expected explicit-deny Mergin registration rejection';
   EXCEPTION WHEN OTHERS THEN
@@ -90,7 +90,7 @@ BEGIN
     PERFORM rockdev.register_mergin_project(
       'mergin-suspended-registration', 'mergin-baseline-test-provider',
       '92000000-0000-4000-8000-000000000011', 'test/suspended',
-      'rockdev-qgis-v1', '91000000-0000-4000-8000-000000000003', false
+      'rockdev-qgis-v1', '91000000-0000-4000-8000-000000000003', NULL, false
     );
     RAISE EXCEPTION 'expected suspended Mergin registrar rejection';
   EXCEPTION WHEN OTHERS THEN
@@ -112,6 +112,150 @@ BEGIN
 END;
 $test$;
 
+SELECT rockdev.begin_mergin_provisioning_run(
+  'mergin-baseline-test-provider',
+  jsonb_build_object(
+    'schemaVersion', 1,
+    'providerNamespace', 'mergin-baseline-test-provider',
+    'merginOrigin', 'https://mergin-baseline.example.com',
+    'workspaceName', 'test',
+    'accounts', jsonb_build_array(jsonb_build_object(
+      'topomareUserId', '91000000-0000-4000-8000-000000000001'::uuid,
+      'credentialSecretRef', 'secret://test-only/mergin/linked-native-author',
+      'state', 'active',
+      'disableReason', NULL
+    )),
+    'projects', jsonb_build_array(jsonb_build_object(
+      'localProjectId', 'mergin-baseline-policy-test',
+      'projectName', 'native-empty-v0',
+      'fieldSchemaVersion', 'rockdev-qgis-v1',
+      'state', 'active',
+      'disableReason', NULL,
+      'memberships', jsonb_build_array(jsonb_build_object(
+        'topomareUserId', '91000000-0000-4000-8000-000000000001'::uuid,
+        'role', 'writer',
+        'state', 'active',
+        'revokeReason', NULL
+      ))
+    ))
+  ),
+  'test',
+  'https://mergin-baseline.example.com',
+  3,
+  false,
+  '91000000-0000-4000-8000-000000000001'
+) AS baseline_run_id \gset
+
+SELECT rockdev.plan_mergin_provisioning_operation(
+  :baseline_run_id,
+  'account:create:91000000-0000-4000-8000-000000000001',
+  'ACCOUNT_CREATE',
+  jsonb_build_object(
+    'schemaVersion', 1,
+    'providerNamespace', 'mergin-baseline-test-provider',
+    'topomareUserId', '91000000-0000-4000-8000-000000000001'::uuid,
+    'merginUsername', rockdev.mergin_username_for_user(
+      '91000000-0000-4000-8000-000000000001'
+    ),
+    'email', rockdev.mergin_username_for_user(
+      '91000000-0000-4000-8000-000000000001'
+    ) || '@example.com',
+    'credentialSecretRef', 'secret://test-only/mergin/linked-native-author',
+    'desiredState', 'active',
+    'compensationReason', 'baseline account provisioning interrupted'
+  ),
+  '91000000-0000-4000-8000-000000000001'
+) AS baseline_account_operation_id \gset
+
+SELECT rockdev.plan_mergin_provisioning_operation(
+  :baseline_run_id,
+  'project:create:mergin-baseline-policy-test',
+  'PROJECT_CREATE',
+  jsonb_build_object(
+    'schemaVersion', 1,
+    'providerNamespace', 'mergin-baseline-test-provider',
+    'localProjectId', 'mergin-baseline-policy-test',
+    'projectPath', 'test/native-empty-v0',
+    'fieldSchemaVersion', 'rockdev-qgis-v1',
+    'creatorUpstreamUserId', 911,
+    'desiredState', 'active',
+    'compensationReason', 'baseline project provisioning interrupted'
+  ),
+  '91000000-0000-4000-8000-000000000001'
+) AS baseline_project_operation_id \gset
+
+SELECT rockdev.plan_mergin_provisioning_operation(
+  :baseline_run_id,
+  'membership:grant:mergin-baseline-policy-test:91000000-0000-4000-8000-000000000001',
+  'MEMBERSHIP_GRANT',
+  jsonb_build_object(
+    'schemaVersion', 1,
+    'providerNamespace', 'mergin-baseline-test-provider',
+    'localProjectId', 'mergin-baseline-policy-test',
+    'topomareUserId', '91000000-0000-4000-8000-000000000001'::uuid,
+    'merginUsername', rockdev.mergin_username_for_user(
+      '91000000-0000-4000-8000-000000000001'
+    ),
+    'role', 'writer',
+    'compensationReason', 'baseline membership provisioning interrupted',
+    'retireAccountOnCompensation', true
+  ),
+  '91000000-0000-4000-8000-000000000001'
+) AS baseline_membership_operation_id \gset
+
+SELECT rockdev.seal_mergin_provisioning_run(
+  :baseline_run_id,
+  '91000000-0000-4000-8000-000000000001'
+);
+SELECT rockdev.verify_mergin_provisioning_operation(
+  :baseline_account_operation_id,
+  'APPLIED',
+  jsonb_build_object(
+    'upstreamUserId', 911,
+    'merginUsername', rockdev.mergin_username_for_user(
+      '91000000-0000-4000-8000-000000000001'
+    ),
+    'email', rockdev.mergin_username_for_user(
+      '91000000-0000-4000-8000-000000000001'
+    ) || '@example.com',
+    'active', true,
+    'isAdmin', false
+  ),
+  '91000000-0000-4000-8000-000000000001'
+);
+SELECT rockdev.verify_mergin_provisioning_operation(
+  :baseline_project_operation_id,
+  'APPLIED',
+  jsonb_build_object(
+    'upstreamProjectId', '92000000-0000-4000-8000-000000000001'::uuid,
+    'projectPath', 'test/native-empty-v0',
+    'creatorUpstreamUserId', 911,
+    'public', false,
+    'version', 'v0',
+    'fileCount', 0,
+    'filesSha256', repeat('0', 64)
+  ),
+  '91000000-0000-4000-8000-000000000001'
+);
+SELECT rockdev.verify_mergin_provisioning_operation(
+  :baseline_membership_operation_id,
+  'APPLIED',
+  jsonb_build_object(
+    'upstreamProjectId', '92000000-0000-4000-8000-000000000001'::uuid,
+    'upstreamUserId', 911,
+    'merginUsername', rockdev.mergin_username_for_user(
+      '91000000-0000-4000-8000-000000000001'
+    ),
+    'role', 'writer',
+    'present', true
+  ),
+  '91000000-0000-4000-8000-000000000001'
+);
+SELECT rockdev.verify_mergin_provisioning_run(
+  :baseline_run_id,
+  '91000000-0000-4000-8000-000000000001'
+);
+
 SELECT rockdev.register_mergin_project(
   'mergin-baseline-policy-test',
   'mergin-baseline-test-provider',
@@ -119,6 +263,7 @@ SELECT rockdev.register_mergin_project(
   'test/native-empty-v0',
   'rockdev-qgis-v1',
   '91000000-0000-4000-8000-000000000001',
+  :baseline_project_operation_id,
   false
 );
 SELECT rockdev.register_mergin_project(
@@ -128,6 +273,7 @@ SELECT rockdev.register_mergin_project(
   'test/native-empty-v0',
   'rockdev-qgis-v1',
   '91000000-0000-4000-8000-000000000001',
+  :baseline_project_operation_id,
   false
 );
 SELECT rockdev.activate_mergin_project(
@@ -360,13 +506,19 @@ SELECT rockdev.apply_mergin_account_projection(
   'mergin-baseline-test-provider',
   911,
   'secret://test-only/mergin/linked-native-author',
-  '91000000-0000-4000-8000-000000000001'
+  '91000000-0000-4000-8000-000000000001',
+  :baseline_account_operation_id
 );
 SELECT rockdev.apply_mergin_project_membership(
   'mergin-baseline-policy-test',
   '91000000-0000-4000-8000-000000000001',
   911,
   'writer',
+  '91000000-0000-4000-8000-000000000001',
+  :baseline_membership_operation_id
+);
+SELECT rockdev.finalize_mergin_provisioning_run(
+  :baseline_run_id,
   '91000000-0000-4000-8000-000000000001'
 );
 INSERT INTO rockdev.intake_batches (

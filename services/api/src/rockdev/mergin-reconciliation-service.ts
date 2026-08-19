@@ -641,6 +641,16 @@ export class MerginReconciliationService {
           AND membership.active
           AND account.active
           AND users.status = 'ACTIVE'
+          AND iam.has_effective_global_permission(
+            membership.user_id,
+            'rockdev',
+            'app.launch'
+          )
+          AND iam.has_effective_global_permission(
+            membership.user_id,
+            'rockdev',
+            'rockdev.view'
+          )
       `,
       [project.id, finalVersion.merginAuthor],
     );

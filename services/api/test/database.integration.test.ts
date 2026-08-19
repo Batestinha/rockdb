@@ -15,6 +15,10 @@ import {
   RockdevPhotoService,
 } from "../src/rockdev/photo-service.js";
 import { MerginProjectRegistrationService } from "../src/rockdev/mergin-project-registration-service.js";
+import {
+  finalizeMerginLedgerFixture,
+  prepareActiveMerginLedgerFixture,
+} from "./mergin-provisioning-ledger-fixture.js";
 
 const { Pool } = pg;
 const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
@@ -371,6 +375,24 @@ describe("protected photo policy", () => {
       `,
       [userId],
     );
+    const ledger = await prepareActiveMerginLedgerFixture(pool, {
+      providerNamespace: "mergin-ce-integration",
+      workspaceName: "topomare",
+      actorUserId: userId,
+      accounts: [{
+        userId,
+        upstreamUserId: 17,
+        credentialSecretRef: "secret://integration/mergin-user",
+      }],
+      projects: [{
+        projectId: "rockdev-field",
+        upstreamProjectId,
+        projectPath: "topomare/rockdev-field",
+        fieldSchemaVersion: "rockdev-field-v1",
+        creatorUpstreamUserId: 17,
+        memberships: [{ userId, upstreamUserId: 17, role: "writer" }],
+      }],
+    });
     await new MerginProjectRegistrationService(pool).register({
       projectId: "rockdev-field",
       providerNamespace: "mergin-ce-integration",
@@ -378,21 +400,24 @@ describe("protected photo policy", () => {
       projectPath: "topomare/rockdev-field",
       fieldSchemaVersion: "rockdev-field-v1",
       registrarUserId: userId,
+      provisioningOperationId: ledger.projectCreateOperations.get("rockdev-field"),
       enabled: false,
     });
     await pool.query(
       `SELECT rockdev.apply_mergin_account_projection(
          $1::uuid, 'mergin-ce-integration'::text, 17::bigint,
-         'secret://integration/mergin-user'::text, $1::uuid
+         'secret://integration/mergin-user'::text, $1::uuid, $2::bigint
        )`,
-      [userId],
+      [userId, ledger.accountCreateOperations.get(userId)],
     );
     await pool.query(
       `SELECT rockdev.apply_mergin_project_membership(
-         'rockdev-field'::text, $1::uuid, 17::bigint, 'writer'::text, $1::uuid
+         'rockdev-field'::text, $1::uuid, 17::bigint, 'writer'::text, $1::uuid,
+         $2::bigint
        )`,
-      [userId],
+      [userId, ledger.membershipGrantOperations.get(`rockdev-field:${userId}`)],
     );
+    await finalizeMerginLedgerFixture(pool, ledger.runId, userId);
     await pool.query("SELECT rockdev.activate_mergin_project('rockdev-field', $1::uuid)", [
       userId,
     ]);

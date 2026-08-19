@@ -21,6 +21,54 @@ SELECT
 FROM iam.roles AS role_row
 WHERE role_row.application_key = 'rockdev' AND role_row.key = 'admin';
 
+SELECT run_id AS poll_mergin_run_id, operation_ids AS poll_mergin_operation_ids
+FROM pg_temp.prepare_mergin_provisioning_ledger_fixture(
+  'mergin-poll-evidence-provider',
+  jsonb_build_object(
+    'schemaVersion', 1,
+    'providerNamespace', 'mergin-poll-evidence-provider',
+    'merginOrigin', 'https://mergin-test.example.com',
+    'workspaceName', 'test',
+    'accounts', '[]'::jsonb,
+    'projects', jsonb_build_array(jsonb_build_object(
+      'localProjectId', 'poll-evidence-test',
+      'projectName', 'poll-evidence',
+      'fieldSchemaVersion', 'rockdev-field-v1',
+      'state', 'active',
+      'disableReason', NULL,
+      'memberships', '[]'::jsonb
+    ))
+  ),
+  'test',
+  'https://mergin-test.example.com',
+  false,
+  'b1000000-0000-4000-8000-000000000001',
+  jsonb_build_array(jsonb_build_object(
+    'operationKey', 'project:create:poll-evidence-test',
+    'operationType', 'PROJECT_CREATE',
+    'intent', jsonb_build_object(
+      'schemaVersion', 1,
+      'providerNamespace', 'mergin-poll-evidence-provider',
+      'localProjectId', 'poll-evidence-test',
+      'projectPath', 'test/poll-evidence',
+      'fieldSchemaVersion', 'rockdev-field-v1',
+      'creatorUpstreamUserId', 201,
+      'desiredState', 'active',
+      'compensationReason', 'database fixture provisioning interrupted'
+    ),
+    'outcome', 'APPLIED',
+    'evidence', jsonb_build_object(
+      'upstreamProjectId', 'b2000000-0000-4000-8000-000000000001'::uuid,
+      'projectPath', 'test/poll-evidence',
+      'creatorUpstreamUserId', 201,
+      'public', false,
+      'version', 'v0',
+      'fileCount', 0,
+      'filesSha256', repeat('0', 64)
+    )
+  ))
+) \gset
+
 SELECT rockdev.register_mergin_project(
   'poll-evidence-test',
   'mergin-poll-evidence-provider',
@@ -28,7 +76,13 @@ SELECT rockdev.register_mergin_project(
   'test/poll-evidence',
   'rockdev-field-v1',
   'b1000000-0000-4000-8000-000000000001',
+  (:'poll_mergin_operation_ids'::jsonb
+    ->> 'project:create:poll-evidence-test')::bigint,
   false
+);
+SELECT rockdev.finalize_mergin_provisioning_run(
+  :poll_mergin_run_id,
+  'b1000000-0000-4000-8000-000000000001'
 );
 SELECT rockdev.activate_mergin_project(
   'poll-evidence-test',

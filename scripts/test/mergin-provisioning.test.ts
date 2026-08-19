@@ -8,8 +8,14 @@ import {
   MerginProvisioningManifestSchema,
   MerginProvisioningService,
   merginEmailForUser,
+  merginProvisioningManifestSha256,
   merginUsernameForUser,
   readMode0600Json,
+  type MerginAdminUser,
+  type MerginCeAuditInventory,
+  type MerginProject,
+  type MerginProjectMember,
+  type MerginProvisioningManifest,
   type MerginProvisioningTransport,
 } from "../lib/mergin-provisioning.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +27,7 @@ const OPERATOR_ID = 7;
 const ACCOUNT_ID = 17;
 const TOPOMARE_OPERATOR_ID = "91000000-0000-4000-8000-000000000001";
 const TOPOMARE_ACCOUNT_ID = "91000000-0000-4000-8000-000000000002";
+const HISTORICAL_OPERATOR_ID = "91000000-0000-4000-8000-000000000009";
 const PROJECT_ID = "92000000-0000-4000-8000-000000000001";
 const accountUsername = merginUsernameForUser(TOPOMARE_ACCOUNT_ID);
 const accountEmail = merginEmailForUser(TOPOMARE_ACCOUNT_ID);
@@ -65,7 +72,7 @@ function login(id: number, username: string, email: string, token: string): unkn
   };
 }
 
-function adminUser(active = true): unknown {
+function adminUser(active = true): MerginAdminUser {
   return {
     id: ACCOUNT_ID,
     username: accountUsername,
@@ -75,7 +82,17 @@ function adminUser(active = true): unknown {
   };
 }
 
-function project(): unknown {
+function operatorAdminUser(): unknown {
+  return {
+    id: OPERATOR_ID,
+    username: "operator",
+    email: "operator@example.invalid",
+    active: true,
+    is_admin: true,
+  };
+}
+
+function project(): MerginProject {
   return {
     id: PROJECT_ID,
     name: "rockdev",
@@ -87,7 +104,7 @@ function project(): unknown {
   };
 }
 
-function owner(): unknown {
+function owner(): MerginProjectMember {
   return {
     id: OPERATOR_ID,
     username: "operator",
@@ -98,7 +115,7 @@ function owner(): unknown {
   };
 }
 
-function member(): unknown {
+function member(): MerginProjectMember {
   return {
     id: ACCOUNT_ID,
     username: accountUsername,
@@ -107,6 +124,726 @@ function member(): unknown {
     project_role: "writer",
     role: "writer",
   };
+}
+
+function auditInventoryForTransport(
+  transport: MerginProvisioningTransport,
+): MerginCeAuditInventory {
+  return {
+    readSnapshot: vi.fn(async () => {
+      const [accounts, projects] = await Promise.all([
+        transport.listManagedAccounts(),
+        transport.listWorkspaceProjects("field"),
+      ]);
+      const directAcls = (
+        await Promise.all(projects.map(async (projectRow) =>
+          (await transport.listProjectMembers(projectRow.id) ?? [])
+            .filter((projectMember) => projectMember.project_role !== null)
+            .map((projectMember) => ({
+              upstream_project_id: projectRow.id,
+              upstream_user_id: projectMember.id,
+              username: projectMember.username,
+              email: projectMember.email,
+              user_active: projectMember.id === OPERATOR_ID
+                ? true
+                : (accounts.find((account) => account.id === projectMember.id)?.active ?? true),
+              user_is_admin: projectMember.id === OPERATOR_ID,
+              direct_project_role: projectMember.project_role!,
+            })),
+        ))
+      ).flat();
+      return {
+        managedAccounts: accounts.map((account) => ({
+          upstream_user_id: account.id,
+          username: account.username,
+          email: account.email,
+          active: account.active,
+          is_admin: account.is_admin,
+        })),
+        activeAdmins: [{
+          upstream_user_id: OPERATOR_ID,
+          username: "operator",
+          email: "operator@example.invalid",
+          active: true,
+          is_admin: true,
+        }],
+        projects: projects.map((projectRow) => ({
+          upstream_project_id: projectRow.id,
+          name: projectRow.name,
+          workspace_id: 1 as const,
+          creator_id: projectRow.creator,
+          creator_username: "operator",
+          latest_version: Number(projectRow.version.slice(1)),
+          public: projectRow.access.public,
+          removed: false,
+          storage_present: true,
+        })),
+        directAcls,
+      };
+    }),
+  };
+}
+
+type FailureStage =
+  | "account-create"
+  | "project-create"
+  | "membership-grant"
+  | "membership-grant-existing-account";
+
+function failureRecoveryManifest(operatorTopomareUserId: string): MerginProvisioningManifest {
+  return MerginProvisioningManifestSchema.parse({
+    schemaVersion: 1,
+    providerNamespace: "mergin-ledger-failure-test",
+    merginOrigin: "https://mergin-ledger.example.com",
+    databaseCredentialFile: "/run/secrets/database.json",
+    ceAuditDatabaseCredentialFile: "/run/secrets/ce-audit-database.json",
+    operatorCredentialFile: "/run/secrets/operator.json",
+    operatorTopomareUserId,
+    workspaceName: "field",
+    accounts: [{
+      topomareUserId: TOPOMARE_ACCOUNT_ID,
+      credentialFile: "/run/secrets/account.json",
+      credentialSecretRef: "secret://tests/mergin/ledger-account",
+      state: "active",
+      disableReason: null,
+    }],
+    projects: [{
+      localProjectId: "rockdev-field",
+      projectName: "rockdev",
+      fieldSchemaVersion: "rockdev-field-v1",
+      state: "active",
+      disableReason: null,
+      memberships: [{
+        topomareUserId: TOPOMARE_ACCOUNT_ID,
+        role: "writer",
+        state: "active",
+        revokeReason: null,
+      }],
+    }],
+  });
+}
+
+function failureRecoveryHarness(stage: FailureStage): {
+  pool: DatabasePool;
+  transport: MerginProvisioningTransport;
+  state: {
+    accessAllowed: boolean;
+    account: MerginAdminUser | null;
+    project: MerginProject | null;
+    memberPresent: boolean;
+    run: null | {
+      id: number;
+      manifest: Record<string, unknown>;
+      manifestSha256: string;
+      operationCount: number;
+      retirementOnly: boolean;
+      status: "SEALED" | "CE_VERIFIED" | "DB_FINALIZED";
+    };
+    operations: Map<string, {
+      id: number;
+      key: string;
+      type: string;
+      intent: Record<string, unknown>;
+      status: "PLANNED" | "CE_VERIFIED" | "DB_FINALIZED";
+      outcome: "APPLIED" | "COMPENSATED" | null;
+      ceEvidence: Record<string, unknown> | null;
+      compensatedCeEvidence: Record<string, unknown> | null;
+      plannedBy: string;
+    }>;
+    verificationActors: string[];
+    finalizations: string[];
+    mutationCheckpoints: string[];
+    driftCompensatedProjectOnFinalRead: boolean;
+    projectReadsAfterDriftArm: number;
+  };
+} {
+  const existingAccountGrant = stage === "membership-grant-existing-account";
+  const state = {
+    accessAllowed: true,
+    account: (existingAccountGrant ? adminUser() : null) as MerginAdminUser | null,
+    project: (existingAccountGrant ? project() : null) as MerginProject | null,
+    memberPresent: false,
+    run: null as null | {
+      id: number;
+      manifest: Record<string, unknown>;
+      manifestSha256: string;
+      operationCount: number;
+      retirementOnly: boolean;
+      status: "SEALED" | "CE_VERIFIED" | "DB_FINALIZED";
+    },
+    operations: new Map<string, {
+      id: number;
+      key: string;
+      type: string;
+      intent: Record<string, unknown>;
+      status: "PLANNED" | "CE_VERIFIED" | "DB_FINALIZED";
+      outcome: "APPLIED" | "COMPENSATED" | null;
+      ceEvidence: Record<string, unknown> | null;
+      compensatedCeEvidence: Record<string, unknown> | null;
+      plannedBy: string;
+    }>(),
+    verificationActors: [] as string[],
+    finalizations: [] as string[],
+    mutationCheckpoints: [] as string[],
+    driftCompensatedProjectOnFinalRead: false,
+    projectReadsAfterDriftArm: 0,
+  };
+  const operationById = (id: unknown) => [...state.operations.values()].find(
+    (operation) => operation.id === Number(id),
+  );
+
+  const query = vi.fn(async (sqlInput: string, values?: unknown[]) => {
+    const sql = sqlInput.replace(/\s+/gu, " ").trim();
+    if (sql.includes("SELECT current_user")) {
+      return { rows: [{
+        current_user: "topomare_owner",
+        current_database: "topomare",
+        migration_applied: true,
+      }] };
+    }
+    if (sql.includes("FROM rockdev.mergin_provisioning_runs") &&
+        sql.includes("status <> 'DB_FINALIZED'")) {
+      return { rows: state.run === null || state.run.status === "DB_FINALIZED" ? [] : [{
+        id: state.run.id,
+        manifest_sha256: state.run.manifestSha256,
+        manifest: state.run.manifest,
+        operation_count: state.run.operationCount,
+        retirement_only: state.run.retirementOnly,
+        status: state.run.status,
+      }] };
+    }
+    if (sql.includes("FROM rockdev.mergin_provisioning_operations") && sql.includes("ORDER BY operation_key")) {
+      return { rows: [...state.operations.values()].map((operation) => ({
+        id: operation.id,
+        operation_key: operation.key,
+        operation_type: operation.type,
+        intent: operation.intent,
+        status: operation.status,
+        outcome: operation.outcome,
+        ce_evidence: operation.ceEvidence,
+        compensated_ce_evidence: operation.compensatedCeEvidence,
+      })).sort((left, right) => left.operation_key.localeCompare(right.operation_key)) };
+    }
+    if (sql.includes("verify_mergin_provisioning_operation")) {
+      const operation = operationById(values?.[0]);
+      if (operation === undefined) throw new Error("unknown ledger operation verification");
+      const outcome = values?.[1] as "APPLIED" | "COMPENSATED";
+      const evidence = values?.[2] as Record<string, unknown>;
+      if (operation.outcome === "APPLIED" && outcome === "COMPENSATED") {
+        operation.compensatedCeEvidence = evidence;
+      } else if (operation.ceEvidence === null) {
+        operation.ceEvidence = evidence;
+      }
+      operation.status = "CE_VERIFIED";
+      operation.outcome = outcome;
+      state.verificationActors.push(String(values?.[3]));
+      return { rows: [{ operation_id: operation.id }] };
+    }
+    if (sql.includes("verify_mergin_provisioning_run")) {
+      if (state.run === null) throw new Error("missing ledger run verification");
+      state.run.status = "CE_VERIFIED";
+      state.verificationActors.push(String(values?.[1]));
+      return { rows: [{ run_id: state.run.id }] };
+    }
+    if (sql.includes("FROM iam.applications WHERE key = 'rockdev'")) {
+      return { rows: [{ enabled: true }] };
+    }
+    if (sql.includes("require_mergin_")) return { rows: [{}] };
+    if (sql.includes("FROM iam.users")) {
+      return { rows: [{
+        id: TOPOMARE_ACCOUNT_ID,
+        status: "ACTIVE",
+        can_launch: state.accessAllowed,
+        can_view: state.accessAllowed,
+      }] };
+    }
+    if (sql.startsWith("SELECT user_id::text FROM rockdev.mergin_account_projections")) {
+      return { rows: existingAccountGrant ? [{ user_id: TOPOMARE_ACCOUNT_ID }] : [] };
+    }
+    if (sql.startsWith("SELECT id FROM rockdev.mergin_projects")) {
+      return { rows: existingAccountGrant ? [{ id: "rockdev-field" }] : [] };
+    }
+    if (sql.startsWith("SELECT user_id::text FROM rockdev.mergin_project_memberships")) {
+      return { rows: [] };
+    }
+    if (sql.includes("FROM rockdev.mergin_account_projections")) {
+      return { rows: existingAccountGrant ? [{
+        user_id: TOPOMARE_ACCOUNT_ID,
+        provider_namespace: "mergin-ledger-failure-test",
+        upstream_user_id: String(ACCOUNT_ID),
+        mergin_username: accountUsername,
+        credential_secret_ref: "secret://tests/mergin/ledger-account",
+        provisioned_by_user_id: HISTORICAL_OPERATOR_ID,
+        active: true,
+        revocation_reason: null,
+      }] : [] };
+    }
+    if (sql.includes("FROM rockdev.mergin_projects")) {
+      return { rows: existingAccountGrant ? [{
+        id: "rockdev-field",
+        provider_namespace: "mergin-ledger-failure-test",
+        upstream_project_id: PROJECT_ID,
+        project_path: "field/rockdev",
+        field_schema_version: "rockdev-field-v1",
+        registrar_user_id: HISTORICAL_OPERATOR_ID,
+        enabled: true,
+        disable_reason: null,
+      }] : [] };
+    }
+    if (sql.includes("FROM rockdev.mergin_project_memberships")) {
+      return { rows: [] };
+    }
+    throw new Error(`unexpected recovery pool query: ${sql}`);
+  });
+
+  const ledgerClient = {
+    query: vi.fn(async (sqlInput: string, values?: unknown[]) => {
+      const sql = sqlInput.replace(/\s+/gu, " ").trim();
+      if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+      if (sql.includes("begin_mergin_provisioning_run")) {
+        state.run = {
+          id: 501,
+          manifest: values?.[1] as Record<string, unknown>,
+          manifestSha256: merginProvisioningManifestSha256(
+            failureRecoveryManifest(TOPOMARE_OPERATOR_ID),
+          ),
+          operationCount: Number(values?.[4]),
+          retirementOnly: Boolean(values?.[5]),
+          status: "SEALED",
+        };
+        return { rows: [{ run_id: 501 }] };
+      }
+      if (sql.includes("plan_mergin_provisioning_operation")) {
+        const key = String(values?.[1]);
+        const operation = {
+          id: 600 + state.operations.size,
+          key,
+          type: String(values?.[2]),
+          intent: values?.[3] as Record<string, unknown>,
+          status: "PLANNED" as const,
+          outcome: null,
+          ceEvidence: null,
+          compensatedCeEvidence: null,
+          plannedBy: String(values?.[4]),
+        };
+        state.operations.set(key, operation);
+        return { rows: [{ operation_id: operation.id }] };
+      }
+      if (sql.includes("seal_mergin_provisioning_run")) return { rows: [{ run_id: 501 }] };
+      if (sql.includes("FROM rockdev.mergin_provisioning_operations")) {
+        return { rows: [...state.operations.values()].map((operation) => ({
+          id: operation.id,
+          operation_key: operation.key,
+          operation_type: operation.type,
+          intent: operation.intent,
+          status: operation.status,
+          outcome: operation.outcome,
+          ce_evidence: operation.ceEvidence,
+          compensated_ce_evidence: operation.compensatedCeEvidence,
+        })).sort((left, right) => left.operation_key.localeCompare(right.operation_key)) };
+      }
+      throw new Error(`unexpected recovery ledger query: ${sql}`);
+    }),
+    release: vi.fn(),
+  };
+
+  const compensationClient = {
+    query: vi.fn(async (sqlInput: string, values?: unknown[]) => {
+      const sql = sqlInput.replace(/\s+/gu, " ").trim();
+      if (sql.startsWith("BEGIN") || sql.includes("pg_advisory_xact_lock") ||
+          sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+      let operationId: unknown;
+      if (sql.includes("apply_disabled_mergin_account_projection")) operationId = values?.[6];
+      if (sql.includes("register_disabled_mergin_project")) operationId = values?.[10];
+      if (sql.includes("finalize_compensated_mergin_provisioning_operation")) {
+        operationId = values?.[0];
+      }
+      if (operationId !== undefined) {
+        const operation = operationById(operationId);
+        if (operation === undefined) throw new Error("unknown compensation finalization");
+        operation.status = "DB_FINALIZED";
+        state.finalizations.push(operation.key);
+        return { rows: [{}] };
+      }
+      if (sql.includes("finalize_mergin_provisioning_run")) {
+        if (state.run === null) throw new Error("missing compensation run");
+        state.run.status = "DB_FINALIZED";
+        state.finalizations.push("run");
+        return { rows: [{}] };
+      }
+      throw new Error(`unexpected compensation query: ${sql}`);
+    }),
+    release: vi.fn(),
+  };
+
+  let connectCount = 0;
+  const connect = vi.fn(async () => {
+    connectCount += 1;
+    if (connectCount === 1 || connectCount === 3) return globalLockClient();
+    if (connectCount === 2) return ledgerClient;
+    if (connectCount === 4) return compensationClient;
+    throw new Error(`unexpected recovery connection ${String(connectCount)}`);
+  });
+
+  let failed = false;
+  const transport: MerginProvisioningTransport = {
+    prepareOperator: vi.fn().mockResolvedValue({
+      upstreamUserId: OPERATOR_ID,
+      username: "operator",
+      workspaceId: 11,
+      token: ADMIN_TOKEN,
+    }),
+    readAccount: vi.fn(async () => state.account),
+    createAccount: vi.fn(async () => {
+      state.mutationCheckpoints.push(`${state.run?.status}:${String(state.operations.size)}`);
+      state.account = adminUser();
+      if (stage === "account-create" && !failed) {
+        failed = true;
+        throw new Error("injected failure after CE account create");
+      }
+      return state.account;
+    }),
+    verifyAccountCredential: vi.fn().mockResolvedValue(undefined),
+    disableAccount: vi.fn(async () => {
+      state.account = adminUser(false);
+      return state.account;
+    }),
+    listManagedAccounts: vi.fn(async () => state.account === null ? [] : [state.account]),
+    listWorkspaceProjects: vi.fn(async () => state.project === null ? [] : [state.project]),
+    readProject: vi.fn(async () => {
+      if (state.driftCompensatedProjectOnFinalRead) {
+        state.projectReadsAfterDriftArm += 1;
+        if (state.projectReadsAfterDriftArm >= 3 && state.project !== null) {
+          return { ...state.project, access: { public: true } };
+        }
+      }
+      return state.project;
+    }),
+    createProject: vi.fn(async () => {
+      state.mutationCheckpoints.push(`${state.run?.status}:${String(state.operations.size)}`);
+      state.project = project();
+      if (stage === "project-create" && !failed) {
+        failed = true;
+        throw new Error("injected failure after CE project create");
+      }
+      return state.project;
+    }),
+    listProjectMembers: vi.fn(async () => [owner(), ...(state.memberPresent ? [member()] : [])]),
+    addProjectMember: vi.fn(async () => {
+      state.mutationCheckpoints.push(`${state.run?.status}:${String(state.operations.size)}`);
+      state.memberPresent = true;
+      if ((stage === "membership-grant" || existingAccountGrant) && !failed) {
+        failed = true;
+        throw new Error("injected failure after CE membership grant");
+      }
+      return member();
+    }),
+    removeProjectMember: vi.fn(async () => {
+      state.memberPresent = false;
+    }),
+  };
+
+  return {
+    pool: { query, connect } as unknown as DatabasePool,
+    transport,
+    state,
+  };
+}
+
+function retirementRecoveryManifest(operatorTopomareUserId: string): MerginProvisioningManifest {
+  return MerginProvisioningManifestSchema.parse({
+    ...failureRecoveryManifest(operatorTopomareUserId),
+    accounts: [{
+      ...failureRecoveryManifest(operatorTopomareUserId).accounts[0]!,
+      state: "disabled",
+      disableReason: "field account retired",
+    }],
+    projects: [{
+      ...failureRecoveryManifest(operatorTopomareUserId).projects[0]!,
+      state: "disabled",
+      disableReason: "field project retired",
+      memberships: [{
+        ...failureRecoveryManifest(operatorTopomareUserId).projects[0]!.memberships[0]!,
+        state: "revoked",
+        revokeReason: "field assignment retired",
+      }],
+    }],
+  });
+}
+
+function retirementRecoveryHarness(stage: "membership-revoke" | "account-disable"): {
+  pool: DatabasePool;
+  transport: MerginProvisioningTransport;
+  state: {
+    account: MerginAdminUser;
+    memberPresent: boolean;
+    accountRow: Record<string, unknown>;
+    projectRow: Record<string, unknown>;
+    membershipRow: Record<string, unknown>;
+    runStatus: "NONE" | "SEALED" | "CE_VERIFIED" | "DB_FINALIZED";
+    manifest: Record<string, unknown> | null;
+    manifestSha256: string;
+    operations: Map<string, {
+      id: number;
+      key: string;
+      type: string;
+      intent: Record<string, unknown>;
+      status: "PLANNED" | "CE_VERIFIED" | "DB_FINALIZED";
+      outcome: "APPLIED" | "COMPENSATED" | null;
+      ceEvidence: Record<string, unknown> | null;
+      plannedBy: string;
+    }>;
+    verificationActors: string[];
+  };
+} {
+  const state = {
+    account: adminUser(),
+    memberPresent: true,
+    accountRow: {
+      user_id: TOPOMARE_ACCOUNT_ID,
+      provider_namespace: "mergin-ledger-failure-test",
+      upstream_user_id: String(ACCOUNT_ID),
+      mergin_username: accountUsername,
+      credential_secret_ref: "secret://tests/mergin/ledger-account",
+      provisioned_by_user_id: HISTORICAL_OPERATOR_ID,
+      active: true,
+      revocation_reason: null,
+    } as Record<string, unknown>,
+    projectRow: {
+      id: "rockdev-field",
+      provider_namespace: "mergin-ledger-failure-test",
+      upstream_project_id: PROJECT_ID,
+      project_path: "field/rockdev",
+      field_schema_version: "rockdev-field-v1",
+      registrar_user_id: HISTORICAL_OPERATOR_ID,
+      enabled: true,
+      disable_reason: null,
+    } as Record<string, unknown>,
+    membershipRow: {
+      project_id: "rockdev-field",
+      user_id: TOPOMARE_ACCOUNT_ID,
+      upstream_user_id: String(ACCOUNT_ID),
+      mergin_username: accountUsername,
+      role: "writer",
+      granted_by_user_id: HISTORICAL_OPERATOR_ID,
+      active: true,
+      revocation_reason: null,
+    } as Record<string, unknown>,
+    runStatus: "NONE" as "NONE" | "SEALED" | "CE_VERIFIED" | "DB_FINALIZED",
+    manifest: null as Record<string, unknown> | null,
+    manifestSha256: merginProvisioningManifestSha256(
+      retirementRecoveryManifest(TOPOMARE_OPERATOR_ID),
+    ),
+    operations: new Map<string, {
+      id: number;
+      key: string;
+      type: string;
+      intent: Record<string, unknown>;
+      status: "PLANNED" | "CE_VERIFIED" | "DB_FINALIZED";
+      outcome: "APPLIED" | "COMPENSATED" | null;
+      ceEvidence: Record<string, unknown> | null;
+      plannedBy: string;
+    }>(),
+    verificationActors: [] as string[],
+  };
+  const operationById = (value: unknown) => [...state.operations.values()].find(
+    (operation) => operation.id === Number(value),
+  );
+  const operationRows = () => [...state.operations.values()].map((operation) => ({
+    id: operation.id,
+    operation_key: operation.key,
+    operation_type: operation.type,
+    intent: operation.intent,
+    status: operation.status,
+    outcome: operation.outcome,
+    ce_evidence: operation.ceEvidence,
+    compensated_ce_evidence: null,
+  })).sort((left, right) => left.operation_key.localeCompare(right.operation_key));
+
+  const query = vi.fn(async (sqlInput: string, values?: unknown[]) => {
+    const sql = sqlInput.replace(/\s+/gu, " ").trim();
+    if (sql.includes("SELECT current_user")) {
+      return { rows: [{ current_user: "topomare_owner", current_database: "topomare", migration_applied: true }] };
+    }
+    if (sql.includes("FROM rockdev.mergin_provisioning_runs") &&
+        sql.includes("status <> 'DB_FINALIZED'")) {
+      return { rows: state.runStatus === "NONE" || state.runStatus === "DB_FINALIZED" ? [] : [{
+        id: 701,
+        manifest_sha256: state.manifestSha256,
+        manifest: state.manifest,
+        operation_count: state.operations.size,
+        retirement_only: true,
+        status: state.runStatus,
+      }] };
+    }
+    if (sql.includes("FROM rockdev.mergin_provisioning_operations") && sql.includes("ORDER BY operation_key")) {
+      return { rows: operationRows() };
+    }
+    if (sql.includes("verify_mergin_provisioning_operation")) {
+      const operation = operationById(values?.[0]);
+      if (operation === undefined) throw new Error("unknown retirement operation");
+      operation.status = "CE_VERIFIED";
+      operation.outcome = values?.[1] as "APPLIED";
+      operation.ceEvidence = values?.[2] as Record<string, unknown>;
+      state.verificationActors.push(String(values?.[3]));
+      return { rows: [{}] };
+    }
+    if (sql.includes("verify_mergin_provisioning_run")) {
+      state.runStatus = "CE_VERIFIED";
+      state.verificationActors.push(String(values?.[1]));
+      return { rows: [{}] };
+    }
+    if (sql.includes("FROM iam.applications WHERE key = 'rockdev'")) {
+      return { rows: [{ enabled: false }] };
+    }
+    if (sql.includes("require_mergin_")) return { rows: [{}] };
+    if (sql.includes("FROM iam.users")) {
+      return { rows: [{ id: TOPOMARE_ACCOUNT_ID, status: "ACTIVE", can_launch: false, can_view: false }] };
+    }
+    if (sql.startsWith("SELECT user_id::text FROM rockdev.mergin_account_projections")) {
+      return { rows: [{ user_id: TOPOMARE_ACCOUNT_ID }] };
+    }
+    if (sql.startsWith("SELECT id FROM rockdev.mergin_projects")) return { rows: [{ id: "rockdev-field" }] };
+    if (sql.startsWith("SELECT user_id::text FROM rockdev.mergin_project_memberships")) {
+      return { rows: [{ user_id: TOPOMARE_ACCOUNT_ID }] };
+    }
+    if (sql.includes("FROM rockdev.mergin_account_projections") && sql.includes("WHERE user_id")) {
+      return { rows: [state.accountRow] };
+    }
+    if (sql.includes("FROM rockdev.mergin_projects WHERE id")) return { rows: [state.projectRow] };
+    if (sql.includes("FROM rockdev.mergin_project_memberships") && sql.includes("AND user_id")) {
+      return { rows: [state.membershipRow] };
+    }
+    throw new Error(`unexpected retirement pool query: ${sql}`);
+  });
+
+  const ledgerClient = {
+    query: vi.fn(async (sqlInput: string, values?: unknown[]) => {
+      const sql = sqlInput.replace(/\s+/gu, " ").trim();
+      if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+      if (sql.includes("begin_mergin_provisioning_run")) {
+        if (state.runStatus === "NONE") {
+          state.runStatus = "SEALED";
+          state.manifest = values?.[1] as Record<string, unknown>;
+        }
+        return { rows: [{ run_id: 701 }] };
+      }
+      if (sql.includes("plan_mergin_provisioning_operation")) {
+        const key = String(values?.[1]);
+        const existing = state.operations.get(key);
+        if (existing !== undefined) return { rows: [{ operation_id: existing.id }] };
+        const operation = {
+          id: 800 + state.operations.size,
+          key,
+          type: String(values?.[2]),
+          intent: values?.[3] as Record<string, unknown>,
+          status: "PLANNED" as const,
+          outcome: null,
+          ceEvidence: null,
+          plannedBy: String(values?.[4]),
+        };
+        state.operations.set(key, operation);
+        return { rows: [{ operation_id: operation.id }] };
+      }
+      if (sql.includes("seal_mergin_provisioning_run")) return { rows: [{}] };
+      if (sql.includes("FROM rockdev.mergin_provisioning_operations")) return { rows: operationRows() };
+      throw new Error(`unexpected retirement ledger query: ${sql}`);
+    }),
+    release: vi.fn(),
+  };
+
+  const databaseClient = {
+    query: vi.fn(async (sqlInput: string, values?: unknown[]) => {
+      const sql = sqlInput.replace(/\s+/gu, " ").trim();
+      if (sql.startsWith("BEGIN") || sql.includes("pg_advisory_xact_lock") ||
+          sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+      if (sql.startsWith("SELECT EXISTS") && sql.includes("mergin_account_projections")) {
+        return { rows: [{ exists: true }] };
+      }
+      if (sql.startsWith("SELECT EXISTS") && sql.includes("mergin_projects")) {
+        return { rows: [{ exists: true }] };
+      }
+      if (sql.includes("SELECT active FROM rockdev.mergin_project_memberships")) {
+        return { rows: [{ active: state.membershipRow.active }] };
+      }
+      if (sql.includes("revoke_mergin_project_membership")) {
+        state.membershipRow.active = false;
+        state.membershipRow.revocation_reason = values?.[3];
+        const operation = operationById(values?.[4]);
+        if (operation !== undefined) operation.status = "DB_FINALIZED";
+        return { rows: [{}] };
+      }
+      if (sql.includes("disable_mergin_project")) {
+        state.projectRow.enabled = false;
+        state.projectRow.disable_reason = values?.[2];
+        return { rows: [{}] };
+      }
+      if (sql.includes("SELECT active FROM rockdev.mergin_account_projections")) {
+        return { rows: [{ active: state.accountRow.active }] };
+      }
+      if (sql.includes("disable_mergin_account_projection")) {
+        state.accountRow.active = false;
+        state.accountRow.revocation_reason = values?.[2];
+        const operation = operationById(values?.[3]);
+        if (operation !== undefined) operation.status = "DB_FINALIZED";
+        return { rows: [{}] };
+      }
+      if (sql.includes("finalize_mergin_provisioning_run")) {
+        state.runStatus = "DB_FINALIZED";
+        return { rows: [{}] };
+      }
+      throw new Error(`unexpected retirement database query: ${sql}`);
+    }),
+    release: vi.fn(),
+  };
+
+  let connectionCount = 0;
+  const connect = vi.fn(async () => {
+    connectionCount += 1;
+    if (connectionCount === 1 || connectionCount === 3) return globalLockClient();
+    if (connectionCount === 2 || connectionCount === 4) return ledgerClient;
+    if (connectionCount === 5) return databaseClient;
+    throw new Error(`unexpected retirement connection ${String(connectionCount)}`);
+  });
+
+  let failed = false;
+  const transport: MerginProvisioningTransport = {
+    prepareOperator: vi.fn().mockResolvedValue({
+      upstreamUserId: OPERATOR_ID,
+      username: "operator",
+      workspaceId: 11,
+      token: ADMIN_TOKEN,
+    }),
+    readAccount: vi.fn(async () => state.account),
+    createAccount: vi.fn(async () => state.account),
+    verifyAccountCredential: vi.fn().mockResolvedValue(undefined),
+    disableAccount: vi.fn(async () => {
+      state.account = adminUser(false);
+      if (stage === "account-disable" && !failed) {
+        failed = true;
+        throw new Error("injected failure after CE account disable");
+      }
+      return state.account;
+    }),
+    listManagedAccounts: vi.fn(async () => [state.account]),
+    listWorkspaceProjects: vi.fn(async () => [project()]),
+    readProject: vi.fn(async () => project()),
+    createProject: vi.fn(async () => project()),
+    listProjectMembers: vi.fn(async () => [
+      owner(),
+      ...(state.memberPresent && state.account.active ? [member()] : []),
+    ]),
+    addProjectMember: vi.fn(async () => member()),
+    removeProjectMember: vi.fn(async () => {
+      state.memberPresent = false;
+      if (stage === "membership-revoke" && !failed) {
+        failed = true;
+        throw new Error("injected failure after CE membership revoke");
+      }
+    }),
+  };
+
+  return { pool: { query, connect } as unknown as DatabasePool, transport, state };
 }
 
 describe("Mergin provisioning manifest and credentials", () => {
@@ -135,6 +872,7 @@ describe("Mergin provisioning manifest and credentials", () => {
       providerNamespace: "mergin-production",
       merginOrigin: "https://mergin.example.invalid",
       databaseCredentialFile: "/run/secrets/database.json",
+      ceAuditDatabaseCredentialFile: "/run/secrets/ce-audit-database.json",
       operatorCredentialFile: "/run/secrets/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -185,6 +923,28 @@ describe("Mergin provisioning manifest and credentials", () => {
         operatorTopomareUserId: "aa000000-0000-4000-8000-000000000001".toUpperCase(),
       }),
     ).toThrow(/lowercase/u);
+    expect(() =>
+      MerginProvisioningManifestSchema.parse({
+        ...base,
+        accounts: [{
+          ...base.accounts[0],
+          credentialSecretRef: "this-is-a-raw-password-looking-value-1234567890",
+        }],
+      }),
+    ).toThrow(/secret:\/\/ locator/u);
+    expect(() =>
+      MerginProvisioningManifestSchema.parse({
+        ...base,
+        accounts: [
+          base.accounts[0],
+          {
+            ...base.accounts[0],
+            topomareUserId: "91000000-0000-4000-8000-000000000003",
+            credentialFile: "/run/secrets/account-two.json",
+          },
+        ],
+      }),
+    ).toThrow(/independent credential secret reference/u);
   });
 
   it("accepts only regular mode-0600 JSON credential files", async () => {
@@ -230,6 +990,7 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
     const requests: Array<{ path: string; method: string; token: string | null; body: unknown }> = [];
     let accountExists = false;
     let accountActive = true;
+    let accountHasExtraWorkspace = false;
     let projectExists = false;
     let membershipExists = false;
     const fetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -253,13 +1014,7 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
         return json(login(ACCOUNT_ID, accountUsername, accountEmail, ACCOUNT_TOKEN));
       }
       if (url.pathname === "/app/admin/user/operator") {
-        return json({
-          id: OPERATOR_ID,
-          username: "operator",
-          email: "operator@example.invalid",
-          active: true,
-          is_admin: true,
-        });
+        return json(operatorAdminUser());
       }
       if (url.pathname === "/v1/user/profile") {
         if (headers.get("authorization") === `Bearer ${ADMIN_TOKEN}`) {
@@ -274,7 +1029,12 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
           id: ACCOUNT_ID,
           username: accountUsername,
           email: accountEmail,
-          workspaces: [{ id: 3, name: "field", role: "guest" }],
+          workspaces: [
+            { id: 3, name: "field", role: "guest" },
+            ...(accountHasExtraWorkspace
+              ? [{ id: 4, name: "other", role: "guest" }]
+              : []),
+          ],
         });
       }
       if (url.pathname === `/app/admin/user/${accountUsername}`) {
@@ -287,6 +1047,15 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
       if (url.pathname === "/v2/users" && method === "POST") {
         accountExists = true;
         return json({ id: ACCOUNT_ID, username: accountUsername, email: accountEmail }, 201);
+      }
+      if (url.pathname === "/app/admin/users") {
+        return json({
+          count: accountExists ? 2 : 1,
+          items: accountExists ? [operatorAdminUser(), adminUser(accountActive)] : [operatorAdminUser()],
+        });
+      }
+      if (url.pathname === "/v1/project/paginated") {
+        return json({ count: projectExists ? 1 : 0, projects: projectExists ? [project()] : [] });
       }
       if (url.pathname === "/v1/project/field" && method === "POST") {
         projectExists = true;
@@ -328,6 +1097,8 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
       token: ADMIN_TOKEN,
     });
     await expect(transport.readAccount(accountUsername)).resolves.toBeNull();
+    await expect(transport.listManagedAccounts()).resolves.toEqual([]);
+    await expect(transport.listWorkspaceProjects("field")).resolves.toEqual([]);
     await expect(
       transport.createAccount({
         username: accountUsername,
@@ -336,6 +1107,7 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
         workspaceId: 3,
       }),
     ).resolves.toMatchObject({ id: ACCOUNT_ID, username: accountUsername, active: true });
+    await expect(transport.listManagedAccounts()).resolves.toHaveLength(1);
     await expect(
       transport.verifyAccountCredential({
         username: accountUsername,
@@ -345,12 +1117,24 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
         workspaceName: "field",
       }),
     ).resolves.toBeUndefined();
+    accountHasExtraWorkspace = true;
+    await expect(
+      transport.verifyAccountCredential({
+        username: accountUsername,
+        email: accountEmail,
+        password: "account-password",
+        upstreamUserId: ACCOUNT_ID,
+        workspaceName: "field",
+      }),
+    ).rejects.toMatchObject({ code: "account_workspace_identity_mismatch" });
+    accountHasExtraWorkspace = false;
     await expect(transport.readProject("field", "rockdev")).resolves.toBeNull();
     await expect(transport.createProject("field", "rockdev")).resolves.toMatchObject({
       id: PROJECT_ID,
       version: "v0",
       files: [],
     });
+    await expect(transport.listWorkspaceProjects("field")).resolves.toHaveLength(1);
     await expect(
       transport.addProjectMember({
         upstreamProjectId: PROJECT_ID,
@@ -423,6 +1207,302 @@ describe("Mergin CE 2025.7.3 provisioning transport", () => {
 });
 
 describe("Mergin provisioning orchestration", () => {
+  it.each([
+    "account-create",
+    "project-create",
+    "membership-grant",
+  ] as const)(
+    "compensates a sealed run after an interrupted %s mutation under a successor admin",
+    async (stage) => {
+      const { pool, transport, state } = failureRecoveryHarness(stage);
+      const accountCredentials = new Map([
+        [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+      ]);
+      const firstManifest = failureRecoveryManifest(HISTORICAL_OPERATOR_ID);
+      await expect(new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
+        manifest: firstManifest,
+        operatorCredential: { login: "operator", password: "o".repeat(32) },
+        accountCredentials,
+        mode: "apply",
+      })).rejects.toThrow(/injected failure after CE/u);
+
+      expect(state.run?.status).toBe("SEALED");
+      expect(state.operations.size).toBe(3);
+      expect([...state.operations.values()].map((operation) => operation.plannedBy)).toEqual([
+        HISTORICAL_OPERATOR_ID,
+        HISTORICAL_OPERATOR_ID,
+        HISTORICAL_OPERATOR_ID,
+      ]);
+      expect(state.mutationCheckpoints.every((checkpoint) => checkpoint === "SEALED:3")).toBe(true);
+
+      state.accessAllowed = false;
+      const successorManifest = failureRecoveryManifest(TOPOMARE_OPERATOR_ID);
+      await expect(new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
+        manifest: successorManifest,
+        operatorCredential: { login: "operator", password: "o".repeat(32) },
+        accountCredentials,
+        mode: "apply",
+      })).rejects.toThrow(/safely compensated and finalized/u);
+
+      expect(state.run?.status).toBe("DB_FINALIZED");
+      expect(state.account?.active).toBe(false);
+      expect(state.memberPresent).toBe(false);
+      expect([...state.operations.values()].every(
+        (operation) => operation.status === "DB_FINALIZED" && operation.outcome === "COMPENSATED",
+      )).toBe(true);
+      expect(state.finalizations).toEqual([
+        `account:create:${TOPOMARE_ACCOUNT_ID}`,
+        `membership:grant:rockdev-field:${TOPOMARE_ACCOUNT_ID}`,
+        "project:create:rockdev-field",
+        "run",
+      ]);
+      expect(state.verificationActors).toContain(TOPOMARE_OPERATOR_ID);
+      expect([...state.operations.values()].map((operation) => operation.plannedBy)).toEqual([
+        HISTORICAL_OPERATOR_ID,
+        HISTORICAL_OPERATOR_ID,
+        HISTORICAL_OPERATOR_ID,
+      ]);
+      if (stage === "account-create") {
+        expect(state.project).toBeNull();
+      } else {
+        expect(state.project?.id).toBe(PROJECT_ID);
+      }
+    },
+  );
+
+  it("retires a pre-existing account and all CE access before compensating a failed grant", async () => {
+    const { pool, transport, state } = failureRecoveryHarness(
+      "membership-grant-existing-account",
+    );
+    const credentials = new Map([
+      [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+    ]);
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(HISTORICAL_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/injected failure after CE membership grant/u);
+    expect(state.operations.size).toBe(1);
+    expect(state.memberPresent).toBe(true);
+    expect(state.account?.active).toBe(true);
+
+    state.accessAllowed = false;
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(TOPOMARE_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/safely compensated and finalized/u);
+
+    expect(state.run?.status).toBe("DB_FINALIZED");
+    expect(state.memberPresent).toBe(false);
+    expect(state.account?.active).toBe(false);
+    expect([...state.operations.values()]).toEqual([
+      expect.objectContaining({
+        key: `membership:grant:rockdev-field:${TOPOMARE_ACCOUNT_ID}`,
+        status: "DB_FINALIZED",
+        outcome: "COMPENSATED",
+        ceEvidence: expect.objectContaining({
+          accountActive: false,
+          allWorkspaceProjectAccessAbsent: true,
+          present: false,
+        }),
+      }),
+    ]);
+    expect(state.finalizations).toEqual([
+      `membership:grant:rockdev-field:${TOPOMARE_ACCOUNT_ID}`,
+      "run",
+    ]);
+  });
+
+  it("refuses compensated project finalization when the exact private identity changes", async () => {
+    const { pool, transport, state } = failureRecoveryHarness("project-create");
+    const credentials = new Map([
+      [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+    ]);
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(HISTORICAL_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/injected failure after CE project create/u);
+
+    state.accessAllowed = false;
+    state.driftCompensatedProjectOnFinalRead = true;
+    await expect(new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest: failureRecoveryManifest(TOPOMARE_OPERATOR_ID),
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: credentials,
+      mode: "apply",
+    })).rejects.toThrow(/compensated Mergin project changed before DB finalization/u);
+
+    expect(state.run?.status).toBe("SEALED");
+    expect(state.finalizations).toEqual([]);
+  });
+
+  it.each(["membership-revoke", "account-disable"] as const)(
+    "resumes an interrupted %s mutation while Rockdev is globally disabled",
+    async (stage) => {
+      const { pool, transport, state } = retirementRecoveryHarness(stage);
+      const credentials = new Map([[TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }]]);
+      await expect(new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
+        manifest: retirementRecoveryManifest(HISTORICAL_OPERATOR_ID),
+        operatorCredential: { login: "operator", password: "o".repeat(32) },
+        accountCredentials: credentials,
+        mode: "apply",
+      })).rejects.toThrow(/injected failure after CE/u);
+
+      expect(state.runStatus).toBe("SEALED");
+      expect(state.operations.size).toBe(2);
+      expect([...state.operations.values()].every(
+        (operation) => operation.plannedBy === HISTORICAL_OPERATOR_ID,
+      )).toBe(true);
+
+      const report = await new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
+        manifest: retirementRecoveryManifest(TOPOMARE_OPERATOR_ID),
+        operatorCredential: { login: "operator", password: "o".repeat(32) },
+        accountCredentials: credentials,
+        mode: "apply",
+      });
+
+      expect(report.verified).toBe(true);
+      expect(state.runStatus).toBe("DB_FINALIZED");
+      expect(state.account.active).toBe(false);
+      expect(state.memberPresent).toBe(false);
+      expect(state.accountRow).toMatchObject({
+        active: false,
+        revocation_reason: "field account retired",
+      });
+      expect(state.membershipRow).toMatchObject({
+        active: false,
+        revocation_reason: "field assignment retired",
+      });
+      expect(state.projectRow).toMatchObject({
+        enabled: false,
+        disable_reason: "field project retired",
+      });
+      expect([...state.operations.values()].every(
+        (operation) => operation.status === "DB_FINALIZED" && operation.outcome === "APPLIED",
+      )).toBe(true);
+      expect([...state.operations.values()].every(
+        (operation) => operation.plannedBy === HISTORICAL_OPERATOR_ID,
+      )).toBe(true);
+      expect(state.verificationActors).toContain(TOPOMARE_OPERATOR_ID);
+    },
+  );
+
+  it.each([false, true])(
+    "detects a latent direct ACL for a %s disabled-account reactivation state",
+    async (reactivated) => {
+      const { pool, transport, state } = retirementRecoveryHarness("membership-revoke");
+      state.account = adminUser(reactivated);
+      state.memberPresent = true;
+      state.accountRow.active = false;
+      state.accountRow.revocation_reason = "field account retired";
+      state.projectRow.enabled = false;
+      state.projectRow.disable_reason = "field project retired";
+      state.membershipRow.active = false;
+      state.membershipRow.revocation_reason = "field assignment retired";
+      const auditInventory: MerginCeAuditInventory = {
+        readSnapshot: vi.fn(async () => ({
+          managedAccounts: [{
+            upstream_user_id: ACCOUNT_ID,
+            username: accountUsername,
+            email: accountEmail,
+            active: reactivated,
+            is_admin: false,
+          }],
+          activeAdmins: [{
+            upstream_user_id: OPERATOR_ID,
+            username: "operator",
+            email: "operator@example.invalid",
+            active: true,
+            is_admin: true,
+          }],
+          projects: [{
+            upstream_project_id: PROJECT_ID,
+            name: "rockdev",
+            workspace_id: 1 as const,
+            creator_id: OPERATOR_ID,
+            creator_username: "operator",
+            latest_version: 0,
+            public: false,
+            removed: false,
+            storage_present: true,
+          }],
+          directAcls: [
+            {
+              upstream_project_id: PROJECT_ID,
+              upstream_user_id: OPERATOR_ID,
+              username: "operator",
+              email: "operator@example.invalid",
+              user_active: true,
+              user_is_admin: true,
+              direct_project_role: "owner" as const,
+            },
+            {
+              upstream_project_id: PROJECT_ID,
+              upstream_user_id: ACCOUNT_ID,
+              username: accountUsername,
+              email: accountEmail,
+              user_active: reactivated,
+              user_is_admin: false,
+              direct_project_role: "writer" as const,
+            },
+          ],
+        })),
+      };
+
+      await expect(new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventory,
+      ).run({
+        manifest: retirementRecoveryManifest(TOPOMARE_OPERATOR_ID),
+        operatorCredential: { login: "operator", password: "o".repeat(32) },
+        accountCredentials: new Map([
+          [TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }],
+        ]),
+        mode: "check",
+      })).rejects.toThrow(/unapplied action/u);
+      expect(transport.removeProjectMember).not.toHaveBeenCalled();
+      expect(auditInventory.readSnapshot).toHaveBeenCalled();
+    },
+  );
+
   it("rejects a runtime database credential before contacting CE", async () => {
     const pool = {
       query: vi.fn().mockResolvedValue({
@@ -442,6 +1522,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -450,7 +1531,11 @@ describe("Mergin provisioning orchestration", () => {
     });
 
     await expect(
-      new MerginProvisioningService(pool, transport).run({
+      new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
         manifest,
         operatorCredential: { login: "operator", password: "operator-password" },
         accountCredentials: new Map(),
@@ -483,6 +1568,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -491,7 +1577,11 @@ describe("Mergin provisioning orchestration", () => {
     });
 
     await expect(
-      new MerginProvisioningService(pool, transport).run({
+      new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
         manifest,
         operatorCredential: { login: "operator", password: "operator-password" },
         accountCredentials: new Map(),
@@ -516,6 +1606,9 @@ describe("Mergin provisioning orchestration", () => {
           ],
         };
       }
+      if (/FROM iam\.applications WHERE key = 'rockdev'/u.test(sql)) {
+        return { rows: [{ enabled: true }] };
+      }
       if (/require_mergin_provisioning_admin/u.test(sql)) {
         throw new Error("Mergin provisioner lacks effective rockdev.admin permission");
       }
@@ -532,6 +1625,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -540,7 +1634,11 @@ describe("Mergin provisioning orchestration", () => {
     });
 
     await expect(
-      new MerginProvisioningService(pool, transport).run({
+        new MerginProvisioningService(
+          pool,
+          transport,
+          auditInventoryForTransport(transport),
+        ).run({
         manifest,
         operatorCredential: { login: "operator", password: "operator-password" },
         accountCredentials: new Map(),
@@ -563,6 +1661,9 @@ describe("Mergin provisioning orchestration", () => {
           ],
         };
       }
+      if (/FROM iam\.applications WHERE key = 'rockdev'/u.test(sql)) {
+        return { rows: [{ enabled: true }] };
+      }
       if (/require_mergin_provisioning_admin/u.test(sql)) return { rows: [{}] };
       if (/FROM rockdev\.mergin_account_projections[\s\S]*provider_namespace/u.test(sql)) {
         return { rows: [{ user_id: TOPOMARE_ACCOUNT_ID }] };
@@ -580,6 +1681,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -588,7 +1690,11 @@ describe("Mergin provisioning orchestration", () => {
     });
 
     await expect(
-      new MerginProvisioningService(pool, transport).run({
+      new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
         manifest,
         operatorCredential: { login: "operator", password: "operator-password" },
         accountCredentials: new Map(),
@@ -602,7 +1708,30 @@ describe("Mergin provisioning orchestration", () => {
     { label: "missing", userRows: [] },
     {
       label: "suspended",
-      userRows: [{ id: TOPOMARE_ACCOUNT_ID, status: "SUSPENDED" }],
+      userRows: [{
+        id: TOPOMARE_ACCOUNT_ID,
+        status: "SUSPENDED",
+        can_launch: true,
+        can_view: true,
+      }],
+    },
+    {
+      label: "ungranted",
+      userRows: [{
+        id: TOPOMARE_ACCOUNT_ID,
+        status: "ACTIVE",
+        can_launch: false,
+        can_view: false,
+      }],
+    },
+    {
+      label: "deny-wins",
+      userRows: [{
+        id: TOPOMARE_ACCOUNT_ID,
+        status: "ACTIVE",
+        can_launch: true,
+        can_view: false,
+      }],
     },
   ])("rejects a $label active Topomare account before contacting CE", async ({ userRows }) => {
     const query = vi.fn(async (sql: string) => {
@@ -616,6 +1745,9 @@ describe("Mergin provisioning orchestration", () => {
             },
           ],
         };
+      }
+      if (/FROM iam\.applications WHERE key = 'rockdev'/u.test(sql)) {
+        return { rows: [{ enabled: true }] };
       }
       if (/require_mergin_provisioning_admin/u.test(sql)) return { rows: [{}] };
       if (/FROM iam\.users/u.test(sql)) return { rows: userRows };
@@ -632,6 +1764,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -648,7 +1781,11 @@ describe("Mergin provisioning orchestration", () => {
     });
 
     await expect(
-      new MerginProvisioningService(pool, transport).run({
+        new MerginProvisioningService(
+          pool,
+          transport,
+          auditInventoryForTransport(transport),
+        ).run({
         manifest,
         operatorCredential: { login: "operator", password: "operator-password" },
         accountCredentials: new Map([
@@ -660,7 +1797,7 @@ describe("Mergin provisioning orchestration", () => {
     expect(prepareOperator).not.toHaveBeenCalled();
   });
 
-  it("refuses to adopt an unregistered upstream project after native empty v0", async () => {
+  it("refuses to adopt an untracked upstream native-v0 project", async () => {
     const query = vi.fn(async (sql: string) => {
       if (/SELECT current_user/u.test(sql)) {
         return {
@@ -673,8 +1810,34 @@ describe("Mergin provisioning orchestration", () => {
           ],
         };
       }
+      if (/FROM iam\.applications WHERE key = 'rockdev'/u.test(sql)) {
+        return { rows: [{ enabled: true }] };
+      }
+      if (/require_mergin_provisioning_admin/u.test(sql)) return { rows: [{}] };
       if (/FROM iam\.users/u.test(sql)) {
-        return { rows: [{ id: TOPOMARE_ACCOUNT_ID, status: "ACTIVE" }] };
+        return {
+          rows: [{
+            id: TOPOMARE_ACCOUNT_ID,
+            status: "ACTIVE",
+            can_launch: true,
+            can_view: true,
+          }],
+        };
+      }
+      if (/SELECT user_id::text\s+FROM rockdev\.mergin_account_projections/u.test(sql)) {
+        return { rows: [{ user_id: TOPOMARE_ACCOUNT_ID }] };
+      }
+      if (/FROM rockdev\.mergin_account_projections/u.test(sql) && /WHERE user_id/u.test(sql)) {
+        return { rows: [{
+          user_id: TOPOMARE_ACCOUNT_ID,
+          provider_namespace: "mergin-test",
+          upstream_user_id: String(ACCOUNT_ID),
+          mergin_username: accountUsername,
+          credential_secret_ref: "secret://mergin/test/account",
+          provisioned_by_user_id: HISTORICAL_OPERATOR_ID,
+          active: true,
+          revocation_reason: null,
+        }] };
       }
       return { rows: [] };
     });
@@ -693,11 +1856,9 @@ describe("Mergin provisioning orchestration", () => {
       createAccount: vi.fn(),
       verifyAccountCredential: vi.fn(),
       disableAccount: vi.fn(),
-      readProject: vi.fn().mockResolvedValue({
-        ...(project() as Record<string, unknown>),
-        version: "v1",
-        files: [{ path: "rockdev.gpkg" }],
-      }),
+      listManagedAccounts: vi.fn().mockResolvedValue([adminUser()]),
+      listWorkspaceProjects: vi.fn().mockResolvedValue([project()]),
+      readProject: vi.fn().mockResolvedValue(project()),
       createProject: vi.fn(),
       listProjectMembers: vi.fn(),
       addProjectMember: vi.fn(),
@@ -708,6 +1869,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -733,7 +1895,11 @@ describe("Mergin provisioning orchestration", () => {
     });
 
     await expect(
-      new MerginProvisioningService(pool, transport).run({
+      new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
         manifest,
         operatorCredential: { login: "operator", password: "operator-password" },
         accountCredentials: new Map([
@@ -741,8 +1907,9 @@ describe("Mergin provisioning orchestration", () => {
         ]),
         mode: "dry-run",
       }),
-    ).rejects.toThrow(/project identity conflicts/u);
-    expect(transport.listProjectMembers).not.toHaveBeenCalled();
+    ).rejects.toThrow(/separately reviewed offline cleanup/u);
+    expect(transport.createProject).not.toHaveBeenCalled();
+    expect(transport.removeProjectMember).not.toHaveBeenCalled();
   });
 
   it("rejects inherited workspace project access outside the declared collaborator set", async () => {
@@ -757,6 +1924,25 @@ describe("Mergin provisioning orchestration", () => {
             },
           ],
         };
+      }
+      if (/FROM iam\.applications WHERE key = 'rockdev'/u.test(sql)) {
+        return { rows: [{ enabled: true }] };
+      }
+      if (/require_mergin_provisioning_admin/u.test(sql)) return { rows: [{}] };
+      if (/SELECT id FROM rockdev\.mergin_projects/u.test(sql)) {
+        return { rows: [{ id: "rockdev-field" }] };
+      }
+      if (/FROM rockdev\.mergin_projects WHERE id/u.test(sql)) {
+        return { rows: [{
+          id: "rockdev-field",
+          provider_namespace: "mergin-test",
+          upstream_project_id: PROJECT_ID,
+          project_path: "field/rockdev",
+          field_schema_version: "rockdev-field-v1",
+          registrar_user_id: HISTORICAL_OPERATOR_ID,
+          enabled: true,
+          disable_reason: null,
+        }] };
       }
       return { rows: [] };
     });
@@ -775,6 +1961,8 @@ describe("Mergin provisioning orchestration", () => {
       createAccount: vi.fn(),
       verifyAccountCredential: vi.fn(),
       disableAccount: vi.fn(),
+      listManagedAccounts: vi.fn().mockResolvedValue([]),
+      listWorkspaceProjects: vi.fn().mockResolvedValue([project()]),
       readProject: vi.fn().mockResolvedValue(project()),
       createProject: vi.fn(),
       listProjectMembers: vi.fn().mockResolvedValue([
@@ -796,6 +1984,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -813,7 +2002,11 @@ describe("Mergin provisioning orchestration", () => {
     });
 
     await expect(
-      new MerginProvisioningService(pool, transport).run({
+        new MerginProvisioningService(
+          pool,
+          transport,
+          auditInventoryForTransport(transport),
+        ).run({
         manifest,
         operatorCredential: { login: "operator", password: "operator-password" },
         accountCredentials: new Map(),
@@ -824,11 +2017,231 @@ describe("Mergin provisioning orchestration", () => {
     expect(transport.removeProjectMember).not.toHaveBeenCalled();
   });
 
+  it.each(["account", "project"] as const)(
+    "rejects an undeclared managed CE %s before mutation",
+    async (drift) => {
+      const query = vi.fn(async (sql: string) => {
+        if (/SELECT current_user/u.test(sql)) {
+          return {
+            rows: [{
+              current_user: "topomare_owner",
+              current_database: "topomare",
+              migration_applied: true,
+            }],
+          };
+        }
+        if (/FROM iam\.applications WHERE key = 'rockdev'/u.test(sql)) {
+          return { rows: [{ enabled: true }] };
+        }
+        if (/require_mergin_provisioning_admin/u.test(sql)) return { rows: [{}] };
+        return { rows: [] };
+      });
+      const pool = {
+        query,
+        connect: vi.fn().mockResolvedValue(globalLockClient()),
+      } as unknown as DatabasePool;
+      const transport: MerginProvisioningTransport = {
+        prepareOperator: vi.fn().mockResolvedValue({
+          upstreamUserId: OPERATOR_ID,
+          username: "operator",
+          workspaceId: 3,
+          token: ADMIN_TOKEN,
+        }),
+        readAccount: vi.fn(),
+        createAccount: vi.fn(),
+        verifyAccountCredential: vi.fn(),
+        disableAccount: vi.fn(),
+        listManagedAccounts: vi.fn().mockResolvedValue(
+          drift === "account" ? [adminUser()] : [],
+        ),
+        listWorkspaceProjects: vi.fn().mockResolvedValue(
+          drift === "project" ? [project()] : [],
+        ),
+        readProject: vi.fn(),
+        createProject: vi.fn(),
+        listProjectMembers: vi.fn(),
+        addProjectMember: vi.fn(),
+        removeProjectMember: vi.fn(),
+      };
+      const manifest = MerginProvisioningManifestSchema.parse({
+        schemaVersion: 1,
+        providerNamespace: "mergin-test",
+        merginOrigin: "http://127.0.0.1:5000",
+        databaseCredentialFile: "/tmp/database.json",
+        ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
+        operatorCredentialFile: "/tmp/operator.json",
+        operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
+        workspaceName: "field",
+        accounts: [],
+        projects: [],
+      });
+
+      await expect(
+        new MerginProvisioningService(
+          pool,
+          transport,
+          auditInventoryForTransport(transport),
+        ).run({
+          manifest,
+          operatorCredential: { login: "operator", password: "o".repeat(32) },
+          accountCredentials: new Map(),
+          mode: "apply",
+        }),
+      ).rejects.toThrow(
+        /manifest omits or conflicts with a managed Mergin CE account|manifest omits or conflicts with a Mergin CE workspace project/u,
+      );
+      expect(transport.createAccount).not.toHaveBeenCalled();
+      expect(transport.createProject).not.toHaveBeenCalled();
+    },
+  );
+
+  it("lets a successor admin check historical immutable provisioning evidence", async () => {
+    const accountRow = {
+      user_id: TOPOMARE_ACCOUNT_ID,
+      provider_namespace: "mergin-test",
+      upstream_user_id: String(ACCOUNT_ID),
+      mergin_username: accountUsername,
+      credential_secret_ref: "secret://mergin/test/account",
+      provisioned_by_user_id: HISTORICAL_OPERATOR_ID,
+      active: true,
+      revocation_reason: null,
+    };
+    const projectRow = {
+      id: "rockdev-field",
+      provider_namespace: "mergin-test",
+      upstream_project_id: PROJECT_ID,
+      project_path: "field/rockdev",
+      field_schema_version: "rockdev-field-v1",
+      registrar_user_id: HISTORICAL_OPERATOR_ID,
+      enabled: true,
+      disable_reason: null,
+    };
+    const membershipRow = {
+      project_id: "rockdev-field",
+      user_id: TOPOMARE_ACCOUNT_ID,
+      upstream_user_id: String(ACCOUNT_ID),
+      mergin_username: accountUsername,
+      role: "writer",
+      granted_by_user_id: HISTORICAL_OPERATOR_ID,
+      active: true,
+      revocation_reason: null,
+    };
+    const query = vi.fn(async (sqlInput: string) => {
+      const sql = sqlInput.replace(/\s+/gu, " ").trim();
+      if (sql.includes("SELECT current_user")) {
+        return { rows: [{
+          current_user: "topomare_owner",
+          current_database: "topomare",
+          migration_applied: true,
+        }] };
+      }
+      if (sql.includes("FROM iam.applications WHERE key = 'rockdev'")) {
+        return { rows: [{ enabled: true }] };
+      }
+      if (sql.includes("require_mergin_provisioning_admin")) return { rows: [{}] };
+      if (sql.includes("FROM iam.users")) {
+        return { rows: [{
+          id: TOPOMARE_ACCOUNT_ID,
+          status: "ACTIVE",
+          can_launch: true,
+          can_view: true,
+        }] };
+      }
+      if (sql.startsWith("SELECT user_id::text FROM rockdev.mergin_account_projections")) {
+        return { rows: [{ user_id: TOPOMARE_ACCOUNT_ID }] };
+      }
+      if (sql.startsWith("SELECT id FROM rockdev.mergin_projects")) {
+        return { rows: [{ id: "rockdev-field" }] };
+      }
+      if (sql.startsWith("SELECT user_id::text FROM rockdev.mergin_project_memberships")) {
+        return { rows: [{ user_id: TOPOMARE_ACCOUNT_ID }] };
+      }
+      if (sql.includes("FROM rockdev.mergin_account_projections") && sql.includes("WHERE user_id")) {
+        return { rows: [accountRow] };
+      }
+      if (sql.includes("FROM rockdev.mergin_projects WHERE id")) return { rows: [projectRow] };
+      if (sql.includes("FROM rockdev.mergin_project_memberships") && sql.includes("AND user_id")) {
+        return { rows: [membershipRow] };
+      }
+      throw new Error(`unexpected successor query: ${sql}`);
+    });
+    const pool = {
+      query,
+      connect: vi.fn().mockResolvedValue(globalLockClient()),
+    } as unknown as DatabasePool;
+    const verifyAccountCredential = vi.fn();
+    const transport: MerginProvisioningTransport = {
+      prepareOperator: vi.fn().mockResolvedValue({
+        upstreamUserId: OPERATOR_ID,
+        username: "operator",
+        workspaceId: 3,
+        token: ADMIN_TOKEN,
+      }),
+      readAccount: vi.fn().mockResolvedValue(adminUser()),
+      createAccount: vi.fn(),
+      verifyAccountCredential,
+      disableAccount: vi.fn(),
+      listManagedAccounts: vi.fn().mockResolvedValue([adminUser()]),
+      listWorkspaceProjects: vi.fn().mockResolvedValue([project()]),
+      readProject: vi.fn().mockResolvedValue(project()),
+      createProject: vi.fn(),
+      listProjectMembers: vi.fn().mockResolvedValue([owner(), member()]),
+      addProjectMember: vi.fn(),
+      removeProjectMember: vi.fn(),
+    };
+    const manifest = MerginProvisioningManifestSchema.parse({
+      schemaVersion: 1,
+      providerNamespace: "mergin-test",
+      merginOrigin: "http://127.0.0.1:5000",
+      databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
+      operatorCredentialFile: "/tmp/operator.json",
+      operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
+      workspaceName: "field",
+      accounts: [{
+        topomareUserId: TOPOMARE_ACCOUNT_ID,
+        credentialFile: "/tmp/account.json",
+        credentialSecretRef: "secret://mergin/test/account",
+        state: "active",
+        disableReason: null,
+      }],
+      projects: [{
+        localProjectId: "rockdev-field",
+        projectName: "rockdev",
+        fieldSchemaVersion: "rockdev-field-v1",
+        state: "active",
+        disableReason: null,
+        memberships: [{
+          topomareUserId: TOPOMARE_ACCOUNT_ID,
+          role: "writer",
+          state: "active",
+          revokeReason: null,
+        }],
+      }],
+    });
+
+    const report = await new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
+      manifest,
+      operatorCredential: { login: "operator", password: "o".repeat(32) },
+      accountCredentials: new Map([[TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }]]),
+      mode: "check",
+    });
+    expect(report.actions).toEqual([]);
+    expect(report.verified).toBe(true);
+    expect(verifyAccountCredential).toHaveBeenCalledTimes(2);
+    expect(transport.removeProjectMember).not.toHaveBeenCalled();
+  });
+
   it("applies fresh CE identities before one disabled-first database registration", async () => {
     const events: string[] = [];
     let accountRow: Record<string, unknown> | null = null;
     let projectRow: Record<string, unknown> | null = null;
     let membershipRow: Record<string, unknown> | null = null;
+    const ledgerRows: Array<Record<string, unknown>> = [];
     const query = vi.fn(async (sqlInput: string) => {
       const sql = sqlInput.replace(/\s+/gu, " ").trim();
       if (sql.includes("SELECT current_user")) {
@@ -842,9 +2255,25 @@ describe("Mergin provisioning orchestration", () => {
           ],
         };
       }
+      if (sql.includes("FROM iam.applications WHERE key = 'rockdev'")) {
+        return { rows: [{ enabled: true }] };
+      }
+      if (sql.includes("FROM rockdev.mergin_provisioning_runs") &&
+          sql.includes("status <> 'DB_FINALIZED'")) {
+        return { rows: [] };
+      }
+      if (sql.includes("verify_mergin_provisioning_operation")) return { rows: [{}] };
+      if (sql.includes("verify_mergin_provisioning_run")) return { rows: [{}] };
       if (sql.includes("require_mergin_provisioning_admin")) return { rows: [{}] };
       if (sql.includes("FROM iam.users")) {
-        return { rows: [{ id: TOPOMARE_ACCOUNT_ID, status: "ACTIVE" }] };
+        return {
+          rows: [{
+            id: TOPOMARE_ACCOUNT_ID,
+            status: "ACTIVE",
+            can_launch: true,
+            can_view: true,
+          }],
+        };
       }
       if (sql.startsWith("SELECT user_id::text FROM rockdev.mergin_account_projections")) {
         return { rows: accountRow === null ? [] : [{ user_id: TOPOMARE_ACCOUNT_ID }] };
@@ -868,10 +2297,47 @@ describe("Mergin provisioning orchestration", () => {
       }
       throw new Error(`unexpected pool query: ${sql}`);
     });
+    const ledgerClientQuery = vi.fn(async (sqlInput: string, values?: unknown[]) => {
+      const sql = sqlInput.replace(/\s+/gu, " ").trim();
+      if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") {
+        return { rows: [] };
+      }
+      if (sql.includes("FROM rockdev.mergin_provisioning_runs") && sql.includes("FOR UPDATE")) {
+        return { rows: [] };
+      }
+      if (sql.includes("begin_mergin_provisioning_run")) return { rows: [{ run_id: 31 }] };
+      if (sql.includes("plan_mergin_provisioning_operation")) {
+        ledgerRows.push({
+          id: ledgerRows.length + 41,
+          operation_key: values?.[1],
+          operation_type: values?.[2],
+          intent: values?.[3],
+          status: "PLANNED",
+          outcome: null,
+        });
+        return { rows: [{ operation_id: ledgerRows.length + 40 }] };
+      }
+      if (sql.includes("seal_mergin_provisioning_run")) return { rows: [{}] };
+      if (sql.includes("FROM rockdev.mergin_provisioning_operations")) {
+        return { rows: [...ledgerRows].sort((left, right) =>
+          String(left.operation_key).localeCompare(String(right.operation_key)),
+        ) };
+      }
+      throw new Error(`unexpected ledger query: ${sql}`);
+    });
     const clientQuery = vi.fn(async (sqlInput: string, values?: unknown[]) => {
       const sql = sqlInput.replace(/\s+/gu, " ").trim();
       if (sql.startsWith("BEGIN") || sql.startsWith("SELECT pg_advisory_xact_lock")) {
         return { rows: [] };
+      }
+      if (sql.includes("SELECT EXISTS") && sql.includes("mergin_account_projections")) {
+        return { rows: [{ exists: accountRow !== null }] };
+      }
+      if (sql.includes("SELECT EXISTS") && sql.includes("mergin_project_memberships")) {
+        return { rows: [{ exists: membershipRow !== null }] };
+      }
+      if (sql.includes("SELECT EXISTS") && sql.includes("mergin_projects")) {
+        return { rows: [{ exists: projectRow !== null }] };
       }
       if (sql.includes("apply_mergin_account_projection")) {
         events.push("database.account.project");
@@ -889,7 +2355,7 @@ describe("Mergin provisioning orchestration", () => {
       }
       if (sql.includes("register_mergin_project")) {
         events.push("database.project.register");
-        expect(values?.[6]).toBe(false);
+        expect(values?.[7]).toBe(false);
         projectRow = {
           id: "rockdev-field",
           provider_namespace: "mergin-test",
@@ -921,6 +2387,7 @@ describe("Mergin provisioning orchestration", () => {
         projectRow = { ...projectRow, enabled: true };
         return { rows: [{ activate_mergin_project: "rockdev-field" }] };
       }
+      if (sql.includes("finalize_mergin_provisioning_run")) return { rows: [{}] };
       if (sql === "COMMIT") {
         events.push("database.commit");
         return { rows: [] };
@@ -934,6 +2401,7 @@ describe("Mergin provisioning orchestration", () => {
       query,
       connect: vi.fn()
         .mockResolvedValueOnce(lockClient)
+        .mockResolvedValueOnce({ query: ledgerClientQuery, release: vi.fn() })
         .mockResolvedValueOnce({ query: clientQuery, release }),
     } as unknown as DatabasePool;
     let accountExists = false;
@@ -958,6 +2426,8 @@ describe("Mergin provisioning orchestration", () => {
         events.push("upstream.account.verify");
       }),
       disableAccount: vi.fn(),
+      listManagedAccounts: vi.fn(async () => accountExists ? [accountIdentity as never] : []),
+      listWorkspaceProjects: vi.fn(async () => projectExists ? [projectIdentity as never] : []),
       readProject: vi.fn(async () => projectExists ? projectIdentity as never : null),
       createProject: vi.fn(async () => {
         events.push("upstream.project.create");
@@ -979,6 +2449,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -1010,7 +2481,11 @@ describe("Mergin provisioning orchestration", () => {
       ],
     });
 
-    const report = await new MerginProvisioningService(pool, transport).run({
+    const report = await new MerginProvisioningService(
+      pool,
+      transport,
+      auditInventoryForTransport(transport),
+    ).run({
       manifest,
       operatorCredential: { login: "operator", password: "o".repeat(32) },
       accountCredentials: new Map([[TOPOMARE_ACCOUNT_ID, { password: "a".repeat(32) }]]),
@@ -1023,11 +2498,13 @@ describe("Mergin provisioning orchestration", () => {
       "upstream.account.verify",
       "upstream.project.create",
       "upstream.membership.grant",
+      "upstream.account.verify",
       "database.account.project",
       "database.project.register",
       "database.membership.grant",
       "database.project.activate",
       "database.commit",
+      "upstream.account.verify",
     ]);
     expect(release).toHaveBeenCalledOnce();
     expect(lockClient.release).toHaveBeenCalledWith(false);
@@ -1046,8 +2523,19 @@ describe("Mergin provisioning orchestration", () => {
           ],
         };
       }
+      if (/FROM iam\.applications WHERE key = 'rockdev'/u.test(sql)) {
+        return { rows: [{ enabled: true }] };
+      }
+      if (/require_mergin_provisioning_admin/u.test(sql)) return { rows: [{}] };
       if (/FROM iam\.users/u.test(sql)) {
-        return { rows: [{ id: TOPOMARE_ACCOUNT_ID, status: "ACTIVE" }] };
+        return {
+          rows: [{
+            id: TOPOMARE_ACCOUNT_ID,
+            status: "ACTIVE",
+            can_launch: true,
+            can_view: true,
+          }],
+        };
       }
       if (/SELECT/u.test(sql)) return { rows: [] };
       throw new Error("dry-run attempted a database mutation");
@@ -1066,6 +2554,8 @@ describe("Mergin provisioning orchestration", () => {
       createAccount: vi.fn(),
       verifyAccountCredential: vi.fn(),
       disableAccount: vi.fn(),
+      listManagedAccounts: vi.fn().mockResolvedValue([]),
+      listWorkspaceProjects: vi.fn().mockResolvedValue([]),
       readProject: vi.fn().mockResolvedValue(null),
       createProject: vi.fn(),
       listProjectMembers: vi.fn(),
@@ -1077,6 +2567,7 @@ describe("Mergin provisioning orchestration", () => {
       providerNamespace: "mergin-test",
       merginOrigin: "http://127.0.0.1:5000",
       databaseCredentialFile: "/tmp/database.json",
+      ceAuditDatabaseCredentialFile: "/tmp/ce-audit-database.json",
       operatorCredentialFile: "/tmp/operator.json",
       operatorTopomareUserId: TOPOMARE_OPERATOR_ID,
       workspaceName: "field",
@@ -1107,7 +2598,11 @@ describe("Mergin provisioning orchestration", () => {
         },
       ],
     });
-    const report = await new MerginProvisioningService(pool, transport).run({
+      const report = await new MerginProvisioningService(
+        pool,
+        transport,
+        auditInventoryForTransport(transport),
+      ).run({
       manifest,
       operatorCredential: { login: "operator", password: "operator-password" },
       accountCredentials: new Map([

@@ -11,6 +11,10 @@ import {
 import { MerginPollerService } from "../src/rockdev/mergin-poller-service.js";
 import { MerginProjectRegistrationService } from "../src/rockdev/mergin-project-registration-service.js";
 import { MerginReconciliationService } from "../src/rockdev/mergin-reconciliation-service.js";
+import {
+  finalizeMerginLedgerFixture,
+  prepareActiveMerginLedgerFixture,
+} from "./mergin-provisioning-ledger-fixture.js";
 
 const { Pool } = pg;
 const databaseUrl = process.env.TOPOMARE_TEST_DATABASE_URL;
@@ -81,6 +85,24 @@ async function createProject(): Promise<TestProject> {
     `,
     [userId],
   );
+  const ledger = await prepareActiveMerginLedgerFixture(pool, {
+    providerNamespace,
+    workspaceName: "field",
+    actorUserId: userId,
+    accounts: [{
+      userId,
+      upstreamUserId: 17,
+      credentialSecretRef: `secret://integration-only/${username}`,
+    }],
+    projects: [{
+      projectId,
+      upstreamProjectId,
+      projectPath,
+      fieldSchemaVersion,
+      creatorUpstreamUserId: 17,
+      memberships: [{ userId, upstreamUserId: 17, role: "writer" }],
+    }],
+  });
   await new MerginProjectRegistrationService(pool).register({
     projectId,
     providerNamespace,
@@ -88,8 +110,27 @@ async function createProject(): Promise<TestProject> {
     projectPath,
     fieldSchemaVersion,
     registrarUserId: userId,
+    provisioningOperationId: ledger.projectCreateOperations.get(projectId),
     enabled: false,
   });
+  await pool.query(
+    `SELECT rockdev.apply_mergin_account_projection(
+       $1::uuid, $2::text, 17::bigint, $3::text, $1::uuid, $4::bigint
+     )`,
+    [
+      userId,
+      providerNamespace,
+      `secret://integration-only/${username}`,
+      ledger.accountCreateOperations.get(userId),
+    ],
+  );
+  await pool.query(
+    `SELECT rockdev.apply_mergin_project_membership(
+       $1::text, $2::uuid, 17::bigint, 'writer'::text, $2::uuid, $3::bigint
+     )`,
+    [projectId, userId, ledger.membershipGrantOperations.get(`${projectId}:${userId}`)],
+  );
+  await finalizeMerginLedgerFixture(pool, ledger.runId, userId);
   await pool.query("SELECT rockdev.activate_mergin_project($1::text, $2::uuid)", [
     projectId,
     userId,
@@ -260,22 +301,6 @@ describe("Mergin poller durable intake", () => {
 
   it("persists source deletes through the existing reconciliation quarantine boundary", async () => {
     const project = await createProject();
-    await pool.query(
-      `SELECT rockdev.apply_mergin_account_projection(
-         $1::uuid, $2::text, 17::bigint, $3::text, $1::uuid
-       )`,
-      [
-        project.userId,
-        project.providerNamespace,
-        `secret://integration-only/${project.username}`,
-      ],
-    );
-    await pool.query(
-      `SELECT rockdev.apply_mergin_project_membership(
-         $1::text, $2::uuid, 17::bigint, 'writer'::text, $2::uuid
-       )`,
-      [project.projectId, project.userId],
-    );
     const deletedFeatureId = randomUUID();
     project.transport.versions.set(0, nativeV0(project));
     project.transport.versions.set(
