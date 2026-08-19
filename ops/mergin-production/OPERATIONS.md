@@ -25,8 +25,9 @@ epoch before performing a state-changing step.
   supported desktop and mobile/offline acceptance.
 - Attachment-verification migration 026 is applied and the reviewed worker can
   derive authoritative SHA-256, byte size, media type, width, and height from
-  exact historical attachment bytes. Before that migration, hintless photo
-  submissions deliberately quarantine before any current-schema write.
+  exact historical attachment bytes. Provision its dedicated database role
+  through `../mergin-attachment-worker`, and provide database, historical CE
+  reader, and `MERGIN_IMPORT` token files with distinct inodes and values.
 
 ## First initialization
 
@@ -137,11 +138,10 @@ or the coordinated production restore rehearsal.
 
 ## Enabling intake
 
-Do not start the polling profile until migration 026 is applied and its exact
-historical-attachment verifier/importer has passed the byte-derivation lane
-above. The parser accepts nullable hints so stock clients can synchronize, but
-the migration-free reconciliation guard intentionally quarantines them rather
-than attempting a NULL write into the current Central schema.
+Do not start the polling or attachment profiles until migration 026 is applied
+and the exact historical-attachment verifier/importer has passed the
+byte-derivation lane above. The parser and Central ledger accept independently
+nullable hints; the migration-026 importer is the only authoritative byte path.
 
 Before enabling polling, query the registered project and record its immutable
 local ID, provider namespace, upstream UUID, path, schema version, registrar,
@@ -151,10 +151,13 @@ to that UUID. Start exactly one release of the worker:
 ```bash
 docker compose --env-file ops/mergin-production/.env \
   -f ops/mergin-production/compose.yaml --profile polling up -d intake-worker
+docker compose --env-file ops/mergin-production/.env \
+  -f ops/mergin-production/compose.yaml --profile attachments up -d attachment-worker
 ```
 
 Observe `rockdev.mergin_poll_attempts`, `rockdev.intake_batches`,
-`rockdev.quarantined_changes`, and audit/outbox records. A failed attempt must
+`rockdev.quarantined_changes`, `rockdev.mergin_attachment_imports`, its
+immutable event history, and audit/outbox records. A failed attempt must
 retain the cursor, set `retry_not_before`, and never be worked around by
 editing the database. Disable the immutable project registration to stop new
 intake while preserving evidence.

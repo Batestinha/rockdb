@@ -279,6 +279,57 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
 
+  attachment-worker:
+    image: ${TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE:?set attachment worker image}
+    profiles: [attachments]
+    pull_policy: never
+    user: ${TOPOMARE_MERGIN_ATTACHMENT_WORKER_UID:?set attachment worker UID}:${TOPOMARE_MERGIN_ATTACHMENT_WORKER_GID:?set attachment worker GID}
+    environment:
+      TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE: /run/secrets/topomare-database-url
+      TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: ${MERGIN_PUBLIC_ORIGIN:?set MERGIN_PUBLIC_ORIGIN}
+      TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: ${TOPOMARE_MERGIN_PROVIDER_NAMESPACE:?set provider namespace}
+      TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: /run/secrets/mergin-attachment-reader-credential
+      TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: ${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN:?set source-image gateway origin}
+      TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE: /run/secrets/mergin-import-gateway-token
+      TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: ${TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID:?set attachment worker instance ID}
+      TOPOMARE_MERGIN_ATTACHMENT_POLL_MS: ${TOPOMARE_MERGIN_ATTACHMENT_POLL_MS:-5000}
+      TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS: ${TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS:-300}
+      TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS: ${TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS:-10000}
+      TOPOMARE_MERGIN_ATTACHMENT_METADATA_MAX_BYTES: ${TOPOMARE_MERGIN_ATTACHMENT_METADATA_MAX_BYTES:-8388608}
+      TOPOMARE_MERGIN_ATTACHMENT_MAX_BYTES: ${TOPOMARE_MERGIN_ATTACHMENT_MAX_BYTES:-25000000}
+      TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS: ${TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS:-20000000}
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE:?set attachment worker DB URL file}
+        target: /run/secrets/topomare-database-url
+        read_only: true
+        bind: { selinux: z }
+      - type: bind
+        source: ${TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE:?set attachment reader credential file}
+        target: /run/secrets/mergin-attachment-reader-credential
+        read_only: true
+        bind: { selinux: z }
+      - type: bind
+        source: ${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE:?set MERGIN_IMPORT gateway token file}
+        target: /run/secrets/mergin-import-gateway-token
+        read_only: true
+        bind: { selinux: z }
+    networks: [topomare_platform, worker_egress]
+    depends_on:
+      server: { condition: service_healthy }
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.kill(1, 0)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    stop_grace_period: 30s
+
 networks:
   mergin_backend:
     internal: true

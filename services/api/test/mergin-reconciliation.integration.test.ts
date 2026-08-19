@@ -525,11 +525,6 @@ describe("Mergin reconciliation", () => {
           payload: {
             boulderFeatureId,
             relativePath: "photos/first-boulder.jpg",
-            sha256: "1".repeat(64),
-            byteSize: 2_048,
-            mimeType: "image/jpeg",
-            width: 1_024,
-            height: 768,
             capturedAt: observedAt,
           },
         },
@@ -672,9 +667,16 @@ describe("Mergin reconciliation", () => {
       uploader_user_id: string;
       source_version: string;
       relative_path: string;
+      submitted_sha256: string | null;
+      submitted_byte_size: string | null;
+      submitted_mime_type: string | null;
+      submitted_width: number | null;
+      submitted_height: number | null;
     }>(
       `
-        SELECT uploader_user_id, source_version, relative_path
+        SELECT uploader_user_id, source_version, relative_path,
+               submitted_sha256, submitted_byte_size, submitted_mime_type,
+               submitted_width, submitted_height
         FROM rockdev.photo_submissions
         WHERE source_project_id = $1 AND source_feature_id = $2
       `,
@@ -684,6 +686,11 @@ describe("Mergin reconciliation", () => {
       uploader_user_id: project.userId,
       source_version: "1",
       relative_path: "photos/first-boulder.jpg",
+      submitted_sha256: null,
+      submitted_byte_size: null,
+      submitted_mime_type: null,
+      submitted_width: null,
+      submitted_height: null,
     });
 
     const quarantine = await pool.query<{ reason_code: string }>(
@@ -702,16 +709,31 @@ describe("Mergin reconciliation", () => {
       "unknown_area_reference",
     ]);
 
-    const mediaOutbox = await pool.query<{ count: string }>(
+    const mediaOutbox = await pool.query<{
+      count: string;
+      source_event_id: string;
+      relative_path: string;
+      source_binding_sha256: string;
+    }>(
       `
-        SELECT count(*)::text AS count
-        FROM rockdev.outbox
-        WHERE topic = 'rockdev.mergin.photo.verification.requested'
-          AND payload ->> 'projectId' = $1
+        SELECT count(*)::text AS count,
+               min(request.source_accepted_event_id)::text AS source_event_id,
+               min(request.relative_path) AS relative_path,
+               min(request.source_binding_sha256) AS source_binding_sha256
+        FROM rockdev.outbox AS outbox
+        JOIN rockdev.mergin_attachment_imports AS request
+          ON request.id = outbox.aggregate_id
+        WHERE outbox.topic = 'rockdev.mergin.attachment_import.requested'
+          AND request.local_project_id = $1
       `,
       [project.projectId],
     );
-    expect(mediaOutbox.rows[0]?.count).toBe("1");
+    expect(mediaOutbox.rows[0]).toMatchObject({
+      count: "1",
+      source_event_id: expect.stringMatching(/^[1-9][0-9]*$/u),
+      relative_path: "photos/first-boulder.jpg",
+      source_binding_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
+    });
   });
 
   it("invalidates both site aggregates when the dedicated worker moves a boulder", async () => {

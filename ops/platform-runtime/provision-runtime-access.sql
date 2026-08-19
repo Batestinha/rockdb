@@ -167,7 +167,9 @@ GRANT UPDATE (
   last_reconciled_batch_id
 ) ON rockdev.mergin_projects TO topomare_mergin_worker;
 GRANT UPDATE (
-  boulder_id, relative_path, submitted_sha256, source_version, captured_at
+  boulder_id, relative_path, submitted_sha256, submitted_byte_size,
+  submitted_mime_type, submitted_width, submitted_height,
+  uploader_user_id, source_version, captured_at
 ) ON rockdev.photo_submissions TO topomare_mergin_worker;
 GRANT USAGE, SELECT ON SEQUENCE
   audit.events_id_seq,
@@ -243,7 +245,8 @@ GRANT EXECUTE ON FUNCTION
 TO topomare_runtime;
 GRANT EXECUTE ON FUNCTION
   iam.rockdev_mergin_intake_is_enabled(),
-  rockdev.drawpile_route_layer_name(text, text)
+  rockdev.drawpile_route_layer_name(text, text),
+  rockdev.enqueue_mergin_attachment_import(uuid, uuid, bigint)
 TO topomare_mergin_worker;
 GRANT EXECUTE ON FUNCTION
   catalog.canonical_json(jsonb),

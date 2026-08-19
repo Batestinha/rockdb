@@ -63,11 +63,11 @@ derive all five authoritative facts before protected import. A state change
 likewise requires the operator to replace the transition reason and explicitly
 advance the observed timestamp; neither field mutates silently on update.
 
-This static artifact intentionally precedes attachment-verification migration
-026. Until that migration and its historical-byte worker are present, the
-current reconciliation schema cannot persist a hintless submission safely and
-quarantines it before any database write. Do not enable polling against this
-field schema in that intermediate state.
+Migration 026 and its historical-byte worker now implement this contract. The
+former temporary hint-completeness quarantine and verification outbox are
+removed; there is no compatibility adoption path for their declarations. Keep
+both worker profiles disabled until the remaining database-role, image, live
+CE, client, and recovery gates pass.
 
 [`project/client-support-matrix.json`](project/client-support-matrix.json)
 pins the exact desktop/plugin and Android client candidates. Its state is
@@ -119,9 +119,10 @@ are complete.
      ops/mergin-production/scripts/build-worker-image.sh
    ```
 
-5. Push that candidate to the release registry, record the immutable digest in
-   `TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE`, then validate and smoke that exact
-   image. Validation must run as an operator that can read the intentionally
+5. Push both candidates to the release registry and record their immutable
+   digests in `TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE` and
+   `TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE`, then validate and smoke those
+   exact images. Validation must run as an operator that can read the intentionally
    service-owned `0600` secret copies (normally root):
 
    ```bash
@@ -148,8 +149,9 @@ The detailed runbook is in [OPERATIONS.md](OPERATIONS.md). In summary:
 6. register the immutable upstream project UUID and explicit account links in
    Rockdev;
 7. complete desktop/mobile acceptance; and only then
-8. start the `polling` profile and observe v0, v1, quarantine, retry, and replay
-   evidence before admitting ordinary field work.
+8. start the `polling` and `attachments` profiles and observe v0, v1,
+   quarantine, retry, receipt-bind, and replay evidence before admitting
+   ordinary field work.
 
 The existing disposable proof in `ops/mergin-acceptance` remains the native CE
 API compatibility test. It does not use this production volume and must never

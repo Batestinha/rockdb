@@ -8,8 +8,10 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/migration-tools/package.json packages/migration-tools/package.json
+COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
+COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/hub-web/package.json apps/hub-web/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
@@ -17,8 +19,12 @@ RUN npm ci
 
 COPY tsconfig.base.json ./
 COPY packages/contracts packages/contracts
+COPY packages/pixel-decoder packages/pixel-decoder
+COPY services/mergin-attachment-worker services/mergin-attachment-worker
 COPY services/api services/api
 RUN npm --workspace @topomare/contracts run build \
+    && npm --workspace @topomare/pixel-decoder run build \
+    && npm --workspace @topomare/mergin-attachment-worker run build \
     && npm --workspace @topomare/api run build \
     && npm prune --omit=dev
 
@@ -28,7 +34,14 @@ ENV NODE_ENV=production
 COPY --from=build /src/node_modules node_modules
 COPY --from=build /src/packages/contracts/package.json packages/contracts/package.json
 COPY --from=build /src/packages/contracts/dist packages/contracts/dist
+COPY --from=build /src/packages/pixel-decoder/package.json packages/pixel-decoder/package.json
+COPY --from=build /src/packages/pixel-decoder/dist packages/pixel-decoder/dist
+COPY --from=build /src/services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
+COPY --from=build /src/services/mergin-attachment-worker/dist services/mergin-attachment-worker/dist
 COPY --from=build /src/services/api/package.json services/api/package.json
 COPY --from=build /src/services/api/dist services/api/dist
 USER 10001:10001
 CMD ["node", "services/api/dist/rockdev/mergin-intake-worker-main.js"]
+
+FROM mergin-intake-worker AS mergin-attachment-worker
+CMD ["node", "services/api/dist/rockdev/mergin-attachment-worker-main.js"]

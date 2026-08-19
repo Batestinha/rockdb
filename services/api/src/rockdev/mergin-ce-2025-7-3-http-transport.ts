@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   canonicalJson,
   NonEmptyIdentifierSchema,
+  ProjectRelativeAttachmentPathSchema,
   Sha256Schema,
   UuidSchema,
 } from "@topomare/contracts";
@@ -24,6 +25,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_METADATA_MAX_BYTES = 8 * 1024 * 1024;
 const DEFAULT_GEOPACKAGE_MAX_BYTES = 32 * 1024 * 1024;
 const DEFAULT_NATIVE_CHANGESET_MAX_BYTES = 16 * 1024 * 1024;
+const DEFAULT_ATTACHMENT_MAX_BYTES = 32 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const COMPATIBILITY_CACHE_MS = 60_000;
 const TOKEN_REFRESH_SKEW_MS = 30_000;
@@ -76,6 +78,18 @@ const RequestSchema = z
     projectPath: z.string(),
     expectedVersion: z.number().int().nonnegative().safe(),
     fieldSchemaVersion: NonEmptyIdentifierSchema,
+  })
+  .strict();
+
+const HistoricalAttachmentRequestSchema = z
+  .object({
+    providerNamespace: NonEmptyIdentifierSchema,
+    expectedProjectId: UuidSchema,
+    projectPath: z.string(),
+    expectedVersion: z.number().int().positive().safe(),
+    expectedVersionManifestSha256: Sha256Schema,
+    expectedMerginAuthor: NonEmptyIdentifierSchema,
+    relativePath: ProjectRelativeAttachmentPathSchema,
   })
   .strict();
 
@@ -308,7 +322,23 @@ export interface MerginCe2025_7_3HttpTransportOptions {
   metadataMaxBytes?: number;
   geoPackageMaxBytes?: number;
   nativeChangesetMaxBytes?: number;
+  attachmentMaxBytes?: number;
   now?: () => number;
+}
+
+export interface MerginHistoricalAttachment {
+  schemaVersion: 1;
+  providerNamespace: string;
+  upstreamProjectId: string;
+  projectPath: string;
+  projectVersion: number;
+  versionManifestSha256: string;
+  merginAuthor: string;
+  versionCreatedAt: string;
+  relativePath: string;
+  manifestFileSha1: string;
+  manifestFileByteSize: number;
+  bytes: Uint8Array;
 }
 
 export type MerginCeFetch = (
@@ -349,6 +379,7 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
   private readonly metadataMaxBytes: number;
   private readonly geoPackageMaxBytes: number;
   private readonly nativeChangesetMaxBytes: number;
+  private readonly attachmentMaxBytes: number;
   private readonly now: () => number;
   private compatibilityVerifiedAt: number | null = null;
   private token: CachedToken | null = null;
@@ -396,6 +427,13 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       256,
       MAX_RESPONSE_BYTES,
       "nativeChangesetMaxBytes",
+    );
+    this.attachmentMaxBytes = boundedInteger(
+      options.attachmentMaxBytes,
+      DEFAULT_ATTACHMENT_MAX_BYTES,
+      256,
+      MAX_RESPONSE_BYTES,
+      "attachmentMaxBytes",
     );
     this.now = options.now ?? Date.now;
   }
@@ -526,23 +564,7 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       );
     }
 
-    const manifestFiles = snapshot.files
-      .map((file) => ({ path: file.path, size: file.size, checksum: file.checksum }))
-      .sort((left, right) => compareMerginManifestPaths(left.path, right.path));
-    const versionManifestSha256 = createHash("sha256")
-      .update(
-        canonicalJson({
-          schemaVersion: 1,
-          projectId: snapshot.id,
-          namespace: snapshot.namespace,
-          projectName: snapshot.name,
-          version: snapshot.version,
-          author: version.author,
-          created: version.created,
-          files: manifestFiles,
-        }),
-      )
-      .digest("hex");
+    const versionManifestSha256 = projectVersionManifestSha256(snapshot, version);
 
     if (request.expectedVersion === 0) {
       const nativeV0IsEmpty =
@@ -721,6 +743,184 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       nativeChangesetSha256,
       changes,
     });
+  }
+
+  /**
+   * Reads one attachment from an immutable historical CE version. The method
+   * re-reads the exact snapshot and version-detail pages, verifies the full
+   * manifest digest and author supplied by Rockdev's accepted source event,
+   * and only then fetches and checks the named historical file.
+   */
+  async readHistoricalAttachment(input: {
+    providerNamespace: string;
+    expectedProjectId: string;
+    projectPath: string;
+    expectedVersion: number;
+    expectedVersionManifestSha256: string;
+    expectedMerginAuthor: string;
+    relativePath: string;
+  }): Promise<MerginHistoricalAttachment> {
+    const request = HistoricalAttachmentRequestSchema.parse(input);
+    if (request.providerNamespace !== this.providerNamespace) {
+      throw new MerginCeHttpTransportError(
+        "provider_namespace_mismatch",
+        "the attachment source belongs to another configured Mergin provider",
+      );
+    }
+    const projectPath = MerginProjectPathSchema.parse(request.projectPath);
+    await this.ensureCompatibility();
+
+    const versionName = `v${request.expectedVersion}`;
+    const projectEndpoint = `v1/project/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}`;
+    const currentResult = await this.authenticatedRequest(
+      "current project for historical attachment",
+      this.url(projectEndpoint),
+      this.metadataMaxBytes,
+    );
+    if (currentResult.status === 404) {
+      throw new MerginCeHttpTransportError(
+        "registered_project_not_found",
+        "the registered Mergin project does not exist or is not readable",
+        404,
+      );
+    }
+    requireStatus(currentResult, 200, "current project for historical attachment");
+    const currentProject = parseJsonResponse(
+      currentResult,
+      ProjectSummaryResponseSchema,
+      "current project for historical attachment",
+    );
+    assertProjectIdentity(currentProject, projectPath.namespace, projectPath.projectName);
+    if (currentProject.id !== request.expectedProjectId) {
+      throw new MerginCeHttpTransportError(
+        "upstream_project_identity_mismatch",
+        "the Mergin project path resolves to another immutable project UUID",
+      );
+    }
+    if (parseVersionNumber(currentProject.version) < request.expectedVersion) {
+      throw versionGapError();
+    }
+
+    const snapshotUrl = this.url(projectEndpoint);
+    snapshotUrl.searchParams.set("version", versionName);
+    const snapshotResult = await this.authenticatedRequest(
+      "historical attachment project snapshot",
+      snapshotUrl,
+      this.metadataMaxBytes,
+    );
+    if (snapshotResult.status === 404) throw versionGapError();
+    requireStatus(snapshotResult, 200, "historical attachment project snapshot");
+    const snapshot = parseJsonResponse(
+      snapshotResult,
+      ProjectSnapshotResponseSchema,
+      "historical attachment project snapshot",
+    );
+    assertProjectIdentity(snapshot, projectPath.namespace, projectPath.projectName);
+    if (
+      snapshot.id !== request.expectedProjectId ||
+      snapshot.id !== currentProject.id ||
+      snapshot.version !== versionName
+    ) {
+      throw new MerginCeHttpTransportError(
+        "project_version_identity_mismatch",
+        "Mergin returned a historical attachment snapshot with inconsistent identity",
+      );
+    }
+    assertUniqueFilePaths(snapshot.files);
+
+    const versionResult = await this.authenticatedRequest(
+      "historical attachment version detail",
+      this.url(
+        `v1/project/version/${encodeURIComponent(snapshot.id)}/${encodeURIComponent(versionName)}`,
+      ),
+      this.metadataMaxBytes,
+    );
+    if (versionResult.status === 404) throw versionGapError();
+    requireStatus(versionResult, 200, "historical attachment version detail");
+    const version = parseJsonResponse(
+      versionResult,
+      ProjectVersionResponseSchema,
+      "historical attachment version detail",
+    );
+    if (
+      version.name !== versionName ||
+      version.namespace !== projectPath.namespace ||
+      version.project_name !== projectPath.projectName
+    ) {
+      throw new MerginCeHttpTransportError(
+        "project_version_identity_mismatch",
+        "Mergin returned historical attachment version metadata with inconsistent identity",
+      );
+    }
+
+    const versionManifestSha256 = projectVersionManifestSha256(snapshot, version);
+    if (
+      versionManifestSha256 !== request.expectedVersionManifestSha256 ||
+      version.author !== request.expectedMerginAuthor
+    ) {
+      throw new MerginCeHttpTransportError(
+        "historical_attachment_identity_mismatch",
+        "the historical attachment version evidence no longer matches the accepted Rockdev event",
+      );
+    }
+    const file = snapshot.files.find((candidate) => candidate.path === request.relativePath);
+    if (!file) {
+      throw new MerginCeHttpTransportError(
+        "historical_attachment_missing",
+        "the accepted attachment path is absent from the immutable Mergin version manifest",
+        404,
+      );
+    }
+    if (file.size <= 0 || file.size > this.attachmentMaxBytes) {
+      throw new MerginCeHttpTransportError(
+        file.size <= 0 ? "historical_attachment_integrity_failure" : "response_too_large",
+        "the historical attachment violates the configured byte boundary",
+      );
+    }
+
+    const fileUrl = this.url(
+      `v1/project/raw/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}`,
+    );
+    fileUrl.searchParams.set("file", request.relativePath);
+    fileUrl.searchParams.set("version", versionName);
+    const fileResult = await this.authenticatedRequest(
+      "historical attachment file",
+      fileUrl,
+      this.attachmentMaxBytes,
+    );
+    if (fileResult.status === 404) {
+      throw new MerginCeHttpTransportError(
+        "historical_attachment_missing",
+        "the immutable historical attachment cannot be read",
+        404,
+      );
+    }
+    requireStatus(fileResult, 200, "historical attachment file");
+    const bytes = fileResult.bytes ?? new Uint8Array();
+    if (
+      bytes.byteLength !== file.size ||
+      createHash("sha1").update(bytes).digest("hex") !== file.checksum
+    ) {
+      throw new MerginCeHttpTransportError(
+        "historical_attachment_integrity_failure",
+        "the historical attachment bytes do not match their immutable manifest entry",
+      );
+    }
+
+    return {
+      schemaVersion: 1,
+      providerNamespace: this.providerNamespace,
+      upstreamProjectId: snapshot.id,
+      projectPath: `${snapshot.namespace}/${snapshot.name}`,
+      projectVersion: request.expectedVersion,
+      versionManifestSha256,
+      merginAuthor: version.author,
+      versionCreatedAt: new Date(version.created).toISOString(),
+      relativePath: request.relativePath,
+      manifestFileSha1: file.checksum,
+      manifestFileByteSize: file.size,
+      bytes: bytes.slice(),
+    };
   }
 
   private async ensureCompatibility(): Promise<void> {
@@ -983,6 +1183,29 @@ function assertUniqueFilePaths(files: Array<{ path: string }>): void {
     }
     paths.add(file.path);
   }
+}
+
+function projectVersionManifestSha256(
+  snapshot: z.infer<typeof ProjectSnapshotResponseSchema>,
+  version: z.infer<typeof ProjectVersionResponseSchema>,
+): string {
+  const files = snapshot.files
+    .map((file) => ({ path: file.path, size: file.size, checksum: file.checksum }))
+    .sort((left, right) => compareMerginManifestPaths(left.path, right.path));
+  return createHash("sha256")
+    .update(
+      canonicalJson({
+        schemaVersion: 1,
+        projectId: snapshot.id,
+        namespace: snapshot.namespace,
+        projectName: snapshot.name,
+        version: snapshot.version,
+        author: version.author,
+        created: version.created,
+        files,
+      }),
+    )
+    .digest("hex");
 }
 
 function classifySourceChange(

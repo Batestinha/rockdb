@@ -115,7 +115,12 @@ interface PhotoSubmissionRow {
   id: string;
   boulder_id: string;
   relative_path: string;
-  submitted_sha256: string;
+  submitted_sha256: string | null;
+  submitted_byte_size: string | null;
+  submitted_mime_type: "image/jpeg" | "image/png" | "image/webp" | null;
+  submitted_width: number | null;
+  submitted_height: number | null;
+  uploader_user_id: string;
   source_version: string;
   captured_at: Date;
   protected: boolean;
@@ -1248,31 +1253,20 @@ export class MerginReconciliationService {
     change: MerginPhotoUpsert,
   ): Promise<void> {
     this.requirePermission(permissions, "rockdev.photo.add");
-    // These declarations are untrusted client hints. This migration-boundary guard is removed
-    // only when migration 026 gives the verifier an authoritative nullable-hint persistence path.
     const {
-      sha256: submittedSha256,
-      byteSize: submittedByteSize,
-      mimeType: submittedMimeType,
-      width: submittedWidth,
-      height: submittedHeight,
+      sha256: submittedSha256 = null,
+      byteSize: submittedByteSize = null,
+      mimeType: submittedMimeType = null,
+      width: submittedWidth = null,
+      height: submittedHeight = null,
     } = change.payload;
-    if (
-      submittedSha256 === undefined ||
-      submittedByteSize === undefined ||
-      submittedMimeType === undefined ||
-      submittedWidth === undefined ||
-      submittedHeight === undefined
-    ) {
-      throw new ChangeQuarantineError(
-        "photo_attachment_schema_upgrade_required",
-        "Photo submissions without all five optional client hints are quarantined until migration 026 installs authoritative attachment persistence; no NULL is written to the current NOT NULL Central schema",
-      );
-    }
     const existing = await client.query<PhotoSubmissionRow>(
       `
         SELECT submission.id, submission.boulder_id, submission.relative_path,
-               submission.submitted_sha256, submission.source_version,
+               submission.submitted_sha256, submission.submitted_byte_size,
+               submission.submitted_mime_type, submission.submitted_width,
+               submission.submitted_height, submission.uploader_user_id,
+               submission.source_version,
                submission.captured_at, submission.archived_at,
                EXISTS (
                  SELECT 1 FROM rockdev.protected_photos AS photo
@@ -1299,7 +1293,6 @@ export class MerginReconciliationService {
       photo?.protected === true &&
       (photo.boulder_id !== boulderId ||
         photo.relative_path !== change.payload.relativePath ||
-        photo.submitted_sha256 !== submittedSha256 ||
         photo.captured_at.getTime() !== new Date(change.payload.capturedAt).getTime());
     if (protectedContentChanged) {
       throw new ChangeQuarantineError(
@@ -1316,8 +1309,13 @@ export class MerginReconciliationService {
           SET boulder_id = $2,
               relative_path = $3,
               submitted_sha256 = $4,
-              source_version = $5,
-              captured_at = $6
+              submitted_byte_size = $5,
+              submitted_mime_type = $6,
+              submitted_width = $7,
+              submitted_height = $8,
+              uploader_user_id = $9,
+              source_version = $10,
+              captured_at = $11
           WHERE id = $1
         `,
         [
@@ -1325,6 +1323,11 @@ export class MerginReconciliationService {
           boulderId,
           change.payload.relativePath,
           submittedSha256,
+          submittedByteSize,
+          submittedMimeType,
+          submittedWidth,
+          submittedHeight,
+          photo.protected ? photo.uploader_user_id : actorUserId,
           finalVersion.projectVersion,
           change.payload.capturedAt,
         ],
@@ -1333,16 +1336,25 @@ export class MerginReconciliationService {
       await client.query(
         `
           INSERT INTO rockdev.photo_submissions (
-            id, boulder_id, relative_path, submitted_sha256, uploader_user_id,
+            id, boulder_id, relative_path, submitted_sha256,
+            submitted_byte_size, submitted_mime_type,
+            submitted_width, submitted_height, uploader_user_id,
             source_feature_id, source_version, captured_at,
             source_kind, source_project_id
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'MERGIN', $9)
+          ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8,
+            $9, $10, $11, $12, 'MERGIN', $13
+          )
         `,
         [
           photoId,
           boulderId,
           change.payload.relativePath,
           submittedSha256,
+          submittedByteSize,
+          submittedMimeType,
+          submittedWidth,
+          submittedHeight,
           actorUserId,
           change.featureId,
           finalVersion.projectVersion,
@@ -1351,7 +1363,7 @@ export class MerginReconciliationService {
         ],
       );
     }
-    await this.recordAcceptedChange(
+    const acceptedEventId = await this.recordAcceptedChange(
       client,
       batchId,
       project.id,
@@ -1366,27 +1378,8 @@ export class MerginReconciliationService {
 
     if (!photo?.protected) {
       await client.query(
-        `
-          INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
-          VALUES ('rockdev.mergin.photo.verification.requested', $1, $2::jsonb)
-        `,
-        [
-          photoId,
-          JSON.stringify({
-            submissionId: photoId,
-            projectId: project.id,
-            projectVersion: finalVersion.projectVersion,
-            providerNamespace: project.provider_namespace,
-            projectPath: project.project_path,
-            relativePath: change.payload.relativePath,
-            expectedSha256: submittedSha256,
-            expectedByteSize: submittedByteSize,
-            expectedMimeType: submittedMimeType,
-            expectedWidth: submittedWidth,
-            expectedHeight: submittedHeight,
-            uploaderUserId: actorUserId,
-          }),
-        ],
+        "SELECT rockdev.enqueue_mergin_attachment_import($1, $2, $3) AS import_id",
+        [photoId, batchId, acceptedEventId],
       );
     }
   }

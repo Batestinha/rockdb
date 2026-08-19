@@ -12,10 +12,10 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run build --workspaces --if-present",
-    "typecheck": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
+    "build": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/mergin-attachment-worker run build && npm --workspace @topomare/web-ui run build && npm run build --workspaces --if-present",
+    "typecheck": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/mergin-attachment-worker run build && npm --workspace @topomare/web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
-    "test": "npm run test:scripts && npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/web-ui run build && npm run test --workspaces --if-present",
+    "test": "npm run test:scripts && npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/mergin-attachment-worker run build && npm --workspace @topomare/web-ui run build && npm run test --workspaces --if-present",
     "test:scripts": "npm --workspace @topomare/contracts run build && vitest run scripts/test",
     "test:integration": "npm --workspace @topomare/api run test:integration",
     "test:integration:isolated": "./scripts/integration-test.sh",

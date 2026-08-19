@@ -23,6 +23,10 @@ set +a
   printf '%s\n' 'error: TOPOMARE_MERGIN_WORKER_BUILD_TAG must be an explicit local build tag' >&2
   exit 1
 }
+[[ "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG:-}" =~ ^[^[:space:]@]+:[^[:space:]@]+$ ]] || {
+  printf '%s\n' 'error: TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG must be an explicit local build tag' >&2
+  exit 1
+}
 
 docker build \
   --file "${runtime_dir}/Dockerfile.worker" \
@@ -31,5 +35,13 @@ docker build \
   --tag "${TOPOMARE_MERGIN_WORKER_BUILD_TAG}" \
   "${repository_root}"
 
+docker build \
+  --file "${runtime_dir}/Dockerfile.worker" \
+  --target mergin-attachment-worker \
+  --build-arg "TOPOMARE_NODE_BUILD_IMAGE=${TOPOMARE_NODE_BUILD_IMAGE}" \
+  --tag "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG}" \
+  "${repository_root}"
+
 printf 'built worker candidate: %s\n' "${TOPOMARE_MERGIN_WORKER_BUILD_TAG}"
-printf '%s\n' 'Push it to the release registry, record its immutable digest, and replace TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE before deployment.'
+printf 'built attachment worker candidate: %s\n' "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG}"
+printf '%s\n' 'Push both to the release registry, record immutable digests, and replace both worker image variables before deployment.'

@@ -124,6 +124,7 @@ function transport(
     requestTimeoutMs?: number;
     metadataMaxBytes?: number;
     geoPackageMaxBytes?: number;
+    attachmentMaxBytes?: number;
   },
 ): MerginCe2025_7_3HttpTransport {
   return new MerginCe2025_7_3HttpTransport({
@@ -144,6 +145,9 @@ function transport(
     ...(input?.geoPackageMaxBytes === undefined
       ? {}
       : { geoPackageMaxBytes: input.geoPackageMaxBytes }),
+    ...(input?.attachmentMaxBytes === undefined
+      ? {}
+      : { attachmentMaxBytes: input.attachmentMaxBytes }),
   });
 }
 
@@ -158,6 +162,83 @@ async function readV4(instance: MerginCe2025_7_3HttpTransport): Promise<unknown 
 }
 
 describe("Mergin CE 2025.7.3 HTTP transport", () => {
+  it("re-fetches one exact historical manifest entry and verifies its bytes", async () => {
+    const fixture = fixtureFetch();
+    const instance = transport(fixture.fetch);
+    const version = (await readV4(instance)) as { versionManifestSha256: string };
+
+    await expect(instance.readHistoricalAttachment({
+      providerNamespace: PROVIDER_NAMESPACE,
+      expectedProjectId: PROJECT_ID,
+      projectPath: PROJECT_PATH,
+      expectedVersion: 4,
+      expectedVersionManifestSha256: version.versionManifestSha256,
+      expectedMerginAuthor: "field-scout",
+      relativePath: "rockdev.gpkg",
+    })).resolves.toMatchObject({
+      schemaVersion: 1,
+      providerNamespace: PROVIDER_NAMESPACE,
+      upstreamProjectId: PROJECT_ID,
+      projectPath: PROJECT_PATH,
+      projectVersion: 4,
+      versionManifestSha256: version.versionManifestSha256,
+      merginAuthor: "field-scout",
+      versionCreatedAt: "2026-08-16T10:30:00.000Z",
+      relativePath: "rockdev.gpkg",
+      manifestFileSha1: SOURCE_SHA1,
+      manifestFileByteSize: SOURCE_BYTES.byteLength,
+      bytes: SOURCE_BYTES,
+    });
+    const historicalRaw = fixture.requests.at(-1);
+    expect(historicalRaw?.url.pathname).toBe("/v1/project/raw/field/rockdev");
+    expect(historicalRaw?.url.searchParams.get("file")).toBe("rockdev.gpkg");
+    expect(historicalRaw?.url.searchParams.get("version")).toBe("v4");
+  });
+
+  it("rejects historical manifest, author, byte, and size drift", async () => {
+    const baselineFixture = fixtureFetch();
+    const baseline = transport(baselineFixture.fetch);
+    const version = (await readV4(baseline)) as { versionManifestSha256: string };
+    await expect(baseline.readHistoricalAttachment({
+      providerNamespace: PROVIDER_NAMESPACE,
+      expectedProjectId: PROJECT_ID,
+      projectPath: PROJECT_PATH,
+      expectedVersion: 4,
+      expectedVersionManifestSha256: "0".repeat(64),
+      expectedMerginAuthor: "field-scout",
+      relativePath: "rockdev.gpkg",
+    })).rejects.toMatchObject({ code: "historical_attachment_identity_mismatch" });
+
+    const corruptFixture = fixtureFetch((request, requestNumber) =>
+      request.url.pathname === "/v1/project/raw/field/rockdev" && requestNumber > 7
+        ? binaryResponse(new Uint8Array(SOURCE_BYTES).fill(0x51))
+        : undefined,
+    );
+    const corrupt = transport(corruptFixture.fetch);
+    await readV4(corrupt);
+    await expect(corrupt.readHistoricalAttachment({
+      providerNamespace: PROVIDER_NAMESPACE,
+      expectedProjectId: PROJECT_ID,
+      projectPath: PROJECT_PATH,
+      expectedVersion: 4,
+      expectedVersionManifestSha256: version.versionManifestSha256,
+      expectedMerginAuthor: "field-scout",
+      relativePath: "rockdev.gpkg",
+    })).rejects.toMatchObject({ code: "historical_attachment_integrity_failure" });
+
+    const boundedFixture = fixtureFetch();
+    const bounded = transport(boundedFixture.fetch, { attachmentMaxBytes: 1024 });
+    await expect(bounded.readHistoricalAttachment({
+      providerNamespace: PROVIDER_NAMESPACE,
+      expectedProjectId: PROJECT_ID,
+      projectPath: PROJECT_PATH,
+      expectedVersion: 4,
+      expectedVersionManifestSha256: version.versionManifestSha256,
+      expectedMerginAuthor: "field-scout",
+      relativePath: "rockdev.gpkg",
+    })).rejects.toMatchObject({ code: "response_too_large" });
+  });
+
   it("binds an integrity-checked historical GeoPackage and native GeoDiff to one immutable version", async () => {
     const fixture = fixtureFetch();
     const extractor = vi.fn(defaultExtractor());

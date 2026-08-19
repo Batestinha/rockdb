@@ -2,7 +2,7 @@
 
 Status: accepted; production enablement remains blocked on reviewed
 desktop/mobile client acceptance, the provisioning disposable gate,
-attachment import, and the production restore rehearsal
+attachment-import deployment rehearsal, and the production restore rehearsal
 
 ## Decision
 
@@ -67,6 +67,26 @@ Mergin attachments are untrusted submissions. Rockdev verifies and imports
 their bytes into protected storage before applying uploader/admin deletion and
 topo-creation rules. The path in a GeoPackage never becomes a protected-media
 ownership record by itself.
+
+Migration 026 is the authoritative import boundary. Reconciliation binds one
+request to the exact intake batch, accepted event, photo row/UUID, source
+feature and boulder UUID/source feature, uploader, registered provider/project UUID/path, positive project
+version, full-manifest digest, Mergin author, normalized attachment path, and
+capture time. The five client metadata values are independently nullable,
+untrusted hints. A supplied mismatch quarantines; an absent hint neither blocks
+intake nor supplies an authoritative value.
+
+Only `topomare_mergin_attachment_worker` may claim that ledger. For each lease
+it rechecks the source event/row/path binding, re-fetches the exact CE 2025.7.3
+historical snapshot and version detail, verifies the full manifest and author,
+and fetches the named historical file. It independently derives SHA-256, byte
+size, MIME type, decoded dimensions, canonical pixel digest, and decoder
+digest. The immutable derived request is staged before `MERGIN_IMPORT` publish.
+The exact stable gateway receipt is committed in a separate checkpoint before
+protected-photo completion. Expired leases replay the same request ID; stale
+source, retry exhaustion, declared mismatch, decode rejection, manifest drift,
+and storage conflicts remain terminal evidence rather than alternate import
+paths. No pre-026 verification declaration is adopted.
 
 Stock CE accounts receive centrally provisioned, Mergin-only application
 credentials. CE does not become a Topomare identity provider, and no
@@ -138,10 +158,10 @@ did not exercise CE, a GeoPackage, or native GeoDiff.
   its Topomare database and protected release configuration.
 - Audited project/account provisioning is implemented as the operator-only
   strict-manifest boundary in `ops/mergin-production/PROVISIONING.md`; its
-  disposable cross-authority release gate still must pass. Implement the
-  attachment byte verifier/importer, then exercise the documented
-  reconciliation observability and operator recovery workflow in a deployment
-  rehearsal.
+  disposable cross-authority release gate still must pass. The attachment byte
+  verifier/importer is implemented but must pass its database-role, container,
+  live historical-byte, reconciliation-observability, and operator-recovery
+  rehearsal gates.
 
 Production polling remains disabled until those gates pass. If the permanent
 CE credential and client experience is unacceptable, work stops for an EE or

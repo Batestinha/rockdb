@@ -51,6 +51,6 @@ command receipt. Mergin has a
 digest-pinned, deployment-disabled production target, native exact-version
 GeoPackage/GeoDiff extraction, and a durable sequential poller.
 Reviewed Mergin desktop/mobile acceptance, account/project provisioning,
-attachment import, coordinated backup/restore rehearsal, the reviewed Drawpile
+attachment-import deployment rehearsal, coordinated backup/restore rehearsal, the reviewed Drawpile
 browser/agent build and export verifier, Catalog topo-media import, production
 deployment, and the coordinated Piwigo/WABP cutover remain release gates.

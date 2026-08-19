@@ -36,6 +36,15 @@ printf '%s\n' \
 printf '%s\n' \
   '{"login":"test-reader","password":"test-only-reader-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}' \
   >"${secret_dir}/reader-credential.json"
+printf '%s\n' \
+  'postgresql://topomare_mergin_attachment_worker:test-only-attachment-db-password@database:5432/topomare?sslmode=require' \
+  >"${secret_dir}/attachment-worker-database-url"
+printf '%s\n' \
+  '{"login":"test-attachment-reader","password":"test-only-attachment-reader-password-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"}' \
+  >"${secret_dir}/attachment-reader-credential.json"
+printf '%s\n' \
+  'test-only-mergin-import-gateway-token-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz' \
+  >"${secret_dir}/mergin-import-gateway-token"
 chmod 0600 "${secret_dir}"/*
 
 sed \
@@ -53,6 +62,8 @@ sed \
   -e "s/^MERGIN_REDIS_GID=.*/MERGIN_REDIS_GID=${current_gid}/" \
   -e "s/^TOPOMARE_MERGIN_WORKER_UID=.*/TOPOMARE_MERGIN_WORKER_UID=${current_uid}/" \
   -e "s/^TOPOMARE_MERGIN_WORKER_GID=.*/TOPOMARE_MERGIN_WORKER_GID=${current_gid}/" \
+  -e "s/^TOPOMARE_MERGIN_ATTACHMENT_WORKER_UID=.*/TOPOMARE_MERGIN_ATTACHMENT_WORKER_UID=${current_uid}/" \
+  -e "s/^TOPOMARE_MERGIN_ATTACHMENT_WORKER_GID=.*/TOPOMARE_MERGIN_ATTACHMENT_WORKER_GID=${current_gid}/" \
   "${runtime_dir}/.env.example" >"${env_file}"
 chmod 0600 "${env_file}"
 
@@ -75,7 +86,8 @@ if TOPOMARE_MERGIN_ENV_FILE="${wrong_env}" "${runtime_dir}/scripts/validate.sh" 
 fi
 
 docker compose --env-file "${env_file}" --file "${runtime_dir}/compose.yaml" \
-  --profile operator --profile polling config --format json >"${rendered_file}"
+  --profile operator --profile polling --profile attachments \
+  config --format json >"${rendered_file}"
 
 node --input-type=module - "${rendered_file}" <<'NODE'
 import assert from "node:assert/strict";
@@ -93,8 +105,11 @@ for (const name of ["data-init", "init-db", "server", "celery-worker", "celery-b
   assert.equal(services[name].pull_policy, "never", `${name} pull policy`);
 }
 assert.match(services["intake-worker"].image, /@sha256:1{64}$/u);
+assert.match(services["attachment-worker"].image, /@sha256:1{64}$/u);
 assert.equal(services["intake-worker"].pull_policy, "never");
+assert.equal(services["attachment-worker"].pull_policy, "never");
 assert.ok(services["intake-worker"].profiles.includes("polling"));
+assert.ok(services["attachment-worker"].profiles.includes("attachments"));
 assert.equal(services.server.ports[0].host_ip, "127.0.0.1");
 assert.equal(services.server.ports[0].target, 5000);
 assert.equal(Object.hasOwn(services.database, "ports"), false);
@@ -104,7 +119,7 @@ assert.notEqual(model.networks.mergin_edge.internal, true);
 assert.notEqual(model.networks.worker_egress.internal, true);
 assert.equal(model.networks.topomare_platform.external, true);
 
-for (const name of ["init-db", "server", "celery-worker", "celery-beat", "intake-worker"]) {
+for (const name of ["init-db", "server", "celery-worker", "celery-beat", "intake-worker", "attachment-worker"]) {
   assert.equal(services[name].read_only, true, `${name} root filesystem`);
   assert.deepEqual(services[name].cap_drop, ["ALL"], `${name} capabilities`);
   assert.ok(services[name].security_opt.includes("no-new-privileges:true"));
@@ -134,6 +149,14 @@ assert.equal(services["intake-worker"].environment.TOPOMARE_MERGIN_ORIGIN, "http
 assert.deepEqual(
   Object.keys(services["intake-worker"].networks).sort(),
   ["topomare_platform", "worker_egress"],
+);
+assert.deepEqual(
+  Object.keys(services["attachment-worker"].networks).sort(),
+  ["topomare_platform", "worker_egress"],
+);
+assert.equal(
+  services["attachment-worker"].environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_TOKEN_FILE,
+  "/run/secrets/mergin-import-gateway-token",
 );
 assert.deepEqual(Object.keys(services.server.networks).sort(), ["mergin_backend", "mergin_edge"]);
 for (const name of ["database", "redis", "celery-worker", "celery-beat"]) {
