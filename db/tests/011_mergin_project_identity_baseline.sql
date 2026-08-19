@@ -281,6 +281,12 @@ SELECT rockdev.activate_mergin_project(
   '91000000-0000-4000-8000-000000000001'
 );
 
+-- Migration 025 adds deferred resource-to-operation closure checks to project
+-- writes. Validate those completed registration events before independently
+-- exercising the table's BEFORE TRUNCATE guard, then restore normal deferral.
+SET CONSTRAINTS ALL IMMEDIATE;
+SET CONSTRAINTS ALL DEFERRED;
+
 DO $test$
 BEGIN
   IF (
