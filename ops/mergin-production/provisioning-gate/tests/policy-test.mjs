@@ -1,12 +1,25 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { publishReportExclusive } from "../publish-report.mjs";
 
 const driverPath = new URL("../driver.mjs", import.meta.url);
 const wrapperPath = new URL("../run.sh", import.meta.url);
 const composePath = new URL("../compose.yaml", import.meta.url);
+const bootstrapPath = new URL("../bootstrap-operator.py", import.meta.url);
+const reportPublisherPath = new URL("../publish-report.mjs", import.meta.url);
 const libraryPath = new URL("../../../../scripts/lib/mergin-provisioning.ts", import.meta.url);
 
 test("the provisioning gate keeps CE audit and worker authorities separate", async () => {
@@ -46,9 +59,11 @@ test("the provisioning gate driver resolves TypeScript source through TSX", asyn
 });
 
 test("the disposable wrapper wires the exact static policy and isolated lifecycle", async () => {
-  const [wrapper, compose] = await Promise.all([
+  const [wrapper, compose, bootstrap, reportPublisher] = await Promise.all([
     readFile(wrapperPath, "utf8"),
     readFile(composePath, "utf8"),
+    readFile(bootstrapPath, "utf8"),
+    readFile(reportPublisherPath, "utf8"),
   ]);
   const policyIndex = wrapper.indexOf('node --test "${policy_test}"');
   const firstMutationIndex = wrapper.indexOf("gate_compose run --rm --no-deps data-init");
@@ -61,7 +76,14 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
   assert.match(wrapper, /write_manifest "\$\{revoked_manifest\}" active revoked active/u);
   assert.match(wrapper, /write_manifest "\$\{disabled_account_manifest\}" disabled revoked active/u);
   assert.match(wrapper, /write_manifest "\$\{disabled_project_manifest\}" disabled revoked disabled/u);
-  assert.match(wrapper, /install -m 0600 "\$\{report_file\}" "\$\{report_path\}"/u);
+  assert.match(wrapper, /node "\$\{publish_report\}" "\$\{report_file\}" "\$\{report_path\}"/u);
+  assert.match(wrapper, /git -C "\$\{checkout_root\}" archive --format=tar "\$\{commit_sha\}"/u);
+  assert.match(wrapper, /cp --archive --reflink=auto "\$\{checkout_root\}\/node_modules"/u);
+  assert.match(wrapper, /dependency graph contains a link outside the immutable snapshot/u);
+  assert.match(wrapper, /npm --prefix "\$\{source_snapshot\}" ls --all --ignore-scripts/u);
+  assert.match(wrapper, /chmod --recursive u-w,go-rwx "\$\{source_snapshot\}"/u);
+  assert.equal(wrapper.match(/assert_checkout_unchanged \|\| die/gu)?.length, 2);
+  assert.match(wrapper, /checkoutReverifiedClean: true/u);
   assert.match(wrapper, /topomare\.gate\.run/u);
   assert.doesNotMatch(wrapper, /down\s+--volumes|--remove-orphans/u);
   assert.match(compose, /internal: true/u);
@@ -71,5 +93,46 @@ test("the disposable wrapper wires the exact static policy and isolated lifecycl
     compose,
     /redis:\n[\s\S]*?user: "999:999"[\s\S]*?cap_drop: \[ALL\][\s\S]*?security_opt: \["no-new-privileges:true"\]/u,
   );
+  assert.match(compose, /python3 \/opt\/topomare\/bootstrap-operator\.py/u);
+  assert.doesNotMatch(compose, /flask user create|operator_password=/u);
+  assert.match(bootstrap, /PASSWORD_PATH\.read_bytes\(\)/u);
+  assert.match(bootstrap, /passwd=password/u);
+  assert.doesNotMatch(bootstrap, /sys\.argv/u);
+  assert.match(reportPublisher, /constants\.O_CREAT/u);
+  assert.match(reportPublisher, /constants\.O_EXCL/u);
+  assert.match(reportPublisher, /constants\.O_NOFOLLOW/u);
+  assert.match(reportPublisher, /fchmodSync\(destinationDescriptor, 0o600\)/u);
   assert.doesNotMatch(compose, /^\s*ports:/mu);
+});
+
+test("retained reports are created once with mode 0600 and never overwrite", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "mergin-gate-report-test."));
+  try {
+    const source = join(workspace, "source.json");
+    const replacement = join(workspace, "replacement.json");
+    const destination = join(workspace, "report.json");
+    const symlinkDestination = join(workspace, "report-link.json");
+    const symlinkTarget = join(workspace, "symlink-target.json");
+    await Promise.all([
+      writeFile(source, '{"first":true}\n', { mode: 0o600 }),
+      writeFile(replacement, '{"second":true}\n', { mode: 0o600 }),
+      writeFile(symlinkTarget, "preserve\n", { mode: 0o600 }),
+    ]);
+    await Promise.all([chmod(source, 0o600), chmod(replacement, 0o600)]);
+
+    publishReportExclusive(source, destination);
+    assert.equal(await readFile(destination, "utf8"), '{"first":true}\n');
+    assert.equal((await stat(destination)).mode & 0o777, 0o600);
+    assert.throws(() => publishReportExclusive(replacement, destination), /publication failed/u);
+    assert.equal(await readFile(destination, "utf8"), '{"first":true}\n');
+
+    await symlink(symlinkTarget, symlinkDestination);
+    assert.throws(
+      () => publishReportExclusive(replacement, symlinkDestination),
+      /publication failed/u,
+    );
+    assert.equal(await readFile(symlinkTarget, "utf8"), "preserve\n");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
 });

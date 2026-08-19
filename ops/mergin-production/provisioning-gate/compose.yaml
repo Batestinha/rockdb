@@ -200,8 +200,7 @@ services:
         redis_password="$$(cat /run/secrets/mergin-redis-password)"
         export BROKER_URL="redis://default:$${redis_password}@redis:6379/0"
         export CELERY_RESULT_BACKEND="$${BROKER_URL}"
-        operator_password="$$(cat /run/secrets/mergin-operator-password)"
-        exec /app/entrypoint.sh "flask user create '$${MERGIN_GATE_OPERATOR_LOGIN}' '$${operator_password}' --is-admin --email '$${MERGIN_GATE_OPERATOR_EMAIL}'"
+        exec /app/entrypoint.sh 'python3 /opt/topomare/bootstrap-operator.py'
     environment:
       <<: *mergin-environment
       MERGIN_GATE_OPERATOR_LOGIN: ${MERGIN_GATE_OPERATOR_LOGIN:?set MERGIN_GATE_OPERATOR_LOGIN}
@@ -213,6 +212,11 @@ services:
       - type: bind
         source: ../scripts/backend-entrypoint.sh
         target: /opt/topomare/backend-entrypoint.sh
+        read_only: true
+        bind: { selinux: z }
+      - type: bind
+        source: ./bootstrap-operator.py
+        target: /opt/topomare/bootstrap-operator.py
         read_only: true
         bind: { selinux: z }
       - type: bind

@@ -132,7 +132,11 @@ MERGIN_PROVISIONING_GATE_REPORT_PATH=/absolute/path/mergin-provisioning-gate.jso
 ```
 
 The report path is optional, absolute, and must not already exist. When set,
-the secret-free report is retained with mode `0600`. The gate must:
+it must be outside the checkout; the gate creates it exactly once with mode
+`0600` and never follows or overwrites an existing destination. The runner
+executes from a private, non-writable archive of the captured Git commit plus
+the lock-verified copied dependency graph, and aborts if the original checkout
+changes before final attestation. The gate must:
 
 1. migrate an empty Topomare database through 025 and create one active
    Rockdev administrator plus two ordinary Topomare users;

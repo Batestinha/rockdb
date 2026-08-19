@@ -2,11 +2,14 @@
 set -Eeuo pipefail
 umask 077
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(cd -- "${script_dir}/../../.." && pwd)"
+checkout_script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+checkout_root="$(cd -- "${checkout_script_dir}/../../.." && pwd)"
+script_dir="${checkout_script_dir}"
+repo_root="${checkout_root}"
 compose_file="${script_dir}/compose.yaml"
 driver_file="${script_dir}/driver.mjs"
 policy_test="${script_dir}/tests/policy-test.mjs"
+publish_report="${script_dir}/publish-report.mjs"
 tsx="${repo_root}/node_modules/.bin/tsx"
 
 readonly backend_image='lutraconsulting/merginmaps-backend:2025.7.3@sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40'
@@ -23,12 +26,11 @@ require_command() {
   command -v "$1" >/dev/null 2>&1 || die "required command is missing: $1"
 }
 
-for command in awk cmp curl docker git node npm openssl sha256sum socat sudo; do
+for command in awk basename cmp cp curl dirname docker find git node npm openssl realpath sha256sum socat sudo tar; do
   require_command "${command}"
 done
 docker compose version >/dev/null 2>&1 || die 'Docker Compose v2 is required'
 sudo -n true >/dev/null 2>&1 || die 'passwordless sudo is required for disposable service-owned secrets'
-[[ -x "${tsx}" ]] || die 'repo-local tsx is unavailable; install the locked dependencies first'
 
 node_major="$(node -p 'Number(process.versions.node.split(".")[0])')"
 [[ "${node_major}" =~ ^[0-9]+$ ]] && (( node_major >= 22 )) || die 'Node.js 22 or newer is required'
@@ -47,13 +49,20 @@ if [[ -n "${report_path}" ]]; then
   report_parent="$(dirname -- "${report_path}")"
   [[ -d "${report_parent}" && ! -L "${report_parent}" ]] ||
     die 'the report parent must be an existing non-symlink directory'
+  report_parent="$(realpath --canonicalize-existing -- "${report_parent}")"
+  case "${report_parent}/" in
+    "${checkout_root}/"*) die 'the retained report must be outside the source checkout' ;;
+  esac
+  report_path="${report_parent}/$(basename -- "${report_path}")"
 fi
 
-cd -- "${repo_root}"
+cd -- "${checkout_root}"
 [[ -z "$(git status --porcelain --untracked-files=all)" ]] ||
   die 'the provisioning gate requires an exact clean checkout'
 commit_sha="$(git rev-parse --verify HEAD)"
 [[ "${commit_sha}" =~ ^[a-f0-9]{40}$ ]] || die 'could not resolve the exact commit SHA'
+commit_tree="$(git rev-parse --verify "${commit_sha}^{tree}")"
+[[ "${commit_tree}" =~ ^[a-f0-9]{40}$ ]] || die 'could not resolve the exact commit tree'
 
 test_root="$(mktemp -d /tmp/topomare-mergin-provisioning-gate.XXXXXXXX)"
 suffix="${test_root##*.}"
@@ -75,6 +84,7 @@ manifest_dir="${test_root}/manifests"
 evidence_dir="${test_root}/evidence"
 env_file="${test_root}/gate.env"
 report_file="${test_root}/report.json"
+source_snapshot="${test_root}/source"
 socat_pid=''
 teardown_done=0
 
@@ -157,6 +167,9 @@ cleanup() {
   if (( teardown_done == 0 )); then
     teardown_resources || status=1
   fi
+  if [[ -d "${source_snapshot}" && ! -L "${source_snapshot}" ]]; then
+    chmod --recursive u+w "${source_snapshot}" || status=1
+  fi
   case "${test_root}" in
     /tmp/topomare-mergin-provisioning-gate.*)
       find "${test_root}" -depth -delete || status=1
@@ -171,6 +184,40 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+mkdir -m 0700 -- "${source_snapshot}"
+git -C "${checkout_root}" archive --format=tar "${commit_sha}" |
+  tar --extract --file=- --directory="${source_snapshot}"
+[[ -d "${checkout_root}/node_modules" && ! -L "${checkout_root}/node_modules" ]] ||
+  die 'the locked dependency source must be a local non-symlink directory'
+cp --archive --reflink=auto "${checkout_root}/node_modules" "${source_snapshot}/node_modules"
+while IFS= read -r -d '' dependency_link; do
+  dependency_target="$(realpath --canonicalize-existing -- "${dependency_link}")"
+  case "${dependency_target}" in
+    "${source_snapshot}"/*) ;;
+    *) die 'the copied dependency graph contains a link outside the immutable snapshot' ;;
+  esac
+done < <(find "${source_snapshot}/node_modules" -type l -print0)
+npm --prefix "${source_snapshot}" ls --all --ignore-scripts --json >/dev/null
+package_lock_sha256="$(sha256sum "${source_snapshot}/package-lock.json" | awk '{print $1}')"
+[[ "${package_lock_sha256}" =~ ^[a-f0-9]{64}$ ]] ||
+  die 'could not bind the dependency graph to the archived package lock'
+chmod --recursive u-w,go-rwx "${source_snapshot}"
+
+repo_root="${source_snapshot}"
+script_dir="${repo_root}/ops/mergin-production/provisioning-gate"
+compose_file="${script_dir}/compose.yaml"
+driver_file="${script_dir}/driver.mjs"
+policy_test="${script_dir}/tests/policy-test.mjs"
+publish_report="${script_dir}/publish-report.mjs"
+tsx="${repo_root}/node_modules/.bin/tsx"
+[[ -x "${tsx}" ]] || die 'snapshot-local tsx is unavailable; install the locked dependencies first'
+cd -- "${repo_root}"
+
+assert_checkout_unchanged() {
+  [[ "$(git -C "${checkout_root}" rev-parse --verify HEAD)" == "${commit_sha}" ]] &&
+    [[ -z "$(git -C "${checkout_root}" status --porcelain --untracked-files=all)" ]]
+}
 
 random_hex() {
   openssl rand -hex 32
@@ -637,10 +684,11 @@ run_driver disabled-project 63-disabled-project-poll
 run_provision "${disabled_project_manifest}" check 70-final-check empty
 run_driver final 80-final
 
+assert_checkout_unchanged || die 'the source checkout changed during the immutable-snapshot gate run'
 teardown_resources
 
 node --input-type=module - \
-  "${evidence_dir}" "${commit_sha}" "${run_id}" \
+  "${evidence_dir}" "${commit_sha}" "${commit_tree}" "${package_lock_sha256}" "${run_id}" \
   "${backend_image}" "${mergin_postgres_image}" "${redis_image}" \
   "${topomare_postgis_image}" "${provider_namespace}" "${workspace_name}" \
   "${local_project_id}" >"${report_file}.partial" <<'NODE'
@@ -648,8 +696,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const [
-  evidenceDirectory, commit, runId, backend, merginPostgres, redis, topomarePostgis,
-  providerNamespace, workspaceName, localProjectId,
+  evidenceDirectory, commit, tree, packageLockSha256, runId, backend, merginPostgres,
+  redis, topomarePostgis, providerNamespace, workspaceName, localProjectId,
 ] = process.argv.slice(2);
 const evidence = {};
 for (const name of readdirSync(evidenceDirectory).filter((entry) => entry.endsWith(".json")).sort()) {
@@ -658,6 +706,13 @@ for (const name of readdirSync(evidenceDirectory).filter((entry) => entry.endsWi
 process.stdout.write(`${JSON.stringify({
   schemaVersion: 1,
   commit,
+  source: {
+    tree,
+    packageLockSha256,
+    immutablePrivateSnapshot: true,
+    dependencyGraphVerified: true,
+    checkoutReverifiedClean: true,
+  },
   runId,
   images: { backend, merginPostgres, redis, topomarePostgis },
   scope: { providerNamespace, workspaceName, localProjectId },
@@ -669,9 +724,10 @@ NODE
 mv -- "${report_file}.partial" "${report_file}"
 chmod 0600 "${report_file}"
 report_sha256="$(sha256sum "${report_file}" | awk '{print $1}')"
+assert_checkout_unchanged || die 'the source checkout changed before final gate attestation'
 
 if [[ -n "${report_path}" ]]; then
-  install -m 0600 "${report_file}" "${report_path}"
+  node "${publish_report}" "${report_file}" "${report_path}"
   printf 'retained provisioning gate report: %s\n' "${report_path}"
 fi
 
