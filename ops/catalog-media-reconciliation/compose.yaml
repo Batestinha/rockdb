@@ -40,6 +40,9 @@ services:
         target: /var/lib/topomare/catalog-media-reconciliation
         bind: { create_host_path: false, propagation: rprivate, selinux: z }
       - <<: *read-only-inputs
+        source: ${TOPOMARE_RECONCILIATION_APPLY_RECEIPT_DIR:?set dedicated private apply-receipt directory}
+        target: /var/lib/topomare/catalog-media-reconciliation-apply-receipts
+      - <<: *read-only-inputs
         source: ${TOPOMARE_RECONCILIATION_CONFIG_FILE:?set plan config}
         target: /run/reconciliation/config.json
       - <<: *read-only-inputs
@@ -86,6 +89,10 @@ services:
       - <<: *read-only-inputs
         source: ${TOPOMARE_RECONCILIATION_EVIDENCE_DIR:?set private evidence directory}
         target: /var/lib/topomare/catalog-media-reconciliation
+      - type: bind
+        source: ${TOPOMARE_RECONCILIATION_APPLY_RECEIPT_DIR:?set dedicated private apply-receipt directory}
+        target: /var/lib/topomare/catalog-media-reconciliation-apply-receipts
+        bind: { create_host_path: false, propagation: rprivate, selinux: z }
       - <<: *read-only-inputs
         source: ${TOPOMARE_RECONCILIATION_CONFIG_FILE:?set apply config}
         target: /run/reconciliation/config.json
@@ -136,6 +143,9 @@ services:
         target: /var/lib/topomare/catalog-media-reconciliation
         bind: { create_host_path: false, propagation: rprivate, selinux: z }
       - <<: *read-only-inputs
+        source: ${TOPOMARE_RECONCILIATION_APPLY_RECEIPT_DIR:?set dedicated private apply-receipt directory}
+        target: /var/lib/topomare/catalog-media-reconciliation-apply-receipts
+      - <<: *read-only-inputs
         source: ${TOPOMARE_RECONCILIATION_CONFIG_FILE:?set capture config}
         target: /run/reconciliation/config.json
       - <<: *read-only-inputs
@@ -183,6 +193,9 @@ services:
       - <<: *read-only-inputs
         source: ${TOPOMARE_RECONCILIATION_EVIDENCE_DIR:?set private evidence directory}
         target: /var/lib/topomare/catalog-media-reconciliation
+      - <<: *read-only-inputs
+        source: ${TOPOMARE_RECONCILIATION_APPLY_RECEIPT_DIR:?set dedicated private apply-receipt directory}
+        target: /var/lib/topomare/catalog-media-reconciliation-apply-receipts
       - <<: *read-only-inputs
         source: ${TOPOMARE_RECONCILIATION_CONFIG_FILE:?set restored config}
         target: /run/reconciliation/config.json

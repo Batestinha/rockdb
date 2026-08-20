@@ -60,6 +60,12 @@ directories are canonical, non-symlink, mode `0700`; input files are mode
 in a separately mounted root-owned directory, outside the runner-writable
 evidence tree.
 
+The final APPLY receipt has its own canonical mode-`0700` directory. Its bind
+source, destination ancestry, and inode must be distinct from the media root,
+the plan/attestation evidence tree, and every other bind. That directory is
+mounted read-only for PLAN, CAPTURE_EMPTY, and RESTORE_VERIFY, and read-write
+only for APPLY. APPLY keeps the reviewed plan/evidence tree read-only.
+
 ## Exact writer closure and stopped epoch
 
 The reviewed writer set is closed and contains exactly:
@@ -198,11 +204,21 @@ Crash recovery accepts only the exact planned source, an exact two-link inode,
 or an exact terminal destination. Each `MOVED` event stores canonical physical
 evidence including device/inode, owner/mode/link count, digest, and the attempt
 quiescence/release/attestation hashes. The exclusive final APPLY receipt binds
-the complete sorted evidence set and pre/post manifests. A retry may contain
+the complete sorted evidence set, pre/post manifests, and the actual pre/post
+`audit.events.id` sequence states. Rolled-back audit inserts may leave sequence
+gaps; only monotonic advancement of that one cache-1, increment-1 sequence is
+normalized, while every other row, structure fingerprint, role fingerprint,
+and sequence remains exact. A retry may contain
 per-object evidence from several valid attempts; the receipt’s
 `finalizationRunner*` fields name the attempt that finalized the receipt. That
-private O_EXCL receipt is retained as the finalization authority and is never
-overwritten.
+private receipt is retained as the finalization authority and is never
+overwritten. Publication first writes and fsyncs a deterministic pending file,
+then atomically hard-links it without replacement to the final name and fsyncs
+the directory. Recovery accepts only a partial private pending file, a complete
+valid pending receipt with no final, or a final/pending pair that is the same
+inode. A pre-existing final or complete pending receipt is checked under the
+database lock before any plan/event/media mutation and succeeds only when the
+entire current terminal state matches it exactly.
 
 There is no delete or purge command. Protected and source-image bytes are never
 candidates. Keep all plans, receipts, attestations, backups, audit rows, and the

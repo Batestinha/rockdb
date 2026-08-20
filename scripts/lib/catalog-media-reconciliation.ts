@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, type BigIntStats } from "node:fs";
 import {
   link,
   lstat,
@@ -663,6 +663,21 @@ const MoveEvidenceSchema = z.object({
 }).strict();
 export type MoveEvidence = z.infer<typeof MoveEvidenceSchema>;
 
+const DatabaseSequenceStateSchema = z.object({
+  schema: z.string().min(1).max(63),
+  sequence: z.string().min(1).max(63),
+  ownedBy: z.string().min(1).max(255).nullable(),
+  startValue: z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u),
+  minimumValue: z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u),
+  maximumValue: z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u),
+  incrementBy: z.string().regex(/^-?[1-9][0-9]*$/u),
+  cacheSize: z.string().regex(/^[1-9][0-9]*$/u),
+  cycles: z.boolean(),
+  lastValue: z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u),
+  isCalled: z.boolean(),
+}).strict();
+export type DatabaseSequenceState = z.infer<typeof DatabaseSequenceStateSchema>;
+
 const ApplyExecutionReceiptSchema = z.object({
   schemaVersion: z.literal(1),
   status: z.literal("APPLIED_VERIFIED"),
@@ -678,9 +693,11 @@ const ApplyExecutionReceiptSchema = z.object({
   preApplyDatabaseManifestSha256: Sha256Schema,
   preApplyFullDatabaseManifestSha256: Sha256Schema,
   preApplyStorageManifestSha256: Sha256Schema,
+  preApplyAuditEventsSequenceState: DatabaseSequenceStateSchema,
   postApplyDatabaseManifestSha256: Sha256Schema,
   postApplyFullDatabaseManifestSha256: Sha256Schema,
   postApplyStorageManifestSha256: Sha256Schema,
+  postApplyAuditEventsSequenceState: DatabaseSequenceStateSchema,
   movedObjects: z.array(z.object({
     objectSha256: Sha256Schema,
     moveEvidence: MoveEvidenceSchema,
@@ -867,19 +884,7 @@ export interface FullDatabaseManifest {
     rowCount: string;
     rowsSha256: string;
   }>;
-  sequences: Array<{
-    schema: string;
-    sequence: string;
-    ownedBy: string | null;
-    startValue: string;
-    minimumValue: string;
-    maximumValue: string;
-    incrementBy: string;
-    cacheSize: string;
-    cycles: boolean;
-    lastValue: string;
-    isCalled: boolean;
-  }>;
+  sequences: DatabaseSequenceState[];
   structureFingerprintVersion: 1;
   structureObjectCount: number;
   structureSha256: string;
@@ -912,19 +917,7 @@ const FullDatabaseManifestSchema = z.object({
     rowCount: z.string().regex(/^(?:0|[1-9][0-9]*)$/u),
     rowsSha256: Sha256Schema,
   }).strict()),
-  sequences: z.array(z.object({
-    schema: z.string().min(1).max(63),
-    sequence: z.string().min(1).max(63),
-    ownedBy: z.string().min(1).max(255).nullable(),
-    startValue: z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u),
-    minimumValue: z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u),
-    maximumValue: z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u),
-    incrementBy: z.string().regex(/^-?[1-9][0-9]*$/u),
-    cacheSize: z.string().regex(/^[1-9][0-9]*$/u),
-    cycles: z.boolean(),
-    lastValue: z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u),
-    isCalled: z.boolean(),
-  }).strict()),
+  sequences: z.array(DatabaseSequenceStateSchema),
   structureFingerprintVersion: z.literal(1),
   structureObjectCount: z.number().int().nonnegative().max(1_000_000),
   structureSha256: Sha256Schema,
@@ -1156,7 +1149,15 @@ function compareUtf8(left: string, right: string): number {
   return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
 }
 
-async function readPrivateFile(path: string, maximumBytes: number): Promise<Buffer> {
+function pathsOverlap(left: string, right: string): boolean {
+  return left === right || left.startsWith(`${right}${sep}`) || right.startsWith(`${left}${sep}`);
+}
+
+async function readPrivateFile(
+  path: string,
+  maximumBytes: number,
+  allowedLinkCounts: readonly bigint[] = [1n],
+): Promise<Buffer> {
   let handle;
   try {
     handle = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
@@ -1168,7 +1169,7 @@ async function readPrivateFile(path: string, maximumBytes: number): Promise<Buff
       stat.size <= 0n ||
       stat.size > BigInt(maximumBytes) ||
       (stat.mode & 0o777n) !== 0o600n ||
-      stat.nlink !== 1n ||
+      !allowedLinkCounts.includes(stat.nlink) ||
       (currentUid !== undefined && stat.uid !== BigInt(currentUid)) ||
       (currentGid !== undefined && stat.gid !== BigInt(currentGid))
     ) {
@@ -1192,8 +1193,9 @@ async function readCanonicalJsonFile<T>(
   path: string,
   schema: z.ZodType<T>,
   maximumBytes = MAX_JSON_BYTES,
+  allowedLinkCounts: readonly bigint[] = [1n],
 ): Promise<T> {
-  const bytes = await readPrivateFile(path, maximumBytes);
+  const bytes = await readPrivateFile(path, maximumBytes, allowedLinkCounts);
   const parsed = schema.parse(JSON.parse(bytes.toString("utf8")) as unknown);
   if (!bytes.equals(Buffer.from(`${canonicalJson(parsed)}\n`, "utf8"))) {
     throw new Error(`JSON file is not canonical: ${path}`);
@@ -1230,13 +1232,40 @@ export async function readReconciliationConfig(
   if (new Set(sensitivePaths).size !== sensitivePaths.length) {
     throw new Error("reconciliation inputs and evidence paths must be distinct");
   }
-  if (config.planFile === config.mediaRoot || config.planFile.startsWith(`${config.mediaRoot}/`)) {
-    throw new Error("plan file must be outside the media root");
+  const evidenceDirectory = dirname(config.planFile);
+  const applyReceiptDirectory = dirname(config.applyReceiptFile);
+  const protectedDirectories = [config.mediaRoot, evidenceDirectory, applyReceiptDirectory];
+  if (protectedDirectories.some((left, index) =>
+    protectedDirectories.some((right, otherIndex) => index !== otherIndex && pathsOverlap(left, right)))) {
+    throw new Error("media, plan evidence, and apply-receipt directories must be ancestry-disjoint");
   }
-  if (dirname(config.applyReceiptFile) !== dirname(config.planFile)) {
-    throw new Error("final apply receipt must be a direct child of the private evidence directory");
+  const bindMounts = config.expectedRunnerMounts.filter(
+    (mount): mount is z.infer<typeof RunnerBindMountSchema> => mount.type === "bind",
+  );
+  const protectedDirectoryMounts = protectedDirectories.map((destination) =>
+    bindMounts.find((mount) => mount.destination === destination));
+  if (protectedDirectoryMounts.some((mount) => mount === undefined)) {
+    throw new Error("runner mounts must include exact media, evidence, and apply-receipt directories");
   }
-  await assertPrivateDirectoryForCurrentUser(dirname(config.planFile));
+  const applyReceiptMount = protectedDirectoryMounts[2]!;
+  if (bindMounts.some((mount) => mount !== applyReceiptMount &&
+      (pathsOverlap(mount.destination, applyReceiptMount.destination) ||
+       pathsOverlap(mount.source, applyReceiptMount.source)))) {
+    throw new Error("apply-receipt bind source and destination must be disjoint from every other bind");
+  }
+  const protectedSources = protectedDirectoryMounts.map((mount) => mount!.source);
+  if (protectedSources.some((left, index) =>
+    protectedSources.some((right, otherIndex) => index !== otherIndex && pathsOverlap(left, right)))) {
+    throw new Error("media, plan evidence, and apply-receipt bind sources must be ancestry-disjoint");
+  }
+  const directoryIdentities = await Promise.all(protectedDirectories.map(async (directory) => {
+    await assertPrivateDirectoryForCurrentUser(directory);
+    const stat = await lstat(directory, { bigint: true });
+    return `${stat.dev}:${stat.ino}`;
+  }));
+  if (new Set(directoryIdentities).size !== directoryIdentities.length) {
+    throw new Error("media, plan evidence, and apply-receipt directories must have distinct inodes");
+  }
   return config;
 }
 
@@ -1505,11 +1534,14 @@ export function runnerMountBinding(
   "expectedDatabaseNetwork" | "expectedMounts" | "expectedEntrypoint" | "expectedCommand" |
   "expectedConfigSha256"> {
   const evidenceDirectory = dirname(config.planFile);
+  const applyReceiptDirectory = dirname(config.applyReceiptFile);
   const mediaReadOnly = operation !== "APPLY";
   const evidenceReadOnly = !["PLAN", "CAPTURE_EMPTY"].includes(operation);
+  const applyReceiptReadOnly = operation !== "APPLY";
   const expectedDestinations = new Map([
     [config.mediaRoot, mediaReadOnly],
     [evidenceDirectory, evidenceReadOnly],
+    [applyReceiptDirectory, applyReceiptReadOnly],
     [config.configFile, true],
     [config.databaseCredentialFile, true],
     [config.databaseBackupManifestFile, true],
@@ -3137,21 +3169,19 @@ function fullDatabaseMatchesForApply(
   currentDomain: DatabaseManifest,
   runId: string,
 ): boolean {
-  const baselineAuditSequence = baseline.sequences.find((entry) => entry.ownedBy === "audit.events.id");
-  const currentAuditSequence = current.sequences.find((entry) => entry.ownedBy === "audit.events.id");
+  const baselineAuditSequence = auditEventsSequenceState(baseline);
+  const currentAuditSequence = auditEventsSequenceState(current);
+  if (!baselineAuditSequence || !currentAuditSequence ||
+      !auditSequenceAdvancesMonotonically(baselineAuditSequence, currentAuditSequence)) return false;
   const operationalIds = [
     ...currentDomain.reconciliationRuns.filter((row) => row.id === runId).map((row) => row.auditEventId),
     ...currentDomain.quarantineEvents.filter((row) => row.runId === runId).map((row) => row.auditEventId),
   ].map(BigInt);
-  if (operationalIds.length === 0) return canonicalJson(current) === canonicalJson(baseline);
-  if (!baselineAuditSequence || !currentAuditSequence ||
-      baselineAuditSequence.incrementBy !== "1" || baselineAuditSequence.cacheSize !== "1" ||
-      currentAuditSequence.incrementBy !== "1" || currentAuditSequence.cacheSize !== "1") return false;
-  const expectedLastValue = operationalIds.reduce(
-    (maximum, value) => value > maximum ? value : maximum,
-    BigInt(baselineAuditSequence.lastValue),
-  ).toString();
-  if (currentAuditSequence.lastValue !== expectedLastValue || !currentAuditSequence.isCalled) return false;
+  const baselineAllocated = lastAllocatedSequenceValue(baselineAuditSequence);
+  const currentAllocated = lastAllocatedSequenceValue(currentAuditSequence);
+  if (new Set(operationalIds.map(String)).size !== operationalIds.length || operationalIds.some(
+    (id) => id <= baselineAllocated || id > currentAllocated,
+  )) return false;
   const normalized: FullDatabaseManifest = {
     ...current,
     reconciliationAuditEvents: current.reconciliationAuditEvents.filter((entry) =>
@@ -3160,6 +3190,38 @@ function fullDatabaseMatchesForApply(
       entry.ownedBy === "audit.events.id" ? baselineAuditSequence : entry),
   };
   return canonicalJson(normalized) === canonicalJson(baseline);
+}
+
+function auditEventsSequenceState(manifest: FullDatabaseManifest): DatabaseSequenceState | null {
+  const matches = manifest.sequences.filter((entry) => entry.ownedBy === "audit.events.id");
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+function auditSequenceAdvancesMonotonically(
+  baseline: DatabaseSequenceState,
+  current: DatabaseSequenceState,
+): boolean {
+  const { lastValue: _baselineLast, isCalled: _baselineCalled, ...baselineDefinition } = baseline;
+  const { lastValue: _currentLast, isCalled: _currentCalled, ...currentDefinition } = current;
+  if (canonicalJson(baselineDefinition) !== canonicalJson(currentDefinition) ||
+      baseline.incrementBy !== "1" || baseline.cacheSize !== "1" || baseline.cycles ||
+      current.incrementBy !== "1" || current.cacheSize !== "1" || current.cycles) return false;
+  if (!baseline.isCalled && !current.isCalled) return current.lastValue === baseline.lastValue;
+  if (baseline.isCalled && !current.isCalled) return false;
+  return BigInt(current.lastValue) >= BigInt(baseline.lastValue);
+}
+
+function lastAllocatedSequenceValue(sequence: DatabaseSequenceState): bigint {
+  return BigInt(sequence.lastValue) - (sequence.isCalled ? 0n : BigInt(sequence.incrementBy));
+}
+
+function requireAuditEventsSequenceState(
+  manifest: FullDatabaseManifest,
+  description: string,
+): DatabaseSequenceState {
+  const state = auditEventsSequenceState(manifest);
+  if (!state) throw new Error(`${description} lacks one exact audit.events.id sequence`);
+  return state;
 }
 
 function normalizedManifestForPlan(
@@ -3298,6 +3360,7 @@ export async function applyReconciliationBundle(
   reviewedPlanSha256: string,
   now: () => Date = () => new Date(),
   runtimeIdentity?: () => RunnerRuntimeIdentity,
+  publicationCheckpoint: (stage: ApplyReceiptPublicationStage) => void | Promise<void> = () => undefined,
 ): Promise<{
   moved: number;
   resumed: number;
@@ -3310,6 +3373,7 @@ export async function applyReconciliationBundle(
   if (bundle.status !== "READY" || !bundle.plan || !bundle.planSha256) {
     throw new Error("only a READY reconciliation bundle can be applied");
   }
+  const readyBundle = bundle as ReadyReconciliationBundle;
   if (!SHA256.test(reviewedPlanSha256) || reviewedPlanSha256 !== bundle.planSha256) {
     throw new Error("apply requires the exact reviewed plan SHA-256");
   }
@@ -3366,9 +3430,17 @@ export async function applyReconciliationBundle(
   }
   const release = await database.acquireGlobalLock();
   try {
-    const [rawCurrentDatabase, currentFullDatabase] = await Promise.all([
+    // A receipt is terminal authority. Inspect it under the global lock before
+    // recordPlan, REQUESTED, or any filesystem mutation can occur.
+    const existingReceipt = await readApplyExecutionReceiptIfPresent(config.applyReceiptFile);
+    const pendingReceipt = existingReceipt
+      ? null
+      : await readRecoverableApplyReceiptPending(config.applyReceiptFile);
+    const terminalReceipt = existingReceipt ?? pendingReceipt;
+    const [rawCurrentDatabase, currentFullDatabase, currentStorage] = await Promise.all([
       database.captureManifest(),
       database.captureFullManifest(),
+      scanStorageRoot(config.mediaRoot, storageScanOptions(config)),
     ]);
     const currentDatabase = withoutRunLedger(rawCurrentDatabase, bundle.runId);
     if (canonicalSha256(currentDatabase) !== bundle.databaseManifestSha256 ||
@@ -3376,20 +3448,15 @@ export async function applyReconciliationBundle(
         !fullDatabaseMatchesForApply(currentFullDatabase, bundle.fullDatabaseManifest, rawCurrentDatabase, bundle.runId)) {
       throw new Error("database manifest changed after planning");
     }
+    const preApplyAuditEventsSequenceState = requireAuditEventsSequenceState(
+      currentFullDatabase,
+      "pre-apply database manifest",
+    );
     const recorded = await database.readRecordedPlan(bundle.runId);
-    if (recorded) {
-      if (recorded.planSha256 !== bundle.planSha256 || canonicalJson(recorded.plan) !== canonicalJson(bundle.plan)) {
-        throw new Error("recorded reconciliation plan conflicts with the evidence file");
-      }
-    } else {
-      await database.recordPlan(bundle.plan);
-    }
-
     const events = new Map<string, QuarantineEventState>();
     for (const candidate of bundle.plan.quarantineCandidates) {
       events.set(candidate.sha256, await database.readEventState(bundle.runId, candidate.sha256));
     }
-    const currentStorage = await scanStorageRoot(config.mediaRoot, storageScanOptions(config));
     const normalized = normalizedManifestForPlan(
       currentStorage.manifest,
       bundle.storageManifest,
@@ -3399,7 +3466,47 @@ export async function applyReconciliationBundle(
       }),
     );
     if (canonicalJson(normalized) !== canonicalJson(bundle.storageManifest)) {
-      throw new Error("storage manifest changed after planning outside resumable quarantine moves");
+      throw new Error(terminalReceipt
+        ? "pre-existing apply receipt does not match the exact terminal storage state"
+        : "storage manifest changed after planning outside resumable quarantine moves");
+    }
+    if (terminalReceipt) {
+      if (!recorded || recorded.planSha256 !== bundle.planSha256 ||
+          canonicalJson(recorded.plan) !== canonicalJson(bundle.plan)) {
+        throw new Error("pre-existing apply receipt lacks its exact recorded reconciliation plan");
+      }
+      const movedObjects = await collectTerminalMovedObjects(readyBundle, currentStorage, database);
+      assertExistingApplyExecutionReceipt(
+        terminalReceipt,
+        readyBundle,
+        rawCurrentDatabase,
+        currentFullDatabase,
+        currentStorage.manifest,
+        movedObjects,
+      );
+      if (existingReceipt) {
+        await cleanupLinkedApplyReceiptPending(config.applyReceiptFile);
+      } else {
+        await publishApplyExecutionReceipt(
+          config.applyReceiptFile,
+          terminalReceipt,
+          publicationCheckpoint,
+        );
+      }
+      return {
+        moved: 0,
+        resumed: 0,
+        alreadyMoved: bundle.plan.quarantineCandidates.length,
+        applyReceiptSha256: canonicalSha256(terminalReceipt),
+        applyReceiptFile: config.applyReceiptFile,
+      };
+    }
+    if (recorded) {
+      if (recorded.planSha256 !== bundle.planSha256 || canonicalJson(recorded.plan) !== canonicalJson(bundle.plan)) {
+        throw new Error("recorded reconciliation plan conflicts with the evidence file");
+      }
+    } else {
+      await database.recordPlan(bundle.plan);
     }
 
     let moved = 0;
@@ -3473,33 +3580,11 @@ export async function applyReconciliationBundle(
         !fullDatabaseMatchesForApply(postFullDatabase, bundle.fullDatabaseManifest, postDatabase, bundle.runId)) {
       throw new Error("post-apply database/media manifests do not normalize to the reviewed pre-apply state");
     }
-    const movedObjects: ApplyExecutionReceipt["movedObjects"] = [];
-    for (const candidate of bundle.plan.quarantineCandidates) {
-      const state = await database.readEventState(bundle.runId, candidate.sha256);
-      const evidence = state.moveEvidence === null ? null : MoveEvidenceSchema.parse(state.moveEvidence);
-      const physical = postStorage.parsed.quarantineObjects.get(`${bundle.runId}:${candidate.sha256}`);
-      if (!state.requested || !state.moved || !evidence ||
-          state.moveEvidenceSha256 !== canonicalSha256(evidence) ||
-          evidence.runId !== bundle.runId || evidence.planSha256 !== bundle.planSha256 ||
-          evidence.objectSha256 !== candidate.sha256 ||
-          evidence.sourceObjectKey !== candidate.sourceObjectKey ||
-          evidence.quarantineObjectKey !== candidate.quarantineObjectKey ||
-          evidence.mediaRootDevice !== postStorage.rootDevice.toString() ||
-          evidence.destinationDevice !== physical?.device || evidence.destinationInode !== physical.inode ||
-          evidence.destinationUid !== physical.uid || evidence.destinationGid !== physical.gid ||
-          evidence.destinationLinkCount !== physical.linkCount ||
-          evidence.destinationByteSize !== physical.byteSize ||
-          evidence.destinationSha256 !== physical.sha256 ||
-          postStorage.parsed.catalogObjects.has(candidate.sha256)) {
-        throw new Error("terminal MOVED event lacks its exact post-apply filesystem receipt");
-      }
-      movedObjects.push({
-        objectSha256: candidate.sha256,
-        moveEvidence: evidence,
-        moveEvidenceSha256: state.moveEvidenceSha256,
-      });
-    }
-    movedObjects.sort((left, right) => compareUtf8(left.objectSha256, right.objectSha256));
+    const movedObjects = await collectTerminalMovedObjects(readyBundle, postStorage, database);
+    const postApplyAuditEventsSequenceState = requireAuditEventsSequenceState(
+      postFullDatabase,
+      "post-apply database manifest",
+    );
     const receiptStatic = {
       schemaVersion: 1 as const,
       status: "APPLIED_VERIFIED" as const,
@@ -3512,13 +3597,14 @@ export async function applyReconciliationBundle(
       preApplyDatabaseManifestSha256: bundle.databaseManifestSha256,
       preApplyFullDatabaseManifestSha256: bundle.fullDatabaseManifestSha256,
       preApplyStorageManifestSha256: bundle.storageManifestSha256,
+      preApplyAuditEventsSequenceState,
       postApplyDatabaseManifestSha256: canonicalSha256(postDatabase),
       postApplyFullDatabaseManifestSha256: canonicalSha256(postFullDatabase),
       postApplyStorageManifestSha256: canonicalSha256(postStorage.manifest),
+      postApplyAuditEventsSequenceState,
       movedObjects,
     };
-    const existingReceipt = await readApplyExecutionReceiptIfPresent(config.applyReceiptFile);
-    const receipt = existingReceipt ?? ApplyExecutionReceiptSchema.parse({
+    const receipt = ApplyExecutionReceiptSchema.parse({
       ...receiptStatic,
       finalizationRunnerReleaseManifestSha256: applyRunnerRelease.manifestSha256,
       finalizationRunnerAttestationSha256: applyRunner.attestationSha256,
@@ -3526,7 +3612,7 @@ export async function applyReconciliationBundle(
       completedAt: now().toISOString(),
     });
     assertApplyExecutionReceiptBindings(receipt, receiptStatic);
-    if (!existingReceipt) await writeExclusiveCanonicalJson(config.applyReceiptFile, receipt);
+    await publishApplyExecutionReceipt(config.applyReceiptFile, receipt, publicationCheckpoint);
     return {
       moved,
       resumed,
@@ -3539,17 +3625,287 @@ export async function applyReconciliationBundle(
   }
 }
 
+export type ApplyReceiptPublicationStage =
+  | "PENDING_SYNCED"
+  | "RECOVERED_PENDING_RESYNCED"
+  | "FINAL_LINKED"
+  | "FINAL_DIRECTORY_SYNCED";
+
 async function readApplyExecutionReceiptIfPresent(
   path: string,
 ): Promise<ApplyExecutionReceipt | null> {
+  let finalStat;
   try {
-    await lstat(path);
+    finalStat = await lstat(path, { bigint: true });
   } catch (error) {
     if (errorCode(error) === "ENOENT") return null;
     throw error;
   }
   await assertPrivateDirectoryForCurrentUser(dirname(path));
+  const pendingPath = applyReceiptPendingPath(path);
+  const pendingStat = await lstat(pendingPath, { bigint: true }).catch((error: unknown) => {
+    if (errorCode(error) === "ENOENT") return null;
+    throw error;
+  });
+  if (pendingStat) {
+    if (!finalStat.isFile() || finalStat.isSymbolicLink() || !pendingStat.isFile() ||
+        pendingStat.isSymbolicLink() || finalStat.dev !== pendingStat.dev ||
+        finalStat.ino !== pendingStat.ino || finalStat.nlink !== 2n || pendingStat.nlink !== 2n) {
+      throw new Error("final and pending apply receipts are not the same exact publication inode");
+    }
+    return readCanonicalJsonFile(path, ApplyExecutionReceiptSchema, MAX_PLAN_BYTES, [2n]);
+  }
   return readCanonicalJsonFile(path, ApplyExecutionReceiptSchema, MAX_PLAN_BYTES);
+}
+
+function applyReceiptPendingPath(path: string): string {
+  return `${path}.pending`;
+}
+
+function fileIdentity(stat: BigIntStats): string {
+  return [stat.dev, stat.ino, stat.size, stat.mode, stat.uid, stat.gid, stat.nlink,
+    stat.mtimeNs, stat.ctimeNs].join(":");
+}
+
+async function readRecoverableApplyReceiptPending(
+  finalPath: string,
+): Promise<ApplyExecutionReceipt | null> {
+  const pendingPath = applyReceiptPendingPath(finalPath);
+  const stat = await lstat(pendingPath, { bigint: true }).catch((error: unknown) => {
+    if (errorCode(error) === "ENOENT") return null;
+    throw error;
+  });
+  if (!stat) return null;
+  const currentUid = process.getuid?.();
+  const currentGid = process.getgid?.();
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n ||
+      (stat.mode & 0o777n) !== 0o600n ||
+      (currentUid !== undefined && stat.uid !== BigInt(currentUid)) ||
+      (currentGid !== undefined && stat.gid !== BigInt(currentGid))) {
+    throw new Error("pending apply receipt violates its private publication contract");
+  }
+  let bytes: Buffer;
+  try {
+    bytes = await readPrivateFile(pendingPath, MAX_PLAN_BYTES);
+  } catch (error) {
+    const current = await lstat(pendingPath, { bigint: true });
+    if (fileIdentity(current) !== fileIdentity(stat)) throw error;
+    await unlink(pendingPath);
+    await syncDirectory(dirname(finalPath));
+    return null;
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(bytes.toString("utf8")) as unknown;
+  } catch {
+    const current = await lstat(pendingPath, { bigint: true });
+    if (fileIdentity(current) !== fileIdentity(stat)) {
+      throw new Error("partial pending apply receipt changed during recovery");
+    }
+    await unlink(pendingPath);
+    await syncDirectory(dirname(finalPath));
+    return null;
+  }
+  if (!bytes.equals(Buffer.from(`${canonicalJson(value)}\n`, "utf8"))) {
+    throw new Error("pending apply receipt is complete but non-canonical");
+  }
+  const parsed = ApplyExecutionReceiptSchema.safeParse(value);
+  if (!parsed.success) throw new Error("pending apply receipt is a conflicting canonical document");
+  return parsed.data;
+}
+
+async function publishApplyExecutionReceipt(
+  finalPath: string,
+  receipt: ApplyExecutionReceipt,
+  checkpoint: (stage: ApplyReceiptPublicationStage) => void | Promise<void>,
+): Promise<void> {
+  const pendingPath = applyReceiptPendingPath(finalPath);
+  const canonicalBytes = Buffer.from(`${canonicalJson(receipt)}\n`, "utf8");
+  const pendingExists = await pathExists(pendingPath);
+  if (!pendingExists) {
+    const handle = await open(
+      pendingPath,
+      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
+      0o600,
+    );
+    try {
+      await handle.writeFile(canonicalBytes);
+      await handle.chmod(0o600);
+      await handle.sync();
+      const stat = await handle.stat({ bigint: true });
+      const currentUid = process.getuid?.();
+      const currentGid = process.getgid?.();
+      if (!stat.isFile() || stat.nlink !== 1n || (stat.mode & 0o777n) !== 0o600n ||
+          (currentUid !== undefined && stat.uid !== BigInt(currentUid)) ||
+          (currentGid !== undefined && stat.gid !== BigInt(currentGid))) {
+        throw new Error("pending apply receipt failed its final descriptor contract");
+      }
+    } finally {
+      await handle.close();
+    }
+    await syncDirectory(dirname(finalPath));
+    await checkpoint("PENDING_SYNCED");
+  } else {
+    const handle = await open(pendingPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    try {
+      const before = await handle.stat({ bigint: true });
+      const bytes = await handle.readFile();
+      const currentUid = process.getuid?.();
+      const currentGid = process.getgid?.();
+      if (!before.isFile() || before.nlink !== 1n || (before.mode & 0o777n) !== 0o600n ||
+          (currentUid !== undefined && before.uid !== BigInt(currentUid)) ||
+          (currentGid !== undefined && before.gid !== BigInt(currentGid)) ||
+          !bytes.equals(canonicalBytes)) {
+        throw new Error("pending apply receipt conflicts with the terminal receipt");
+      }
+      await handle.sync();
+      const after = await handle.stat({ bigint: true });
+      if (fileIdentity(before) !== fileIdentity(after)) {
+        throw new Error("pending apply receipt changed while it was re-synced");
+      }
+    } finally {
+      await handle.close();
+    }
+    await syncDirectory(dirname(finalPath));
+    await checkpoint("RECOVERED_PENDING_RESYNCED");
+  }
+  await link(pendingPath, finalPath);
+  await checkpoint("FINAL_LINKED");
+  await syncDirectory(dirname(finalPath));
+  await checkpoint("FINAL_DIRECTORY_SYNCED");
+  const [pendingStat, finalStat] = await Promise.all([
+    lstat(pendingPath, { bigint: true }),
+    lstat(finalPath, { bigint: true }),
+  ]);
+  if (pendingStat.dev !== finalStat.dev || pendingStat.ino !== finalStat.ino ||
+      pendingStat.nlink !== 2n || finalStat.nlink !== 2n ||
+      canonicalJson(await readCanonicalJsonFile(
+        finalPath,
+        ApplyExecutionReceiptSchema,
+        MAX_PLAN_BYTES,
+        [2n],
+      )) !== canonicalJson(receipt)) {
+    throw new Error("final apply receipt publication did not preserve the complete pending inode");
+  }
+  await unlink(pendingPath);
+  await syncDirectory(dirname(finalPath));
+  if (canonicalJson(await readCanonicalJsonFile(
+    finalPath,
+    ApplyExecutionReceiptSchema,
+    MAX_PLAN_BYTES,
+  )) !== canonicalJson(receipt)) {
+    throw new Error("final apply receipt changed while its pending link was removed");
+  }
+}
+
+async function cleanupLinkedApplyReceiptPending(finalPath: string): Promise<void> {
+  const pendingPath = applyReceiptPendingPath(finalPath);
+  const pendingStat = await lstat(pendingPath, { bigint: true }).catch((error: unknown) => {
+    if (errorCode(error) === "ENOENT") return null;
+    throw error;
+  });
+  if (!pendingStat) return;
+  const finalStat = await lstat(finalPath, { bigint: true });
+  if (!pendingStat.isFile() || pendingStat.isSymbolicLink() || !finalStat.isFile() ||
+      finalStat.isSymbolicLink() || pendingStat.dev !== finalStat.dev ||
+      pendingStat.ino !== finalStat.ino || pendingStat.nlink !== 2n || finalStat.nlink !== 2n) {
+    throw new Error("cannot clean a pending apply receipt that is not the final receipt inode");
+  }
+  await unlink(pendingPath);
+  await syncDirectory(dirname(finalPath));
+  const stableFinal = await lstat(finalPath, { bigint: true });
+  if (stableFinal.dev !== finalStat.dev || stableFinal.ino !== finalStat.ino || stableFinal.nlink !== 1n) {
+    throw new Error("final apply receipt did not stabilize after pending-link cleanup");
+  }
+}
+
+type ReadyReconciliationBundle = ReconciliationBundle & {
+  status: "READY";
+  plan: LedgerPlan;
+  planSha256: string;
+};
+
+async function collectTerminalMovedObjects(
+  bundle: ReadyReconciliationBundle,
+  storage: StorageScan,
+  database: ReconciliationDatabase,
+): Promise<ApplyExecutionReceipt["movedObjects"]> {
+  const movedObjects: ApplyExecutionReceipt["movedObjects"] = [];
+  for (const candidate of bundle.plan.quarantineCandidates) {
+    const state = await database.readEventState(bundle.runId, candidate.sha256);
+    const evidence = state.moveEvidence === null ? null : MoveEvidenceSchema.parse(state.moveEvidence);
+    const physical = storage.parsed.quarantineObjects.get(`${bundle.runId}:${candidate.sha256}`);
+    if (!state.requested || !state.moved || !evidence ||
+        state.moveEvidenceSha256 !== canonicalSha256(evidence) ||
+        evidence.runId !== bundle.runId || evidence.planSha256 !== bundle.planSha256 ||
+        evidence.objectSha256 !== candidate.sha256 ||
+        evidence.sourceObjectKey !== candidate.sourceObjectKey ||
+        evidence.quarantineObjectKey !== candidate.quarantineObjectKey ||
+        evidence.mediaRootDevice !== storage.rootDevice.toString() ||
+        evidence.destinationDevice !== physical?.device || evidence.destinationInode !== physical.inode ||
+        evidence.destinationUid !== physical.uid || evidence.destinationGid !== physical.gid ||
+        evidence.destinationLinkCount !== physical.linkCount ||
+        evidence.destinationByteSize !== physical.byteSize ||
+        evidence.destinationSha256 !== physical.sha256 ||
+        storage.parsed.catalogObjects.has(candidate.sha256)) {
+      throw new Error("terminal MOVED event lacks its exact post-apply filesystem receipt");
+    }
+    movedObjects.push({
+      objectSha256: candidate.sha256,
+      moveEvidence: evidence,
+      moveEvidenceSha256: state.moveEvidenceSha256,
+    });
+  }
+  return movedObjects.sort((left, right) => compareUtf8(left.objectSha256, right.objectSha256));
+}
+
+function assertExistingApplyExecutionReceipt(
+  receipt: ApplyExecutionReceipt,
+  bundle: ReadyReconciliationBundle,
+  currentDatabase: DatabaseManifest,
+  currentFullDatabase: FullDatabaseManifest,
+  currentStorage: StorageManifest,
+  movedObjects: ApplyExecutionReceipt["movedObjects"],
+): void {
+  const reviewedAuditSequence = requireAuditEventsSequenceState(
+    bundle.fullDatabaseManifest,
+    "reviewed full database manifest",
+  );
+  const currentAuditSequence = requireAuditEventsSequenceState(
+    currentFullDatabase,
+    "terminal full database manifest",
+  );
+  if (!auditSequenceAdvancesMonotonically(
+    reviewedAuditSequence,
+    receipt.preApplyAuditEventsSequenceState,
+  ) || !auditSequenceAdvancesMonotonically(
+    receipt.preApplyAuditEventsSequenceState,
+    receipt.postApplyAuditEventsSequenceState,
+  ) || canonicalJson(receipt.postApplyAuditEventsSequenceState) !== canonicalJson(currentAuditSequence)) {
+    throw new Error("pre-existing apply receipt has an impossible or stale audit sequence history");
+  }
+  const expected = {
+    schemaVersion: 1 as const,
+    status: "APPLIED_VERIFIED" as const,
+    releaseAuthorizationStatus: "BLOCKED_RESTORE_EXECUTOR_REQUIRED" as const,
+    runId: bundle.runId,
+    planSha256: bundle.planSha256,
+    sourceCommit: bundle.sourceCommit,
+    // Historical terminal authority is intentionally not rebound to this
+    // retry's fresh APPLY config/evidence.
+    operationConfigSha256: receipt.operationConfigSha256,
+    planningRunnerReleaseManifestSha256: bundle.runnerReleaseManifestSha256,
+    preApplyDatabaseManifestSha256: bundle.databaseManifestSha256,
+    preApplyFullDatabaseManifestSha256: bundle.fullDatabaseManifestSha256,
+    preApplyStorageManifestSha256: bundle.storageManifestSha256,
+    preApplyAuditEventsSequenceState: receipt.preApplyAuditEventsSequenceState,
+    postApplyDatabaseManifestSha256: canonicalSha256(currentDatabase),
+    postApplyFullDatabaseManifestSha256: canonicalSha256(currentFullDatabase),
+    postApplyStorageManifestSha256: canonicalSha256(currentStorage),
+    postApplyAuditEventsSequenceState: currentAuditSequence,
+    movedObjects,
+  };
+  assertApplyExecutionReceiptBindings(receipt, expected);
 }
 
 function assertApplyExecutionReceiptBindings(

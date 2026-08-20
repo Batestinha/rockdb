@@ -10,9 +10,11 @@ import {
   applyReconciliationBundle,
   createAndPublishReconciliationBundle,
   createReconciliationBundle,
+  readReconciliationConfig,
   scanStorageRoot,
   writeExclusiveCanonicalJson,
   type CatalogMediaReconciliationConfig,
+  type ApplyReceiptPublicationStage,
   type DatabaseManifest,
   type FullDatabaseManifest,
   type LedgerPlan,
@@ -50,6 +52,7 @@ class FakeDatabase implements ReconciliationDatabase {
   readonly events: string[] = [];
   readonly states = new Map<string, QuarantineEventState>();
   readonly moveEvidence = new Map<string, MoveEvidence>();
+  mutationCalls = 0;
   plan: LedgerPlan | null = null;
   planPublicationLockRequested = false;
   private manifestCaptureCount = 0;
@@ -64,7 +67,9 @@ class FakeDatabase implements ReconciliationDatabase {
     this.beforeManifestCapture?.(this.manifestCaptureCount);
     return this.manifest;
   }
-  async captureFullManifest(): Promise<FullDatabaseManifest> { return this.fullManifest; }
+  async captureFullManifest(): Promise<FullDatabaseManifest> {
+    return structuredClone(this.fullManifest);
+  }
   async acquireGlobalLock(lockApplicationTables = false): Promise<() => Promise<void>> {
     this.planPublicationLockRequested ||= lockApplicationTables;
     return async () => undefined;
@@ -72,13 +77,17 @@ class FakeDatabase implements ReconciliationDatabase {
   async readRecordedPlan(): Promise<{ planSha256: string; plan: unknown } | null> {
     return this.plan ? { planSha256: sha(canonicalJson(this.plan)), plan: this.plan } : null;
   }
-  async recordPlan(plan: LedgerPlan): Promise<void> { this.plan = plan; }
+  async recordPlan(plan: LedgerPlan): Promise<void> {
+    this.mutationCalls += 1;
+    this.plan = plan;
+  }
   async readEventState(_run: string, objectSha: string): Promise<QuarantineEventState> {
     return this.states.get(objectSha) ?? {
       requested: false, moved: false, moveEvidence: null, moveEvidenceSha256: null,
     };
   }
   async recordEvent(_run: string, objectSha: string, kind: "REQUESTED"): Promise<void> {
+    this.mutationCalls += 1;
     this.events.push(kind);
     const state = this.states.get(objectSha) ?? {
       requested: false, moved: false, moveEvidence: null, moveEvidenceSha256: null,
@@ -91,7 +100,36 @@ class FakeDatabase implements ReconciliationDatabase {
     });
   }
   async finalizeMove(_run: string, objectSha: string, move: () => Promise<MoveEvidence>): Promise<void> {
+    this.mutationCalls += 1;
     const evidence = await move();
+    this.moveEvidence.set(objectSha, evidence);
+    this.events.push("MOVED");
+    this.states.set(objectSha, {
+      requested: true,
+      moved: true,
+      moveEvidence: evidence,
+      moveEvidenceSha256: sha(canonicalJson(evidence)),
+    });
+  }
+}
+
+class RolledBackMovedAuditDatabase extends FakeDatabase {
+  private failNextMovedAudit = true;
+
+  override async finalizeMove(
+    _run: string,
+    objectSha: string,
+    move: () => Promise<MoveEvidence>,
+  ): Promise<void> {
+    this.mutationCalls += 1;
+    const evidence = await move();
+    const sequence = this.fullManifest.sequences.find((entry) => entry.ownedBy === "audit.events.id")!;
+    sequence.lastValue = (BigInt(sequence.lastValue) + 1n).toString();
+    sequence.isCalled = true;
+    if (this.failNextMovedAudit) {
+      this.failNextMovedAudit = false;
+      throw new Error("simulated rolled-back MOVED audit allocation");
+    }
     this.moveEvidence.set(objectSha, evidence);
     this.events.push("MOVED");
     this.states.set(objectSha, {
@@ -147,6 +185,9 @@ describe("Catalog media reconciliation", () => {
     await expect(applyReconciliationBundle(
       fixture.config, database, bundle, "0".repeat(64), operationTime, fixture.runtimeIdentity,
     )).rejects.toThrow(/exact reviewed plan SHA-256/u);
+    const mutationCallsBeforeReplay = database.mutationCalls;
+    fixture.config.runnerAttestationFile = join(dirname(fixture.config.planFile), "runner-attestation-retry.json");
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
     await expect(applyReconciliationBundle(
       fixture.config, database, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
     )).resolves.toMatchObject({
@@ -156,6 +197,228 @@ describe("Catalog media reconciliation", () => {
       applyReceiptFile: fixture.config.applyReceiptFile,
       applyReceiptSha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
     });
+    expect(database.mutationCalls).toBe(mutationCallsBeforeReplay);
+  });
+
+  it("fails before mutation when a pre-existing receipt does not describe terminal state", async () => {
+    const fixture = await createFixture();
+    const completedDatabase = new FakeDatabase(fixture.manifest);
+    const bundle = await createAndPublishReconciliationBundle(
+      fixture.config, completedDatabase, operationTime, runId, fixture.runtimeIdentity,
+    );
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await applyReconciliationBundle(
+      fixture.config, completedDatabase, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    );
+    const candidate = bundle.plan!.quarantineCandidates[0]!;
+    const source = join(fixture.root, candidate.sourceObjectKey);
+    const destination = join(fixture.root, candidate.quarantineObjectKey);
+    await mkdir(dirname(source), { recursive: true, mode: 0o700 });
+    renameSync(destination, source);
+
+    const poisonedDatabase = new FakeDatabase(fixture.manifest);
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await expect(applyReconciliationBundle(
+      fixture.config, poisonedDatabase, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    )).rejects.toThrow(/pre-existing apply receipt|terminal/u);
+    expect(poisonedDatabase.mutationCalls).toBe(0);
+    expect(poisonedDatabase.events).toEqual([]);
+    expect(await readFile(source)).toEqual(fixture.bytes);
+    await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("fails before mutation when a canonical pending receipt does not describe terminal state", async () => {
+    const fixture = await createFixture();
+    const completedDatabase = new FakeDatabase(fixture.manifest);
+    const bundle = await createAndPublishReconciliationBundle(
+      fixture.config, completedDatabase, operationTime, runId, fixture.runtimeIdentity,
+    );
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await applyReconciliationBundle(
+      fixture.config, completedDatabase, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    );
+    const pendingPath = `${fixture.config.applyReceiptFile}.pending`;
+    renameSync(fixture.config.applyReceiptFile, pendingPath);
+    const candidate = bundle.plan!.quarantineCandidates[0]!;
+    const source = join(fixture.root, candidate.sourceObjectKey);
+    const destination = join(fixture.root, candidate.quarantineObjectKey);
+    await mkdir(dirname(source), { recursive: true, mode: 0o700 });
+    renameSync(destination, source);
+
+    const poisonedDatabase = new FakeDatabase(fixture.manifest);
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await expect(applyReconciliationBundle(
+      fixture.config, poisonedDatabase, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    )).rejects.toThrow(/pre-existing apply receipt|terminal/u);
+    expect(poisonedDatabase.mutationCalls).toBe(0);
+    expect(await readFile(source)).toEqual(fixture.bytes);
+    expect(JSON.parse(await readFile(pendingPath, "utf8")).status).toBe("APPLIED_VERIFIED");
+    await expect(lstat(fixture.config.applyReceiptFile)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("rejects a conflicting terminal receipt without another database or filesystem write", async () => {
+    const fixture = await createFixture();
+    const database = new FakeDatabase(fixture.manifest);
+    const bundle = await createAndPublishReconciliationBundle(
+      fixture.config, database, operationTime, runId, fixture.runtimeIdentity,
+    );
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await applyReconciliationBundle(
+      fixture.config, database, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    );
+    const receipt = JSON.parse(await readFile(fixture.config.applyReceiptFile, "utf8"));
+    receipt.postApplyStorageManifestSha256 = "0".repeat(64);
+    await canonicalPrivateWrite(fixture.config.applyReceiptFile, receipt);
+    const mutationCalls = database.mutationCalls;
+    const candidate = bundle.plan!.quarantineCandidates[0]!;
+    const destination = join(fixture.root, candidate.quarantineObjectKey);
+
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await expect(applyReconciliationBundle(
+      fixture.config, database, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    )).rejects.toThrow(/final apply receipt/u);
+    expect(database.mutationCalls).toBe(mutationCalls);
+    expect(await readFile(destination)).toEqual(fixture.bytes);
+  });
+
+  it("replaces only a structurally private partial pending receipt before final publication", async () => {
+    const fixture = await createFixture();
+    const database = new FakeDatabase(fixture.manifest);
+    const bundle = await createAndPublishReconciliationBundle(
+      fixture.config, database, operationTime, runId, fixture.runtimeIdentity,
+    );
+    await privateWrite(`${fixture.config.applyReceiptFile}.pending`, "{");
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await expect(applyReconciliationBundle(
+      fixture.config, database, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    )).resolves.toMatchObject({ moved: 1 });
+    await expect(lstat(`${fixture.config.applyReceiptFile}.pending`))
+      .rejects.toMatchObject({ code: "ENOENT" });
+    expect(JSON.parse(await readFile(fixture.config.applyReceiptFile, "utf8")).status)
+      .toBe("APPLIED_VERIFIED");
+  });
+
+  it.each(["PENDING_SYNCED", "FINAL_LINKED"] as const)(
+    "recovers an injected receipt-publication crash after %s without another move",
+    async (crashStage: ApplyReceiptPublicationStage) => {
+      const fixture = await createFixture();
+      const database = new FakeDatabase(fixture.manifest);
+      const bundle = await createAndPublishReconciliationBundle(
+        fixture.config, database, operationTime, runId, fixture.runtimeIdentity,
+      );
+      await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+      await expect(applyReconciliationBundle(
+        fixture.config,
+        database,
+        bundle,
+        bundle.planSha256!,
+        operationTime,
+        fixture.runtimeIdentity,
+        (stage) => {
+          if (stage === crashStage) throw new Error(`injected crash after ${stage}`);
+        },
+      )).rejects.toThrow(/injected crash/u);
+      const pendingPath = `${fixture.config.applyReceiptFile}.pending`;
+      const pendingStat = await lstat(pendingPath, { bigint: true });
+      if (crashStage === "PENDING_SYNCED") {
+        expect(pendingStat.nlink).toBe(1n);
+        await expect(lstat(fixture.config.applyReceiptFile)).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        const finalStat = await lstat(fixture.config.applyReceiptFile, { bigint: true });
+        expect(`${pendingStat.dev}:${pendingStat.ino}`).toBe(`${finalStat.dev}:${finalStat.ino}`);
+        expect(finalStat.nlink).toBe(2n);
+      }
+      const mutationCalls = database.mutationCalls;
+      const recoveryStages: ApplyReceiptPublicationStage[] = [];
+      await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+      await expect(applyReconciliationBundle(
+        fixture.config,
+        database,
+        bundle,
+        bundle.planSha256!,
+        operationTime,
+        fixture.runtimeIdentity,
+        (stage) => { recoveryStages.push(stage); },
+      )).resolves.toMatchObject({ moved: 0, resumed: 0, alreadyMoved: 1 });
+      expect(database.mutationCalls).toBe(mutationCalls);
+      expect(recoveryStages.includes("RECOVERED_PENDING_RESYNCED"))
+        .toBe(crashStage === "PENDING_SYNCED");
+      await expect(lstat(pendingPath)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await lstat(fixture.config.applyReceiptFile, { bigint: true })).nlink).toBe(1n);
+    },
+  );
+
+  it("normalizes only rolled-back audit allocation gaps and resumes a destination-only move", async () => {
+    const fixture = await createFixture();
+    const database = new RolledBackMovedAuditDatabase(fixture.manifest);
+    const bundle = await createAndPublishReconciliationBundle(
+      fixture.config, database, operationTime, runId, fixture.runtimeIdentity,
+    );
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await expect(applyReconciliationBundle(
+      fixture.config, database, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    )).rejects.toThrow(/rolled-back MOVED/u);
+    const candidate = bundle.plan!.quarantineCandidates[0]!;
+    await expect(lstat(join(fixture.root, candidate.sourceObjectKey)))
+      .rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(fixture.root, candidate.quarantineObjectKey))).toEqual(fixture.bytes);
+    await expect(lstat(fixture.config.applyReceiptFile)).rejects.toMatchObject({ code: "ENOENT" });
+
+    await fixture.writeOperationEvidence("APPLY", runId, bundle.planSha256);
+    await expect(applyReconciliationBundle(
+      fixture.config, database, bundle, bundle.planSha256!, operationTime, fixture.runtimeIdentity,
+    )).resolves.toMatchObject({ moved: 0, resumed: 1, alreadyMoved: 0 });
+    const receipt = JSON.parse(await readFile(fixture.config.applyReceiptFile, "utf8"));
+    expect(receipt.preApplyAuditEventsSequenceState.lastValue).toBe("41");
+    expect(receipt.postApplyAuditEventsSequenceState.lastValue).toBe("42");
+  });
+
+  it("rejects audit-sequence regression and every non-audit sequence change", async () => {
+    const regressedFixture = await createFixture();
+    const regressedState = emptyFullManifest();
+    const regressedDatabase = new FakeDatabase(regressedFixture.manifest, regressedState);
+    const regressedBundle = await createAndPublishReconciliationBundle(
+      regressedFixture.config,
+      regressedDatabase,
+      operationTime,
+      runId,
+      regressedFixture.runtimeIdentity,
+    );
+    regressedState.sequences[0]!.lastValue = "39";
+    await regressedFixture.writeOperationEvidence("APPLY", runId, regressedBundle.planSha256);
+    await expect(applyReconciliationBundle(
+      regressedFixture.config,
+      regressedDatabase,
+      regressedBundle,
+      regressedBundle.planSha256!,
+      operationTime,
+      regressedFixture.runtimeIdentity,
+    )).rejects.toThrow(/database manifest changed/u);
+    expect(regressedDatabase.mutationCalls).toBe(0);
+
+    const otherFixture = await createFixture();
+    const otherState = emptyFullManifest();
+    otherState.sequences.push({
+      ...otherState.sequences[0]!,
+      schema: "catalog",
+      sequence: "fixture_id_seq",
+      ownedBy: "catalog.fixture.id",
+    });
+    const otherDatabase = new FakeDatabase(otherFixture.manifest, otherState);
+    const otherBundle = await createAndPublishReconciliationBundle(
+      otherFixture.config, otherDatabase, operationTime, runId, otherFixture.runtimeIdentity,
+    );
+    otherState.sequences[1]!.lastValue = "41";
+    await otherFixture.writeOperationEvidence("APPLY", runId, otherBundle.planSha256);
+    await expect(applyReconciliationBundle(
+      otherFixture.config,
+      otherDatabase,
+      otherBundle,
+      otherBundle.planSha256!,
+      operationTime,
+      otherFixture.runtimeIdentity,
+    )).rejects.toThrow(/database manifest changed/u);
+    expect(otherDatabase.mutationCalls).toBe(0);
   });
 
   it("keeps an independently decoded object when catalog.media_assets exactly references it", async () => {
@@ -241,6 +504,31 @@ describe("Catalog media reconciliation", () => {
     )).rejects.toThrow(/backup artifact contract failed|digest differs/u);
   });
 
+  it("requires a dedicated ancestry- and bind-source-disjoint apply-receipt directory", async () => {
+    const fixture = await createFixture();
+    await expect(readReconciliationConfig(fixture.config.configFile)).resolves.toMatchObject({
+      applyReceiptFile: fixture.config.applyReceiptFile,
+    });
+
+    fixture.config.applyReceiptFile = join(dirname(fixture.config.planFile), "apply-receipt.json");
+    await canonicalPrivateWrite(fixture.config.configFile, fixture.config);
+    await expect(readReconciliationConfig(fixture.config.configFile))
+      .rejects.toThrow(/ancestry-disjoint/u);
+
+    const second = await createFixture();
+    const receiptMount = second.config.expectedRunnerMounts.find(
+      (mount) => mount.destination === dirname(second.config.applyReceiptFile),
+    )!;
+    const evidenceMount = second.config.expectedRunnerMounts.find(
+      (mount) => mount.destination === dirname(second.config.planFile),
+    )!;
+    if (receiptMount.type !== "bind" || evidenceMount.type !== "bind") throw new Error("fixture mounts missing");
+    receiptMount.source = evidenceMount.source;
+    await canonicalPrivateWrite(second.config.configFile, second.config);
+    await expect(readReconciliationConfig(second.config.configFile))
+      .rejects.toThrow(/apply-receipt bind source|bind sources/u);
+  });
+
   it("refuses publication when an identical path is inode-replaced between scans", async () => {
     const fixture = await createFixture();
     const objectPath = join(
@@ -292,8 +580,10 @@ async function createFixture(): Promise<{
   await chmod(parent, 0o700);
   const root = join(parent, "media");
   const evidenceDirectory = join(parent, "evidence");
+  const applyReceiptDirectory = join(parent, "apply-receipts");
   await mkdir(root, { mode: 0o700 });
   await mkdir(evidenceDirectory, { mode: 0o700 });
+  await mkdir(applyReceiptDirectory, { mode: 0o700 });
   for (const directory of requiredDirectories) {
     const path = join(root, directory);
     await mkdir(path, { recursive: true, mode: 0o700 });
@@ -481,7 +771,7 @@ async function createFixture(): Promise<{
     platformBuildManifestFile,
     runnerReleaseManifestFile,
     runnerAttestationFile,
-    applyReceiptFile: join(evidenceDirectory, "apply-receipt.json"),
+    applyReceiptFile: join(applyReceiptDirectory, "apply-receipt.json"),
     mediaRoot: root,
     planFile: join(evidenceDirectory, "plan.json"),
     initialQuiescenceReceiptFile,
@@ -538,6 +828,8 @@ async function createFixture(): Promise<{
     const bindMounts = [
       { source: root, destination: root, readOnly: operation !== "APPLY" },
       { source: evidenceDirectory, destination: evidenceDirectory, readOnly: evidenceReadOnly },
+      { source: applyReceiptDirectory, destination: applyReceiptDirectory,
+        readOnly: operation !== "APPLY" },
       ...[
         configFile, config.databaseCredentialFile, databaseBackupManifestFile,
         mediaBackupManifestFile, platformBuildManifestFile, quiescenceReceiptFile,
@@ -647,7 +939,7 @@ async function createFixture(): Promise<{
       runtime, issuedAt: "2026-08-20T09:06:00.000Z", expiresAt: "2026-08-20T09:30:00.000Z",
       acknowledgedBy: "fixture-operator",
     });
-    await canonicalPrivateWrite(runnerAttestationFile, {
+    await canonicalPrivateWrite(config.runnerAttestationFile, {
       schemaVersion: 1, status: "ATTESTED", operation,
       service: serviceByOperation[operation], runId: operationRunId, planSha256, sourceCommit,
       operationConfigSha256,
@@ -718,7 +1010,19 @@ function emptyFullManifest(): FullDatabaseManifest {
     ],
     reconciliationAuditEvents: [],
     tables: [],
-    sequences: [],
+    sequences: [{
+      schema: "audit",
+      sequence: "events_id_seq",
+      ownedBy: "audit.events.id",
+      startValue: "1",
+      minimumValue: "1",
+      maximumValue: "9223372036854775807",
+      incrementBy: "1",
+      cacheSize: "1",
+      cycles: false,
+      lastValue: "40",
+      isCalled: true,
+    }],
     structureFingerprintVersion: 1,
     structureObjectCount: 0,
     structureSha256: sha(canonicalJson([])),

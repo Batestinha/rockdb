@@ -56,6 +56,13 @@ const configMount = renderedService.volumes?.find((mount) =>
 if (!configMount?.source) throw new Error("rendered service has no exact reconciliation config mount");
 const configSnapshot = await readCanonicalConfigSnapshot(configMount.source);
 const config = configSnapshot.value;
+const applyReceiptDestination = dirname(config.applyReceiptFile);
+const renderedApplyReceiptMount = renderedService.volumes?.find((mount) =>
+  mount.type === "bind" && mount.target === applyReceiptDestination);
+if (!renderedApplyReceiptMount?.source ||
+    (renderedApplyReceiptMount.read_only === true) !== (operation !== "APPLY")) {
+  throw new Error("rendered service lacks the exact operation-specific apply-receipt mount access");
+}
 if (canonical(config.expectedRunnerCommand) !== canonical(renderedService.command) ||
     canonical(config.expectedRunnerEntrypoint) !== canonical(renderedService.entrypoint)) {
   throw new Error("rendered entrypoint/command differs from the operation config allowlist");
@@ -208,13 +215,28 @@ try {
   }
   const evidenceMount = inspected.Mounts.find((mount) =>
     mount.Type === "bind" && mount.Destination === dirname(config.planFile));
-  if (!evidenceMount) throw new Error("one-shot container lacks its exact evidence mount");
+  const applyReceiptMount = inspected.Mounts.find((mount) =>
+    mount.Type === "bind" && mount.Destination === applyReceiptDestination);
+  const mediaMount = inspected.Mounts.find((mount) =>
+    mount.Type === "bind" && mount.Destination === config.mediaRoot);
+  const expectedEvidenceWritable = ["PLAN", "CAPTURE_EMPTY"].includes(operation);
+  if (!evidenceMount || !applyReceiptMount || !mediaMount ||
+      evidenceMount.RW !== expectedEvidenceWritable ||
+      applyReceiptMount.RW !== (operation === "APPLY") ||
+      mediaMount.RW !== (operation === "APPLY") ||
+      applyReceiptMount.Source !== renderedApplyReceiptMount.source) {
+    throw new Error("inspected media/evidence/apply-receipt mounts have incorrect explicit RW/RO access");
+  }
+  await assertDisjointPrivateDirectoryMounts([mediaMount, evidenceMount, applyReceiptMount]);
   const attestationRelative = relative(evidenceMount.Destination, config.runnerAttestationFile);
   if (!attestationRelative || attestationRelative.startsWith("..") || attestationRelative.includes("/")) {
     throw new Error("runner attestation must be a direct child of the exact evidence directory");
   }
-  await assertPrivateNode(evidenceMount.Source, "directory", 0o700);
   const attestationPath = join(evidenceMount.Source, attestationRelative);
+  const applyReceiptRelative = relative(applyReceiptMount.Destination, config.applyReceiptFile);
+  if (!applyReceiptRelative || applyReceiptRelative.startsWith("..") || applyReceiptRelative.includes("/")) {
+    throw new Error("apply receipt must be a direct child of its dedicated private mount");
+  }
   const runId = operation === "PLAN"
     ? commandOption(inspected.Config.Cmd, "--run-id")
     : await bundleValue(evidenceMount.Source, config.planFile, evidenceMount.Destination, "runId");
@@ -372,6 +394,27 @@ async function assertPrivateNode(path, kind, mode) {
       (stat.mode & 0o777) !== mode || stat.uid !== 10002 || stat.gid !== 10002) {
     throw new Error(`${kind} is not private and owned by 10002:10002: ${path}`);
   }
+}
+
+async function assertDisjointPrivateDirectoryMounts(mounts) {
+  const sources = mounts.map((mount) => mount.Source);
+  if (sources.some((left, index) => sources.some((right, otherIndex) =>
+    index !== otherIndex && pathsOverlap(left, right)))) {
+    throw new Error("media, evidence, and apply-receipt bind sources are not ancestry-disjoint");
+  }
+  const identities = [];
+  for (const source of sources) {
+    await assertPrivateNode(source, "directory", 0o700);
+    const stat = await lstat(source, { bigint: true });
+    identities.push(`${stat.dev}:${stat.ino}`);
+  }
+  if (new Set(identities).size !== identities.length) {
+    throw new Error("media, evidence, and apply-receipt bind sources do not have distinct inodes");
+  }
+}
+
+function pathsOverlap(left, right) {
+  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
 }
 
 async function assertRootPrivateEnvironmentFile(path) {

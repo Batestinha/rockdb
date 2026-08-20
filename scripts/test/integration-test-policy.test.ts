@@ -56,11 +56,15 @@ describe("isolated integration image policy", () => {
     for (const service of ["plan", "apply", "capture-empty", "verify-restore"]) {
       expect(compose).toContain(`catalog-media-reconciliation-${service}:`);
     }
+    expect(compose.match(/TOPOMARE_RECONCILIATION_APPLY_RECEIPT_DIR/gu)).toHaveLength(4);
+    expect(compose).toContain("/var/lib/topomare/catalog-media-reconciliation-apply-receipts");
     expect(launcher).toContain('"create", "--no-build", "--pull", "never", service');
     expect(launcher).toContain('["container", "inspect", containerId]');
     expect(launcher).toContain("fsConstants.O_EXCL");
     expect(launcher).toContain('["start", "--attach", containerId]');
     expect(launcher).toContain("canonical(mounts) !== canonical(expectedMounts)");
+    expect(launcher).toContain('applyReceiptMount.RW !== (operation === "APPLY")');
+    expect(launcher).toContain("assertDisjointPrivateDirectoryMounts");
     expect(launcher).toContain("canonical(networkEvidence) !== canonical(config.expectedDatabaseNetwork)");
     expect(launcher).toContain('inspected.Config.User !== "10002:10002"');
     expect(launcher).toContain("inspectEngineClosure(config, [containerId])");
