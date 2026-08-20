@@ -529,6 +529,27 @@ describe("Catalog media reconciliation", () => {
       .rejects.toThrow(/apply-receipt bind source|bind sources/u);
   });
 
+  it("rejects bind aliases and aliased nested submounts from mountinfo", async () => {
+    const fixture = await createFixture();
+    const receiptDirectory = dirname(fixture.config.applyReceiptFile);
+    const directAliasMountInfo = [
+      "1 0 0:1 / / rw - ext4 /dev/root rw",
+      `2 1 0:9 /backing/media ${fixture.root} rw - ext4 /dev/media rw`,
+      `3 1 0:9 /backing/media/apply-receipts ${receiptDirectory} rw - ext4 /dev/media rw`,
+    ].join("\n");
+    await expect(readReconciliationConfig(fixture.config.configFile, directAliasMountInfo))
+      .rejects.toThrow(/bind paths alias the same backing tree/u);
+
+    const evidenceDirectory = dirname(fixture.config.planFile);
+    const nestedAliasMountInfo = [
+      "1 0 0:1 / / rw - ext4 /dev/root rw",
+      `2 1 0:10 /child-filesystem ${join(evidenceDirectory, "mounted-child")} rw - ext4 /dev/child rw`,
+      `3 1 0:10 /child-filesystem ${receiptDirectory} rw - ext4 /dev/child rw`,
+    ].join("\n");
+    await expect(readReconciliationConfig(fixture.config.configFile, nestedAliasMountInfo))
+      .rejects.toThrow(/bind paths alias the same backing tree/u);
+  });
+
   it("refuses publication when an identical path is inode-replaced between scans", async () => {
     const fixture = await createFixture();
     const objectPath = join(
@@ -869,6 +890,7 @@ async function createFixture(): Promise<{
       platformBuildManifestSha256: sha(buildManifestBytes),
       composeFileSha256: "1".repeat(64),
       launcherFileSha256: "2".repeat(64),
+      mountinfoPolicyFileSha256: "7".repeat(64),
       engineClosureHelperSha256: "5".repeat(64),
       configSchemaSha256: "3".repeat(64),
       reconciliationLibrarySha256: sha(reconciliationLibrary),

@@ -8,6 +8,7 @@ import { dirname, join, relative } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { inspectEngineClosure } from "./engine-closure.mjs";
+import { assertMountAwarePathsDisjoint } from "./mountinfo-policy.mjs";
 
 const operation = process.argv[2];
 const environmentFile = process.argv[3];
@@ -67,6 +68,9 @@ if (canonical(config.expectedRunnerCommand) !== canonical(renderedService.comman
     canonical(config.expectedRunnerEntrypoint) !== canonical(renderedService.entrypoint)) {
   throw new Error("rendered entrypoint/command differs from the operation config allowlist");
 }
+await assertMountAwarePathsDisjoint((renderedService.volumes ?? [])
+  .filter((mount) => mount.type === "bind")
+  .map((mount) => mount.source));
 if (config.expectedMediaUid !== 10002 || config.expectedMediaGid !== 10002) {
   throw new Error("production reconciliation config must require media UID:GID 10002:10002");
 }
@@ -496,6 +500,7 @@ async function verifyRunnerReleaseInputs({
   const sourcePaths = [
     join(targetDirectory, "compose.yaml"),
     join(targetDirectory, "attest-and-run.mjs"),
+    join(targetDirectory, "mountinfo-policy.mjs"),
     join(targetDirectory, "engine-closure.mjs"),
     join(targetDirectory, "config-schema.v1.json"),
     join(repository, "scripts/lib/catalog-media-reconciliation.ts"),
@@ -503,8 +508,8 @@ async function verifyRunnerReleaseInputs({
     join(repository, "package-lock.json"),
   ];
   const sourceBytes = await Promise.all(sourcePaths.map((path) => readFile(path)));
-  const schemaValue = JSON.parse(sourceBytes[3].toString("utf8"));
-  if (!sourceBytes[3].equals(Buffer.from(`${canonical(schemaValue)}\n`, "utf8"))) {
+  const schemaValue = JSON.parse(sourceBytes[4].toString("utf8"));
+  if (!sourceBytes[4].equals(Buffer.from(`${canonical(schemaValue)}\n`, "utf8"))) {
     throw new Error("reviewed operation config schema is not canonical JSON");
   }
   const operator = build.images?.find((entry) => entry.target === "operator");
@@ -518,11 +523,12 @@ async function verifyRunnerReleaseInputs({
       manifest.platformBuildManifestSha256 !== sha256(targetBuildSnapshot.bytes) ||
       manifest.composeFileSha256 !== sha256(sourceBytes[0]) ||
       manifest.launcherFileSha256 !== sha256(sourceBytes[1]) ||
-      manifest.engineClosureHelperSha256 !== sha256(sourceBytes[2]) ||
-      manifest.configSchemaSha256 !== sha256(sourceBytes[3]) ||
-      manifest.reconciliationLibrarySha256 !== sha256(sourceBytes[4]) ||
-      manifest.reconciliationCliSha256 !== sha256(sourceBytes[5]) ||
-      manifest.packageLockSha256 !== sha256(sourceBytes[6]) ||
+      manifest.mountinfoPolicyFileSha256 !== sha256(sourceBytes[2]) ||
+      manifest.engineClosureHelperSha256 !== sha256(sourceBytes[3]) ||
+      manifest.configSchemaSha256 !== sha256(sourceBytes[4]) ||
+      manifest.reconciliationLibrarySha256 !== sha256(sourceBytes[5]) ||
+      manifest.reconciliationCliSha256 !== sha256(sourceBytes[6]) ||
+      manifest.packageLockSha256 !== sha256(sourceBytes[7]) ||
       manifest.renderedComposeSha256 !== sha256(targetRenderedBytes) ||
       manifest.operatorImageReference !== targetImageReference ||
       manifest.operatorImageReference !== operator?.tag ||

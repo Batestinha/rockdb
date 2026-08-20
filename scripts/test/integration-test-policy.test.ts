@@ -5,6 +5,8 @@ const integrationTestUrl = new URL("../integration-test.sh", import.meta.url);
 const reconciliationComposeUrl = new URL("../../ops/catalog-media-reconciliation/compose.yaml", import.meta.url);
 const reconciliationLauncherUrl = new URL("../../ops/catalog-media-reconciliation/attest-and-run.mjs", import.meta.url);
 const reconciliationClosureUrl = new URL("../../ops/catalog-media-reconciliation/engine-closure.mjs", import.meta.url);
+const reconciliationMountinfoPolicyUrl = new URL("../../ops/catalog-media-reconciliation/mountinfo-policy.mjs", import.meta.url);
+const reconciliationEnvironmentUrl = new URL("../../ops/catalog-media-reconciliation/.env.example", import.meta.url);
 
 describe("isolated integration image policy", () => {
   it("propagates the resolved PostGIS image to every disposable role fixture", async () => {
@@ -42,10 +44,12 @@ describe("isolated integration image policy", () => {
   });
 
   it("runs reconciliation only as the media owner in one inspected private container", async () => {
-    const [compose, launcher, closure] = await Promise.all([
+    const [compose, launcher, closure, mountinfoPolicy, environment] = await Promise.all([
       readFile(reconciliationComposeUrl, "utf8"),
       readFile(reconciliationLauncherUrl, "utf8"),
       readFile(reconciliationClosureUrl, "utf8"),
+      readFile(reconciliationMountinfoPolicyUrl, "utf8"),
+      readFile(reconciliationEnvironmentUrl, "utf8"),
     ]);
     expect(compose).toContain('user: "10002:10002"');
     expect(compose).toContain("read_only: true");
@@ -65,6 +69,13 @@ describe("isolated integration image policy", () => {
     expect(launcher).toContain("canonical(mounts) !== canonical(expectedMounts)");
     expect(launcher).toContain('applyReceiptMount.RW !== (operation === "APPLY")');
     expect(launcher).toContain("assertDisjointPrivateDirectoryMounts");
+    expect(mountinfoPolicy).toContain('readFile("/proc/self/mountinfo", "utf8")');
+    expect(launcher).toContain("assertMountAwarePathsDisjoint");
+    expect(launcher).toContain('from "./mountinfo-policy.mjs"');
+    expect(launcher).toContain("manifest.mountinfoPolicyFileSha256");
+    expect(mountinfoPolicy).toContain("namespaceAliases");
+    expect(environment).toContain("TOPOMARE_RECONCILIATION_CONFIG_FILE=/srv/topomare/reconciliation/operation-config.json");
+    expect(environment).toContain("TOPOMARE_RECONCILIATION_ORIGINAL_CONFIG_FILE=/srv/topomare/reconciliation/original-plan-config.json");
     expect(launcher).toContain("canonical(networkEvidence) !== canonical(config.expectedDatabaseNetwork)");
     expect(launcher).toContain('inspected.Config.User !== "10002:10002"');
     expect(launcher).toContain("inspectEngineClosure(config, [containerId])");

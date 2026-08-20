@@ -45,8 +45,11 @@ start/attach that exact container ID.
 The launcher rejects extra or parent-substituted mounts, extra networks,
 unexpected environment, ports, devices, DNS, host namespaces, privilege,
 capabilities, security options, writable rootfs, wrong resource limits, or an
-unexpected working directory. It also snapshots every bind-source inode and
-rechecks the snapshots immediately before create and start.
+unexpected working directory. Every bind path must also be ancestry-disjoint
+after resolving bind aliases and nested submounts through Linux mountinfo; the
+launcher checks host sources and the runner independently checks container
+destinations. It also snapshots every bind-source inode and rechecks the
+snapshots immediately before create and start.
 
 Engine-wide closure is checked twice at every boundary. No unreviewed running
 container may hold an overlapping media/backup/evidence mount, and membership
@@ -65,6 +68,12 @@ source, destination ancestry, and inode must be distinct from the media root,
 the plan/attestation evidence tree, and every other bind. That directory is
 mounted read-only for PLAN, CAPTURE_EMPTY, and RESTORE_VERIFY, and read-write
 only for APPLY. APPLY keeps the reviewed plan/evidence tree read-only.
+
+`TOPOMARE_RECONCILIATION_CONFIG_FILE` names the operation-specific config.
+For RESTORE_VERIFY it must name the restored config, while
+`TOPOMARE_RECONCILIATION_ORIGINAL_CONFIG_FILE` names a distinct original PLAN
+config file; mounting one host file at both destinations is rejected as an
+alias.
 
 ## Exact writer closure and stopped epoch
 

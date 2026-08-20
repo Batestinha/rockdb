@@ -35,6 +35,7 @@ const directory = dirname(fileURLToPath(import.meta.url));
 const repository = dirname(dirname(directory));
 const composeFile = join(directory, "compose.yaml");
 const launcherFile = join(directory, "attest-and-run.mjs");
+const mountinfoPolicyFile = join(directory, "mountinfo-policy.mjs");
 const engineClosureHelperFile = join(directory, "engine-closure.mjs");
 const configSchemaFile = join(directory, "config-schema.v1.json");
 const reconciliationLibraryFile = join(repository, "scripts/lib/catalog-media-reconciliation.ts");
@@ -96,13 +97,14 @@ if (!image || image.Id !== operator.imageId || !image.RepoDigests?.includes(imag
 const sourceFiles = await Promise.all([
   readFile(composeFile),
   readFile(launcherFile),
+  readFile(mountinfoPolicyFile),
   readFile(engineClosureHelperFile),
   readFile(configSchemaFile),
   readFile(reconciliationLibraryFile),
   readFile(reconciliationCliFile),
   readFile(packageLockFile),
 ]);
-JSON.parse(sourceFiles[3].toString("utf8"));
+JSON.parse(sourceFiles[4].toString("utf8"));
 const createdAt = new Date().toISOString();
 if (!/[.]\d{3}Z$/u.test(createdAt)) throw new Error("host clock did not produce millisecond UTC");
 const manifest = {
@@ -114,11 +116,12 @@ const manifest = {
   platformBuildManifestSha256: sha256(buildSnapshot.bytes),
   composeFileSha256: sha256(sourceFiles[0]),
   launcherFileSha256: sha256(sourceFiles[1]),
-  engineClosureHelperSha256: sha256(sourceFiles[2]),
-  configSchemaSha256: sha256(sourceFiles[3]),
-  reconciliationLibrarySha256: sha256(sourceFiles[4]),
-  reconciliationCliSha256: sha256(sourceFiles[5]),
-  packageLockSha256: sha256(sourceFiles[6]),
+  mountinfoPolicyFileSha256: sha256(sourceFiles[2]),
+  engineClosureHelperSha256: sha256(sourceFiles[3]),
+  configSchemaSha256: sha256(sourceFiles[4]),
+  reconciliationLibrarySha256: sha256(sourceFiles[5]),
+  reconciliationCliSha256: sha256(sourceFiles[6]),
+  packageLockSha256: sha256(sourceFiles[7]),
   renderedComposeSha256: sha256(renderedBytes),
   operatorImageReference: imageReference,
   operatorImageId: image.Id,
