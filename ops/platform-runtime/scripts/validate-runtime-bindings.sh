@@ -190,6 +190,25 @@ docker exec "${service_ids[api]}" node --input-type=module --eval '
   "${unapproved_ipv4}" "${egress_gateway}" ||
   platform_die "API ordinary-egress positive or negative TCP boundary failed"
 
+node --input-type=module --eval '
+  import http from "node:http";
+  const port = Number(process.argv[1]);
+  await new Promise((resolve, reject) => {
+    const request = http.get({ host: "127.0.0.1", port, path: "/health" }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (response.statusCode === 200 && body === "{\"status\":\"ok\"}") resolve();
+        else reject(new Error("unexpected API health response"));
+      });
+    });
+    request.setTimeout(5000, () => request.destroy(new Error("API loopback timeout")));
+    request.once("error", reject);
+  });
+' "${TOPOMARE_API_LOOPBACK_PORT}" ||
+  platform_die "ordinary-egress blocked API loopback publication replies"
+
 firewall_json="$(nft --json list table inet topomare_ordinary_egress)"
 printf '%s' "${firewall_json}" | node --input-type=module --eval '
   const chunks = [];
@@ -197,7 +216,8 @@ printf '%s' "${firewall_json}" | node --input-type=module --eval '
   const rules = JSON.parse(Buffer.concat(chunks).toString("utf8")).nftables
     .filter((entry) => entry.rule).map((entry) => entry.rule);
   const counters = rules.map((rule) => rule.expr.find((expression) => expression.counter)?.counter?.packets);
-  if (counters.length !== 3 || counters[0] < 2 || counters[1] < 2 || counters[2] < 1) process.exit(1);
+  if (counters.length !== 4 || counters.some((packets) => packets < 1)
+    || counters[0] < 2 || counters[1] < 2) process.exit(1);
 ' || platform_die "ordinary-egress live allow/drop counters lack probe evidence"
 
 printf 'effective publication isolation, DNS denial and API-only egress validated\n'

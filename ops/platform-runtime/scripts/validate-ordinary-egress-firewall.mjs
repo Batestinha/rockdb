@@ -70,7 +70,7 @@ for (const chain of chains) {
 
 const forwardRules = rules.filter((rule) => rule.chain === "constrain_forward");
 const inputRules = rules.filter((rule) => rule.chain === "deny_host_input");
-if (forwardRules.length !== 2 || inputRules.length !== 1) fail("rule count");
+if (forwardRules.length !== 2 || inputRules.length !== 2) fail("rule count");
 
 const allowed = forwardRules[0].expr;
 if (
@@ -84,7 +84,17 @@ if (
   !Object.hasOwn(allowed[6] ?? {}, "accept")
 ) fail("OIDC allow rule");
 
-if (!isDropRule(forwardRules[1].expr) || !isDropRule(inputRules[0].expr)) {
+const returned = inputRules[0].expr;
+if (
+  returned.length !== 5 ||
+  !isMetaMatch(returned[0], "iifname", bridgeName) ||
+  !isCtDirectionMatch(returned[1], "reply") ||
+  !isCtStateMatch(returned[2], ["established", "related"]) ||
+  !Object.hasOwn(returned[3] ?? {}, "counter") ||
+  !Object.hasOwn(returned[4] ?? {}, "accept")
+) fail("host reply rule");
+
+if (!isDropRule(forwardRules[1].expr) || !isDropRule(inputRules[1].expr)) {
   fail("terminal deny rule");
 }
 if (rules.some((rule) => rule.family !== "inet" || rule.table !== tableName)) {
@@ -133,6 +143,12 @@ function isCtStateMatch(statement, expected) {
     statement.match.left?.ct?.key === "state" &&
     Array.isArray(right) &&
     JSON.stringify([...right].sort()) === JSON.stringify([...expected].sort());
+}
+
+function isCtDirectionMatch(statement, expected) {
+  return statement?.match?.op === "==" &&
+    statement.match.left?.ct?.key === "direction" &&
+    statement.match.right === expected;
 }
 
 function isDropRule(expressions) {

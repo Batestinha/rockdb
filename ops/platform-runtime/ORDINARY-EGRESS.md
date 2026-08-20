@@ -21,8 +21,9 @@ The external bridge is exactly `topomare-ordinary-egress`, backed by host
 interface `topomare-eg0` and subnet `172.30.253.0/29`. Its only reduced-launch
 member is the API at `172.30.253.2`. The bridge retains masquerading because its
 one allowed flow is Internet HTTPS, but inter-container communication is
-disabled. A priority-before-Docker nftables chain drops every other forwarded
-flow and every new flow to the host.
+disabled. A priority-before-Docker nftables chain permits established
+reply-direction traffic for the API's loopback listener, drops every other
+forwarded flow, and drops every new flow to the host.
 
 Keycloak and its bootstrap profile deliberately have no egress attachment.
 Their loopback-only HTTP and management listeners use the separate reply-only
@@ -101,6 +102,7 @@ a bridge and an nftables table. It performs only two external TCP handshakes,
 no HTTP requests. It proves all of the following together:
 
 - the pinned OIDC addresses are reachable only on TCP 443;
+- the API-style loopback publication returns while container-initiated host flows stay denied;
 - an unreviewed address, a wrong port and the bridge gateway are unreachable;
 - `database` and `media-gateway` aliases still resolve through Docker's
   embedded resolver; and

@@ -107,7 +107,12 @@ common_container_args=(
   --entrypoint node
   "${TOPOMARE_API_IMAGE}"
   --input-type=module
-  --eval 'setInterval(() => {}, 60_000);'
+  --eval '
+    import net from "node:net";
+    net.createServer((socket) => {
+      socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    }).listen(3200, "0.0.0.0");
+  '
 )
 
 docker run --name "${helper_container}" \
@@ -119,6 +124,7 @@ docker run --name "${helper_container}" \
 docker run --name "${source_container}" \
   --ip "${source_ipv4}" \
   --dns 127.0.0.1 \
+  --publish 127.0.0.1::3200 \
   --add-host "auth.topomare.de=${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_A}" \
   --add-host "auth.topomare.de=${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_B}" \
   "${common_container_args[@]}" >/dev/null
@@ -136,6 +142,28 @@ docker exec "${source_container}" node --input-type=module --eval '
 ' "${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_A}" \
   "${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_B}" ||
   platform_die "pinned host or internal Docker service-name resolution failed"
+
+published_endpoint="$(docker port "${source_container}" 3200/tcp)"
+[[ "${published_endpoint}" =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] ||
+  platform_die "disposable loopback publication is not exact"
+published_port="${BASH_REMATCH[1]}"
+node --input-type=module --eval '
+  import http from "node:http";
+  const port = Number(process.argv[1]);
+  await new Promise((resolve, reject) => {
+    const request = http.get({ host: "127.0.0.1", port, path: "/" }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (response.statusCode === 200 && body === "ok") resolve();
+        else reject(new Error("unexpected loopback response"));
+      });
+    });
+    request.setTimeout(3000, () => request.destroy(new Error("loopback timeout")));
+    request.once("error", reject);
+  });
+' "${published_port}" || platform_die "ordinary-egress blocked loopback publication replies"
 
 docker exec "${source_container}" node --input-type=module --eval '
   import dgram from "node:dgram";
@@ -227,10 +255,11 @@ printf '%s' "${firewall_json}" | node --input-type=module --eval '
     chain: rule.chain,
     packets: rule.expr.find((expression) => expression.counter)?.counter?.packets,
   }));
-  if (counters.length !== 3
+  if (counters.length !== 4
     || counters[0].chain !== "constrain_forward" || counters[0].packets < 2
     || counters[1].chain !== "constrain_forward" || counters[1].packets < 2
-    || counters[2].chain !== "deny_host_input" || counters[2].packets < 1) process.exit(1);
+    || counters[2].chain !== "deny_host_input" || counters[2].packets < 1
+    || counters[3].chain !== "deny_host_input" || counters[3].packets < 1) process.exit(1);
 ' || platform_die "ordinary-egress allow/drop counters lack probe evidence"
 
-printf 'ordinary-egress isolated DNS and TCP positive/negative boundary tests passed\n'
+printf 'ordinary-egress isolated loopback, DNS and TCP positive/negative boundary tests passed\n'

@@ -90,7 +90,9 @@ has exactly five members on this bridge.
 The API is the sole member of the separately guarded
 `topomare-ordinary-egress` bridge. Its fixed source address may reach only the
 two literal IPv4 addresses reviewed for `auth.topomare.de`, on TCP 443. The
-same values provide its exact `/etc/hosts` rows. Every service and one-shot
+same values provide its exact `/etc/hosts` rows. Its loopback listener may
+return only established reply-direction traffic through that bridge; new
+container-originated host flows remain denied. Every service and one-shot
 uses an inert external DNS upstream while Docker's embedded resolver retains
 internal service-name answers. Media control remains internal; Mergin and map
 URLs are browser destinations; and the reduced launch configures neither SMTP

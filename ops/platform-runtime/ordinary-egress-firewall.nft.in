@@ -14,6 +14,7 @@ table inet @TABLE@ {
 
   chain deny_host_input {
     type filter hook input priority -2; policy accept;
+    iifname "@BRIDGE@" ct direction reply ct state established,related counter accept
     iifname "@BRIDGE@" counter drop
   }
 }

@@ -26,6 +26,9 @@ grep -Fqx '    elements = { 1.1.1.1, 8.8.8.8 }' "${rendered}"
 grep -Fqx \
   '    iifname "topomare-eg0" ip saddr 172.30.253.2 ip daddr @oidc_ipv4 tcp dport 443 ct state new,established counter accept' \
   "${rendered}"
+grep -Fqx \
+  '    iifname "topomare-eg0" ct direction reply ct state established,related counter accept' \
+  "${rendered}"
 [[ "$(grep -Fxc '    iifname "topomare-eg0" counter drop' "${rendered}")" == 2 ]]
 [[ "$(grep -Fc ' policy accept;' "${rendered}")" == 2 ]]
 
@@ -53,6 +56,13 @@ node --input-type=module --eval '
     ] } },
     { rule: { family: "inet", table: "topomare_ordinary_egress", chain: "constrain_forward",
       expr: structuredClone(drop) } },
+    { rule: { family: "inet", table: "topomare_ordinary_egress", chain: "deny_host_input",
+      expr: [
+        interfaceMatch,
+        match({ ct: { key: "direction" } }, "reply"),
+        match({ ct: { key: "state" } }, ["established", "related"], "in"),
+        { counter: { packets: 2, bytes: 120 } }, { accept: null },
+      ] } },
     { rule: { family: "inet", table: "topomare_ordinary_egress", chain: "deny_host_input",
       expr: structuredClone(drop) } },
   ] };
