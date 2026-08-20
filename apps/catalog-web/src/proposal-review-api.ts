@@ -12,8 +12,8 @@ import {
   type CatalogPublicationBody,
   type CatalogRockdevMediaImportRequestV1,
   type CatalogSortDirection,
-} from "@topomare/contracts";
-import { apiRequest } from "@topomare/web-ui";
+} from "@topomare/rockdb-contracts";
+import { apiRequest } from "@topomare/rockdb-web-ui";
 
 async function responseError(response: Response): Promise<Error> {
   let message = `request failed (${response.status})`;

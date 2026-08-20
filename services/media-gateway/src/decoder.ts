@@ -1,1 +1,1 @@
-export * from "@topomare/pixel-decoder";
+export * from "@topomare/rockdb-pixel-decoder";

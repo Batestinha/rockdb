@@ -1,19 +1,21 @@
 services:
   database-test:
-    image: ${TOPOMARE_POSTGRES_IMAGE:?set TOPOMARE_POSTGRES_IMAGE}
+    image: ${ROCKDB_DEV_POSTGRES_IMAGE:?set ROCKDB_DEV_POSTGRES_IMAGE}
     environment:
-      POSTGRES_DB: topomare_test
-      POSTGRES_USER: topomare_test
+      POSTGRES_DB: rockdb_test
+      POSTGRES_USER: rockdb_test
       POSTGRES_PASSWORD: local-test-only
     ports:
-      - "127.0.0.1:${TOPOMARE_TEST_DATABASE_PORT:-55432}:5432"
+      - "127.0.0.1:${ROCKDB_TEST_DATABASE_PORT:-55432}:5432"
     tmpfs:
       - /var/lib/postgresql/data
+    volumes:
+      - ./ops/development/bootstrap-roles.sql:/docker-entrypoint-initdb.d/001-rockdb-roles.sql:ro,z
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "test \"$$(cat /proc/1/comm)\" = postgres && pg_isready -U topomare_test -d topomare_test",
+          "test \"$$(cat /proc/1/comm)\" = postgres && pg_isready -U rockdb_test -d rockdb_test",
         ]
       interval: 1s
       timeout: 3s

@@ -1,18 +1,19 @@
 {
-  "name": "@topomare/media-gateway",
+  "name": "@topomare/rockdb-media",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "print-decoder-digest": "node dist/print-decoder-digest.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@topomare/contracts": "0.1.0",
-    "@topomare/pixel-decoder": "0.1.0",
+    "@topomare/rockdb-contracts": "0.1.0",
+    "@topomare/rockdb-pixel-decoder": "0.1.0",
     "fastify": "^5.8.5",
     "sharp": "0.35.3",
     "zod": "^3.25.76"

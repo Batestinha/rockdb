@@ -1,5 +1,5 @@
 {
-  "name": "@topomare/catalog-web",
+  "name": "@topomare/rockdb-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,8 +9,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@topomare/contracts": "0.1.0",
-    "@topomare/web-ui": "0.1.0",
+    "@topomare/rockdb-contracts": "0.1.0",
+    "@topomare/rockdb-web-ui": "0.1.0",
     "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
     "react": "^19.2.0",

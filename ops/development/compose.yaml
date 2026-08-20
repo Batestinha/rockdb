@@ -1,0 +1,128 @@
+name: rockdb-development
+
+x-node-build: &node-build
+  ROCKDB_NODE_BUILD_IMAGE: "${ROCKDB_DEV_NODE_BUILD_IMAGE:-node:22-bookworm-slim}"
+  ROCKDB_NODE_RUNTIME_IMAGE: "${ROCKDB_DEV_NODE_RUNTIME_IMAGE:-node:22-bookworm-slim}"
+
+services:
+  postgres:
+    image: "${ROCKDB_DEV_POSTGRES_IMAGE:-postgis/postgis:17-3.5}"
+    environment:
+      POSTGRES_DB: rockdb
+      POSTGRES_USER: rockdb
+      POSTGRES_PASSWORD: rockdb-development-only
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./bootstrap-roles.sql:/docker-entrypoint-initdb.d/001-rockdb-roles.sql:ro
+    ports:
+      - "127.0.0.1:${ROCKDB_DEV_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rockdb -d rockdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migration:
+    profiles: [tools]
+    build:
+      context: ../..
+      dockerfile: ops/images/Dockerfile.operator
+      args: *node-build
+    image: rockdb-operator:development
+    environment:
+      NODE_ENV: development
+      ROCKDB_MIGRATOR_DATABASE_URL: postgresql://rockdb:rockdb-development-only@postgres:5432/rockdb
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [default]
+    command: ["node", "/app/operator/migrate-and-verify.mjs"]
+
+  api:
+    build:
+      context: ../..
+      dockerfile: ops/images/Dockerfile.api
+      args: *node-build
+    image: rockdb-api:development
+    environment:
+      NODE_ENV: development
+      ROCKDB_DATABASE_URL: postgresql://rockdb_development_read:rockdb-development-read-only@postgres:5432/rockdb
+      ROCKDB_PUBLISHER_DATABASE_URL: postgresql://rockdb_development_write:rockdb-development-write-only@postgres:5432/rockdb
+      ROCKDB_HTTP_HOST: 0.0.0.0
+      ROCKDB_HTTP_PORT: "3200"
+      ROCKDB_PLATFORM_PROVIDER_ORIGIN: "${ROCKDB_DEV_PLATFORM_PROVIDER_ORIGIN:-http://platform-provider:3100}"
+      ROCKDB_PLATFORM_PROVIDER_TOKEN_FILE: /run/development-secrets/platform-provider-token
+      ROCKDB_ROCKDEV_EVIDENCE_ORIGIN: "${ROCKDB_DEV_ROCKDEV_EVIDENCE_ORIGIN:-http://rockdev-provider:3300}"
+      ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE: /run/development-secrets/rockdev-evidence-token
+      ROCKDB_MEDIA_ORIGIN: http://media:3201
+      ROCKDB_MEDIA_COPY_TOKEN_FILE: /run/development-secrets/media-copy-token
+      ROCKDB_PROVIDER_TIMEOUT_MS: "${ROCKDB_DEV_PROVIDER_TIMEOUT_MS:-5000}"
+      ROCKDB_MEDIA_COPY_TIMEOUT_MS: "${ROCKDB_DEV_MEDIA_COPY_TIMEOUT_MS:-60000}"
+    volumes:
+      - ./secrets/platform-provider-token:/run/development-secrets/platform-provider-token:ro
+      - ./secrets/rockdev-evidence-token:/run/development-secrets/rockdev-evidence-token:ro
+      - ./secrets/media-copy-token:/run/development-secrets/media-copy-token:ro
+    ports:
+      - "127.0.0.1:${ROCKDB_DEV_API_PORT:-3200}:3200"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      media:
+        condition: service_healthy
+    networks: [default, providers]
+
+  media:
+    build:
+      context: ../..
+      dockerfile: ops/images/Dockerfile.media
+      args: *node-build
+    image: rockdb-media:development
+    environment:
+      NODE_ENV: development
+      ROCKDB_MEDIA_HTTP_HOST: 0.0.0.0
+      ROCKDB_MEDIA_HTTP_PORT: "3201"
+      ROCKDB_MEDIA_DATA_ROOT: /var/lib/rockdb/catalog-media
+      ROCKDB_MEDIA_ROCKDEV_SOURCE_ORIGIN: "${ROCKDB_DEV_ROCKDEV_SOURCE_ORIGIN:-http://rockdev-provider:3300}"
+      ROCKDB_MEDIA_ROCKDEV_SOURCE_TOKEN_FILE: /run/development-secrets/rockdev-source-token
+      ROCKDB_MEDIA_COPY_TOKEN_FILE: /run/development-secrets/media-copy-token
+      ROCKDB_MEDIA_EXPECTED_PIXEL_DECODER_SHA256: "${ROCKDB_DEV_PIXEL_DECODER_SHA256:?set digest printed by the local reviewed decoder build}"
+      ROCKDB_MEDIA_COPY_VERIFIER_ID: rockdb-media/development
+      ROCKDB_MEDIA_MAX_OBJECT_BYTES: "67108864"
+      ROCKDB_MEDIA_MAX_PIXELS: "25000000"
+      ROCKDB_MEDIA_MAX_CONCURRENT_COPIES: "2"
+      ROCKDB_MEDIA_PROVIDER_TIMEOUT_MS: "30000"
+    volumes:
+      - catalog_media:/var/lib/rockdb/catalog-media
+      - ./secrets/rockdev-source-token:/run/development-secrets/rockdev-source-token:ro
+      - ./secrets/media-copy-token:/run/development-secrets/media-copy-token:ro
+    ports:
+      - "127.0.0.1:${ROCKDB_DEV_MEDIA_PORT:-3201}:3201"
+    networks: [default, providers]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3201/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: ../..
+      dockerfile: ops/images/Dockerfile.web
+      args:
+        ROCKDB_NODE_BUILD_IMAGE: "${ROCKDB_DEV_NODE_BUILD_IMAGE:-node:22-bookworm-slim}"
+        ROCKDB_NGINX_RUNTIME_IMAGE: "${ROCKDB_DEV_NGINX_RUNTIME_IMAGE:-nginxinc/nginx-unprivileged:1.27-alpine}"
+    image: rockdb-web:development
+    ports:
+      - "127.0.0.1:${ROCKDB_DEV_WEB_PORT:-5174}:8080"
+
+volumes:
+  postgres_data:
+  catalog_media:
+
+networks:
+  providers:
+    name: rockdb-development-providers

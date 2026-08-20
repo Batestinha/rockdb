@@ -2,10 +2,10 @@ import pg from "pg";
 import { readMigrationFiles } from "./migration-files.js";
 
 const { Client } = pg;
-const databaseUrl = process.env.TOPOMARE_DATABASE_URL;
+const databaseUrl = process.env.ROCKDB_MIGRATOR_DATABASE_URL;
 
 if (!databaseUrl) {
-  throw new Error("TOPOMARE_DATABASE_URL is required");
+  throw new Error("ROCKDB_MIGRATOR_DATABASE_URL is required");
 }
 
 const client = new Client({ connectionString: databaseUrl });
@@ -14,7 +14,7 @@ try {
   await client.connect();
   const expected = await readMigrationFiles();
   const result = await client.query<{ version: string; sha256: string }>(
-    "SELECT version, sha256 FROM platform.schema_migrations ORDER BY version",
+    "SELECT version, sha256 FROM rockdb.schema_migrations ORDER BY version",
   );
   const actual = new Map(result.rows.map((row) => [row.version, row.sha256]));
 
@@ -37,4 +37,3 @@ try {
 } finally {
   await client.end().catch(() => undefined);
 }
-

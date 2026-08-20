@@ -1,7 +1,0 @@
-[Unit]
-Description=Stop Caddy when Topomare MFA window expiry fails
-
-[Service]
-Type=oneshot
-TimeoutStartSec=20s
-ExecStart=/usr/bin/systemctl stop caddy.service

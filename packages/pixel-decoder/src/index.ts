@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalJson } from "@topomare/contracts";
+import { canonicalJson } from "@topomare/rockdb-contracts";
 import sharp from "sharp";
 
 export const CANONICAL_PIXEL_CONTRACT = "TOPOMARE_RGBA8_SRGB_AUTO_ORIENTED_V1";

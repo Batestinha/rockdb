@@ -1,0 +1,11 @@
+{
+  "name": "@topomare/rockdb-operator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@topomare/rockdb-contracts": "0.1.0",
+    "pg": "^8.22.0",
+    "zod": "^3.25.76"
+  }
+}

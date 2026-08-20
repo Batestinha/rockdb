@@ -1,0 +1,35 @@
+ARG ROCKDB_NODE_BUILD_IMAGE
+ARG ROCKDB_NODE_RUNTIME_IMAGE
+
+FROM ${ROCKDB_NODE_BUILD_IMAGE} AS build
+WORKDIR /workspace
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
+COPY packages/web-ui/package.json packages/web-ui/package.json
+COPY services/api/package.json services/api/package.json
+COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY apps/catalog-web/package.json apps/catalog-web/package.json
+COPY ops/operator/package.json ops/operator/package.json
+RUN npm ci
+COPY packages/contracts packages/contracts
+COPY scripts scripts
+RUN npm --workspace @topomare/rockdb-contracts run build \
+ && npx tsc -p scripts/tsconfig.operator.json \
+ && npm prune --omit=dev --workspace @topomare/rockdb-operator --include-workspace-root=false \
+ && node -e "for (const name of ['pg','zod','@topomare/rockdb-contracts']) require.resolve(name); for (const name of ['fastify','sharp','react','antd','@topomare/rockdb-api','@topomare/rockdb-media']) { try { require.resolve(name); process.exit(1); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; } }"
+
+FROM ${ROCKDB_NODE_RUNTIME_IMAGE} AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build --chown=0:0 /workspace/node_modules ./node_modules
+COPY --from=build --chown=0:0 /workspace/packages/contracts/package.json ./packages/contracts/package.json
+COPY --from=build --chown=0:0 /workspace/packages/contracts/dist ./packages/contracts/dist
+COPY --from=build --chown=0:0 /workspace/ops/operator/package.json ./ops/operator/package.json
+COPY --from=build --chown=0:0 /workspace/operator-dist ./operator
+COPY --chown=0:0 db/migrations ./db/migrations
+COPY --chmod=0555 ops/images/secret-env-entrypoint.sh /usr/local/bin/rockdb-secret-env
+COPY --chown=0:0 ops/images/migrate-and-verify.mjs ./operator/migrate-and-verify.mjs
+USER 10003:10003
+ENTRYPOINT ["/usr/local/bin/rockdb-secret-env"]
+CMD ["node", "/app/operator/migrate-and-verify.mjs"]

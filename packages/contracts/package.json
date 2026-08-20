@@ -1,7 +1,7 @@
 {
-  "name": "@topomare/contracts",
+  "name": "@topomare/rockdb-contracts",
   "version": "0.1.0",
-  "private": true,
+  "private": false,
   "type": "module",
   "exports": {
     ".": {
@@ -22,4 +22,3 @@
     "vitest": "^3.2.4"
   }
 }
-

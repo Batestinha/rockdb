@@ -1,65 +1,69 @@
-# Topomare Platform Repository Rules
+# RockDB Repository Rules
 
 ## Purpose and boundaries
 
-This repository owns the Topomare identity-facing application layer, canonical
-climbing catalog, Rockdev accepted ledger, and their public APIs. It does not
-own Piwigo internals, WABP runtime state, Mergin project storage, Drawpile
-canvases, or climbing-source extraction.
+RockDB is the sole authority for the canonical climbing catalog. This
+repository owns places, problems, topos, catalog search, proposal intake and
+review, publication/version history, provenance, catalog-owned media, and
+catalog media reconciliation.
 
-The canonical boundaries are:
+It does not implement Topomare IAM, grants, sessions, the application hub,
+Rockdev working state, Mergin projects, protected working media, Drawpile,
+Piwigo, WhatsApp, or source extraction. Cross-domain input is accepted only
+through versioned contracts and authenticated provider APIs. RockDB never
+reads or writes another domain's database or object-storage namespace.
 
-- Keycloak verifies credentials and issues OIDC identities.
-- `iam` owns Topomare users, application grants, and external-identity links.
-- `catalog` is the only owner of published climbing entities.
-- `rockdev` owns accepted development observations and protected working media.
-- ingestion and Rockdev submit versioned catalog proposals through the API;
-  they never write catalog tables directly.
-- Mergin observations are untrusted intake until reconciled into `rockdev`.
-- Drawpile is an authoring tool; only verified immutable exports enter catalog.
+## Identity and authorization
 
-## No legacy shims
+- `topomare-platform` owns users, sessions, grants, and application enablement.
+- RockDB stores only opaque `topomare_user_id` values and immutable display
+  snapshots for audit presentation. A display name is never an identity key.
+- Permission scope is resolved by the versioned platform authorization
+  provider before filtering, search, ranking, facets, counts, review, or
+  mutation.
+- Missing, malformed, unavailable, or stale provider evidence fails closed.
+- Do not add local IAM tables, local browser sessions, copied grant logic,
+  dual authentication, fallbacks, or read-through access to platform data.
 
-- Do not add dual-authentication, dual-write, read-through, fallback lookup,
-  runtime schema detection, deprecated route aliases, or shared-account modes.
-- Do not use email, phone number, display name, Piwigo ID, Mergin username, or
-  WhatsApp JID as a cross-service identity. Link them explicitly to an opaque
-  `topomare_user_id`.
-- Migration programs are one-shot operator tools and must not ship in runtime
-  images.
-- Roll back by restoring one coordinated release and snapshot epoch. Do not
-  keep old runtime paths in new code for rollback.
-- Permanent adapters for OIDC, Mergin intake, Piwigo projection, WABP service
-  calls, and Drawpile external authentication are target architecture, not
-  compatibility layers.
+## Catalog and media safety
 
-## Data safety
+- Proposals are immutable, versioned inputs. Only an explicit curator decision
+  may match, merge, publish, or retire canonical entities.
+- Preserve source provenance, proposal payload hashes, publication receipts,
+  and catalog version history.
+- Rockdev and Rockingest submit through the RockDB API; they never write
+  catalog tables directly.
+- Rockdev media evidence is obtained through the versioned Rockdev provider.
+  RockDB copies verified bytes into its own append-only catalog namespace and
+  never publishes a Rockdev object key.
+- Physical deletion uses a reconciliation plan, audited quarantine event, and
+  retention delay. Never delete media inline with an API failure.
+- Database migrations are append-only after deployment. Do not edit an applied
+  RockDB migration.
 
-- Database migrations are append-only after deployment. Never edit an applied
-  migration; add a new one.
-- Preserve source provenance and catalog version history. Automated matching
-  may suggest a merge but cannot perform one without an explicit curator
-  decision.
-- Do not reset Postgres, Keycloak, object storage, Mergin, or Drawpile volumes.
-- Physical media deletion must use an audited outbox and retention delay.
-- Permission filtering happens before search, ranking, facets, or counts.
-- Secrets, hostnames, ports, bind addresses, storage roots, image references,
-  and upstream URLs belong to the environment contract. Examples must use
-  placeholders or clearly marked local-development values.
+## Production execution
+
+- Every production application, migration, worker, reconciliation operation,
+  and scheduled job runs in a container from an immutable digest-pinned image.
+- Production Compose manifests contain `image:` references only: no `build:`,
+  mutable tags, host application commands, host runtimes, or host fallback.
+- The host may provide Docker, storage mounts, secret files, firewall/network
+  policy, and boot orchestration. A host timer may only launch a digest-pinned
+  one-shot container.
+- Development may use Node on the host, local images, bind mounts, and explicit
+  development Compose files. Development paths must never be presented as a
+  production launch procedure.
 
 ## Implementation and verification
 
 - Use Node.js 22+, TypeScript strict mode, Zod at external boundaries, and
   parameterized SQL.
-- Keep handlers small; domain rules belong in services and database
-  transactions.
-- Administrative and security-sensitive actions require audit events.
+- Keep handlers small; domain rules belong in services and transactions.
+- Security-sensitive and administrative actions require immutable audit events.
 - Frontends use React, Ant Design, Lucide icons, and accessible named controls.
-  Do not expose raw JSON as a normal editing workflow.
-- Add search/filtering for any collection larger than a small screen.
-- Tests must not depend on production services or live user accounts.
-- Before handoff run formatting/linting, typecheck, unit tests, integration
-  tests, migration tests from an empty database, and rebuilt-container smoke
-  tests for every changed image.
-- Commit meaningful milestones and check `git status` after each commit.
-
+- Tests must not depend on live services or production accounts.
+- Before handoff run format/lint where configured, typecheck, unit tests,
+  integration tests, empty-database migration tests, and rebuilt-container
+  smoke tests for every changed image. When container execution is explicitly
+  out of scope, report that gate as unrun rather than substituting host tests.
+- Commit meaningful milestones and inspect `git status` after each commit.

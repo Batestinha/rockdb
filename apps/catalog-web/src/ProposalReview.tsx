@@ -9,7 +9,7 @@ import type {
   CatalogRockdevMediaImportRequestV1,
   CatalogSearchResult,
   CatalogSortDirection,
-} from "@topomare/contracts";
+} from "@topomare/rockdb-contracts";
 import {
   Alert,
   Button,

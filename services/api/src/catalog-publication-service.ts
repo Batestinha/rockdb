@@ -9,7 +9,7 @@ import {
   type CatalogPublicationRequest,
   type CatalogPublicationResponse,
   type CatalogProposalEnvelopeV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdb-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "./database.js";
 
@@ -133,9 +133,11 @@ export class CatalogPublicationService {
   async publish(
     requestInput: CatalogPublicationRequest,
     curatorUserId: string,
+    authorizationDecisionIdInput: string,
   ): Promise<CatalogPublicationResult> {
     const request = CatalogPublicationRequestSchema.parse(requestInput);
     const curatorId = UuidSchema.parse(curatorUserId);
+    const authorizationDecisionId = UuidSchema.parse(authorizationDecisionIdInput);
     const normalizedRequest = {
       ...request,
       decisions: [...request.decisions].sort((left, right) =>
@@ -147,7 +149,6 @@ export class CatalogPublicationService {
 
     try {
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-      await this.assertCatalogPublisher(client, curatorId);
       const proposalResult = await client.query<ProposalRow>(
         `
           SELECT state, source_system, source_record_id, source_version,
@@ -348,6 +349,7 @@ export class CatalogPublicationService {
           decisions.get(change.localRef)!,
           entity,
           curatorId,
+          authorizationDecisionId,
           request.reason,
           requestSha256,
           { parentEntityId: parentId },
@@ -412,6 +414,7 @@ export class CatalogPublicationService {
           decisions.get(change.localRef)!,
           entity,
           curatorId,
+          authorizationDecisionId,
           request.reason,
           requestSha256,
           { boulderEntityId: boulderId },
@@ -488,6 +491,7 @@ export class CatalogPublicationService {
           decisions.get(change.localRef)!,
           entity,
           curatorId,
+          authorizationDecisionId,
           request.reason,
           requestSha256,
           {
@@ -517,10 +521,18 @@ export class CatalogPublicationService {
       await client.query(
         `
           INSERT INTO catalog.publication_receipts (
-            proposal_id, request_sha256, result, result_sha256, published_by
-          ) VALUES ($1, $2, $3::jsonb, $4, $5)
+            proposal_id, request_sha256, result, result_sha256,
+            published_by, authorization_decision_id
+          ) VALUES ($1, $2, $3::jsonb, $4, $5, $6)
         `,
-        [request.proposalId, requestSha256, receiptJson, sha256(receiptJson), curatorId],
+        [
+          request.proposalId,
+          requestSha256,
+          receiptJson,
+          sha256(receiptJson),
+          curatorId,
+          authorizationDecisionId,
+        ],
       );
       await client.query(
         "UPDATE catalog.publication_proposals SET state = 'ACCEPTED' WHERE id = $1",
@@ -535,10 +547,17 @@ export class CatalogPublicationService {
       );
       await client.query(
         `
-          INSERT INTO audit.events (actor_user_id, action, target_type, target_id, detail)
-          VALUES ($1, 'catalog.proposal.published', 'catalog.proposal', $2, $3::jsonb)
+          INSERT INTO audit.events (
+            actor_user_id, authorization_decision_id,
+            action, target_type, target_id, detail
+          ) VALUES ($1, $2, 'catalog.proposal.published', 'catalog.proposal', $3, $4::jsonb)
         `,
-        [curatorId, request.proposalId, JSON.stringify({ requestSha256, entities: resultEntities })],
+        [
+          curatorId,
+          authorizationDecisionId,
+          request.proposalId,
+          JSON.stringify({ requestSha256, entities: resultEntities }),
+        ],
       );
       await client.query("COMMIT");
       return { proposalId: request.proposalId, created: true, entities: resultEntities };
@@ -659,56 +678,6 @@ export class CatalogPublicationService {
       [decision.targetEntityId, change.visibility],
     );
     return { entityId: decision.targetEntityId, version: entity.current_version + 1 };
-  }
-
-  private async assertCatalogPublisher(client: PoolClient, userId: string): Promise<void> {
-    const access = await client.query<{ effect: "ALLOW" | "DENY" }>(
-      `
-        WITH effective_principals AS (
-          SELECT users.id
-          FROM iam.users AS users
-          JOIN iam.applications AS applications ON applications.key = 'catalog'
-          WHERE users.id = $1 AND users.status = 'ACTIVE' AND applications.enabled = true
-          UNION
-          SELECT memberships.group_id
-          FROM iam.group_memberships AS memberships
-          JOIN iam.users AS users ON users.id = memberships.user_id
-          JOIN iam.applications AS applications ON applications.key = 'catalog'
-          WHERE memberships.user_id = $1
-            AND users.status = 'ACTIVE'
-            AND applications.enabled = true
-        ), effects AS (
-          SELECT grants.effect
-          FROM iam.role_grants AS grants
-          JOIN effective_principals AS principals ON principals.id = grants.principal_id
-          JOIN iam.roles AS roles ON roles.id = grants.role_id
-          JOIN iam.role_permissions AS permissions ON permissions.role_id = roles.id
-          WHERE roles.application_key = 'catalog'
-            AND permissions.permission_key = 'catalog.publish'
-            AND grants.resource_type IS NULL
-            AND (grants.expires_at IS NULL OR grants.expires_at > clock_timestamp())
-          UNION ALL
-          SELECT overrides.effect
-          FROM iam.permission_overrides AS overrides
-          JOIN effective_principals AS principals ON principals.id = overrides.principal_id
-          WHERE overrides.application_key = 'catalog'
-            AND overrides.permission_key = 'catalog.publish'
-            AND overrides.resource_type IS NULL
-            AND (overrides.expires_at IS NULL OR overrides.expires_at > clock_timestamp())
-        )
-        SELECT effect FROM effects
-      `,
-      [userId],
-    );
-    if (
-      access.rows.some((row) => row.effect === "DENY") ||
-      !access.rows.some((row) => row.effect === "ALLOW")
-    ) {
-      throw new CatalogPublicationError(
-        "permission_denied",
-        "catalog.publish permission is required",
-      );
-    }
   }
 
   private async resolveReference(
@@ -908,6 +877,7 @@ export class CatalogPublicationService {
     decision: PublicationDecision,
     entity: PublishedEntity,
     curatorUserId: string,
+    authorizationDecisionId: string,
     reason: string,
     requestSha256: string,
     resolvedReferences: Record<string, string | undefined>,
@@ -915,14 +885,16 @@ export class CatalogPublicationService {
     const decisionResult = await client.query<{ id: string }>(
       `
         INSERT INTO catalog.proposal_decisions (
-          proposal_id, decision, decided_by, reason, detail
-        ) VALUES ($1, $2, $3, $4, $5::jsonb)
+          proposal_id, decision, decided_by, authorization_decision_id,
+          reason, detail
+        ) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
         RETURNING id
       `,
       [
         proposalId,
         decision.action,
         curatorUserId,
+        authorizationDecisionId,
         reason,
         JSON.stringify({ localRef: change.localRef, requestSha256 }),
       ],
@@ -1065,7 +1037,7 @@ export class CatalogPublicationService {
                photo_blob_sha256, background_pixel_sha256,
                drawing_document_id, drawing_export_bundle_id,
                export_bundle_sha256
-        FROM catalog.rockdev_topo_media_checkpoints
+        FROM catalog.topo_media_checkpoints
         WHERE proposal_id = $1
         ORDER BY topo_local_ref
       `,

@@ -1,72 +1,45 @@
-import { OidcIdentityVerifier, OidcServiceIdentityVerifier } from "./auth.js";
-import { loadConfig } from "./config.js";
 import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
+import { loadConfig } from "./config.js";
 import { createDatabasePool } from "./database.js";
-import {
-  DrawpileExternalAuthService,
-  DrawpileTokenSigner,
-} from "./drawpile-auth-service.js";
+import { HttpPlatformAuthorizationProvider } from "./platform-authorization-provider.js";
+import { HttpRockdevEvidenceProvider } from "./rockdev-evidence-provider.js";
 import { createServer } from "./server.js";
-import { HttpRockdevMediaGateway } from "./rockdev/media-gateway.js";
 
 const config = await loadConfig();
-const pool = createDatabasePool(config.databaseUrl);
-const catalogPool = createDatabasePool(config.catalogDatabaseUrl);
-const identityVerifier = new OidcIdentityVerifier(config.oidcIssuer, config.oidcAudience);
-const galleryServiceIdentityVerifier = new OidcServiceIdentityVerifier(
-  config.oidcIssuer,
-  config.wabpGalleryService.oidcClientId,
+const readPool = createDatabasePool(config.databaseUrl);
+const writePool = createDatabasePool(config.publisherDatabaseUrl);
+const platformAuthorization = new HttpPlatformAuthorizationProvider(
+  config.platformProvider.origin,
+  config.platformProvider.token,
+  config.providerTimeoutMs,
 );
-const drawpileExternalAuth = config.drawpileExternalAuth
-  ? new DrawpileExternalAuthService(
-      pool,
-      new DrawpileTokenSigner(
-        config.drawpileExternalAuth.privateKey,
-        config.drawpileExternalAuth.keyId,
-      ),
-      {
-        group: config.drawpileExternalAuth.group,
-        origin: config.drawpileExternalAuth.origin,
-      },
-    )
-  : undefined;
-const rockdevMediaGateway = config.rockdevMediaGateway
-  ? new HttpRockdevMediaGateway(
-      config.rockdevMediaGateway.controlOrigin,
-      config.rockdevMediaGateway.publicOrigin,
-      config.rockdevMediaGateway.serviceToken,
-      config.rockdevMediaGateway.timeoutMs,
-    )
-  : undefined;
-const catalogMediaObjectImporter = config.catalogMediaImportEnabled
-  ? new HttpCatalogMediaObjectImporter(
-      config.catalogMediaGateway.controlOrigin,
-      config.catalogMediaGateway.copyToken,
-      config.catalogMediaGateway.timeoutMs,
-    )
-  : undefined;
+const rockdevEvidence = new HttpRockdevEvidenceProvider(
+  config.rockdevEvidenceProvider.origin,
+  config.rockdevEvidenceProvider.token,
+  config.providerTimeoutMs,
+);
+const catalogMediaObjectImporter = new HttpCatalogMediaObjectImporter(
+  config.media.origin,
+  config.media.token,
+  config.media.timeoutMs,
+);
 const server = createServer({
-  pool,
-  catalogPool,
-  identityVerifier,
-  oidcIssuer: config.oidcIssuer,
-  webApplications: config.webApplications,
-  sessionIdleSeconds: config.sessionIdleSeconds,
-  sessionAbsoluteSeconds: config.sessionAbsoluteSeconds,
-  piwigoProviderNamespace: config.piwigoProviderNamespace,
-  wabpProviderNamespace: config.wabpGalleryService.providerNamespace,
-  galleryServiceIdentityVerifier,
-  ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
-  ...(rockdevMediaGateway ? { rockdevMediaGateway } : {}),
-  ...(catalogMediaObjectImporter ? { catalogMediaObjectImporter } : {}),
+  readPool,
+  writePool,
+  platformAuthorization,
+  rockdevEvidence,
+  catalogMediaObjectImporter,
 });
 
+let shuttingDown = false;
 const shutdown = async (): Promise<void> => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   await server.close();
-  await Promise.all([pool.end(), catalogPool.end()]);
+  await Promise.all([readPool.end(), writePool.end()]);
 };
 
-process.on("SIGINT", () => void shutdown());
-process.on("SIGTERM", () => void shutdown());
+process.once("SIGINT", () => void shutdown());
+process.once("SIGTERM", () => void shutdown());
 
 await server.listen({ host: config.httpHost, port: config.httpPort });

@@ -1,5 +1,5 @@
 {
-  "name": "@topomare/pixel-decoder",
+  "name": "@topomare/rockdb-pixel-decoder",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -15,7 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@topomare/contracts": "0.1.0",
+    "@topomare/rockdb-contracts": "0.1.0",
     "sharp": "0.35.3"
   },
   "devDependencies": {

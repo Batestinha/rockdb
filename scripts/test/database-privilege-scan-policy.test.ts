@@ -1,30 +1,31 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { readMigrationFiles } from "../migration-files.js";
 
-const dynamicSequencePrivilegeScans = [
-  new URL("../lib/mergin-provisioning.ts", import.meta.url),
-  new URL("../../services/api/src/rockdev/drawpile-worker-database-contract.ts", import.meta.url),
-  new URL("../../db/migrations/026_mergin_attachment_import.sql", import.meta.url),
-  new URL("../../ops/mergin-attachment-worker/revoke-database-access.sql", import.meta.url),
-  new URL(
-    "../../ops/mergin-attachment-worker/scripts/tests/database-role-test.sh",
-    import.meta.url,
-  ),
-] as const;
-
-describe("database privilege scan policy", () => {
-  it("guards sequence-only privilege probes from non-sequence catalog rows", async () => {
-    const sources = await Promise.all(
-      dynamicSequencePrivilegeScans.map(async (url) => [url, await readFile(url, "utf8")] as const),
-    );
-
-    for (const [url, source] of sources) {
-      expect(source, url.pathname).toMatch(
-        /CASE WHEN sequence\.relkind = 'S' THEN\s+(?:pg_catalog\.)?has_sequence_privilege\(/u,
+describe("RockDB database boundary and privilege policy", () => {
+  it("contains no IAM or Rockdev schema implementation", async () => {
+    for (const migration of await readMigrationFiles()) {
+      expect(migration.sql, migration.version).not.toMatch(
+        /(?<![A-Za-z0-9_.])(?:"(?:iam|rockdev)"|(?:iam|rockdev))\s*[.]/iu,
       );
-      expect(source, url.pathname).not.toMatch(
-        /sequence\.relkind = 'S'\s+AND\s+(?:pg_catalog\.)?has_sequence_privilege\(/u,
+      expect(migration.sql, migration.version).not.toMatch(
+        /CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:iam|rockdev)\b/iu,
       );
     }
+  });
+
+  it("declares separate read, write, and reconciliation roles without PUBLIC grants", async () => {
+    const roles = await readFile(
+      new URL("../../db/migrations/005_database_roles.sql", import.meta.url),
+      "utf8",
+    );
+    for (const role of ["rockdb_api_read", "rockdb_api_write", "rockdb_reconciliation"]) {
+      expect(roles).toContain(`'${role}'`);
+    }
+    expect(roles).toContain("database administrator must pre-provision NOLOGIN role");
+    expect(roles).not.toMatch(/CREATE\s+ROLE/iu);
+    expect(roles).toContain("REVOKE ALL ON SCHEMA rockdb, audit, catalog FROM PUBLIC");
+    expect(roles).not.toMatch(/GRANT\s+[^;]+\s+TO\s+PUBLIC/iu);
+    expect(roles).not.toMatch(/\bSUPERUSER\b/iu);
   });
 });

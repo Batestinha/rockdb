@@ -3,10 +3,11 @@ import {
   canonicalJson,
   CatalogMediaCopyReceiptV1Schema,
   CatalogMediaCopyRequestV1Schema,
-  MediaGatewayControlOriginSchema,
+  RockdbServiceOriginSchema,
   type CatalogMediaCopyRequestV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdb-contracts";
 import { z } from "zod";
+import { readBoundedResponseText } from "./bounded-response.js";
 import type { CatalogMediaObjectImporter } from "./catalog-media-import-service.js";
 
 const TokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
@@ -27,10 +28,10 @@ export class HttpCatalogMediaObjectImporter implements CatalogMediaObjectImporte
     private readonly timeoutMs = 10_000,
     private readonly fetchImplementation: typeof fetch = fetch,
   ) {
-    this.#origin = MediaGatewayControlOriginSchema.parse(origin);
+    this.#origin = RockdbServiceOriginSchema.parse(origin);
     this.#authorization = `Bearer ${TokenSchema.parse(token)}`;
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 30_000) {
-      throw new Error("Catalog media gateway timeout must be from 250 to 30000 milliseconds");
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 300_000) {
+      throw new Error("Catalog media gateway timeout must be from 1000 to 300000 milliseconds");
     }
   }
 
@@ -68,8 +69,15 @@ export class HttpCatalogMediaObjectImporter implements CatalogMediaObjectImporte
     if (Number.isFinite(declaredLength) && declaredLength > 65_536) {
       throw new CatalogMediaObjectImporterError("Catalog media gateway response is too large");
     }
-    const text = await response.text();
-    if (text.length === 0 || Buffer.byteLength(text, "utf8") > 65_536) {
+    let text: string;
+    try {
+      text = await readBoundedResponseText(response, 65_536);
+    } catch {
+      throw new CatalogMediaObjectImporterError(
+        "Catalog media gateway response size or encoding is invalid",
+      );
+    }
+    if (text.length === 0) {
       throw new CatalogMediaObjectImporterError("Catalog media gateway response size is invalid");
     }
     let parsed: unknown;

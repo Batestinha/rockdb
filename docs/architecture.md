@@ -1,126 +1,96 @@
-# Target architecture and delivery gates
+# RockDB architecture
 
-## Services
+## Authority
 
-| Service | Sole authority |
-| --- | --- |
-| Keycloak | credentials, MFA/passkeys, OIDC sessions |
-| Topomare IAM | stable users, identity links, applications, grants |
-| Catalog | published places, problems, media, versions, provenance |
-| Rockdev | accepted development observations and protected working media |
-| Mergin Maps CE | field project, offline edits, synchronization history |
-| Drawpile | collaborative layered drawing documents |
-| Climbing ingest | immutable source evidence and candidate review |
-| Piwigo | gallery presentation, media ownership projection and album ACL |
-| WABP | WhatsApp identity, scopes, bot runtime and gallery transport |
+RockDB is the only writer of canonical catalog records. Its database contains
+only RockDB migration metadata, immutable audit evidence, and the `catalog`
+domain. Other repositories submit proposals through the API and consume
+published representations through read APIs or outbox events.
 
-No service may read or mutate another service's database. Cross-service changes
-use authenticated APIs, immutable object references, idempotency keys, and
-outboxes.
+| Boundary | Owner | RockDB relationship |
+| --- | --- | --- |
+| users, sessions, grants, app enablement | `topomare-platform` | versioned authorization provider |
+| working maps, Mergin, protected media, Drawpile | `rockdev` | proposal and immutable evidence provider |
+| source extraction and candidate review | `rockingest` | proposal producer |
+| canonical entities and catalog media | `rockdb` | sole database and object-store writer |
+| Piwigo presentation | `gallery` | published media/event consumer |
+| WhatsApp transport | `wabp` | public catalog/Gallery consumer |
 
-Rockdev browser actions enter the accepted ledger directly. Mergin changes enter
-through sequential, provenance-bound reconciliation. These are two explicit
-sources in one canonical ledger, not dual writes: Mergin remains a field-sync
-satellite and cannot overwrite a direct action by matching names or coordinates.
+There are no cross-database foreign keys, shared schemas, direct domain-table
+writes, or host-filesystem shortcuts. Provider failure is an authorization or
+source-evidence failure, never a reason to consult a legacy schema.
 
-## Publication lifecycle
+## Versioned contracts
 
-Ingestion and Rockdev submit immutable, versioned proposals. The catalog owns
-matching, explicit merge decisions, final IDs, publication, and subsequent
-versions. A source can update a published entity only by submitting a proposal
-against the catalog version it observed.
+RockDB publishes strict v1 proposal, review, publication, read, and
+catalog-media schemas from `@topomare/rockdb-contracts`. Producers pin an exact
+artifact version; a contract version changes instead of adding a runtime shim.
 
-`development_advanced` is not a publication state. Rockdev publication uses a
-separate lifecycle: `not_ready`, `ready_for_review`, `submitted`,
-`changes_requested`, `published`.
+RockDB consumes two owner-published contracts:
 
-Readiness is calculated server-side after `rockdev.curate` authorization. A
-curator freezes the complete working hierarchy at one aggregate revision and
-one visibility; the initial promotion event seals the snapshot's protected
-blob and verified-export evidence links. Catalog submission must echo that
-revision, visibility, and snapshot SHA-256. If any Rockdev child changes after
-review, submission fails and a new snapshot is required. Rockdev submits only
-through a Catalog-owned sealed-snapshot database function in the same
-transaction as its receipt; the ordinary API role has zero direct Catalog DML.
-Proposal review/publication/media import use a dedicated Catalog publisher
-pool, while Mergin uses a separate intake-only login with no Catalog access or
-submission-function privilege. Its reconciliation writes are limited to the
-named intake/cursor columns; the only IAM lock capability is a no-argument
-owner-defined function for the exact Rockdev application enabled flag. The
-worker can also execute the pure immutable naming helper required by the
-Rockdev outbox shape constraint; that helper reads and mutates no state.
+- `topomare.platform.request-authorization.v1`: authenticates the incoming
+  browser or service request and returns an opaque Topomare user plus a
+  deny-wins resource scope for one permission. The scope is applied before any
+  search, ranking, facet, count, list, detail, or mutation query.
+- `topomare.rockdev.catalog-evidence.v1`: returns immutable, receipt-bound media
+  evidence for one exact proposal payload hash. The response includes its own
+  canonical digest and expiry; RockDB revalidates it before copying bytes and
+  again before committing a checkpoint.
 
-The Rockdev hierarchy is a working view of sites, boulders, protected photos,
-and Drawpile line records. It is intentionally separate from Catalog's
-published hierarchy and search; publishing or matching occurs only through an
-explicit Catalog curator decision.
+The consumer schemas in this repository are strict mirrors used to fail closed
+at runtime. Cutover remains blocked until the owning repositories publish the
+same schema IDs and compatibility fixtures.
 
-## Visibility
+## Proposal and publication lifecycle
 
-The catalog contains canonical entities with explicit visibility. A derived
-read layer may also expose permitted Rockdev development records in a clearly
-labelled Development mode, but that read layer does not make those records
-canonical and cannot edit them.
+Rockdev and Rockingest submit immutable envelopes. The authenticated actor must
+match `submittedByUserId`; service delegation, if introduced, requires a new
+explicit contract version. Idempotency is scoped by source system. Curators may
+request changes, reject, explicitly match/create each entity, and publish an
+immutable version. Automated matching may suggest a target but never decides.
 
-Permission filters are applied before search, facets, counts, map tiles, and
-hierarchy expansion.
+Catalog actor snapshots contain `topomare_user_id`, display text, provider
+evidence digest, and observation time. They are audit presentation data, not
+an IAM projection and not an authorization source.
 
-## Media
+## Read permission ordering
 
-Mergin attachments are submissions. Accepted originals are copied to protected,
-content-addressed Rockdev storage. Starting a topo freezes uploader deletion,
-creates one Drawpile drawing document, and installs a locked derivative
-background. Each line has its own stable semantic layer. Drawpile locks are not
-the trust boundary: only signed exports produced from an ACL-filtered replay,
-with the protected background's canonical pixel hash verified, are proposed for
-catalog publication. Workspace deletion never silently removes a published
-catalog asset; legal/privacy purge is a separate audited operation.
+Anonymous reads are restricted to `PUBLIC`. Authenticated visibility and
+resource scope come from the platform provider. SQL first creates an authorized
+relation, then applies query text, hierarchy filters, ranking, ordering, and
+counting. A broad query followed by response filtering is forbidden.
 
-Direct browser uploads use an authenticated protected-media gateway rather than
-API filesystem access. Rockdev records an immutable upload declaration before
-issuing the exact `PUT`, then accepts the object only after independent byte,
-metadata, decoded-pixel, and decoder-digest verification. An unannotated photo
-may be deleted by its uploader or a Rockdev administrator. **Start topo** freezes
-that policy and creates the one-per-photo drawing plus its version 2 locked
-background contract transactionally; from then on deletion is administrator
-only and the background blob remains referenced. Every semantic line queues one
-idempotent, separately mapped Drawpile layer command.
+## Catalog media
 
-The same gateway also owns a physically separate, append-only source-image CAS
-for historical Mergin attachments and verified Drawpile export artifacts. The
-two producer credentials and the Catalog source-read credential are mutually
-distinct. Canonical requests and receipts make interrupted writes replayable;
-Catalog reads rehash and re-decode the retained source before copying it into
-its own namespace. Source objects are not eligible for protected-media cleanup.
+RockDB never points a published topo at a Rockdev key. A curator requests a
+copy using exact proposal/evidence identifiers and rights declarations. The
+RockDB media service records the request before fetching a receipt-bound source
+from Rockdev, rehashes and decodes the bytes, writes the deterministic
+`catalog/sha256/<prefix>/<sha256>` object, and records an immutable receipt.
+Only that receipt can become a database media checkpoint.
 
-Catalog publication never points at Rockdev or Drawpile object keys. A curator
-first requests verified copies into the Catalog content-addressed namespace;
-each proposal/topo/role edge retains the exact canonical copy request, verifier
-receipt, rights declaration, and digest even when two edges reuse one byte-identical
-Catalog asset. The copy is necessarily an external side effect before the
-database checkpoint transaction. Request IDs and destination keys are therefore
-deterministic, so retrying the same import reconciles a completed copy instead of
-creating another object. The gateway's concrete copy ledger uses the exact
-source request/receipt identity, re-verifies both namespaces on every replay,
-and retains request-only or object-without-receipt crash states for recovery.
-If the database transaction still cannot commit, the
-copy remains unreferenced: the Catalog object-store operator must inventory
-`catalog/sha256/` against `catalog.media_assets` and the immutable verification
-ledger, quarantine unmatched objects for the configured retention interval, and
-route physical removal through the audited media-retention workflow. An object
-listing alone must never be promoted into a Catalog checkpoint, and an unmatched
-object must never be deleted inline with an API failure. The bounded copy-ledger
-inventory accepts optional database evidence for this classification but never
-discovers, promotes, quarantines, or deletes. Source producers and the physical
-release rehearsal remain independent gates.
+Interrupted copies remain recoverable. Unreferenced physical objects are
+planned, quarantined, audited, and retained. Purge is deliberately not
+implemented by this release. The
+reconciliation operator is a one-shot image and is not part of API or media
+runtime images.
 
-## Migration and rollback
+## Production and development
 
-There is no production dual-auth or dual-write interval. Before cutover, users
-establish central credentials and one-shot tools create explicit identity
-links. During a maintenance window, writes stop, coordinated snapshots are
-taken, migrations run, new-only releases deploy, negative tests pass, and
-writes resume.
+Production uses only digest-pinned repository images. Compose contains no
+build directives or host application commands. Migrations and scheduled work
+are one-shot containers. The host owns only Docker, storage mounts, secret
+files, firewall/network policy, and boot orchestration.
 
-Rollback restores all databases, images, environment manifests, and gateway
-routing from the same epoch. Old code is never run against new schemas.
+Development may run `npm` on the host or use local Compose builds. Development
+files use loopback addresses and clearly local credentials and cannot satisfy
+the production release validator.
+
+## Cutover and rollback
+
+The split is a one-time coordinated epoch: stop writes, snapshot the monolith,
+export only catalog/audit data, import opaque actor snapshots, copy catalog
+media, verify hashes and row counts, deploy digest-pinned images, switch routes,
+and run negative boundary tests. Rollback restores all six repositories'
+images and snapshots from that same epoch. New code never runs against the old
+shared schema and no runtime dual-write or compatibility lookup exists.

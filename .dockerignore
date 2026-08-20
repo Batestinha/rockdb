@@ -3,6 +3,9 @@
 .env
 .env.*
 !.env.example
+**/.env
+**/.env.*
+!**/.env.example
 **/node_modules
 **/dist
 **/coverage
@@ -10,5 +13,8 @@
 **/*.log
 tmp
 storage
-ops/platform-runtime/.env
-ops/platform-runtime/backups
+**/secrets
+**/backups
+**/evidence
+ops/production/release.env
+ops/production/*.release.env

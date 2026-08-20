@@ -1,52 +1,77 @@
-import pg from "pg";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import type { IdentityVerifier } from "../src/auth.js";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { createDatabasePool, type DatabasePool } from "../src/database.js";
 import { createServer } from "../src/server.js";
+import type { PlatformAuthorizationProvider } from "../src/platform-authorization-provider.js";
+import type { RockdevEvidenceProvider } from "../src/rockdev-evidence-provider.js";
+import type { CatalogMediaObjectImporter } from "../src/catalog-media-import-service.js";
 
-const { Pool } = pg;
-const runtimeDatabaseUrl = process.env.TOPOMARE_RUNTIME_TEST_DATABASE_URL;
-const catalogDatabaseUrl = process.env.TOPOMARE_CATALOG_TEST_DATABASE_URL;
-const roleBoundaryAvailable = Boolean(runtimeDatabaseUrl && catalogDatabaseUrl);
-const runtimePool = new Pool({
-  connectionString: runtimeDatabaseUrl ?? "postgresql://unconfigured.invalid/skip",
-});
-const catalogPool = new Pool({
-  connectionString: catalogDatabaseUrl ?? "postgresql://unconfigured.invalid/skip",
-});
-const identityVerifier: IdentityVerifier = {
-  verify: vi.fn(async () => {
-    throw new Error("unused");
-  }),
-};
-const servers: ReturnType<typeof createServer>[] = [];
+const databaseUrl = process.env.ROCKDB_TEST_DATABASE_URL;
 
-afterAll(async () => {
-  await Promise.all(servers.splice(0).map((server) => server.close()));
-  await Promise.all([runtimePool.end(), catalogPool.end()]);
-});
+describe.skipIf(!databaseUrl)("migrated RockDB API boundary", () => {
+  let readPool: DatabasePool;
+  let writePool: DatabasePool;
+  let server: ReturnType<typeof createServer>;
 
-(roleBoundaryAvailable ? describe : describe.skip)("database readiness role boundary", () => {
-  it("accepts the exact runtime and Catalog publisher pools", async () => {
-    const server = createServer({ pool: runtimePool, catalogPool, identityVerifier });
-    servers.push(server);
+  beforeAll(async () => {
+    const readUrl = new URL(databaseUrl!);
+    readUrl.username = "rockdb_development_read";
+    readUrl.password = "rockdb-development-read-only";
+    const writeUrl = new URL(databaseUrl!);
+    writeUrl.username = "rockdb_development_write";
+    writeUrl.password = "rockdb-development-write-only";
+    readPool = createDatabasePool(readUrl.toString());
+    writePool = createDatabasePool(writeUrl.toString());
+    const platformAuthorization: PlatformAuthorizationProvider = {
+      authorize: async () => {
+        throw new Error("authorization provider must not be called by readiness");
+      },
+    };
+    const rockdevEvidence: RockdevEvidenceProvider = {
+      load: async () => {
+        throw new Error("Rockdev evidence provider must not be called by readiness");
+      },
+    };
+    const catalogMediaObjectImporter: CatalogMediaObjectImporter = {
+      copy: async () => {
+        throw new Error("catalog media importer must not be called by readiness");
+      },
+    };
+    server = createServer({
+      readPool,
+      writePool,
+      platformAuthorization,
+      rockdevEvidence,
+      catalogMediaObjectImporter,
+    });
+    await server.ready();
+  });
 
-    const response = await server.inject({ method: "GET", url: "/ready" });
+  afterAll(async () => {
+    await server.close();
+    await Promise.all([readPool.end(), writePool.end()]);
+  });
+
+  test("reports ready only against the RockDB catalog schema", async () => {
+    const response = await server.inject({ method: "GET", url: "/health/ready" });
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: "ready" });
-  });
 
-  it("rejects a Catalog pool collapsed onto the runtime role", async () => {
-    const server = createServer({
-      pool: runtimePool,
-      catalogPool: runtimePool,
-      identityVerifier,
+    const boundary = await readPool.query<{
+      publication_proposals: string | null;
+      actor_snapshots: string | null;
+      forbidden_schema_count: string;
+    }>(`
+      SELECT
+        to_regclass('catalog.publication_proposals')::text AS publication_proposals,
+        to_regclass('catalog.actor_snapshots')::text AS actor_snapshots,
+        count(*) FILTER (WHERE nspname IN ('iam', 'rockdev'))::text AS forbidden_schema_count
+      FROM pg_namespace
+    `);
+    expect(boundary.rows[0]).toEqual({
+      publication_proposals: "catalog.publication_proposals",
+      actor_snapshots: "catalog.actor_snapshots",
+      forbidden_schema_count: "0",
     });
-    servers.push(server);
-
-    const response = await server.inject({ method: "GET", url: "/ready" });
-
-    expect(response.statusCode).toBe(503);
-    expect(response.json()).toEqual({ status: "not_ready" });
   });
 });

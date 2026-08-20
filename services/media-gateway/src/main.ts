@@ -2,7 +2,7 @@ import { loadMediaGatewayConfig } from "./config.js";
 import { createMediaGatewayServer } from "./server.js";
 
 const config = await loadMediaGatewayConfig();
-const server = await createMediaGatewayServer({ config });
+const server = await createMediaGatewayServer(config);
 
 let shutdownPromise: Promise<void> | undefined;
 const shutdown = (): Promise<void> => {

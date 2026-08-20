@@ -1,5 +1,6 @@
 {
-  "name": "topomare-platform",
+  "name": "rockdb",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,27 +10,24 @@
   "workspaces": [
     "packages/*",
     "services/*",
-    "apps/*"
+    "apps/*",
+    "ops/operator"
   ],
   "scripts": {
-    "build": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/mergin-attachment-worker run build && npm --workspace @topomare/web-ui run build && npm run build --workspaces --if-present",
-    "typecheck": "npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/mergin-attachment-worker run build && npm --workspace @topomare/web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
+    "build": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm --workspace @topomare/rockdb-web-ui run build && npm --workspace @topomare/rockdb-api run build && npm --workspace @topomare/rockdb-media run build && npm --workspace @topomare/rockdb-web run build",
+    "typecheck": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm --workspace @topomare/rockdb-web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
-    "test": "npm run test:scripts && npm --workspace @topomare/contracts run build && npm --workspace @topomare/pixel-decoder run build && npm --workspace @topomare/mergin-attachment-worker run build && npm --workspace @topomare/web-ui run build && npm run test --workspaces --if-present",
-    "test:scripts": "npm --workspace @topomare/contracts run build && vitest run scripts/test",
-    "test:integration": "npm --workspace @topomare/api run test:integration",
+    "test": "npm run test:scripts && npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm run test --workspaces --if-present",
+    "test:scripts": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && vitest run scripts/test",
+    "test:integration": "npm --workspace @topomare/rockdb-api run test:integration",
     "test:integration:isolated": "./scripts/integration-test.sh",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:verify": "tsx scripts/verify-migrations.ts",
-    "iam:reconcile-applications": "tsx scripts/reconcile-application-registry.ts",
-    "drawpile:provision-identities": "tsx scripts/provision-drawpile-identities.ts",
-    "mergin:provision": "tsx scripts/provision-mergin-accounts-and-projects.ts",
     "catalog-media:reconcile": "tsx scripts/catalog-media-reconciliation.ts",
-    "catalog-media:test-engine-closure": "node --test ops/catalog-media-reconciliation/engine-closure.test.mjs",
-    "catalog-media:test-mountinfo-policy": "node --test ops/catalog-media-reconciliation/mountinfo-policy.test.mjs",
-    "catalog-media:test-database-access-policy": "node --test ops/catalog-media-reconciliation/database-access-policy.test.mjs",
-    "catalog-media:test-quiescence-policy": "node --test ops/catalog-media-reconciliation/quiescence-policy.test.mjs",
-    "dev:api": "npm --workspace @topomare/api run dev"
+    "production:validate": "node ops/production/validate.mjs",
+    "dev:api": "npm --workspace @topomare/rockdb-api run dev",
+    "dev:web": "npm --workspace @topomare/rockdb-web run dev",
+    "dev:media": "npm --workspace @topomare/rockdb-media run dev"
   },
   "dependencies": {
     "pg": "^8.22.0",

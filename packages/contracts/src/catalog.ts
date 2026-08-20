@@ -26,6 +26,10 @@ export const CatalogPlaceKindSchema = z.enum([
   "BOULDER",
 ]);
 export const CatalogVisibilitySchema = z.enum(["PRIVATE", "MEMBERS", "PUBLIC"]);
+export const MAX_CATALOG_PROPOSAL_CHANGES = 80;
+export const MAX_CATALOG_PROPOSAL_PROVENANCE = 100;
+export const MAX_CATALOG_TOPOS_PER_PROPOSAL = 4;
+export const MAX_CATALOG_TOPO_LINES = 250;
 
 const CatalogEntityReferenceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("SOURCE"), localRef: NonEmptyIdentifierSchema }).strict(),
@@ -51,6 +55,13 @@ const PlaceChangeSchema = z
       context.addIssue({
         code: z.ZodIssueCode.custom,
         message: "targetCatalogEntityId and baseCatalogVersion must be supplied together",
+      });
+    }
+    if (new Set(change.aliases).size !== change.aliases.length) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["aliases"],
+        message: "place aliases must be unique",
       });
     }
   });
@@ -101,7 +112,7 @@ const TopoChangeSchema = z
           .strict(),
       )
       .min(1)
-      .max(1_000),
+      .max(MAX_CATALOG_TOPO_LINES),
   })
   .strict()
   .superRefine((change, context) => {
@@ -159,10 +170,82 @@ export const CatalogProposalEnvelopeV1Schema = z
     sourceVersion: NonEmptyIdentifierSchema,
     idempotencyKey: NonEmptyIdentifierSchema,
     submittedByUserId: UuidSchema,
-    changes: z.array(CatalogProposalChangeSchema).min(1).max(1_000),
-    provenance: z.array(CatalogProvenanceSchema).min(1).max(1_000),
+    changes: z.array(CatalogProposalChangeSchema).min(1).max(MAX_CATALOG_PROPOSAL_CHANGES),
+    provenance: z.array(CatalogProvenanceSchema).min(1).max(MAX_CATALOG_PROPOSAL_PROVENANCE),
   })
-  .strict();
+  .strict()
+  .superRefine((envelope, context) => {
+    const changesByRef = new Map<string, (typeof envelope.changes)[number]>();
+    const targetIds = new Set<string>();
+    if (
+      envelope.changes.filter((change) => change.entityKind === "TOPO").length >
+      MAX_CATALOG_TOPOS_PER_PROPOSAL
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["changes"],
+        message: `a proposal may contain at most ${MAX_CATALOG_TOPOS_PER_PROPOSAL} topos`,
+      });
+    }
+    envelope.changes.forEach((change, index) => {
+      if (changesByRef.has(change.localRef)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["changes", index, "localRef"],
+          message: "proposal change localRef values must be unique",
+        });
+      }
+      changesByRef.set(change.localRef, change);
+      if (change.targetCatalogEntityId) {
+        const targetId = change.targetCatalogEntityId.toLowerCase();
+        if (targetIds.has(targetId)) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["changes", index, "targetCatalogEntityId"],
+            message: "one proposal cannot target a catalog entity more than once",
+          });
+        }
+        targetIds.add(targetId);
+      }
+    });
+    envelope.changes.forEach((change, index) => {
+      const references = change.entityKind === "PLACE"
+        ? change.parent ? [{ reference: change.parent, expectedKind: "PLACE" as const }] : []
+        : change.entityKind === "PROBLEM"
+          ? [{ reference: change.boulder, expectedKind: "PLACE" as const }]
+          : change.lines.map((line) => ({ reference: line.problem, expectedKind: "PROBLEM" as const }));
+      references.forEach(({ reference, expectedKind }, referenceIndex) => {
+        if (reference.kind !== "SOURCE") return;
+        const target = changesByRef.get(reference.localRef);
+        if (
+          !target ||
+          target.entityKind !== expectedKind ||
+          (change.entityKind === "PROBLEM" &&
+            target.entityKind === "PLACE" &&
+            target.placeKind !== "BOULDER") ||
+          target.localRef === change.localRef
+        ) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["changes", index, "sourceReference", referenceIndex],
+            message: `source reference must resolve to another proposed ${expectedKind.toLowerCase()}`,
+          });
+        }
+      });
+    });
+    const provenance = new Set<string>();
+    envelope.provenance.forEach((entry, index) => {
+      const identity = `${entry.kind}:${entry.reference}`;
+      if (provenance.has(identity)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["provenance", index],
+          message: "proposal provenance entries must be unique",
+        });
+      }
+      provenance.add(identity);
+    });
+  });
 export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1Schema>;
 
 const RightsStatementSchema = z.string().trim().min(1).max(2_000);
@@ -215,14 +298,7 @@ export type CatalogRockdevPhotoSourceLocator = z.infer<
   typeof CatalogRockdevPhotoSourceLocatorSchema
 >;
 
-export const CatalogMediaCopyRequestV1Schema = z
-  .object({
-    schemaVersion: z.literal(1),
-    requestId: CatalogMediaCopyRequestIdSchema,
-    proposalId: UuidSchema,
-    topoLocalRef: NonEmptyIdentifierSchema,
-    source: z.discriminatedUnion("kind", [
-      z
+export const CatalogRockdevPhotoCopySourceSchema = z
         .object({
           kind: z.literal("ROCKDEV_PHOTO"),
           protectedPhotoId: UuidSchema,
@@ -237,8 +313,12 @@ export const CatalogMediaCopyRequestV1Schema = z
           canonicalPixelSha256: Sha256Schema,
           pixelDecoderSha256: Sha256Schema,
         })
-        .strict(),
-      z
+        .strict();
+export type CatalogRockdevPhotoCopySource = z.infer<
+  typeof CatalogRockdevPhotoCopySourceSchema
+>;
+
+export const CatalogDrawpileTopoCopySourceSchema = z
         .object({
           kind: z.literal("DRAWPILE_TOPO_PNG"),
           drawingDocumentId: UuidSchema,
@@ -252,22 +332,27 @@ export const CatalogMediaCopyRequestV1Schema = z
           exportManifestSha256: Sha256Schema,
           lineMappingSha256: Sha256Schema,
         })
-        .strict(),
-    ]),
+        .strict();
+export type CatalogDrawpileTopoCopySource = z.infer<
+  typeof CatalogDrawpileTopoCopySourceSchema
+>;
+
+export const CatalogMediaCopySourceSchema = z.discriminatedUnion("kind", [
+      CatalogRockdevPhotoCopySourceSchema,
+      CatalogDrawpileTopoCopySourceSchema,
+    ]);
+export type CatalogMediaCopySource = z.infer<typeof CatalogMediaCopySourceSchema>;
+
+export const CatalogMediaCopyRequestV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    requestId: CatalogMediaCopyRequestIdSchema,
+    proposalId: UuidSchema,
+    topoLocalRef: NonEmptyIdentifierSchema,
+    source: CatalogMediaCopySourceSchema,
   })
   .strict()
   .superRefine((request, context) => {
-    if (
-      request.source.kind === "ROCKDEV_PHOTO" &&
-      request.source.sourceLocator.kind === "MERGIN_IMPORT" &&
-      request.source.sourceLocator.requestId !== request.source.protectedPhotoId
-    ) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["source", "sourceLocator", "requestId"],
-        message: "Mergin source request ID must match the protected photo ID",
-      });
-    }
     if (
       request.source.kind === "DRAWPILE_TOPO_PNG" &&
       request.source.objectKey !==
@@ -327,7 +412,7 @@ export const CatalogRockdevMediaImportRequestV1Schema = z
           .strict(),
       )
       .min(1)
-      .max(1_000),
+      .max(MAX_CATALOG_TOPOS_PER_PROPOSAL),
   })
   .strict()
   .superRefine((request, context) => {
@@ -379,7 +464,10 @@ export const CatalogRockdevMediaImportResultV1Schema = z
     importedByUserId: UuidSchema,
     importedAt: IsoDateTimeSchema,
     created: z.boolean(),
-    checkpoints: z.array(CatalogRockdevTopoMediaCheckpointSchema).min(1).max(1_000),
+    checkpoints: z
+      .array(CatalogRockdevTopoMediaCheckpointSchema)
+      .min(1)
+      .max(MAX_CATALOG_TOPOS_PER_PROPOSAL),
   })
   .strict();
 export type CatalogRockdevMediaImportResultV1 = z.infer<
@@ -613,7 +701,7 @@ export type CatalogProposalDispositionResponse = z.infer<
   typeof CatalogProposalDispositionResponseSchema
 >;
 
-export const CatalogReadEntityKindSchema = z.enum(["PLACE", "PROBLEM"]);
+export const CatalogReadEntityKindSchema = z.enum(["PLACE", "PROBLEM", "TOPO"]);
 export const CatalogSearchSortSchema = z.enum(["RELEVANCE", "NAME", "KIND", "GRADE", "UPDATED"]);
 export const CatalogSortDirectionSchema = z.enum(["ASC", "DESC"]);
 export type CatalogReadEntityKind = z.infer<typeof CatalogReadEntityKindSchema>;
@@ -629,6 +717,28 @@ export const CatalogBreadcrumbSchema = z
   .strict();
 export type CatalogBreadcrumb = z.infer<typeof CatalogBreadcrumbSchema>;
 
+export const CatalogMediaPresentationAssetSchema = z
+  .object({
+    assetId: UuidSchema,
+    objectKey: CatalogObjectKeySchema,
+    sha256: Sha256Schema,
+    mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    byteSize: SafeByteSizeSchema,
+    width: RasterDimensionSchema,
+    height: RasterDimensionSchema,
+    canonicalPixelSha256: Sha256Schema,
+    pixelDecoderSha256: Sha256Schema,
+  })
+  .strict();
+
+export const CatalogTopoMediaPresentationSchema = z
+  .object({
+    checkpointId: UuidSchema,
+    photo: CatalogMediaPresentationAssetSchema,
+    export: CatalogMediaPresentationAssetSchema,
+  })
+  .strict();
+
 export const CatalogSearchResultSchema = z
   .object({
     id: UuidSchema,
@@ -640,12 +750,22 @@ export const CatalogSearchResultSchema = z
     gradeSystem: z.string().min(1).optional(),
     gradeValue: z.string().min(1).optional(),
     summary: z.string().min(1).optional(),
+    topoMedia: CatalogTopoMediaPresentationSchema.optional(),
     visibility: CatalogVisibilitySchema,
     version: z.number().int().positive(),
     updatedAt: IsoDateTimeSchema,
     rank: z.number().nonnegative(),
   })
-  .strict();
+  .strict()
+  .superRefine((result, context) => {
+    if ((result.entityKind === "TOPO") !== (result.topoMedia !== undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["topoMedia"],
+        message: "published topo search results require canonical media evidence",
+      });
+    }
+  });
 export type CatalogSearchResult = z.infer<typeof CatalogSearchResultSchema>;
 
 export const CatalogSearchPageSchema = z

@@ -6,26 +6,30 @@ import {
   CatalogProposalEnvelopeV1Schema,
   CatalogRockdevMediaImportRequestV1Schema,
   CatalogRockdevMediaImportResultV1Schema,
+  RockdevCatalogEvidenceResponseV1Schema,
   UuidSchema,
   type CatalogMediaCopyReceiptV1,
   type CatalogMediaCopyRequestV1,
-  type CatalogRockdevPhotoSourceLocator,
   type CatalogProposalEnvelopeV1,
   type CatalogRockdevMediaImportRequestV1,
   type CatalogRockdevMediaImportResultV1,
-} from "@topomare/contracts";
+  type RockdevCatalogEvidenceResponseV1,
+  type RockdevCatalogTopoEvidenceV1,
+} from "@topomare/rockdb-contracts";
 import type { PoolClient } from "pg";
-import { z } from "zod";
-import { AccessService } from "./access-service.js";
 import type { DatabasePool } from "./database.js";
+import {
+  RockdevEvidenceProviderError,
+  type RockdevEvidenceProvider,
+} from "./rockdev-evidence-provider.js";
 
 export interface CatalogMediaObjectImporter {
   copy(request: CatalogMediaCopyRequestV1): Promise<CatalogMediaCopyReceiptV1>;
 }
 
 export type CatalogMediaImportErrorCode =
-  | "permission_denied"
   | "importer_unavailable"
+  | "evidence_provider_unavailable"
   | "proposal_not_found"
   | "proposal_not_importable"
   | "idempotency_conflict"
@@ -36,11 +40,7 @@ export type CatalogMediaImportErrorCode =
   | "media_import_receipt_invalid";
 
 export class CatalogMediaImportError extends Error {
-  constructor(
-    readonly code: CatalogMediaImportErrorCode,
-    message: string,
-    readonly accessReason?: string,
-  ) {
+  constructor(readonly code: CatalogMediaImportErrorCode, message: string) {
     super(message);
   }
 }
@@ -63,68 +63,6 @@ interface ProposalRow {
   payload_sha256: string;
 }
 
-interface SourceTopoRow {
-  snapshot_id: string;
-  protected_photo_id: string;
-  blob_id: string;
-  photo_object_key: string;
-  photo_sha256: string;
-  photo_byte_size: string;
-  photo_mime_type: string;
-  photo_width: number;
-  photo_height: number;
-  background_pixel_sha256: string;
-  photo_pixel_decoder_sha256: string;
-  photo_source_kind: "DIRECT" | "MERGIN";
-  photo_upload_intent_id: string | null;
-  photo_upload_intent_state: string | null;
-  photo_mergin_import_id: string | null;
-  photo_mergin_import_state: string | null;
-  drawing_document_id: string;
-  drawing_export_bundle_id: string;
-  export_bundle_sha256: string;
-  export_manifest_sha256: string;
-  export_artifact_id: string;
-  export_object_key: string;
-  export_artifact_sha256: string;
-  export_byte_size: string;
-  export_mime_type: string;
-}
-
-interface SourceLineRow {
-  line_id: string;
-  semantic_layer_id: string;
-  drawpile_layer_id: string;
-  label: string;
-}
-
-interface LineEvidence {
-  rockdevLineId: string;
-  semanticLayerId: string;
-  drawpileLayerId: number;
-  problem:
-    | { kind: "SOURCE"; localRef: string }
-    | { kind: "CATALOG"; catalogEntityId: string };
-  label: string;
-  sortOrder: number;
-}
-
-interface SourceTopoEvidence {
-  change: TopoChange;
-  source: SourceTopoRow;
-  lines: LineEvidence[];
-  lineMappingSha256: string;
-  photoRightsStatement: string;
-  exportRightsStatement: string;
-}
-
-interface CopiedTopoEvidence extends SourceTopoEvidence {
-  photoRequest: CatalogMediaCopyRequestV1;
-  photoReceipt: CatalogMediaCopyReceiptV1;
-  exportRequest: CatalogMediaCopyRequestV1;
-  exportReceipt: CatalogMediaCopyReceiptV1;
-}
-
 interface StoredImportResult {
   schemaVersion: 1;
   proposalId: string;
@@ -139,215 +77,147 @@ const StoredImportResultSchema = CatalogRockdevMediaImportResultV1Schema.omit({
   created: true,
 });
 
-const ReceiptRowSchema = z
-  .object({
-    request_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
-    result: z.unknown(),
-    result_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
-    computed_result_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
-  })
-  .strict();
+const ACQUIRE_MEDIA_RECONCILIATION_LOCK_SQL =
+  "SELECT pg_advisory_lock_shared(hashtextextended('catalog.media-assets-reconciliation.v1', 0))";
+const RELEASE_MEDIA_RECONCILIATION_LOCK_SQL =
+  "SELECT pg_advisory_unlock_shared(hashtextextended('catalog.media-assets-reconciliation.v1', 0)) AS unlocked";
 
 function sha256(value: string | Buffer): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
 function deterministicUuid(domain: string, value: string): string {
-  const hex = sha256(`${domain}\0${value}`).slice(0, 32).split("");
-  hex[12] = "5";
-  hex[16] = ((Number.parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
-  return UuidSchema.parse(
-    `${hex.slice(0, 8).join("")}-${hex.slice(8, 12).join("")}-${hex.slice(12, 16).join("")}-${hex.slice(16, 20).join("")}-${hex.slice(20).join("")}`,
-  );
+  const bytes = createHash("sha256").update(`${domain}\n${value}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function safeInteger(value: string, label: string): number {
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    throw new CatalogMediaImportError(
-      "source_evidence_invalid",
-      `${label} is outside the supported integer range`,
-    );
-  }
-  return parsed;
+function lengthPrefixed(value: string): string {
+  return `${Buffer.byteLength(value, "utf8")}:${value}`;
+}
+
+function lineMappingDigest(lines: RockdevCatalogTopoEvidenceV1["lines"]): string {
+  const serialized = [...lines]
+    .sort((left, right) => left.sortOrder - right.sortOrder)
+    .map((line) => [
+      line.sortOrder.toString(),
+      line.rockdevLineId,
+      line.semanticLayerId,
+      line.drawpileLayerId.toString(),
+      line.problem.kind,
+      line.problem.kind === "SOURCE" ? line.problem.localRef : line.problem.catalogEntityId,
+      line.label,
+    ].map(lengthPrefixed).join("|"))
+    .join("\n");
+  return sha256(`TOPOMARE_CATALOG_TOPO_LINE_MAPPING_V1\n${serialized}`);
+}
+
+function requestDigest(request: CatalogMediaCopyRequestV1): string {
+  return sha256(canonicalJson(CatalogMediaCopyRequestV1Schema.parse(request)));
+}
+
+function receiptDigest(receipt: CatalogMediaCopyReceiptV1): string {
+  const parsed = CatalogMediaCopyReceiptV1Schema.parse(receipt);
+  const { receiptSha256: _receiptSha256, ...body } = parsed;
+  return sha256(canonicalJson(body));
+}
+
+function evidenceDigest(evidence: RockdevCatalogEvidenceResponseV1): string {
+  const parsed = RockdevCatalogEvidenceResponseV1Schema.parse(evidence);
+  const { evidenceSha256: _evidenceSha256, ...body } = parsed;
+  return sha256(canonicalJson(body));
 }
 
 function stableTextCompare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function lengthPrefixedUtf8(value: string): string {
-  return `${Buffer.byteLength(value, "utf8")}:${value}`;
-}
-
-function lineMappingDigest(lines: readonly LineEvidence[]): string {
-  const rows = [...lines]
-    .sort((left, right) => left.sortOrder - right.sortOrder)
-    .map((line) => {
-      const problemReference =
-        line.problem.kind === "SOURCE"
-          ? line.problem.localRef
-          : line.problem.catalogEntityId.toLowerCase();
-      return [
-        String(line.sortOrder),
-        line.rockdevLineId.toLowerCase(),
-        line.semanticLayerId.toLowerCase(),
-        String(line.drawpileLayerId),
-        line.problem.kind,
-        problemReference,
-        line.label,
-      ]
-        .map(lengthPrefixedUtf8)
-        .join("|");
-    })
-    .join("\n");
-  return sha256(`TOPOMARE_CATALOG_TOPO_LINE_MAPPING_V1\n${rows}`);
-}
-
-export function deriveCatalogRockdevPhotoSourceLocator(input: {
-  protectedPhotoId: string;
-  sourceKind: string;
-  uploadIntentId: string | null;
-  uploadIntentState: string | null;
-  merginImportId: string | null;
-  merginImportState: string | null;
-}): CatalogRockdevPhotoSourceLocator {
-  if (
-    input.sourceKind === "DIRECT" &&
-    input.uploadIntentState === "COMPLETED" &&
-    input.merginImportId === null &&
-    input.merginImportState === null
-  ) {
-    const uploadId = UuidSchema.safeParse(input.uploadIntentId);
-    if (uploadId.success) {
-      return { kind: "DIRECT_PROTECTED_UPLOAD", uploadId: uploadId.data };
-    }
-  }
-  if (
-    input.sourceKind === "MERGIN" &&
-    input.uploadIntentId === null &&
-    input.uploadIntentState === null &&
-    input.merginImportState === "COMPLETED"
-  ) {
-    const protectedPhotoId = UuidSchema.safeParse(input.protectedPhotoId);
-    const requestId = UuidSchema.safeParse(input.merginImportId);
-    if (
-      protectedPhotoId.success &&
-      requestId.success &&
-      requestId.data === protectedPhotoId.data
-    ) {
-      return { kind: "MERGIN_IMPORT", requestId: requestId.data };
-    }
-  }
-  throw new CatalogMediaImportError(
-    "source_evidence_invalid",
-    "Rockdev photo does not have one exact completed Catalog source locator",
-  );
-}
-
-function requestDigest(request: CatalogMediaCopyRequestV1): string {
-  return sha256(canonicalJson(request));
-}
-
-function receiptDigest(receipt: CatalogMediaCopyReceiptV1): string {
-  const { receiptSha256: _receiptSha256, ...body } = receipt;
-  return sha256(canonicalJson(body));
-}
-
-function iso(value: Date | string): string {
-  return (value instanceof Date ? value : new Date(value)).toISOString();
-}
-
 export class CatalogMediaImportService {
-  readonly #access: AccessService;
-
   constructor(
     private readonly pool: DatabasePool,
-    private readonly importer?: CatalogMediaObjectImporter,
-    access?: AccessService,
-  ) {
-    this.#access = access ?? new AccessService(pool);
-  }
+    private readonly importer: CatalogMediaObjectImporter,
+    private readonly evidenceProvider: RockdevEvidenceProvider,
+  ) {}
 
   async importRockdevProposal(
     actorUserIdInput: string,
+    authorizationDecisionIdInput: string,
     proposalIdInput: string,
     requestInput: CatalogRockdevMediaImportRequestV1,
   ): Promise<CatalogRockdevMediaImportResultV1> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
+    const authorizationDecisionId = UuidSchema.parse(authorizationDecisionIdInput);
     const proposalId = UuidSchema.parse(proposalIdInput);
     const request = CatalogRockdevMediaImportRequestV1Schema.parse(requestInput);
-    const normalizedRequest: CatalogRockdevMediaImportRequestV1 = {
+    const normalizedRequest = {
       ...request,
-      topos: [...request.topos].sort((left, right) =>
-        stableTextCompare(left.localRef, right.localRef),
-      ),
+      topos: [...request.topos].sort((left, right) => stableTextCompare(left.localRef, right.localRef)),
     };
     const requestSha256 = sha256(canonicalJson({ proposalId, ...normalizedRequest }));
-
-    await this.assertPermission(actorUserId, proposalId);
     const replay = await this.loadReplay(this.pool, proposalId, requestSha256);
     if (replay) return replay;
-    if (!this.importer) {
-      throw new CatalogMediaImportError(
-        "importer_unavailable",
-        "Catalog media object importer is not configured",
-      );
-    }
 
-    const initial = await this.loadSourceEvidence(
-      this.pool,
-      proposalId,
-      normalizedRequest,
-    );
-    const copied: CopiedTopoEvidence[] = [];
-    for (const evidence of initial.evidence) {
-      const requestIdentity = `${proposalId}:${requestSha256}:${evidence.change.localRef}`;
+    const proposal = await this.loadProposal(this.pool, proposalId);
+    const envelope = this.validateProposal(proposal);
+    const topology = this.validateRequestedTopos(envelope, normalizedRequest);
+
+    let providerEvidence: RockdevCatalogEvidenceResponseV1;
+    try {
+      providerEvidence = await this.evidenceProvider.load({
+        proposalId,
+        proposalPayloadSha256: proposal.payload_sha256,
+        importRequest: normalizedRequest,
+      });
+    } catch (error) {
+      if (error instanceof RockdevEvidenceProviderError) {
+        throw new CatalogMediaImportError(
+          error.code === "unavailable"
+            ? "evidence_provider_unavailable"
+            : "source_evidence_invalid",
+          error.message,
+        );
+      }
+      throw error;
+    }
+    const evidence = this.validateProviderEvidence(providerEvidence, topology, normalizedRequest);
+
+    // Keep reconciliation out of the external-copy-to-catalog-checkpoint interval.
+    // The migration trigger takes the same shared lock transactionally for every
+    // other catalog.media_assets writer.
+    const reconciliationLockClient = await this.pool.connect();
+    let reconciliationLockHeld = false;
+    let destroyReconciliationLockClient = false;
+    try {
+      await reconciliationLockClient.query(ACQUIRE_MEDIA_RECONCILIATION_LOCK_SQL);
+      reconciliationLockHeld = true;
+
+    const copied: Array<{
+      change: TopoChange;
+      source: RockdevCatalogTopoEvidenceV1;
+      photoRightsStatement: string;
+      exportRightsStatement: string;
+      photoRequest: CatalogMediaCopyRequestV1;
+      exportRequest: CatalogMediaCopyRequestV1;
+      photoReceipt: CatalogMediaCopyReceiptV1;
+      exportReceipt: CatalogMediaCopyReceiptV1;
+    }> = [];
+    for (const entry of evidence) {
+      const requestIdentity = `${proposalId}:${entry.change.localRef}`;
       const photoRequest = CatalogMediaCopyRequestV1Schema.parse({
         schemaVersion: 1,
         requestId: deterministicUuid("catalog-media-photo-copy-v1", requestIdentity),
         proposalId,
-        topoLocalRef: evidence.change.localRef,
-        source: {
-          kind: "ROCKDEV_PHOTO",
-          protectedPhotoId: evidence.source.protected_photo_id,
-          blobId: evidence.source.blob_id,
-          sourceLocator: deriveCatalogRockdevPhotoSourceLocator({
-            protectedPhotoId: evidence.source.protected_photo_id,
-            sourceKind: evidence.source.photo_source_kind,
-            uploadIntentId: evidence.source.photo_upload_intent_id,
-            uploadIntentState: evidence.source.photo_upload_intent_state,
-            merginImportId: evidence.source.photo_mergin_import_id,
-            merginImportState: evidence.source.photo_mergin_import_state,
-          }),
-          objectKey: evidence.source.photo_object_key,
-          sha256: evidence.source.photo_sha256,
-          byteSize: safeInteger(evidence.source.photo_byte_size, "photo byte size"),
-          mimeType: evidence.source.photo_mime_type,
-          width: evidence.source.photo_width,
-          height: evidence.source.photo_height,
-          canonicalPixelSha256: evidence.source.background_pixel_sha256,
-          pixelDecoderSha256: evidence.source.photo_pixel_decoder_sha256,
-        },
+        topoLocalRef: entry.change.localRef,
+        source: entry.source.photoSource,
       });
       const exportRequest = CatalogMediaCopyRequestV1Schema.parse({
         schemaVersion: 1,
         requestId: deterministicUuid("catalog-media-export-copy-v1", requestIdentity),
         proposalId,
-        topoLocalRef: evidence.change.localRef,
-        source: {
-          kind: "DRAWPILE_TOPO_PNG",
-          drawingDocumentId: evidence.source.drawing_document_id,
-          drawingExportBundleId: evidence.source.drawing_export_bundle_id,
-          exportArtifactId: evidence.source.export_artifact_id,
-          objectKey: evidence.source.export_object_key,
-          sha256: evidence.source.export_artifact_sha256,
-          byteSize: safeInteger(evidence.source.export_byte_size, "export byte size"),
-          mimeType: evidence.source.export_mime_type,
-          exportBundleSha256: evidence.source.export_bundle_sha256,
-          exportManifestSha256: evidence.source.export_manifest_sha256,
-          lineMappingSha256: evidence.lineMappingSha256,
-        },
+        topoLocalRef: entry.change.localRef,
+        source: entry.source.exportSource,
       });
       let photoReceipt: CatalogMediaCopyReceiptV1;
       let exportReceipt: CatalogMediaCopyReceiptV1;
@@ -359,91 +229,78 @@ export class CatalogMediaImportService {
       } catch {
         throw new CatalogMediaImportError(
           "media_copy_failed",
-          "Catalog media importer could not copy and verify the source objects",
+          "catalog media service could not copy and verify Rockdev objects",
         );
       }
       this.assertCopyReceipt(photoRequest, photoReceipt);
       this.assertCopyReceipt(exportRequest, exportReceipt);
-      copied.push({ ...evidence, photoRequest, photoReceipt, exportRequest, exportReceipt });
+      copied.push({ ...entry, photoRequest, exportRequest, photoReceipt, exportReceipt });
     }
 
-    const client = await this.pool.connect();
+    if (Date.parse(providerEvidence.expiresAt) <= Date.now()) {
+      throw new CatalogMediaImportError(
+        "source_evidence_invalid",
+        "Rockdev evidence expired before the catalog checkpoint transaction",
+      );
+    }
+
+    const client = reconciliationLockClient;
     try {
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-      await this.assertPermissionInTransaction(client, actorUserId, proposalId);
       const concurrentReplay = await this.loadReplay(client, proposalId, requestSha256);
       if (concurrentReplay) {
         await client.query("COMMIT");
         return concurrentReplay;
       }
-      await client.query(
-        "SELECT catalog.lock_rockdev_media_import_source($1::uuid)",
-        [proposalId],
-      );
-      const reloaded = await this.loadSourceEvidence(
-        client,
-        proposalId,
-        normalizedRequest,
-        true,
-      );
-      if (reloaded.fingerprint !== initial.fingerprint) {
+      const lockedProposal = await this.loadProposal(client, proposalId, true);
+      if (canonicalJson(lockedProposal) !== canonicalJson(proposal)) {
         throw new CatalogMediaImportError(
           "source_evidence_invalid",
-          "Rockdev source evidence changed before the Catalog checkpoint could be recorded",
+          "catalog proposal changed before media checkpoint commit",
         );
       }
 
-      const importedAt = new Date(
-        Math.max(
-          Date.now(),
-          ...copied.flatMap((evidence) => [
-            Date.parse(evidence.photoReceipt.verifiedAt),
-            Date.parse(evidence.exportReceipt.verifiedAt),
-          ]),
-        ),
-      ).toISOString();
+      const importedAt = new Date(Math.max(
+        Date.now(),
+        ...copied.flatMap((entry) => [
+          Date.parse(entry.photoReceipt.verifiedAt),
+          Date.parse(entry.exportReceipt.verifiedAt),
+        ]),
+      )).toISOString();
       const importReceiptId = deterministicUuid("catalog-media-import-receipt-v1", proposalId);
       const checkpoints: StoredImportResult["checkpoints"] = [];
       const checkpointRows: Array<{
         checkpointId: string;
         photoAssetId: string;
         exportAssetId: string;
-        evidence: CopiedTopoEvidence;
+        entry: (typeof copied)[number];
       }> = [];
 
-      for (const evidence of copied) {
-        const photoAssetId = await this.recordAsset(client, {
-          actorUserId,
-          recordedAt: importedAt,
-          receipt: evidence.photoReceipt,
-        });
-        const exportAssetId = await this.recordAsset(client, {
-          actorUserId,
-          recordedAt: importedAt,
-          receipt: evidence.exportReceipt,
-        });
+      for (const entry of copied) {
+        const photoAssetId = await this.recordAsset(client, actorUserId, importedAt, entry.photoReceipt);
+        const exportAssetId = await this.recordAsset(client, actorUserId, importedAt, entry.exportReceipt);
         const checkpointId = deterministicUuid(
           "catalog-rockdev-topo-media-checkpoint-v1",
-          `${proposalId}:${evidence.change.localRef}`,
+          `${proposalId}:${entry.change.localRef}`,
         );
         checkpoints.push({
           checkpointId,
-          localRef: evidence.change.localRef,
+          localRef: entry.change.localRef,
           photoAssetId,
           exportAssetId,
-          protectedPhotoId: evidence.source.protected_photo_id,
-          photoBlobSha256: evidence.source.photo_sha256,
-          backgroundPixelSha256: evidence.source.background_pixel_sha256,
-          drawingDocumentId: evidence.source.drawing_document_id,
-          drawingExportBundleId: evidence.source.drawing_export_bundle_id,
-          exportBundleSha256: evidence.source.export_bundle_sha256,
-          exportManifestSha256: evidence.source.export_manifest_sha256,
-          exportArtifactSha256: evidence.source.export_artifact_sha256,
-          lineMappingSha256: evidence.lineMappingSha256,
-          photoRightsStatement: evidence.photoRightsStatement,
-          exportRightsStatement: evidence.exportRightsStatement,
+          protectedPhotoId: entry.source.photoSource.protectedPhotoId,
+          photoBlobSha256: entry.source.photoSource.sha256,
+          backgroundPixelSha256: entry.source.photoSource.canonicalPixelSha256,
+          drawingDocumentId: entry.source.exportSource.drawingDocumentId,
+          drawingExportBundleId: entry.source.exportSource.drawingExportBundleId,
+          exportBundleSha256: entry.source.exportSource.exportBundleSha256,
+          exportManifestSha256: entry.source.exportSource.exportManifestSha256,
+          exportArtifactSha256: entry.source.exportSource.sha256,
+          lineMappingSha256: entry.source.lineMappingSha256,
+          photoRightsStatement: entry.photoRightsStatement,
+          exportRightsStatement: entry.exportRightsStatement,
         });
-        checkpointRows.push({ checkpointId, photoAssetId, exportAssetId, evidence });
+        checkpointRows.push({ checkpointId, photoAssetId, exportAssetId, entry });
       }
       checkpoints.sort((left, right) => stableTextCompare(left.localRef, right.localRef));
       const storedResult: StoredImportResult = {
@@ -454,68 +311,74 @@ export class CatalogMediaImportService {
         importedAt,
         checkpoints,
       };
-      const resultJson = canonicalJson(storedResult);
-      const resultSha256 = sha256(resultJson);
+      const resultSha256 = sha256(canonicalJson(storedResult));
       await client.query(
         `
           INSERT INTO catalog.media_import_receipts (
             id, proposal_id, schema_version, idempotency_key,
-            request_sha256, result, result_sha256, imported_by, imported_at
-          ) VALUES ($1, $2, 1, $3, $4, $5::jsonb, $6, $7, $8)
+            request_sha256, result, result_sha256, imported_by, imported_at,
+            authorization_decision_id, rockdev_evidence, rockdev_evidence_sha256
+          ) VALUES ($1, $2, 1, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb, $11)
         `,
         [
           importReceiptId,
           proposalId,
           normalizedRequest.idempotencyKey,
           requestSha256,
-          resultJson,
+          canonicalJson(storedResult),
           resultSha256,
           actorUserId,
           importedAt,
+          authorizationDecisionId,
+          canonicalJson(providerEvidence),
+          providerEvidence.evidenceSha256,
         ],
       );
+
       for (const row of checkpointRows) {
-        const { evidence } = row;
+        const entry = row.entry;
         await client.query(
           `
-            INSERT INTO catalog.rockdev_topo_media_checkpoints (
+            INSERT INTO catalog.topo_media_checkpoints (
               id, import_receipt_id, proposal_id, topo_local_ref,
               source_snapshot_id, protected_photo_id, photo_source_blob_id,
               drawing_document_id, drawing_export_bundle_id,
               drawing_export_artifact_id, photo_asset_id, export_asset_id,
               photo_blob_sha256, background_pixel_sha256,
               export_bundle_sha256, export_manifest_sha256,
-              export_artifact_sha256, line_mapping_sha256
+              export_artifact_sha256, line_mapping_sha256,
+              rockdev_evidence_sha256
             ) VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9,
-              $10, $11, $12, $13, $14, $15, $16, $17, $18
+              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+              $11, $12, $13, $14, $15, $16, $17, $18, $19
             )
           `,
           [
             row.checkpointId,
             importReceiptId,
             proposalId,
-            evidence.change.localRef,
-            evidence.source.snapshot_id,
-            evidence.source.protected_photo_id,
-            evidence.source.blob_id,
-            evidence.source.drawing_document_id,
-            evidence.source.drawing_export_bundle_id,
-            evidence.source.export_artifact_id,
+            entry.change.localRef,
+            entry.source.sourceSnapshotId,
+            entry.source.photoSource.protectedPhotoId,
+            entry.source.photoSource.blobId,
+            entry.source.exportSource.drawingDocumentId,
+            entry.source.exportSource.drawingExportBundleId,
+            entry.source.exportSource.exportArtifactId,
             row.photoAssetId,
             row.exportAssetId,
-            evidence.source.photo_sha256,
-            evidence.source.background_pixel_sha256,
-            evidence.source.export_bundle_sha256,
-            evidence.source.export_manifest_sha256,
-            evidence.source.export_artifact_sha256,
-            evidence.lineMappingSha256,
+            entry.source.photoSource.sha256,
+            entry.source.photoSource.canonicalPixelSha256,
+            entry.source.exportSource.exportBundleSha256,
+            entry.source.exportSource.exportManifestSha256,
+            entry.source.exportSource.sha256,
+            entry.source.lineMappingSha256,
+            providerEvidence.evidenceSha256,
           ],
         );
-        for (const line of evidence.lines) {
+        for (const line of entry.source.lines) {
           await client.query(
             `
-              INSERT INTO catalog.rockdev_topo_line_evidence (
+              INSERT INTO catalog.topo_line_evidence (
                 checkpoint_id, rockdev_line_id, semantic_layer_id,
                 drawpile_layer_id, problem_reference_kind,
                 problem_source_local_ref, problem_catalog_entity_id,
@@ -537,18 +400,18 @@ export class CatalogMediaImportService {
         }
         for (const verification of [
           {
-            kind: "ROCKDEV_PHOTO" as const,
+            role: "ROCKDEV_PHOTO" as const,
             assetId: row.photoAssetId,
-            rightsStatement: evidence.photoRightsStatement,
-            request: evidence.photoRequest,
-            receipt: evidence.photoReceipt,
+            rights: entry.photoRightsStatement,
+            request: entry.photoRequest,
+            receipt: entry.photoReceipt,
           },
           {
-            kind: "DRAWPILE_TOPO_PNG" as const,
+            role: "DRAWPILE_TOPO_PNG" as const,
             assetId: row.exportAssetId,
-            rightsStatement: evidence.exportRightsStatement,
-            request: evidence.exportRequest,
-            receipt: evidence.exportReceipt,
+            rights: entry.exportRightsStatement,
+            request: entry.exportRequest,
+            receipt: entry.exportReceipt,
           },
         ]) {
           await client.query(
@@ -559,61 +422,40 @@ export class CatalogMediaImportService {
                 copy_request, copy_request_sha256,
                 copy_receipt, copy_receipt_sha256,
                 copy_verifier_id, verified_at, recorded_at
-              ) VALUES (
-                $1, $2, $3, $4, 1, $5,
-                $6::jsonb, $7, $8::jsonb, $9, $10, $11, $12
-              )
+              ) VALUES ($1, $2, $3, $4, 1, $5, $6::jsonb, $7, $8::jsonb, $9, $10, $11, $12)
             `,
             [
               row.checkpointId,
               importReceiptId,
-              verification.kind,
+              verification.role,
               verification.assetId,
-              verification.rightsStatement,
+              verification.rights,
               canonicalJson(verification.request),
               requestDigest(verification.request),
               canonicalJson(verification.receipt),
               verification.receipt.receiptSha256,
               verification.receipt.verifierId,
-              iso(verification.receipt.verifiedAt),
+              verification.receipt.verifiedAt,
               importedAt,
             ],
           );
         }
       }
       await client.query(
-        `
-          INSERT INTO catalog.outbox (topic, aggregate_id, payload)
-          VALUES ('catalog.media.imported', $1, $2::jsonb)
-        `,
-        [
-          proposalId,
-          JSON.stringify({
-            schemaVersion: 1,
-            proposalId,
-            importReceiptId,
-            requestSha256,
-            resultSha256,
-            checkpoints,
-          }),
-        ],
+        `INSERT INTO catalog.outbox (topic, aggregate_id, payload)
+         VALUES ('catalog.media.imported', $1, $2::jsonb)`,
+        [proposalId, JSON.stringify({ proposalId, importReceiptId, requestSha256, resultSha256, checkpoints })],
       );
       await client.query(
-        `
-          INSERT INTO audit.events (
-            actor_user_id, action, target_type, target_id, detail
-          ) VALUES ($1, 'catalog.media.imported', 'catalog.proposal', $2, $3::jsonb)
-        `,
+        `INSERT INTO audit.events (
+           actor_user_id, authorization_decision_id,
+           action, target_type, target_id, detail
+         ) VALUES ($1, $2, 'catalog.media.imported', 'catalog.proposal', $3, $4::jsonb)`,
         [
           actorUserId,
+          authorizationDecisionId,
           proposalId,
-          JSON.stringify({
-            schemaVersion: 1,
-            importReceiptId,
-            requestSha256,
-            resultSha256,
-            checkpointIds: checkpoints.map((checkpoint) => checkpoint.checkpointId),
-          }),
+          JSON.stringify({ importReceiptId, requestSha256, resultSha256, rockdevEvidenceSha256: providerEvidence.evidenceSha256 }),
         ],
       );
       await client.query("COMMIT");
@@ -624,110 +466,39 @@ export class CatalogMediaImportService {
       });
     } catch (error) {
       await client.query("ROLLBACK");
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        (error as { code?: unknown }).code === "23505"
-      ) {
-        const raced = await this.loadReplay(this.pool, proposalId, requestSha256);
+      if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505") {
+        const raced = await this.loadReplay(client, proposalId, requestSha256);
         if (raced) return raced;
-        throw new CatalogMediaImportError(
-          "idempotency_conflict",
-          "Catalog media import conflicts with an existing checkpoint",
-        );
+        throw new CatalogMediaImportError("idempotency_conflict", "media import conflicts with retained evidence");
       }
       throw error;
+    }
     } finally {
-      client.release();
+      let unlockFailure: unknown;
+      if (reconciliationLockHeld) {
+        try {
+          const result = await reconciliationLockClient.query<{ unlocked: boolean }>(
+            RELEASE_MEDIA_RECONCILIATION_LOCK_SQL,
+          );
+          if (result.rows[0]?.unlocked !== true) {
+            throw new Error("catalog media reconciliation advisory lock was not held");
+          }
+        } catch (error) {
+          destroyReconciliationLockClient = true;
+          unlockFailure = error;
+        }
+      }
+      reconciliationLockClient.release(destroyReconciliationLockClient);
+      if (unlockFailure) throw unlockFailure;
     }
   }
 
-  private async assertPermission(userId: string, proposalId: string): Promise<void> {
-    const access = await this.#access.check({
-      userId,
-      applicationKey: "catalog",
-      permissionKey: "catalog.media_import",
-      resourceType: "catalog.proposal",
-      resourceId: proposalId,
-    });
-    if (!access.allowed) {
-      throw new CatalogMediaImportError(
-        "permission_denied",
-        "catalog.media_import permission is required for this proposal",
-        access.reason,
-      );
-    }
-  }
-
-  private async assertPermissionInTransaction(
-    client: PoolClient,
-    userId: string,
-    proposalId: string,
-  ): Promise<void> {
-    const result = await client.query<{ effect: "ALLOW" | "DENY" }>(
-      `
-        WITH effective_principals(id) AS (
-          SELECT users.id
-          FROM iam.users AS users
-          JOIN iam.applications AS applications ON applications.key = 'catalog'
-          WHERE users.id = $1
-            AND users.status = 'ACTIVE'
-            AND applications.enabled = true
-          UNION
-          SELECT memberships.group_id
-          FROM iam.group_memberships AS memberships
-          JOIN iam.users AS users ON users.id = memberships.user_id
-          JOIN iam.applications AS applications ON applications.key = 'catalog'
-          WHERE memberships.user_id = $1
-            AND users.status = 'ACTIVE'
-            AND applications.enabled = true
-        ), effects AS (
-          SELECT grants.effect
-          FROM iam.role_grants AS grants
-          JOIN effective_principals AS principals ON principals.id = grants.principal_id
-          JOIN iam.roles AS roles ON roles.id = grants.role_id
-          JOIN iam.role_permissions AS permissions ON permissions.role_id = roles.id
-          WHERE roles.application_key = 'catalog'
-            AND permissions.permission_key = 'catalog.media_import'
-            AND (grants.expires_at IS NULL OR grants.expires_at > clock_timestamp())
-            AND (
-              grants.resource_type IS NULL
-              OR (grants.resource_type = 'catalog.proposal' AND grants.resource_id = $2)
-            )
-          UNION ALL
-          SELECT overrides.effect
-          FROM iam.permission_overrides AS overrides
-          JOIN effective_principals AS principals ON principals.id = overrides.principal_id
-          WHERE overrides.application_key = 'catalog'
-            AND overrides.permission_key = 'catalog.media_import'
-            AND (overrides.expires_at IS NULL OR overrides.expires_at > clock_timestamp())
-            AND (
-              overrides.resource_type IS NULL
-              OR (overrides.resource_type = 'catalog.proposal' AND overrides.resource_id = $2)
-            )
-        )
-        SELECT effect FROM effects
-      `,
-      [userId, proposalId],
-    );
-    if (
-      result.rows.some((row) => row.effect === "DENY") ||
-      !result.rows.some((row) => row.effect === "ALLOW")
-    ) {
-      throw new CatalogMediaImportError(
-        "permission_denied",
-        "catalog.media_import permission is required for this proposal",
-      );
-    }
-  }
-
-  private async loadSourceEvidence(
+  private async loadProposal(
     database: Pick<DatabasePool, "query"> | Pick<PoolClient, "query">,
     proposalId: string,
-    request: CatalogRockdevMediaImportRequestV1,
     forUpdate = false,
-  ): Promise<{ evidence: SourceTopoEvidence[]; fingerprint: string }> {
-    const proposalResult = await database.query<ProposalRow>(
+  ): Promise<ProposalRow> {
+    const result = await database.query<ProposalRow>(
       `
         SELECT id, source_system::text AS source_system, source_record_id,
                source_version, idempotency_key, schema_version, submitted_by,
@@ -738,18 +509,19 @@ export class CatalogMediaImportService {
       `,
       [proposalId],
     );
-    const proposal = proposalResult.rows[0];
+    const proposal = result.rows[0];
     if (!proposal) {
       throw new CatalogMediaImportError("proposal_not_found", "catalog proposal was not found");
     }
-    const parsedEnvelope = CatalogProposalEnvelopeV1Schema.safeParse(proposal.payload);
-    if (!parsedEnvelope.success || sha256(canonicalJson(parsedEnvelope.data)) !== proposal.payload_sha256) {
-      throw new CatalogMediaImportError(
-        "source_evidence_invalid",
-        "catalog proposal payload failed immutable integrity validation",
-      );
+    return proposal;
+  }
+
+  private validateProposal(proposal: ProposalRow): CatalogProposalEnvelopeV1 {
+    const parsed = CatalogProposalEnvelopeV1Schema.safeParse(proposal.payload);
+    if (!parsed.success || sha256(canonicalJson(parsed.data)) !== proposal.payload_sha256) {
+      throw new CatalogMediaImportError("source_evidence_invalid", "proposal integrity validation failed");
     }
-    const envelope = parsedEnvelope.data;
+    const envelope = parsed.data;
     if (
       proposal.source_system !== envelope.sourceSystem ||
       proposal.source_record_id !== envelope.sourceRecordId ||
@@ -758,227 +530,92 @@ export class CatalogMediaImportService {
       proposal.schema_version !== envelope.schemaVersion ||
       proposal.submitted_by !== envelope.submittedByUserId
     ) {
-      throw new CatalogMediaImportError(
-        "source_evidence_invalid",
-        "catalog proposal metadata does not match its immutable envelope",
-      );
+      throw new CatalogMediaImportError("source_evidence_invalid", "proposal identity does not match its envelope");
     }
     if (
       envelope.sourceSystem !== "ROCKDEV" ||
-      !(proposal.state === "SUBMITTED" || proposal.state === "IN_REVIEW")
+      !["SUBMITTED", "IN_REVIEW"].includes(proposal.state)
     ) {
       throw new CatalogMediaImportError(
         "proposal_not_importable",
-        "only reviewable Rockdev proposals can import Catalog media",
+        "only reviewable Rockdev proposals can import catalog media",
       );
     }
-    const topoChanges = envelope.changes.filter(
+    return envelope;
+  }
+
+  private validateRequestedTopos(
+    envelope: CatalogProposalEnvelopeV1,
+    request: CatalogRockdevMediaImportRequestV1,
+  ): Map<string, TopoChange> {
+    const changes = envelope.changes.filter(
       (change): change is TopoChange => change.entityKind === "TOPO",
     );
-    const rightsByRef = new Map(request.topos.map((topo) => [topo.localRef, topo]));
+    const map = new Map(changes.map((change) => [change.localRef, change]));
     if (
-      topoChanges.length === 0 ||
-      rightsByRef.size !== topoChanges.length ||
-      topoChanges.some((change) => !rightsByRef.has(change.localRef))
+      changes.length === 0 ||
+      request.topos.length !== changes.length ||
+      request.topos.some((topo) => !map.has(topo.localRef))
     ) {
       throw new CatalogMediaImportError(
         "proposal_not_importable",
         "rights declarations must cover every proposed topo exactly once",
       );
     }
+    return map;
+  }
 
-    const evidence: SourceTopoEvidence[] = [];
-    for (const change of topoChanges.sort((left, right) =>
-      stableTextCompare(left.localRef, right.localRef),
-    )) {
-      const sourceResult = await database.query<SourceTopoRow>(
-        `
-          SELECT snapshot.id AS snapshot_id,
-                 photo.id AS protected_photo_id,
-                 blob.id AS blob_id,
-                 blob.object_key AS photo_object_key,
-                 blob.sha256 AS photo_sha256,
-                 blob.byte_size::text AS photo_byte_size,
-                 blob.mime_type AS photo_mime_type,
-                 blob.width AS photo_width,
-                 blob.height AS photo_height,
-                 photo.canonical_pixel_sha256 AS background_pixel_sha256,
-                 photo.pixel_decoder_sha256 AS photo_pixel_decoder_sha256,
-                 photo_submission.source_kind::text AS photo_source_kind,
-                 photo_submission.upload_intent_id::text AS photo_upload_intent_id,
-                 upload_intent.state::text AS photo_upload_intent_state,
-                 attachment_import.id::text AS photo_mergin_import_id,
-                 attachment_import.state::text AS photo_mergin_import_state,
-                 document.id AS drawing_document_id,
-                 bundle.id AS drawing_export_bundle_id,
-                 bundle.bundle_sha256 AS export_bundle_sha256,
-                 bundle.manifest_sha256 AS export_manifest_sha256,
-                 artifact.id AS export_artifact_id,
-                 artifact.object_key AS export_object_key,
-                 artifact.sha256 AS export_artifact_sha256,
-                 artifact.byte_size::text AS export_byte_size,
-                 artifact.mime_type AS export_mime_type
-          FROM rockdev.catalog_submissions AS catalog_submission
-          JOIN rockdev.promotion_snapshots AS snapshot
-            ON snapshot.id = catalog_submission.snapshot_id
-          JOIN rockdev.promotion_snapshot_exports AS snapshot_export
-            ON snapshot_export.snapshot_id = snapshot.id
-          JOIN rockdev.drawing_export_bundles AS bundle
-            ON bundle.id = snapshot_export.drawing_export_bundle_id
-          JOIN rockdev.drawing_documents AS document
-            ON document.id = bundle.drawing_document_id
-          JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
-          JOIN rockdev.photo_submissions AS photo_submission
-            ON photo_submission.id = photo.submission_id
-          JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
-          LEFT JOIN rockdev.photo_upload_intents AS upload_intent
-            ON upload_intent.id = photo_submission.upload_intent_id
-          LEFT JOIN rockdev.mergin_attachment_imports AS attachment_import
-            ON attachment_import.id = photo.id
-           AND attachment_import.photo_submission_id = photo_submission.id
-          JOIN rockdev.promotion_snapshot_blobs AS snapshot_blob
-            ON snapshot_blob.snapshot_id = snapshot.id
-           AND snapshot_blob.blob_id = blob.id
-          JOIN rockdev.drawing_export_artifacts AS artifact
-            ON artifact.bundle_id = bundle.id
-           AND artifact.kind = 'PNG'
-          WHERE catalog_submission.proposal_id = $1
-            AND document.id = $2
-            AND bundle.id = $3
-            AND blob.sha256 = $4
-            AND photo.canonical_pixel_sha256 = $5
-            AND bundle.bundle_sha256 = $6
-            AND snapshot.canonical_payload->'envelope' = $7::jsonb
-            AND snapshot.canonical_payload->>'snapshotId' = snapshot.id::text
-            AND photo.deleted_at IS NULL
-            AND blob.purged_at IS NULL
-            AND photo.freeze_state = 'FROZEN'
-            AND bundle.background_blob_sha256 = blob.sha256
-            AND bundle.background_pixel_sha256 = photo.canonical_pixel_sha256
-            AND rockdev.export_bundle_is_promotion_usable(bundle.id)
-            AND (
-              (
-                photo_submission.source_kind = 'DIRECT'
-                AND upload_intent.state = 'COMPLETED'
-                AND upload_intent.completed_at IS NOT NULL
-                AND upload_intent.expected_sha256 = blob.sha256
-                AND upload_intent.expected_byte_size = blob.byte_size
-                AND upload_intent.expected_mime_type = blob.mime_type
-                AND upload_intent.expected_width = blob.width
-                AND upload_intent.expected_height = blob.height
-                AND attachment_import.id IS NULL
-              )
-              OR
-              (
-                photo_submission.source_kind = 'MERGIN'
-                AND upload_intent.id IS NULL
-                AND attachment_import.state = 'COMPLETED'
-                AND attachment_import.completed_at IS NOT NULL
-                AND attachment_import.id = photo.id
-                AND attachment_import.derived_sha256 = blob.sha256
-                AND attachment_import.derived_byte_size = blob.byte_size
-                AND attachment_import.derived_mime_type = blob.mime_type
-                AND attachment_import.derived_width = blob.width
-                AND attachment_import.derived_height = blob.height
-                AND attachment_import.canonical_pixel_sha256 = photo.canonical_pixel_sha256
-                AND attachment_import.pixel_decoder_sha256 = photo.pixel_decoder_sha256
-                AND attachment_import.source_gateway_receipt #>> '{requestId}' =
-                    attachment_import.id::text
-                AND attachment_import.source_gateway_receipt #>> '{object,objectKey}' =
-                    blob.object_key
-                AND attachment_import.source_gateway_receipt #>> '{object,sha256}' =
-                    blob.sha256
-              )
-            )
-        `,
-        [
-          proposalId,
-          change.drawingDocumentId,
-          change.drawingExportBundleId,
-          change.photoBlobSha256,
-          change.backgroundPixelSha256,
-          change.exportBundleSha256,
-          canonicalJson(envelope),
-        ],
-      );
-      if (sourceResult.rows.length !== 1) {
-        throw new CatalogMediaImportError(
-          "source_evidence_invalid",
-          `topo ${change.localRef} does not resolve to one sealed usable photo and PNG export`,
-        );
-      }
-      const source = sourceResult.rows[0]!;
-      if (source.export_mime_type !== "image/png") {
-        throw new CatalogMediaImportError(
-          "source_evidence_invalid",
-          `topo ${change.localRef} export artifact is not an exact PNG`,
-        );
-      }
-      const expectedExportObjectKey =
-        `sha256/${source.export_artifact_sha256.slice(0, 2)}/${source.export_artifact_sha256}`;
-      if (source.export_object_key !== expectedExportObjectKey) {
-        throw new CatalogMediaImportError(
-          "source_evidence_invalid",
-          `topo ${change.localRef} export artifact is not in the canonical source CAS`,
-        );
-      }
-      const lineResult = await database.query<SourceLineRow>(
-        `
-          SELECT line.id AS line_id,
-                 line.semantic_layer_id::text AS semantic_layer_id,
-                 mapping.drawpile_layer_id::text AS drawpile_layer_id,
-                 line.label
-          FROM rockdev.drawing_export_line_mappings AS mapping
-          JOIN rockdev.topo_lines AS line ON line.id = mapping.line_id
-          WHERE mapping.bundle_id = $1
-            AND line.drawing_document_id = $2
-            AND line.state = 'ACTIVE'
-            AND line.semantic_layer_id = mapping.semantic_layer_id
-            AND line.drawpile_layer_id = mapping.drawpile_layer_id
-          ORDER BY line.semantic_layer_id
-        `,
-        [source.drawing_export_bundle_id, source.drawing_document_id],
-      );
-      if (lineResult.rows.length !== change.lines.length) {
-        throw new CatalogMediaImportError(
-          "source_evidence_invalid",
-          `topo ${change.localRef} line count does not match its verified export`,
-        );
-      }
-      const sourceLines = new Map(lineResult.rows.map((line) => [line.semantic_layer_id, line]));
-      const lines: LineEvidence[] = change.lines.map((proposed, sortOrder) => {
-        const line = sourceLines.get(proposed.layerId);
-        const drawpileLayerId = line ? safeInteger(line.drawpile_layer_id, "Drawpile layer ID") : 0;
-        if (!line || line.label !== proposed.label) {
-          throw new CatalogMediaImportError(
-            "source_evidence_invalid",
-            `topo ${change.localRef} line ${proposed.layerId} is not the sealed source mapping`,
-          );
+  private validateProviderEvidence(
+    response: RockdevCatalogEvidenceResponseV1,
+    changes: Map<string, TopoChange>,
+    request: CatalogRockdevMediaImportRequestV1,
+  ) {
+    if (response.evidenceSha256 !== evidenceDigest(response)) {
+      throw new CatalogMediaImportError("source_evidence_invalid", "Rockdev evidence digest is invalid");
+    }
+    const rights = new Map(request.topos.map((topo) => [topo.localRef, topo]));
+    if (response.topos.length !== changes.size) {
+      throw new CatalogMediaImportError("source_evidence_invalid", "Rockdev evidence topo set is incomplete");
+    }
+    return [...response.topos]
+      .sort((left, right) => stableTextCompare(left.localRef, right.localRef))
+      .map((source) => {
+        const change = changes.get(source.localRef);
+        const declaration = rights.get(source.localRef);
+        if (!change || !declaration) {
+          throw new CatalogMediaImportError("source_evidence_invalid", "Rockdev evidence contains an unexpected topo");
         }
+        if (
+          source.photoSource.sha256 !== change.photoBlobSha256 ||
+          source.photoSource.canonicalPixelSha256 !== change.backgroundPixelSha256 ||
+          source.exportSource.drawingDocumentId !== change.drawingDocumentId ||
+          source.exportSource.drawingExportBundleId !== change.drawingExportBundleId ||
+          source.exportSource.exportBundleSha256 !== change.exportBundleSha256 ||
+          source.exportSource.lineMappingSha256 !== source.lineMappingSha256 ||
+          lineMappingDigest(source.lines) !== source.lineMappingSha256 ||
+          source.lines.length !== change.lines.length
+        ) {
+          throw new CatalogMediaImportError("source_evidence_invalid", `Rockdev evidence for ${source.localRef} is not proposal-bound`);
+        }
+        const linesById = new Map(source.lines.map((line) => [line.semanticLayerId, line]));
+        change.lines.forEach((line, sortOrder) => {
+          const evidenceLine = linesById.get(line.layerId);
+          if (
+            !evidenceLine ||
+            evidenceLine.sortOrder !== sortOrder ||
+            evidenceLine.label !== line.label ||
+            canonicalJson(evidenceLine.problem) !== canonicalJson(line.problem)
+          ) {
+            throw new CatalogMediaImportError("source_evidence_invalid", `Rockdev line evidence for ${source.localRef} does not match`);
+          }
+        });
         return {
-          rockdevLineId: line.line_id,
-          semanticLayerId: line.semantic_layer_id,
-          drawpileLayerId,
-          problem: proposed.problem,
-          label: line.label,
-          sortOrder,
+          change,
+          source,
+          photoRightsStatement: declaration.photoRightsStatement,
+          exportRightsStatement: declaration.exportRightsStatement,
         };
       });
-      const lineMappingSha256 = lineMappingDigest(lines);
-      const rights = rightsByRef.get(change.localRef)!;
-      evidence.push({
-        change,
-        source,
-        lines,
-        lineMappingSha256,
-        photoRightsStatement: rights.photoRightsStatement,
-        exportRightsStatement: rights.exportRightsStatement,
-      });
-    }
-    return {
-      evidence,
-      fingerprint: sha256(canonicalJson({ proposalId, envelope, evidence })),
-    };
   }
 
   private assertCopyReceipt(
@@ -987,123 +624,85 @@ export class CatalogMediaImportService {
   ): void {
     const parsed = CatalogMediaCopyReceiptV1Schema.safeParse(receiptInput);
     if (!parsed.success) {
-      throw new CatalogMediaImportError(
-        "copy_receipt_invalid",
-        "Catalog media importer returned an invalid copy receipt",
-      );
+      throw new CatalogMediaImportError("copy_receipt_invalid", "catalog media receipt is invalid");
     }
     const receipt = parsed.data;
-    const source = request.source;
-    const verifiedAt = Date.parse(receipt.verifiedAt);
     if (
-      !Number.isFinite(verifiedAt) ||
-      receipt.verifiedAt !== new Date(verifiedAt).toISOString() ||
-      verifiedAt > Date.now() + 60_000 ||
       receipt.requestId !== request.requestId ||
       receipt.requestSha256 !== requestDigest(request) ||
       receipt.receiptSha256 !== receiptDigest(receipt) ||
-      receipt.sha256 !== source.sha256 ||
-      receipt.byteSize !== source.byteSize ||
-      receipt.mimeType !== source.mimeType ||
-      (source.kind === "ROCKDEV_PHOTO" &&
-        (receipt.width !== source.width ||
-          receipt.height !== source.height ||
-          receipt.canonicalPixelSha256 !== source.canonicalPixelSha256 ||
-          receipt.pixelDecoderSha256 !== source.pixelDecoderSha256))
+      receipt.sha256 !== request.source.sha256 ||
+      receipt.byteSize !== request.source.byteSize ||
+      receipt.mimeType !== request.source.mimeType ||
+      (request.source.kind === "ROCKDEV_PHOTO" && (
+        receipt.width !== request.source.width ||
+        receipt.height !== request.source.height ||
+        receipt.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
+        receipt.pixelDecoderSha256 !== request.source.pixelDecoderSha256
+      ))
     ) {
-      throw new CatalogMediaImportError(
-        "copy_receipt_invalid",
-        "Catalog media copy receipt does not match its exact source request",
-      );
+      throw new CatalogMediaImportError("copy_receipt_invalid", "catalog media receipt is not request-bound");
     }
   }
 
   private async recordAsset(
     client: PoolClient,
-    input: {
-      actorUserId: string;
-      recordedAt: string;
-      receipt: CatalogMediaCopyReceiptV1;
-    },
+    actorUserId: string,
+    recordedAt: string,
+    receipt: CatalogMediaCopyReceiptV1,
   ): Promise<string> {
-    type AssetRow = {
+    const inserted = await client.query<{ id: string }>(
+      `
+        INSERT INTO catalog.media_assets (
+          object_key, sha256, mime_type, byte_size, width, height,
+          canonical_pixel_sha256, pixel_decoder_sha256, created_by, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (sha256) DO NOTHING
+        RETURNING id
+      `,
+      [
+        receipt.catalogObjectKey,
+        receipt.sha256,
+        receipt.mimeType,
+        receipt.byteSize,
+        receipt.width,
+        receipt.height,
+        receipt.canonicalPixelSha256,
+        receipt.pixelDecoderSha256,
+        actorUserId,
+        recordedAt,
+      ],
+    );
+    if (inserted.rows[0]) return inserted.rows[0].id;
+    const existing = await client.query<{
       id: string;
       object_key: string;
-      sha256: string;
-      mime_type: string;
       byte_size: string;
+      mime_type: string;
       width: number;
       height: number;
       canonical_pixel_sha256: string;
       pixel_decoder_sha256: string;
-    };
-    const loadExisting = async () => client.query<AssetRow>(
-      `
-        SELECT id, object_key, sha256,
-               mime_type, byte_size::text, width, height,
-               canonical_pixel_sha256, pixel_decoder_sha256
-        FROM catalog.media_assets
-        WHERE sha256 = $1
-      `,
-      [input.receipt.sha256],
+    }>(
+      `SELECT id, object_key, byte_size::text, mime_type, width, height,
+              canonical_pixel_sha256, pixel_decoder_sha256
+       FROM catalog.media_assets WHERE sha256 = $1`,
+      [receipt.sha256],
     );
-    const validateExisting = (rows: AssetRow[]): string => {
-      const row = rows[0];
-      if (
-        !row ||
-        rows.length !== 1 ||
-        row.object_key !== input.receipt.catalogObjectKey ||
-        row.mime_type !== input.receipt.mimeType ||
-        safeInteger(row.byte_size, "Catalog asset byte size") !== input.receipt.byteSize ||
-        row.width !== input.receipt.width ||
-        row.height !== input.receipt.height ||
-        row.canonical_pixel_sha256 !== input.receipt.canonicalPixelSha256 ||
-        row.pixel_decoder_sha256 !== input.receipt.pixelDecoderSha256
-      ) {
-        throw new CatalogMediaImportError(
-          "media_asset_conflict",
-          "content digest already has different Catalog media evidence",
-        );
-      }
-      return row.id;
-    };
-
-    const existing = await loadExisting();
-    const row = existing.rows[0];
-    if (row) {
-      return validateExisting(existing.rows);
+    const asset = existing.rows[0];
+    if (
+      !asset ||
+      asset.object_key !== receipt.catalogObjectKey ||
+      Number(asset.byte_size) !== receipt.byteSize ||
+      asset.mime_type !== receipt.mimeType ||
+      asset.width !== receipt.width ||
+      asset.height !== receipt.height ||
+      asset.canonical_pixel_sha256 !== receipt.canonicalPixelSha256 ||
+      asset.pixel_decoder_sha256 !== receipt.pixelDecoderSha256
+    ) {
+      throw new CatalogMediaImportError("media_asset_conflict", "catalog media digest maps to conflicting evidence");
     }
-
-    const assetId = deterministicUuid("catalog-media-asset-v1", input.receipt.sha256);
-    const inserted = await client.query<{ id: string }>(
-      `
-        INSERT INTO catalog.media_assets (
-          id, object_key, sha256, mime_type, byte_size, width, height,
-          created_by, created_at,
-          canonical_pixel_sha256, pixel_decoder_sha256
-        ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7,
-          $8, $9, $10, $11
-        )
-        ON CONFLICT DO NOTHING
-        RETURNING id
-      `,
-      [
-        assetId,
-        input.receipt.catalogObjectKey,
-        input.receipt.sha256,
-        input.receipt.mimeType,
-        input.receipt.byteSize,
-        input.receipt.width,
-        input.receipt.height,
-        input.actorUserId,
-        input.recordedAt,
-        input.receipt.canonicalPixelSha256,
-        input.receipt.pixelDecoderSha256,
-      ],
-    );
-    if (inserted.rows[0]) return inserted.rows[0].id;
-    return validateExisting((await loadExisting()).rows);
+    return asset.id;
   }
 
   private async loadReplay(
@@ -1111,38 +710,26 @@ export class CatalogMediaImportService {
     proposalId: string,
     requestSha256: string,
   ): Promise<CatalogRockdevMediaImportResultV1 | undefined> {
-    const result = await database.query(
-      `
-        SELECT request_sha256, result, result_sha256,
-               catalog.canonical_json_sha256(result) AS computed_result_sha256
-        FROM catalog.media_import_receipts
-        WHERE proposal_id = $1
-      `,
+    const result = await database.query<{
+      request_sha256: string;
+      result: unknown;
+      result_sha256: string;
+    }>(
+      `SELECT request_sha256, result, result_sha256
+       FROM catalog.media_import_receipts WHERE proposal_id = $1`,
       [proposalId],
     );
-    const raw = result.rows[0];
-    if (!raw) return undefined;
-    const row = ReceiptRowSchema.parse(raw);
+    const row = result.rows[0];
+    if (!row) return undefined;
     if (row.request_sha256 !== requestSha256) {
-      throw new CatalogMediaImportError(
-        "idempotency_conflict",
-        "proposal already has a different Catalog media import checkpoint",
-      );
+      throw new CatalogMediaImportError("idempotency_conflict", "proposal already has a different media import");
     }
-    const stored = StoredImportResultSchema.safeParse(row.result);
-    if (
-      !stored.success ||
-      stored.data.proposalId !== proposalId ||
-      stored.data.requestSha256 !== requestSha256 ||
-      row.computed_result_sha256 !== row.result_sha256
-    ) {
-      throw new CatalogMediaImportError(
-        "media_import_receipt_invalid",
-        "Catalog media import receipt failed integrity validation",
-      );
+    const parsed = StoredImportResultSchema.safeParse(row.result);
+    if (!parsed.success || sha256(canonicalJson(parsed.data)) !== row.result_sha256) {
+      throw new CatalogMediaImportError("media_import_receipt_invalid", "retained media import receipt is invalid");
     }
     return CatalogRockdevMediaImportResultV1Schema.parse({
-      ...stored.data,
+      ...parsed.data,
       resultSha256: row.result_sha256,
       created: false,
     });

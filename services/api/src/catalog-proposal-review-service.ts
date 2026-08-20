@@ -22,7 +22,8 @@ import {
   type CatalogProposalSource,
   type CatalogProposalState,
   type CatalogSortDirection,
-} from "@topomare/contracts";
+  type PlatformResourceScopeV1,
+} from "@topomare/rockdb-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { DatabasePool } from "./database.js";
@@ -208,69 +209,18 @@ export class CatalogProposalReviewError extends Error {
 export class CatalogProposalReviewService {
   constructor(private readonly pool: DatabasePool) {}
 
-  async list(userIdInput: string, input: CatalogProposalReviewListInput): Promise<CatalogProposalReviewPage> {
-    const userId = UuidSchema.parse(userIdInput);
+  async list(
+    input: CatalogProposalReviewListInput,
+    scope: PlatformResourceScopeV1,
+  ): Promise<CatalogProposalReviewPage> {
     const query = input.query.trim();
     const result = await this.pool.query<ProposalSummaryRow>(
       `
-        WITH effective_principals(id) AS (
-          SELECT users.id
-          FROM iam.users AS users
-          JOIN iam.applications AS applications ON applications.key = 'catalog'
-          WHERE users.id = $1
-            AND users.status = 'ACTIVE'
-            AND applications.enabled = true
-          UNION
-          SELECT memberships.group_id
-          FROM iam.group_memberships AS memberships
-          JOIN iam.users AS users ON users.id = memberships.user_id
-          JOIN iam.applications AS applications ON applications.key = 'catalog'
-          WHERE memberships.user_id = $1
-            AND users.status = 'ACTIVE'
-            AND applications.enabled = true
-        ), proposal_effects AS (
-          SELECT proposals.id AS proposal_id, grants.effect
-          FROM catalog.publication_proposals AS proposals
-          JOIN iam.role_grants AS grants
-            ON grants.principal_id IN (SELECT id FROM effective_principals)
-          JOIN iam.roles AS roles ON roles.id = grants.role_id
-          JOIN iam.role_permissions AS permissions ON permissions.role_id = roles.id
-          WHERE roles.application_key = 'catalog'
-            AND permissions.permission_key = 'catalog.review'
-            AND (grants.expires_at IS NULL OR grants.expires_at > clock_timestamp())
-            AND (
-              grants.resource_type IS NULL
-              OR (
-                grants.resource_type = 'catalog.proposal'
-                AND grants.resource_id = proposals.id::text
-              )
-            )
-          UNION ALL
-          SELECT proposals.id, overrides.effect
-          FROM catalog.publication_proposals AS proposals
-          JOIN iam.permission_overrides AS overrides
-            ON overrides.principal_id IN (SELECT id FROM effective_principals)
-          WHERE overrides.application_key = 'catalog'
-            AND overrides.permission_key = 'catalog.review'
-            AND (overrides.expires_at IS NULL OR overrides.expires_at > clock_timestamp())
-            AND (
-              overrides.resource_type IS NULL
-              OR (
-                overrides.resource_type = 'catalog.proposal'
-                AND overrides.resource_id = proposals.id::text
-              )
-            )
-        ), authorized AS (
+        WITH authorized AS (
           SELECT proposals.*
           FROM catalog.publication_proposals AS proposals
-          WHERE EXISTS (
-              SELECT 1 FROM proposal_effects
-              WHERE proposal_id = proposals.id AND effect = 'ALLOW'
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM proposal_effects
-              WHERE proposal_id = proposals.id AND effect = 'DENY'
-            )
+          WHERE ($1::boolean OR proposals.id = ANY($2::uuid[]))
+            AND NOT (proposals.id = ANY($3::uuid[]))
         ), metadata AS (
           SELECT proposals.id,
                  proposals.source_system::text AS source_system,
@@ -309,54 +259,56 @@ export class CatalogProposalReviewService {
                  jsonb_array_length(proposals.payload->'provenance') AS evidence_count,
                  proposals.payload
           FROM authorized AS proposals
-          JOIN iam.users AS users ON users.id = proposals.submitted_by
+          JOIN catalog.actor_snapshots AS users
+            ON users.provider_decision_id = proposals.submitted_authorization_decision_id
+           AND users.topomare_user_id = proposals.submitted_by
         ), filtered AS (
           SELECT metadata.*
           FROM metadata
-          WHERE ($3::text IS NULL OR metadata.source_system = $3)
-            AND ($4::text IS NULL OR metadata.state = $4)
+          WHERE ($5::text IS NULL OR metadata.source_system = $5)
+            AND ($6::text IS NULL OR metadata.state = $6)
             AND (
-              $5::text IS NULL
+              $7::text IS NULL
               OR EXISTS (
                 SELECT 1
                 FROM jsonb_array_elements(metadata.payload->'changes') AS change
-                WHERE change->>'entityKind' = $5
+                WHERE change->>'entityKind' = $7
               )
             )
             AND (
-              $2 = ''
-              OR unaccent(metadata.source_record_id) ILIKE '%' || unaccent($2) || '%'
-              OR unaccent(metadata.source_version) ILIKE '%' || unaccent($2) || '%'
+              $4 = ''
+              OR unaccent(metadata.source_record_id) ILIKE '%' || unaccent($4) || '%'
+              OR unaccent(metadata.source_version) ILIKE '%' || unaccent($4) || '%'
               OR EXISTS (
                 SELECT 1
                 FROM jsonb_array_elements(metadata.payload->'changes') AS change
-                WHERE unaccent(coalesce(change->>'name', '')) ILIKE '%' || unaccent($2) || '%'
-                   OR unaccent(coalesce(change->>'localRef', '')) ILIKE '%' || unaccent($2) || '%'
+                WHERE unaccent(coalesce(change->>'name', '')) ILIKE '%' || unaccent($4) || '%'
+                   OR unaccent(coalesce(change->>'localRef', '')) ILIKE '%' || unaccent($4) || '%'
               )
               OR EXISTS (
                 SELECT 1
                 FROM jsonb_array_elements(metadata.payload->'provenance') AS evidence
-                WHERE unaccent(coalesce(evidence->>'reference', '')) ILIKE '%' || unaccent($2) || '%'
-                   OR unaccent(coalesce(evidence->>'citation', '')) ILIKE '%' || unaccent($2) || '%'
+                WHERE unaccent(coalesce(evidence->>'reference', '')) ILIKE '%' || unaccent($4) || '%'
+                   OR unaccent(coalesce(evidence->>'citation', '')) ILIKE '%' || unaccent($4) || '%'
               )
             )
         ), page AS (
           SELECT *
           FROM filtered
           ORDER BY
-            CASE WHEN $6 = 'SUBMITTED' AND $7 = 'ASC' THEN submitted_at END ASC NULLS LAST,
-            CASE WHEN $6 = 'SUBMITTED' AND $7 = 'DESC' THEN submitted_at END DESC NULLS LAST,
-            CASE WHEN $6 = 'UPDATED' AND $7 = 'ASC' THEN updated_at END ASC NULLS LAST,
-            CASE WHEN $6 = 'UPDATED' AND $7 = 'DESC' THEN updated_at END DESC NULLS LAST,
-            CASE WHEN $6 = 'SOURCE' AND $7 = 'ASC'
+            CASE WHEN $8 = 'SUBMITTED' AND $9 = 'ASC' THEN submitted_at END ASC NULLS LAST,
+            CASE WHEN $8 = 'SUBMITTED' AND $9 = 'DESC' THEN submitted_at END DESC NULLS LAST,
+            CASE WHEN $8 = 'UPDATED' AND $9 = 'ASC' THEN updated_at END ASC NULLS LAST,
+            CASE WHEN $8 = 'UPDATED' AND $9 = 'DESC' THEN updated_at END DESC NULLS LAST,
+            CASE WHEN $8 = 'SOURCE' AND $9 = 'ASC'
               THEN concat_ws(':', source_system, source_record_id, source_version) END ASC NULLS LAST,
-            CASE WHEN $6 = 'SOURCE' AND $7 = 'DESC'
+            CASE WHEN $8 = 'SOURCE' AND $9 = 'DESC'
               THEN concat_ws(':', source_system, source_record_id, source_version) END DESC NULLS LAST,
-            CASE WHEN $6 = 'STATE' AND $7 = 'ASC' THEN state END ASC NULLS LAST,
-            CASE WHEN $6 = 'STATE' AND $7 = 'DESC' THEN state END DESC NULLS LAST,
+            CASE WHEN $8 = 'STATE' AND $9 = 'ASC' THEN state END ASC NULLS LAST,
+            CASE WHEN $8 = 'STATE' AND $9 = 'DESC' THEN state END DESC NULLS LAST,
             submitted_at DESC,
             id
-          LIMIT $8 OFFSET $9
+          LIMIT $10 OFFSET $11
         )
         SELECT page.id, page.source_system, page.source_record_id, page.source_version,
                page.state, page.title, page.payload_sha256, page.submitted_by,
@@ -368,7 +320,9 @@ export class CatalogProposalReviewService {
         LEFT JOIN page ON true
       `,
       [
-        userId,
+        scope.allowAll,
+        scope.allowedResourceIds,
+        scope.deniedResourceIds,
         query,
         input.sourceSystem ?? null,
         input.state ?? null,
@@ -391,10 +345,8 @@ export class CatalogProposalReviewService {
     });
   }
 
-  async detail(userIdInput: string, proposalIdInput: string): Promise<CatalogProposalReviewDetail> {
-    const userId = UuidSchema.parse(userIdInput);
+  async detail(proposalIdInput: string): Promise<CatalogProposalReviewDetail> {
     const proposalId = UuidSchema.parse(proposalIdInput);
-    await this.assertReviewer(this.pool, userId, proposalId);
     const row = await this.loadProposal(this.pool, proposalId);
     if (!row) {
       throw new CatalogProposalReviewError("proposal_not_found", "catalog proposal was not found");
@@ -463,7 +415,9 @@ export class CatalogProposalReviewService {
                decisions.reason, decisions.detail, decisions.decided_at,
                links.source_entity_ref, links.entity_id, versions.version
         FROM catalog.proposal_decisions AS decisions
-        JOIN iam.users AS users ON users.id = decisions.decided_by
+        JOIN catalog.actor_snapshots AS users
+          ON users.provider_decision_id = decisions.authorization_decision_id
+         AND users.topomare_user_id = decisions.decided_by
         LEFT JOIN catalog.proposal_entity_links AS links ON links.decision_id = decisions.id
         LEFT JOIN catalog.entity_versions AS versions
           ON versions.proposal_id = decisions.proposal_id
@@ -498,7 +452,9 @@ export class CatalogProposalReviewService {
                  receipts.published_by, users.display_name AS published_by_name,
                  receipts.published_at
           FROM catalog.publication_receipts AS receipts
-          JOIN iam.users AS users ON users.id = receipts.published_by
+          JOIN catalog.actor_snapshots AS users
+            ON users.provider_decision_id = receipts.authorization_decision_id
+           AND users.topomare_user_id = receipts.published_by
           WHERE receipts.proposal_id = $1
         `,
         [proposalId],
@@ -576,10 +532,12 @@ export class CatalogProposalReviewService {
 
   async decide(
     userIdInput: string,
+    authorizationDecisionIdInput: string,
     proposalIdInput: string,
     requestInput: CatalogProposalDispositionRequest,
   ): Promise<CatalogProposalDispositionResponse> {
     const userId = UuidSchema.parse(userIdInput);
+    const authorizationDecisionId = UuidSchema.parse(authorizationDecisionIdInput);
     const proposalId = UuidSchema.parse(proposalIdInput);
     const request = CatalogProposalDispositionRequestSchema.parse(requestInput);
     const requestSha256 = sha256(canonicalJson({ proposalId, ...request }));
@@ -590,7 +548,6 @@ export class CatalogProposalReviewService {
 
     try {
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-      await this.assertReviewer(client, userId, proposalId);
       const proposal = await this.loadProposal(client, proposalId, true);
       if (!proposal) {
         throw new CatalogProposalReviewError("proposal_not_found", "catalog proposal was not found");
@@ -644,14 +601,16 @@ export class CatalogProposalReviewService {
       const inserted = await client.query<{ id: string }>(
         `
           INSERT INTO catalog.proposal_decisions (
-            proposal_id, decision, decided_by, reason, detail
-          ) VALUES ($1, $2, $3, $4, $5::jsonb)
+            proposal_id, decision, decided_by, authorization_decision_id,
+            reason, detail
+          ) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
           RETURNING id
         `,
         [
           proposalId,
           request.decision,
           userId,
+          authorizationDecisionId,
           request.reason,
           JSON.stringify({
             idempotencyKey: request.idempotencyKey,
@@ -677,11 +636,13 @@ export class CatalogProposalReviewService {
       await client.query(
         `
           INSERT INTO audit.events (
-            actor_user_id, action, target_type, target_id, detail
-          ) VALUES ($1, $2, 'catalog.proposal', $3, $4::jsonb)
+            actor_user_id, authorization_decision_id,
+            action, target_type, target_id, detail
+          ) VALUES ($1, $2, $3, 'catalog.proposal', $4, $5::jsonb)
         `,
         [
           userId,
+          authorizationDecisionId,
           topic,
           proposalId,
           JSON.stringify({ decisionId, requestSha256 }),
@@ -700,74 +661,6 @@ export class CatalogProposalReviewService {
       throw error;
     } finally {
       client.release();
-    }
-  }
-
-  private async assertReviewer(
-    database: Pick<DatabasePool, "query"> | Pick<PoolClient, "query">,
-    userId: string,
-    proposalId: string,
-  ): Promise<void> {
-    const result = await database.query<{ effect: "ALLOW" | "DENY" }>(
-      `
-        WITH effective_principals(id) AS (
-          SELECT users.id
-          FROM iam.users AS users
-          JOIN iam.applications AS applications ON applications.key = 'catalog'
-          WHERE users.id = $1
-            AND users.status = 'ACTIVE'
-            AND applications.enabled = true
-          UNION
-          SELECT memberships.group_id
-          FROM iam.group_memberships AS memberships
-          JOIN iam.users AS users ON users.id = memberships.user_id
-          JOIN iam.applications AS applications ON applications.key = 'catalog'
-          WHERE memberships.user_id = $1
-            AND users.status = 'ACTIVE'
-            AND applications.enabled = true
-        ), effects AS (
-          SELECT grants.effect
-          FROM iam.role_grants AS grants
-          JOIN effective_principals AS principals ON principals.id = grants.principal_id
-          JOIN iam.roles AS roles ON roles.id = grants.role_id
-          JOIN iam.role_permissions AS permissions ON permissions.role_id = roles.id
-          WHERE roles.application_key = 'catalog'
-            AND permissions.permission_key = 'catalog.review'
-            AND (grants.expires_at IS NULL OR grants.expires_at > clock_timestamp())
-            AND (
-              grants.resource_type IS NULL
-              OR (
-                grants.resource_type = 'catalog.proposal'
-                AND grants.resource_id = $2
-              )
-            )
-          UNION ALL
-          SELECT overrides.effect
-          FROM iam.permission_overrides AS overrides
-          JOIN effective_principals AS principals ON principals.id = overrides.principal_id
-          WHERE overrides.application_key = 'catalog'
-            AND overrides.permission_key = 'catalog.review'
-            AND (overrides.expires_at IS NULL OR overrides.expires_at > clock_timestamp())
-            AND (
-              overrides.resource_type IS NULL
-              OR (
-                overrides.resource_type = 'catalog.proposal'
-                AND overrides.resource_id = $2
-              )
-            )
-        )
-        SELECT effect FROM effects
-      `,
-      [userId, proposalId],
-    );
-    if (
-      result.rows.some((row) => row.effect === "DENY") ||
-      !result.rows.some((row) => row.effect === "ALLOW")
-    ) {
-      throw new CatalogProposalReviewError(
-        "permission_denied",
-        "catalog.review permission is required for this proposal",
-      );
     }
   }
 
@@ -798,7 +691,9 @@ export class CatalogProposalReviewService {
                0::integer AS topo_count,
                jsonb_array_length(proposals.payload->'provenance') AS evidence_count
         FROM catalog.publication_proposals AS proposals
-        JOIN iam.users AS users ON users.id = proposals.submitted_by
+        JOIN catalog.actor_snapshots AS users
+          ON users.provider_decision_id = proposals.submitted_authorization_decision_id
+         AND users.topomare_user_id = proposals.submitted_by
         WHERE proposals.id = $1
         ${forUpdate ? "FOR UPDATE OF proposals" : ""}
       `,

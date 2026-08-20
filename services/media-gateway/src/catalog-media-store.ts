@@ -17,10 +17,10 @@ import {
   CatalogMediaCopyRequestV1Schema,
   type CatalogMediaCopyReceiptV1,
   type CatalogMediaCopyRequestV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdb-contracts";
 import { z } from "zod";
 import { decodeImageEvidence } from "./decoder.js";
-import { MediaStoreError } from "./store.js";
+import { CatalogStoreError } from "./catalog-store-error.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const MAX_LEDGER_RECORD_BYTES = 65_536;
@@ -126,12 +126,12 @@ export class CatalogMediaStore {
       const request = CatalogMediaCopyRequestV1Schema.parse(
         await this.readJson(this.requestPath(requestId), MAX_LEDGER_RECORD_BYTES),
       );
-      if (request.requestId !== requestId) throw new MediaStoreError("corrupt");
+      if (request.requestId !== requestId) throw new CatalogStoreError("corrupt");
       return request;
     } catch (error) {
-      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
-      if (error instanceof MediaStoreError) throw error;
-      throw new MediaStoreError("corrupt");
+      if (error instanceof CatalogStoreError && error.code === "not_found") return undefined;
+      if (error instanceof CatalogStoreError) throw error;
+      throw new CatalogStoreError("corrupt");
     }
   }
 
@@ -145,13 +145,13 @@ export class CatalogMediaStore {
         receipt.requestId !== requestId ||
         receipt.receiptSha256 !== catalogMediaCopyReceiptSha256(receipt)
       ) {
-        throw new MediaStoreError("corrupt");
+        throw new CatalogStoreError("corrupt");
       }
       return receipt;
     } catch (error) {
-      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
-      if (error instanceof MediaStoreError) throw error;
-      throw new MediaStoreError("corrupt");
+      if (error instanceof CatalogStoreError && error.code === "not_found") return undefined;
+      if (error instanceof CatalogStoreError) throw error;
+      throw new CatalogStoreError("corrupt");
     }
   }
 
@@ -166,13 +166,13 @@ export class CatalogMediaStore {
     return this.withRequestLock(request.requestId, async () => {
       const retainedRequest = await this.readRequest(request.requestId);
       if (!retainedRequest || canonicalJson(retainedRequest) !== canonicalJson(request)) {
-        throw new MediaStoreError(retainedRequest ? "conflict" : "corrupt");
+        throw new CatalogStoreError(retainedRequest ? "conflict" : "corrupt");
       }
       this.assertSourceMatchesRequest(request, source);
 
       const replay = await this.readReceipt(request.requestId);
       if (replay) {
-        this.assertReceiptMatchesRequest(replay, request);
+        this.assertReceiptMatchesRequest(replay, request, verifierId);
         await this.assertDestinationMatchesReceipt(replay, source);
         return replay;
       }
@@ -208,10 +208,28 @@ export class CatalogMediaStore {
       if (!(await this.writeAtomicExclusive(this.receiptPath(request.requestId), receiptBytes))) {
         const existing = await this.readReceipt(request.requestId);
         if (!existing || canonicalJson(existing) !== canonicalJson(receipt)) {
-          throw new MediaStoreError("corrupt");
+          throw new CatalogStoreError("corrupt");
         }
         return existing;
       }
+      return receipt;
+    });
+  }
+
+  async replayPrepared(
+    requestInput: CatalogMediaCopyRequestV1,
+    verifierId: string,
+  ): Promise<CatalogMediaCopyReceiptV1 | undefined> {
+    const request = CatalogMediaCopyRequestV1Schema.parse(requestInput);
+    return this.withRequestLock(request.requestId, async () => {
+      const retainedRequest = await this.readRequest(request.requestId);
+      if (!retainedRequest || canonicalJson(retainedRequest) !== canonicalJson(request)) {
+        throw new CatalogStoreError(retainedRequest ? "conflict" : "corrupt");
+      }
+      const receipt = await this.readReceipt(request.requestId);
+      if (!receipt) return undefined;
+      this.assertReceiptMatchesRequest(receipt, request, verifierId);
+      await this.assertRetainedDestinationMatchesReceipt(receipt);
       return receipt;
     });
   }
@@ -220,7 +238,7 @@ export class CatalogMediaStore {
     const digest = Sha256Schema.parse(sha256Input);
     const bytes = await this.readOptionalFile(this.objectPath(digest), this.maximumObjectBytes);
     if (!bytes) return { state: "ABSENT" };
-    if (sha256(bytes) !== digest) throw new MediaStoreError("corrupt");
+    if (sha256(bytes) !== digest) throw new CatalogStoreError("corrupt");
     return { state: "PRESENT", bytes };
   }
 
@@ -247,7 +265,7 @@ export class CatalogMediaStore {
           receipt.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
           receipt.pixelDecoderSha256 !== request.source.pixelDecoderSha256))
     ) {
-      throw new MediaStoreError("corrupt");
+      throw new CatalogStoreError("corrupt");
     }
   }
 
@@ -267,7 +285,7 @@ export class CatalogMediaStore {
           source.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
           source.pixelDecoderSha256 !== request.source.pixelDecoderSha256))
     ) {
-      throw new MediaStoreError("conflict");
+      throw new CatalogStoreError("conflict");
     }
   }
 
@@ -275,33 +293,41 @@ export class CatalogMediaStore {
     receipt: CatalogMediaCopyReceiptV1,
     source: VerifiedCatalogSource,
   ): Promise<void> {
-    const state = await this.inspectObject(receipt.sha256);
-    let decoded;
-    if (state.state === "PRESENT") {
-      try {
-        decoded = await decodeImageEvidence(state.bytes, this.maximumPixels);
-      } catch {
-        throw new MediaStoreError("corrupt");
-      }
-    }
+    const state = await this.assertRetainedDestinationMatchesReceipt(receipt);
     if (
-      state.state !== "PRESENT" ||
-      !decoded ||
       !state.bytes.equals(source.bytes) ||
-      receipt.byteSize !== state.bytes.length ||
       receipt.mimeType !== source.mimeType ||
       receipt.width !== source.width ||
       receipt.height !== source.height ||
       receipt.canonicalPixelSha256 !== source.canonicalPixelSha256 ||
-      receipt.pixelDecoderSha256 !== source.pixelDecoderSha256 ||
+      receipt.pixelDecoderSha256 !== source.pixelDecoderSha256
+    ) {
+      throw new CatalogStoreError("corrupt");
+    }
+  }
+
+  private async assertRetainedDestinationMatchesReceipt(
+    receipt: CatalogMediaCopyReceiptV1,
+  ): Promise<Extract<CatalogPhysicalObjectState, { state: "PRESENT" }>> {
+    const state = await this.inspectObject(receipt.sha256);
+    if (state.state !== "PRESENT") throw new CatalogStoreError("corrupt");
+    let decoded;
+    try {
+      decoded = await decodeImageEvidence(state.bytes, this.maximumPixels);
+    } catch {
+      throw new CatalogStoreError("corrupt");
+    }
+    if (
+      receipt.byteSize !== state.bytes.length ||
       decoded.mimeType !== receipt.mimeType ||
       decoded.width !== receipt.width ||
       decoded.height !== receipt.height ||
       decoded.canonicalPixelSha256 !== receipt.canonicalPixelSha256 ||
       decoded.pixelDecoderSha256 !== receipt.pixelDecoderSha256
     ) {
-      throw new MediaStoreError("corrupt");
+      throw new CatalogStoreError("corrupt");
     }
+    return state;
   }
 
   private parseSource(input: VerifiedCatalogSource): VerifiedCatalogSource {
@@ -341,7 +367,7 @@ export class CatalogMediaStore {
       if (!bytes.equals(this.jsonBytes(value))) throw new Error("noncanonical JSON");
       return value;
     } catch {
-      throw new MediaStoreError("corrupt");
+      throw new CatalogStoreError("corrupt");
     }
   }
 
@@ -358,11 +384,11 @@ export class CatalogMediaStore {
         (stat.mode & 0o077) !== 0 ||
         (currentUid !== undefined && stat.uid !== currentUid)
       ) {
-        throw new MediaStoreError("corrupt");
+        throw new CatalogStoreError("corrupt");
       }
       return await handle.readFile();
     } catch (error) {
-      if (this.errorCode(error) === "ENOENT") throw new MediaStoreError("not_found");
+      if (this.errorCode(error) === "ENOENT") throw new CatalogStoreError("not_found");
       throw error;
     } finally {
       await handle?.close().catch(() => undefined);
@@ -373,14 +399,14 @@ export class CatalogMediaStore {
     try {
       return await this.readFile(path, maximumBytes);
     } catch (error) {
-      if (error instanceof MediaStoreError && error.code === "not_found") return undefined;
+      if (error instanceof CatalogStoreError && error.code === "not_found") return undefined;
       throw error;
     }
   }
 
   private async assertExactFile(path: string, expected: Buffer, maximumBytes: number): Promise<void> {
     const actual = await this.readFile(path, maximumBytes);
-    if (!actual.equals(expected)) throw new MediaStoreError("conflict");
+    if (!actual.equals(expected)) throw new CatalogStoreError("conflict");
   }
 
   private async writeAtomicExclusive(path: string, bytes: Buffer): Promise<boolean> {
@@ -473,19 +499,19 @@ export class CatalogMediaStore {
         !entry.isDirectory() ||
         entry.isSymbolicLink()
       ) {
-        throw new MediaStoreError("corrupt");
+        throw new CatalogStoreError("corrupt");
       }
       seen.add(entry.name);
       await this.assertPrivateDirectory(join(path, entry.name));
     }
-    if (seen.size !== expected.size) throw new MediaStoreError("corrupt");
+    if (seen.size !== expected.size) throw new CatalogStoreError("corrupt");
   }
 
   private async validatePrefixTree(base: string): Promise<void> {
     await this.removeTemporaryFiles(base);
     for (const entry of await readdir(base, { withFileTypes: true })) {
       if (!/^[a-f0-9]{2}$/u.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) {
-        throw new MediaStoreError("corrupt");
+        throw new CatalogStoreError("corrupt");
       }
       const prefixPath = join(base, entry.name);
       await this.assertPrivateDirectory(prefixPath);
@@ -507,7 +533,7 @@ export class CatalogMediaStore {
         !entry.isFile() ||
         entry.isSymbolicLink()
       ) {
-        throw new MediaStoreError("corrupt");
+        throw new CatalogStoreError("corrupt");
       }
       await this.assertPrivateFile(join(path, entry.name));
     }
@@ -534,7 +560,7 @@ export class CatalogMediaStore {
       (exactMode ? (stat.mode & 0o777) !== 0o600 : (stat.mode & 0o077) !== 0) ||
       (currentUid !== undefined && stat.uid !== currentUid)
     ) {
-      throw new MediaStoreError("corrupt");
+      throw new CatalogStoreError("corrupt");
     }
   }
 

@@ -3,10 +3,10 @@ import { readMigrationFiles } from "./migration-files.js";
 import { sqlForRunnerTransaction } from "./migration-transaction.js";
 
 const { Client } = pg;
-const databaseUrl = process.env.TOPOMARE_DATABASE_URL;
+const databaseUrl = process.env.ROCKDB_MIGRATOR_DATABASE_URL;
 
 if (!databaseUrl) {
-  throw new Error("TOPOMARE_DATABASE_URL is required");
+  throw new Error("ROCKDB_MIGRATOR_DATABASE_URL is required");
 }
 
 const client = new Client({ connectionString: databaseUrl });
@@ -17,10 +17,10 @@ const migrations = (await readMigrationFiles()).map((migration) => ({
 
 try {
   await client.connect();
-  await client.query("SELECT pg_advisory_lock(hashtext('topomare-platform-migrations'))");
+  await client.query("SELECT pg_advisory_lock(hashtext('rockdb-migrations-v1'))");
   await client.query(`
-    CREATE SCHEMA IF NOT EXISTS platform;
-    CREATE TABLE IF NOT EXISTS platform.schema_migrations (
+    CREATE SCHEMA IF NOT EXISTS rockdb;
+    CREATE TABLE IF NOT EXISTS rockdb.schema_migrations (
       version text PRIMARY KEY,
       sha256 text NOT NULL CHECK (sha256 ~ '^[a-f0-9]{64}$'),
       applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
@@ -28,7 +28,7 @@ try {
   `);
 
   const appliedResult = await client.query<{ version: string; sha256: string }>(
-    "SELECT version, sha256 FROM platform.schema_migrations ORDER BY version",
+    "SELECT version, sha256 FROM rockdb.schema_migrations ORDER BY version",
   );
   const applied = new Map(appliedResult.rows.map((row) => [row.version, row.sha256]));
 
@@ -47,7 +47,7 @@ try {
     try {
       await client.query(migration.runnerSql);
       await client.query(
-        "INSERT INTO platform.schema_migrations (version, sha256) VALUES ($1, $2)",
+        "INSERT INTO rockdb.schema_migrations (version, sha256) VALUES ($1, $2)",
         [migration.version, migration.sha256],
       );
       await client.query("COMMIT");
@@ -59,7 +59,7 @@ try {
   }
 } finally {
   if ((client as { _connected?: boolean })._connected === true) {
-    await client.query("SELECT pg_advisory_unlock(hashtext('topomare-platform-migrations'))");
+    await client.query("SELECT pg_advisory_unlock(hashtext('rockdb-migrations-v1'))");
   }
   await client.end().catch(() => undefined);
 }

@@ -3,7 +3,7 @@ import {
   canonicalJson,
   CatalogMediaCopyReceiptV1Schema,
   type CatalogMediaCopyRequestV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdb-contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   CatalogMediaObjectImporterError,
@@ -101,7 +101,7 @@ describe("HTTP Catalog media object importer", () => {
     expect(() => new HttpCatalogMediaObjectImporter(
       "http://media.test.invalid",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
-    )).toThrow(/dedicated service/u);
+    )).toThrow(/service origin/u);
     expect(() => new HttpCatalogMediaObjectImporter(
       "http://media-gateway:59090/path",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
@@ -113,8 +113,8 @@ describe("HTTP Catalog media object importer", () => {
     expect(() => new HttpCatalogMediaObjectImporter(
       "http://media-gateway:59090",
       "catalog-copy-token-that-is-at-least-thirty-two-bytes",
-      31_000,
-    )).toThrow(/250 to 30000/u);
+      300_001,
+    )).toThrow(/1000 to 300000/u);
 
     const failed = new HttpCatalogMediaObjectImporter(
       "http://media-gateway:59090",

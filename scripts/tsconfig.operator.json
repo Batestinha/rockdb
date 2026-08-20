@@ -1,0 +1,19 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "declaration": false,
+    "noEmit": false,
+    "outDir": "../operator-dist",
+    "rootDir": ".",
+    "sourceMap": false,
+    "types": ["node"]
+  },
+  "include": [
+    "catalog-media-reconciliation.ts",
+    "migrate.ts",
+    "verify-migrations.ts",
+    "migration-files.ts",
+    "migration-transaction.ts",
+    "lib/catalog-media-reconciliation.ts"
+  ]
+}

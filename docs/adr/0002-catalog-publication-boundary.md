@@ -1,46 +1,38 @@
-# ADR 0002: Catalog publication boundary
+# ADR 0002: RockDB publication authority
 
-Status: accepted for implementation
+Status: accepted
 
 ## Decision
 
-The catalog is the only owner of published climbing entities. Climbing ingest
-and Rockdev submit proposals; neither writes catalog tables. Catalog entity IDs
-are minted only after an explicit curator create, update, or merge decision.
+RockDB is the sole owner of canonical climbing places, problems, topos,
+versions, provenance, proposal review, and publication. Rockdev and Rockingest
+submit versioned proposal envelopes through the RockDB API. They never receive
+database credentials and never write `catalog.*` tables.
 
-Existing ingestion "canonical" rows are moved once into the catalog with
-source references. After the bounded rollback window, ingestion's obsolete
-canonical write path and tables are removed.
+Every request that is not explicitly public is authorized by the Platform v1
+request-authorization provider. RockDB forwards the request credential and
+requested Catalog permission, validates fresh request-bound decision evidence,
+and stores an immutable actor snapshot keyed by the Platform decision UUID.
+There is no IAM schema, local session implementation, cached grant fallback, or
+identity lookup by email/name in RockDB.
 
-Canonical writes are accepted only through the catalog publication service.
-Its transaction runs at `READ COMMITTED`, locks each existing entity in stable
-ID order, and acquires the catalog hierarchy advisory lock before reading or
-changing places. Runtime and integration roles must not receive direct write
-privileges on catalog tables. Database triggers are defense in depth; arbitrary
-direct SQL at a different isolation level is not a supported write interface.
+The publisher transaction locks existing entities in stable UUID order and
+uses the hierarchy advisory lock before changing places. Curator decisions
+mint or select canonical entity IDs explicitly. Every resulting version keeps
+the proposal snapshot, source reference, observation, decision, publication
+receipt, and audit event. A deferred database invariant requires each entity
+to have exactly one matching typed row and a retained current version.
 
-Rockdev's runtime submission path is narrower than the generic proposal
-contract. A `rockdev.curate` user first reviews readiness for one exact site
-aggregate revision and visibility. Rockdev then stores and seals an immutable
-snapshot containing its hierarchy, accepted protected-photo evidence, verified
-Drawpile exports, and the derived `CatalogProposalEnvelopeV1`. Submission reads
-that envelope back from the sealed snapshot and invokes one Catalog-owned
-`SECURITY DEFINER` function inside the same transaction that records the
-Rockdev submission, promotion event, audit event, and outbox message. The
-function accepts only a snapshot ID and exact derived-envelope digest,
-revalidates immutable snapshot identity, current aggregate revision, review
-event, and curator grant, and derives the Catalog row itself. The API runtime
-has no direct Catalog DML; Mergin uses a separate login with neither Catalog
-access nor execute privilege on this function. The public generic proposal
-route is ingestion-only and rejects caller-authored Rockdev envelopes.
-
-All other proposal, review, publication, and media-import writes use the
-dedicated `topomare_catalog_publisher` login. That login has exact Catalog and
-audit grants but no IAM or Rockdev DML.
+Production uses separate read and write credentials. The read role can query
+only published Catalog projections. The write role has exact DML grants needed
+by the API but no schema ownership or DDL. Reconciliation has a third,
+function-scoped role. Migration ownership is a one-shot operator concern.
 
 ## Consequences
 
-- Multiple sources can describe the same physical boulder without creating
-  competing canonical records.
-- Every published field retains source and decision provenance.
-- Import/reconciliation tools remain outside runtime images.
+- sources can propose overlapping descriptions without competing canonical
+  tables;
+- permission filtering occurs before review search, ranking, facets, or counts;
+- Platform or Rockdev provider failure is an explicit fail-closed response;
+- rollback restores one coordinated RockDB database/media epoch and one
+  complete digest-pinned release, never an old parallel writer.

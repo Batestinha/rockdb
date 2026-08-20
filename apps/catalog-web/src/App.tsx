@@ -5,8 +5,8 @@ import type {
   CatalogSearchSort,
   CatalogSortDirection,
   CatalogTreeNode,
-} from "@topomare/contracts";
-import { apiRequest, AppShell, AuthGate } from "@topomare/web-ui";
+} from "@topomare/rockdb-contracts";
+import { apiRequest, AppShell, AuthGate } from "@topomare/rockdb-web-ui";
 import {
   Alert,
   Button,
@@ -28,6 +28,7 @@ import {
   ArrowUpAZ,
   CircleDot,
   FileCheck2,
+  ImageIcon,
   ListTree,
   MapPin,
   Mountain,
@@ -58,7 +59,9 @@ const placeLabels: Record<NonNullable<CatalogTreeNode["placeKind"]>, string> = {
 };
 
 function entityLabel(entity: Pick<CatalogTreeNode, "entityKind" | "placeKind">): string {
-  return entity.entityKind === "PROBLEM" ? "Problem" : placeLabels[entity.placeKind ?? "AREA"];
+  if (entity.entityKind === "PROBLEM") return "Problem";
+  if (entity.entityKind === "TOPO") return "Topo";
+  return placeLabels[entity.placeKind ?? "AREA"];
 }
 
 async function fetchTree(input: {
@@ -226,7 +229,7 @@ function SearchView({ scope, onClearScope }: {
 
   const updateEntityKind = (value: CatalogReadEntityKind | undefined) => {
     setEntityKind(value);
-    if (value === "PROBLEM") setPlaceKind(undefined);
+    if (value !== "PLACE") setPlaceKind(undefined);
     setOffset(0);
   };
 
@@ -261,11 +264,12 @@ function SearchView({ scope, onClearScope }: {
           options={[
             { value: "PLACE", label: "Places" },
             { value: "PROBLEM", label: "Problems" },
+            { value: "TOPO", label: "Topos" },
           ]}
         />
         <Select
           allowClear
-          disabled={entityKind === "PROBLEM"}
+          disabled={entityKind !== undefined && entityKind !== "PLACE"}
           aria-label="Place type"
           placeholder="All place types"
           value={placeKind}
@@ -338,7 +342,9 @@ function SearchView({ scope, onClearScope }: {
               <List.Item.Meta
                 avatar={result.entityKind === "PROBLEM"
                   ? <CircleDot className="catalog-result-icon" size={22} />
-                  : <MapPin className="catalog-result-icon" size={22} />}
+                  : result.entityKind === "TOPO"
+                    ? <ImageIcon className="catalog-result-icon" size={22} />
+                    : <MapPin className="catalog-result-icon" size={22} />}
                 title={<Typography.Text strong>{result.name}</Typography.Text>}
                 description={(
                   <Space direction="vertical" size={2}>
@@ -350,6 +356,11 @@ function SearchView({ scope, onClearScope }: {
               <Space wrap>
                 <Tag>{entityLabel(result)}</Tag>
                 {grade ? <Tag color="blue">{grade}</Tag> : null}
+                {result.topoMedia ? (
+                  <Tag color="purple">
+                    {result.topoMedia.export.width}×{result.topoMedia.export.height} catalog media
+                  </Tag>
+                ) : null}
               </Space>
             </List.Item>
           );
@@ -422,7 +433,7 @@ function Catalog({ userName }: { userName: string }) {
         <div>
           <Typography.Title level={2}><Mountain size={24} /> Explore</Typography.Title>
           <Typography.Paragraph type="secondary">
-            Browse the hierarchy or search published areas, boulders, problems and topos.
+            Browse the hierarchy or search published areas, boulders and problems.
           </Typography.Paragraph>
         </div>
         <Segmented<View> value={view} onChange={selectView} options={viewOptions} />

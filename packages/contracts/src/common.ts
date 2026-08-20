@@ -14,6 +14,29 @@ export const NonEmptyIdentifierSchema = z
 
 export const IsoDateTimeSchema = z.string().datetime({ offset: true });
 
+export const RockdbServiceOriginSchema = z.string().url().superRefine((value, context) => {
+  const url = new URL(value);
+  const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+  const containerName = /^[a-z][a-z0-9-]{0,62}$/u.test(url.hostname);
+  if (
+    value !== url.origin ||
+    url.username.length > 0 ||
+    url.password.length > 0 ||
+    url.search.length > 0 ||
+    url.hash.length > 0 ||
+    !(
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && (loopback || containerName))
+    )
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "service origin must be exact, credential-free HTTPS or private development/container HTTP",
+    });
+  }
+});
+
 export const GeoJsonPointSchema = z
   .object({
     type: z.literal("Point"),
@@ -23,4 +46,3 @@ export const GeoJsonPointSchema = z
     ]),
   })
   .strict();
-

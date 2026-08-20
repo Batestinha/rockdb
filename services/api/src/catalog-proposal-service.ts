@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import {
   canonicalJson,
   CatalogProposalEnvelopeV1Schema,
+  UuidSchema,
   type CatalogProposalEnvelopeV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdb-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "./database.js";
 
@@ -19,12 +20,20 @@ export class ProposalConflictError extends Error {}
 export class CatalogProposalService {
   constructor(private readonly pool: DatabasePool) {}
 
-  async submit(envelopeInput: CatalogProposalEnvelopeV1): Promise<StoredProposal> {
+  async submit(
+    envelopeInput: CatalogProposalEnvelopeV1,
+    authorizationDecisionIdInput: string,
+  ): Promise<StoredProposal> {
+    const authorizationDecisionId = UuidSchema.parse(authorizationDecisionIdInput);
     const client = await this.pool.connect();
 
     try {
       await client.query("BEGIN");
-      const proposal = await this.submitInTransaction(client, envelopeInput);
+      const proposal = await this.submitInTransaction(
+        client,
+        envelopeInput,
+        authorizationDecisionId,
+      );
       await client.query("COMMIT");
       return proposal;
     } catch (error) {
@@ -38,8 +47,10 @@ export class CatalogProposalService {
   async submitInTransaction(
     client: PoolClient,
     envelopeInput: CatalogProposalEnvelopeV1,
+    authorizationDecisionIdInput: string,
   ): Promise<StoredProposal> {
     const envelope = CatalogProposalEnvelopeV1Schema.parse(envelopeInput);
+    const authorizationDecisionId = UuidSchema.parse(authorizationDecisionIdInput);
     const payload = canonicalJson(envelope);
     const payloadSha256 = createHash("sha256").update(payload).digest("hex");
     const inserted = await client.query<{ id: string; state: string }>(
@@ -51,9 +62,10 @@ export class CatalogProposalService {
           idempotency_key,
           schema_version,
           submitted_by,
+          submitted_authorization_decision_id,
           payload,
           payload_sha256
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
         ON CONFLICT (source_system, idempotency_key) DO NOTHING
         RETURNING id, state
       `,
@@ -64,6 +76,7 @@ export class CatalogProposalService {
         envelope.idempotencyKey,
         envelope.schemaVersion,
         envelope.submittedByUserId,
+        authorizationDecisionId,
         payload,
         payloadSha256,
       ],
@@ -74,11 +87,13 @@ export class CatalogProposalService {
       await client.query(
         `
           INSERT INTO audit.events (
-            actor_user_id, action, target_type, target_id, detail
-          ) VALUES ($1, 'catalog.proposal.submitted', 'catalog.proposal', $2, $3::jsonb)
+            actor_user_id, authorization_decision_id,
+            action, target_type, target_id, detail
+          ) VALUES ($1, $2, 'catalog.proposal.submitted', 'catalog.proposal', $3, $4::jsonb)
         `,
         [
           envelope.submittedByUserId,
+          authorizationDecisionId,
           created.id,
           JSON.stringify({ sourceSystem: envelope.sourceSystem }),
         ],

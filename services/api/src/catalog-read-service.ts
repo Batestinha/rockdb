@@ -1,12 +1,13 @@
 import {
   CatalogBreadcrumbSchema,
+  CatalogTopoMediaPresentationSchema,
   type CatalogReadEntityKind,
   type CatalogSearchPage,
   type CatalogSearchResult,
   type CatalogSearchSort,
   type CatalogSortDirection,
   type CatalogTreeNode,
-} from "@topomare/contracts";
+} from "@topomare/rockdb-contracts";
 import type { DatabasePool } from "./database.js";
 
 export interface CatalogSearchInput {
@@ -37,6 +38,7 @@ interface CatalogSearchRow {
   grade_system: string | null;
   grade_value: string | null;
   summary: string | null;
+  topo_media: unknown;
   visibility: CatalogSearchResult["visibility"] | null;
   current_version: number | null;
   updated_at: Date | string | null;
@@ -47,7 +49,10 @@ interface CatalogSearchRow {
 export class CatalogReadService {
   constructor(private readonly pool: DatabasePool) {}
 
-  async search(input: CatalogSearchInput): Promise<CatalogSearchPage> {
+  async search(
+    input: CatalogSearchInput,
+    visibilities: Array<"PUBLIC" | "MEMBERS" | "PRIVATE">,
+  ): Promise<CatalogSearchPage> {
     const query = input.query.trim();
     const gradeSystem = input.gradeSystem?.trim() || null;
     const sort = query === "" && input.sort === "RELEVANCE" ? "NAME" : input.sort;
@@ -69,7 +74,7 @@ export class CatalogReadService {
           JOIN catalog.entities AS entities ON entities.id = places.entity_id
           WHERE places.parent_entity_id IS NULL
             AND entities.state = 'PUBLISHED'
-            AND entities.visibility IN ('PUBLIC', 'MEMBERS')
+            AND entities.visibility = ANY($10::catalog.visibility[])
 
           UNION ALL
 
@@ -91,7 +96,7 @@ export class CatalogReadService {
           JOIN catalog.entities AS child_entity ON child_entity.id = child.entity_id
           JOIN visible_place_paths AS parent ON parent.id = child.parent_entity_id
           WHERE child_entity.state = 'PUBLISHED'
-            AND child_entity.visibility IN ('PUBLIC', 'MEMBERS')
+            AND child_entity.visibility = ANY($10::catalog.visibility[])
         ), searchable AS (
           SELECT paths.id,
                  'PLACE'::text AS entity_kind,
@@ -103,6 +108,7 @@ export class CatalogReadService {
                  NULL::text AS grade_system,
                  NULL::text AS grade_value,
                  NULL::text AS summary,
+                 NULL::jsonb AS topo_media,
                  paths.visibility,
                  paths.current_version,
                  paths.updated_at,
@@ -136,6 +142,7 @@ export class CatalogReadService {
                  problems.grade_system,
                  problems.grade_value,
                  nullif(left(btrim(problems.description), 320), ''),
+                 NULL::jsonb,
                  problem_entity.visibility::text,
                  problem_entity.current_version,
                  problem_entity.updated_at,
@@ -158,7 +165,7 @@ export class CatalogReadService {
           JOIN catalog.entities AS problem_entity ON problem_entity.id = problems.entity_id
           JOIN visible_place_paths AS boulder ON boulder.id = problems.boulder_entity_id
           WHERE problem_entity.state = 'PUBLISHED'
-            AND problem_entity.visibility IN ('PUBLIC', 'MEMBERS')
+            AND problem_entity.visibility = ANY($10::catalog.visibility[])
             AND (
               $1 = ''
               OR unaccent(problems.canonical_name) ILIKE '%' || unaccent($1) || '%'
@@ -167,6 +174,110 @@ export class CatalogReadService {
               OR word_similarity(
                 unaccent(lower($1)),
                 unaccent(lower(problems.canonical_name))
+              ) >= 0.3
+            )
+
+          UNION ALL
+
+          SELECT topo_entity.id,
+                 'TOPO'::text,
+                 NULL::text,
+                 coalesce(
+                   nullif(btrim(versions.snapshot #>> '{change,localRef}'), ''),
+                   'Topo ' || left(topo_entity.id::text, 8)
+                 ),
+                 context.parent_id,
+                 coalesce(boulder.ancestor_ids || boulder.id, ARRAY[]::uuid[]),
+                 coalesce(
+                   boulder.ancestors || jsonb_build_array(jsonb_build_object(
+                     'id', boulder.id,
+                     'placeKind', boulder.place_kind,
+                     'name', boulder.name
+                   )),
+                   '[]'::jsonb
+                 ),
+                 NULL::text,
+                 NULL::text,
+                 context.line_count::text || CASE WHEN context.line_count = 1
+                   THEN ' line' ELSE ' lines' END,
+                 jsonb_build_object(
+                   'checkpointId', topos.media_checkpoint_id,
+                   'photo', jsonb_build_object(
+                     'assetId', photo.id,
+                     'objectKey', photo.object_key,
+                     'sha256', photo.sha256,
+                     'mimeType', photo.mime_type,
+                     'byteSize', photo.byte_size,
+                     'width', photo.width,
+                     'height', photo.height,
+                     'canonicalPixelSha256', photo.canonical_pixel_sha256,
+                     'pixelDecoderSha256', photo.pixel_decoder_sha256
+                   ),
+                   'export', jsonb_build_object(
+                     'assetId', export.id,
+                     'objectKey', export.object_key,
+                     'sha256', export.sha256,
+                     'mimeType', export.mime_type,
+                     'byteSize', export.byte_size,
+                     'width', export.width,
+                     'height', export.height,
+                     'canonicalPixelSha256', export.canonical_pixel_sha256,
+                     'pixelDecoderSha256', export.pixel_decoder_sha256
+                   )
+                 ),
+                 topo_entity.visibility::text,
+                 topo_entity.current_version,
+                 topo_entity.updated_at,
+                 CASE WHEN $1 = '' THEN 0::float8 ELSE GREATEST(
+                   similarity(
+                     unaccent(lower(coalesce(versions.snapshot #>> '{change,localRef}', ''))),
+                     unaccent(lower($1))
+                   ),
+                   word_similarity(
+                     unaccent(lower($1)),
+                     unaccent(lower(coalesce(versions.snapshot #>> '{change,localRef}', '')))
+                   ),
+                   CASE WHEN unaccent(context.problem_names) ILIKE '%' || unaccent($1) || '%'
+                     THEN 0.6 ELSE 0 END
+                 )::float8
+          FROM catalog.topos AS topos
+          JOIN catalog.entities AS topo_entity ON topo_entity.id = topos.entity_id
+          JOIN catalog.entity_versions AS versions
+            ON versions.entity_id = topo_entity.id
+           AND versions.version = topo_entity.current_version
+          JOIN catalog.media_assets AS photo ON photo.id = topos.photo_asset_id
+          JOIN catalog.media_assets AS export ON export.id = topos.export_asset_id
+          JOIN LATERAL (
+            SELECT count(*)::integer AS line_count,
+                   string_agg(problems.canonical_name, ' ' ORDER BY lines.sort_order) AS problem_names,
+                   CASE WHEN count(DISTINCT problems.boulder_entity_id) = 1
+                     THEN min(problems.boulder_entity_id::text)::uuid
+                     ELSE NULL::uuid
+                   END AS parent_id
+            FROM catalog.topo_lines AS lines
+            JOIN catalog.problems AS problems ON problems.entity_id = lines.problem_entity_id
+            JOIN catalog.entities AS problem_entity ON problem_entity.id = problems.entity_id
+            JOIN visible_place_paths AS visible_boulder
+              ON visible_boulder.id = problems.boulder_entity_id
+            WHERE lines.topo_entity_id = topos.entity_id
+              AND problem_entity.state = 'PUBLISHED'
+              AND problem_entity.visibility = ANY($10::catalog.visibility[])
+            HAVING count(*) > 0 AND count(*) = (
+              SELECT count(*) FROM catalog.topo_lines AS all_lines
+              WHERE all_lines.topo_entity_id = topos.entity_id
+            )
+          ) AS context ON true
+          LEFT JOIN visible_place_paths AS boulder ON boulder.id = context.parent_id
+          WHERE topo_entity.state = 'PUBLISHED'
+            AND topo_entity.visibility = ANY($10::catalog.visibility[])
+            AND (
+              $1 = ''
+              OR unaccent(coalesce(versions.snapshot #>> '{change,localRef}', ''))
+                   ILIKE '%' || unaccent($1) || '%'
+              OR unaccent(context.problem_names) ILIKE '%' || unaccent($1) || '%'
+              OR word_similarity(
+                unaccent(lower($1)),
+                unaccent(lower(coalesce(versions.snapshot #>> '{change,localRef}', '')))
               ) >= 0.3
             )
         ), filtered AS (
@@ -199,7 +310,7 @@ export class CatalogReadService {
         )
         SELECT page.id, page.entity_kind, page.place_kind, page.name,
                page.parent_id, page.ancestors, page.grade_system,
-               page.grade_value, page.summary, page.visibility,
+               page.grade_value, page.summary, page.topo_media, page.visibility,
                page.current_version, page.updated_at, page.rank,
                (SELECT count(*)::integer FROM filtered) AS total_count
         FROM (SELECT true) AS metadata
@@ -215,6 +326,7 @@ export class CatalogReadService {
         direction,
         input.limit,
         input.offset,
+        visibilities,
       ],
     );
 
@@ -241,6 +353,9 @@ export class CatalogReadService {
         ...(row.grade_system ? { gradeSystem: row.grade_system } : {}),
         ...(row.grade_value ? { gradeValue: row.grade_value } : {}),
         ...(row.summary ? { summary: row.summary } : {}),
+        ...(row.topo_media
+          ? { topoMedia: CatalogTopoMediaPresentationSchema.parse(row.topo_media) }
+          : {}),
         visibility: row.visibility,
         version: row.current_version,
         updatedAt: new Date(row.updated_at).toISOString(),
@@ -256,7 +371,10 @@ export class CatalogReadService {
     };
   }
 
-  async tree(input: CatalogTreeInput): Promise<CatalogTreeNode[]> {
+  async tree(
+    input: CatalogTreeInput,
+    visibilities: Array<"PUBLIC" | "MEMBERS" | "PRIVATE">,
+  ): Promise<CatalogTreeNode[]> {
     const result = await this.pool.query<{
       id: string;
       entity_kind: CatalogReadEntityKind;
@@ -288,19 +406,19 @@ export class CatalogReadService {
                    JOIN catalog.entities AS child_entity ON child_entity.id = child_place.entity_id
                    WHERE child_place.parent_entity_id = places.entity_id
                      AND child_entity.state = 'PUBLISHED'
-                     AND child_entity.visibility IN ('PUBLIC', 'MEMBERS')
+                     AND child_entity.visibility = ANY($4::catalog.visibility[])
                  ) + (
                    SELECT count(*)::integer
                    FROM catalog.problems AS child_problem
                    JOIN catalog.entities AS child_entity ON child_entity.id = child_problem.entity_id
                    WHERE child_problem.boulder_entity_id = places.entity_id
                      AND child_entity.state = 'PUBLISHED'
-                     AND child_entity.visibility IN ('PUBLIC', 'MEMBERS')
+                     AND child_entity.visibility = ANY($4::catalog.visibility[])
                  ) AS child_count
           FROM catalog.places AS places
           JOIN catalog.entities AS place_entity ON place_entity.id = places.entity_id
           WHERE place_entity.state = 'PUBLISHED'
-            AND place_entity.visibility IN ('PUBLIC', 'MEMBERS')
+            AND place_entity.visibility = ANY($4::catalog.visibility[])
             AND (
               ($1::uuid IS NULL AND places.parent_entity_id IS NULL)
               OR places.parent_entity_id = $1
@@ -311,7 +429,7 @@ export class CatalogReadService {
               JOIN catalog.entities AS parent_entity ON parent_entity.id = parent_place.entity_id
               WHERE parent_place.entity_id = $1
                 AND parent_entity.state = 'PUBLISHED'
-                AND parent_entity.visibility IN ('PUBLIC', 'MEMBERS')
+                AND parent_entity.visibility = ANY($4::catalog.visibility[])
             ))
 
           UNION ALL
@@ -332,14 +450,14 @@ export class CatalogReadService {
           WHERE $1::uuid IS NOT NULL
             AND problems.boulder_entity_id = $1
             AND problem_entity.state = 'PUBLISHED'
-            AND problem_entity.visibility IN ('PUBLIC', 'MEMBERS')
+            AND problem_entity.visibility = ANY($4::catalog.visibility[])
             AND EXISTS (
               SELECT 1
               FROM catalog.places AS parent_place
               JOIN catalog.entities AS parent_entity ON parent_entity.id = parent_place.entity_id
               WHERE parent_place.entity_id = $1
                 AND parent_entity.state = 'PUBLISHED'
-                AND parent_entity.visibility IN ('PUBLIC', 'MEMBERS')
+                AND parent_entity.visibility = ANY($4::catalog.visibility[])
             )
         )
         SELECT * FROM children
@@ -354,7 +472,7 @@ export class CatalogReadService {
           CASE WHEN $2 = 'UPDATED' AND $3 = 'DESC' THEN updated_at END DESC NULLS LAST,
           lower(name), id
       `,
-      [input.parentId ?? null, input.sort, input.direction],
+      [input.parentId ?? null, input.sort, input.direction, visibilities],
     );
 
     return result.rows.map((row) => ({

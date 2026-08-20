@@ -1,5 +1,5 @@
 {
-  "name": "@topomare/api",
+  "name": "@topomare/rockdb-api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,13 +12,8 @@
     "test:integration": "vitest run --no-file-parallelism test/*.integration.test.ts"
   },
   "dependencies": {
-    "@fastify/cookie": "^11.1.2",
-    "@topomare/contracts": "0.1.0",
-    "@topomare/mergin-attachment-worker": "0.1.0",
-    "@topomare/pixel-decoder": "0.1.0",
+    "@topomare/rockdb-contracts": "0.1.0",
     "fastify": "^5.8.5",
-    "jose": "^6.1.0",
-    "openid-client": "^6.8.5",
     "pg": "^8.22.0",
     "zod": "^3.25.76"
   },

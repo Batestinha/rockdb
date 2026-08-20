@@ -8,4 +8,8 @@ coverage/
 *.log
 tmp/
 storage/
-
+**/secrets/
+**/backups/
+**/evidence/
+ops/production/release.env
+ops/production/*.release.env

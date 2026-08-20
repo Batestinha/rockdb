@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { canonicalJson } from "@topomare/contracts";
+import { canonicalJson } from "@topomare/rockdb-contracts";
 
 export function sha256Hex(value: string | Buffer): string {
   return createHash("sha256").update(value).digest("hex");

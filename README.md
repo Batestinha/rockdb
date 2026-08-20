@@ -1,61 +1,42 @@
-# Topomare Platform
+# RockDB
 
-This repository is the clean source boundary for Topomare accounts and
-entitlements, the canonical climbing catalog, and the accepted Rockdev ledger.
-
-It intentionally does not contain compatibility paths for Piwigo-owned
-accounts or any previous Rockdev representation.
-
-## Product flow
+RockDB is the canonical climbing catalog in the Topomare six-repository
+architecture. It owns proposal intake and review, publication, version history,
+provenance, search, catalog-owned media, and catalog media reconciliation.
 
 ```text
-guide source -> ingestion review --------\
-                                         -> catalog proposal -> curator -> catalog
-Rockdev web map -> accepted ledger ------/
-Mergin offline sync -> reconciled intake /
-                       |
-                       +-> protected photos -> Drawpile -> immutable topo export
+rockingest ---- catalog proposal ----\
+                                  RockDB -> reviewed canonical catalog
+rockdev ------- catalog proposal ----/                 |
+                                                      +-> catalog media
 ```
 
-- Ingestion owns extraction evidence and candidate review.
-- Mergin owns offline field editing and synchronization history.
-- Rockdev owns online map actions, accepted observations, and their audit trail.
-- Catalog owns published climbing facts and immutable versions.
-- Keycloak owns credentials; `iam` owns application authorization.
+RockDB does not own users, grants, browser sessions, Rockdev working records,
+Mergin storage, Drawpile operations, Piwigo, WABP, or source extraction. It
+consumes the platform authorization provider and Rockdev evidence provider via
+versioned, fail-closed HTTP contracts; it never connects to their databases.
 
-See [architecture](docs/architecture.md) and the records in `docs/adr` before
-changing a service boundary.
+## Repository contents
 
-## Status
+- `packages/contracts`: versioned RockDB proposal, review, publication, read,
+  and catalog-media contracts.
+- `services/api`: catalog HTTP API and domain services.
+- `services/media-gateway`: catalog-owned append-only media copy ledger and
+  object namespace.
+- `apps/catalog-web`: catalog browse/search and curator review UI.
+- `db/migrations`: RockDB-only schema and append-only migrations.
+- `ops/production`: Docker-only production manifests and policy validation.
+- `scripts/catalog-media-reconciliation.ts`: RockDB-only plan/apply engine,
+  shipped only in the one-shot operator image described by `ops/production`.
 
-Foundation implementation is in progress. Nothing in this repository is a
-production deployment until the migration, restore, and release gates in the
-architecture document are complete.
+## Execution contract
 
-The repository currently contains the identity and permission ledger,
-authenticated hub/catalog foundations, canonical catalog publication,
-Rockdev map/hierarchy and state-transition workflow, intake/drawing ledgers,
-direct boulder, protected-photo, transactionally frozen topo workflows,
-immutable curator-reviewed Rockdev-to-Catalog proposal submission with an
-enforced API/Catalog/Mergin database-role split, and a
-separate capability-authenticated protected-media gateway. The gateway, strict
-Drawpile provisioning/layer contracts, crash-safe Drawpile outbox worker,
-durable HTTPS command-agent candidate, and database reconciliation ledger are
-implemented but undeployed. The combined command-agent image deliberately
-remains release-blocked until its exact native-protocol image, route replay,
-dedicated internal `HOST`+`PERSIST` account, server certificate, and derived
-session-operator authority are pinned and rehearsed together. The runtime must
-also pin the Topomare 2.3.0 server fork that advertises and implements
-`topomare-durable-sync-v1`; the official stock image cannot back a durable
-command receipt. Mergin has a
-digest-pinned, deployment-disabled production target, native exact-version
-GeoPackage/GeoDiff extraction, and a durable sequential poller.
-Reviewed Mergin desktop/mobile acceptance, account/project provisioning,
-attachment-import deployment rehearsal, coordinated backup/restore rehearsal, the reviewed Drawpile
-browser/agent build and export verifier, Catalog topo-media import, production
-deployment, and the coordinated Piwigo/WABP cutover remain release gates.
+Production launches only immutable digest-pinned images. The production
+manifests never build images and never invoke Node, migration scripts, or
+operator logic on the host. Development is intentionally separate and may use
+the host Node toolchain, local images, and bind mounts.
 
-An explicitly reduced supported launch may proceed with the unfinished media
-producer/import paths hard-disabled. Its exact scope, database precondition,
-and operator-owned cutover evidence are defined in
-[`ops/platform-runtime/SUPPORTED-LAUNCH.md`](ops/platform-runtime/SUPPORTED-LAUNCH.md).
+See [the architecture](docs/architecture.md) for domain boundaries and
+cutover blockers. No release is production-ready until the platform provider,
+Rockdev evidence provider, split restore, immutable image publication, and
+container smoke gates are all proven for one coordinated release epoch.
