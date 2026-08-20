@@ -26,7 +26,11 @@ import {
   verifyStoredReceipt,
 } from "./source-image-routes.js";
 import { SourceImageStore } from "./source-image-store.js";
-import { MediaStoreError } from "./store.js";
+import {
+  MediaStore,
+  MediaStoreError,
+  type FinalizedUploadRecord,
+} from "./store.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const CopyPathSchema = z.object({ requestId: CatalogMediaCopyRequestIdSchema }).strict();
@@ -82,7 +86,11 @@ const CatalogMediaInventoryRequestSchema = z
 const CatalogMediaInventoryResultSchema = z
   .object({
     requestId: z.string().uuid(),
-    sourceAuthority: z.enum(["MERGIN_IMPORT", "DRAWPILE_EXPORT_WRITE"]),
+    sourceAuthority: z.enum([
+      "DIRECT_PROTECTED_UPLOAD",
+      "MERGIN_IMPORT",
+      "DRAWPILE_EXPORT_WRITE",
+    ]),
     sourceRequestId: z.string().uuid(),
     sourceRequest: InventoryStateSchema,
     sourceReceipt: InventoryStateSchema,
@@ -130,20 +138,21 @@ class CatalogCapacityGate {
 }
 
 interface SourceLocator {
-  authority: SourceImageWriterAuthority;
+  authority: SourceImageWriterAuthority | "DIRECT_PROTECTED_UPLOAD";
   requestId: string;
 }
 
 export interface CatalogMediaRouteOptions {
   server: FastifyInstance;
   config: MediaGatewayConfig;
+  protectedStore: MediaStore;
   sourceStore: SourceImageStore;
   catalogStore: CatalogMediaStore;
   now?: () => Date;
 }
 
 export async function registerCatalogMediaRoutes(options: CatalogMediaRouteOptions): Promise<void> {
-  const { server, config, sourceStore, catalogStore } = options;
+  const { server, config, protectedStore, sourceStore, catalogStore } = options;
   const now = options.now ?? (() => new Date());
   const capacity = new CatalogCapacityGate(config.maxConcurrentCatalogCopies);
 
@@ -156,10 +165,11 @@ export async function registerCatalogMediaRoutes(options: CatalogMediaRouteOptio
       throw new GatewayHttpError(409, "catalog_copy_request_echo_mismatch");
     }
     const receipt = await capacity.run(async () => {
-      // The request is the first durable record. A missing source receipt then
-      // leaves a replayable, fail-closed request-only state.
+      // The request is the first durable record. A missing exact producer
+      // checkpoint then leaves a replayable, fail-closed request-only state.
       await catalogStore.prepareRequest(copyRequest);
-      const source = await resolveReceiptBackedSource(
+      const source = await resolveCatalogSource(
+        protectedStore,
         sourceStore,
         copyRequest,
         config.maxPixels,
@@ -180,26 +190,47 @@ export async function registerCatalogMediaRoutes(options: CatalogMediaRouteOptio
     const input = CatalogMediaInventoryRequestSchema.parse(request.body);
     const results = [];
     for (const check of input.checks) {
-      results.push(await inventoryOne(sourceStore, catalogStore, check, config.maxPixels));
+      results.push(await inventoryOne(
+        protectedStore,
+        sourceStore,
+        catalogStore,
+        check,
+        config.maxPixels,
+      ));
     }
     return CatalogMediaInventoryResponseSchema.parse({ schemaVersion: 1, results });
   });
 }
 
 export function catalogSourceLocator(request: CatalogMediaCopyRequestV1): SourceLocator {
-  return request.source.kind === "ROCKDEV_PHOTO"
-    ? { authority: "MERGIN_IMPORT", requestId: request.source.protectedPhotoId }
-    : { authority: "DRAWPILE_EXPORT_WRITE", requestId: request.source.exportArtifactId };
+  if (request.source.kind === "DRAWPILE_TOPO_PNG") {
+    return { authority: "DRAWPILE_EXPORT_WRITE", requestId: request.source.exportArtifactId };
+  }
+  return request.source.sourceLocator.kind === "DIRECT_PROTECTED_UPLOAD"
+    ? {
+        authority: "DIRECT_PROTECTED_UPLOAD",
+        requestId: request.source.sourceLocator.uploadId,
+      }
+    : {
+        authority: "MERGIN_IMPORT",
+        requestId: request.source.sourceLocator.requestId,
+      };
 }
 
-async function resolveReceiptBackedSource(
-  store: SourceImageStore,
+async function resolveCatalogSource(
+  protectedStore: MediaStore,
+  sourceStore: SourceImageStore,
   copyRequest: CatalogMediaCopyRequestV1,
   maximumPixels: number,
 ): Promise<VerifiedCatalogSource> {
   const locator = catalogSourceLocator(copyRequest);
-  const sourceRequest = await store.readRequest(locator.authority, locator.requestId);
-  const sourceReceipt = await store.readReceipt(locator.authority, locator.requestId);
+  if (locator.authority === "DIRECT_PROTECTED_UPLOAD") {
+    const direct = await readDirectProtectedSource(protectedStore, copyRequest, maximumPixels);
+    if (!direct) throw new GatewayHttpError(409, "catalog_source_finalized_upload_required");
+    return direct;
+  }
+  const sourceRequest = await sourceStore.readRequest(locator.authority, locator.requestId);
+  const sourceReceipt = await sourceStore.readReceipt(locator.authority, locator.requestId);
   if (!sourceRequest || !sourceReceipt) {
     throw new GatewayHttpError(409, "catalog_source_receipt_required");
   }
@@ -214,7 +245,7 @@ async function resolveReceiptBackedSource(
     sha256: sourceReceipt.object.sha256,
     receiptSha256: sourceReceipt.receiptSha256,
   });
-  const verified = await readReceiptBoundSourceImage(store, readRequest, maximumPixels);
+  const verified = await readReceiptBoundSourceImage(sourceStore, readRequest, maximumPixels);
   return {
     bytes: verified.bytes,
     mimeType: verified.receipt.object.mimeType,
@@ -223,6 +254,76 @@ async function resolveReceiptBackedSource(
     canonicalPixelSha256: verified.receipt.object.canonicalPixelSha256,
     pixelDecoderSha256: verified.receipt.object.pixelDecoderSha256,
   };
+}
+
+async function readDirectProtectedSource(
+  store: MediaStore,
+  copyRequest: CatalogMediaCopyRequestV1,
+  maximumPixels: number,
+): Promise<VerifiedCatalogSource | undefined> {
+  const source = copyRequest.source;
+  if (
+    source.kind !== "ROCKDEV_PHOTO" ||
+    source.sourceLocator.kind !== "DIRECT_PROTECTED_UPLOAD"
+  ) {
+    throw new GatewayHttpError(409, "catalog_source_receipt_conflict");
+  }
+  const finalized = await store.readVerifiedFinalized(source.sourceLocator.uploadId);
+  if (!finalized) return undefined;
+  assertDirectFinalizedBinding(source, finalized);
+  const object = await store.readVerifiedObject(finalized.object.sha256);
+  let evidence;
+  try {
+    evidence = await decodeImageEvidence(object.bytes, maximumPixels);
+  } catch {
+    throw new MediaStoreError("corrupt");
+  }
+  if (
+    object.metadata.objectKey !== finalized.object.objectKey ||
+    object.metadata.sha256 !== finalized.object.sha256 ||
+    object.metadata.byteSize !== finalized.object.byteSize ||
+    object.metadata.mimeType !== finalized.object.mimeType ||
+    object.metadata.width !== finalized.object.width ||
+    object.metadata.height !== finalized.object.height ||
+    object.metadata.canonicalPixelSha256 !== finalized.object.canonicalPixelSha256 ||
+    object.metadata.pixelDecoderSha256 !== finalized.object.pixelDecoderSha256 ||
+    evidence.mimeType !== finalized.object.mimeType ||
+    evidence.width !== finalized.object.width ||
+    evidence.height !== finalized.object.height ||
+    evidence.canonicalPixelSha256 !== finalized.object.canonicalPixelSha256 ||
+    evidence.pixelDecoderSha256 !== finalized.object.pixelDecoderSha256
+  ) {
+    throw new MediaStoreError("corrupt");
+  }
+  return {
+    bytes: object.bytes,
+    mimeType: evidence.mimeType,
+    width: evidence.width,
+    height: evidence.height,
+    canonicalPixelSha256: evidence.canonicalPixelSha256,
+    pixelDecoderSha256: evidence.pixelDecoderSha256,
+  };
+}
+
+function assertDirectFinalizedBinding(
+  source: Extract<CatalogMediaCopyRequestV1["source"], { kind: "ROCKDEV_PHOTO" }>,
+  finalized: FinalizedUploadRecord,
+): void {
+  if (
+    source.sourceLocator.kind !== "DIRECT_PROTECTED_UPLOAD" ||
+    finalized.uploadId !== source.sourceLocator.uploadId ||
+    finalized.stagedObjectKey !== `staged/rockdev/${source.sourceLocator.uploadId}` ||
+    finalized.object.objectKey !== source.objectKey ||
+    finalized.object.sha256 !== source.sha256 ||
+    finalized.object.byteSize !== source.byteSize ||
+    finalized.object.mimeType !== source.mimeType ||
+    finalized.object.width !== source.width ||
+    finalized.object.height !== source.height ||
+    finalized.object.canonicalPixelSha256 !== source.canonicalPixelSha256 ||
+    finalized.object.pixelDecoderSha256 !== source.pixelDecoderSha256
+  ) {
+    throw new GatewayHttpError(409, "catalog_source_receipt_conflict");
+  }
 }
 
 function assertCatalogSourceBinding(
@@ -241,6 +342,7 @@ function assertCatalogSourceRequestBinding(
   const locator = catalogSourceLocator(copyRequest);
   const source = copyRequest.source;
   if (
+    locator.authority === "DIRECT_PROTECTED_UPLOAD" ||
     sourceRequest.authority !== locator.authority ||
     sourceRequest.requestId !== locator.requestId ||
     sourceRequest.expectedSha256 !== source.sha256 ||
@@ -267,6 +369,7 @@ function assertCatalogSourceReceiptBinding(
   const locator = catalogSourceLocator(copyRequest);
   const source = copyRequest.source;
   if (
+    locator.authority === "DIRECT_PROTECTED_UPLOAD" ||
     sourceReceipt.authority !== locator.authority ||
     sourceReceipt.requestId !== locator.requestId ||
     sourceReceipt.object.objectKey !== source.objectKey ||
@@ -284,6 +387,7 @@ function assertCatalogSourceReceiptBinding(
 }
 
 async function inventoryOne(
+  protectedStore: MediaStore,
   sourceStore: SourceImageStore,
   catalogStore: CatalogMediaStore,
   check: z.infer<typeof CatalogMediaInventoryRequestSchema>["checks"][number],
@@ -300,27 +404,43 @@ async function inventoryOne(
   let sourceReceipt: SourceImageReceiptV1 | undefined;
   let copyReceipt: z.infer<typeof CatalogMediaCopyReceiptV1Schema> | undefined;
 
-  try {
-    sourceRequest = await sourceStore.readRequest(locator.authority, locator.requestId);
-    if (sourceRequest) {
-      assertCatalogSourceRequestBinding(request, sourceRequest);
-      sourceRequestState = "MATCH";
+  if (locator.authority === "DIRECT_PROTECTED_UPLOAD") {
+    try {
+      const direct = await readDirectProtectedSource(protectedStore, request, maximumPixels);
+      if (direct) {
+        // A finalized upload and its independently reverified object are the
+        // two direct-source evidence halves represented by these legacy field
+        // names. No source-image receipt is inferred or synthesized.
+        sourceRequestState = "MATCH";
+        sourceReceiptState = "MATCH";
+      }
+    } catch (error) {
+      sourceRequestState = storageFailureState(error);
+      sourceReceiptState = sourceRequestState;
     }
-  } catch (error) {
-    sourceRequestState = storageFailureState(error);
-  }
-  try {
-    sourceReceipt = await sourceStore.readReceipt(locator.authority, locator.requestId);
-    if (sourceReceipt && sourceRequest) {
-      assertCatalogSourceReceiptBinding(request, sourceReceipt);
-      sourceStore.assertReceiptMatchesRequest(sourceReceipt, sourceRequest);
-      await verifyStoredReceipt(sourceStore, sourceRequest, sourceReceipt, maximumPixels);
-      sourceReceiptState = "MATCH";
-    } else {
-      sourceReceiptState = sourceReceipt ? "CONFLICT" : "ABSENT";
+  } else {
+    try {
+      sourceRequest = await sourceStore.readRequest(locator.authority, locator.requestId);
+      if (sourceRequest) {
+        assertCatalogSourceRequestBinding(request, sourceRequest);
+        sourceRequestState = "MATCH";
+      }
+    } catch (error) {
+      sourceRequestState = storageFailureState(error);
     }
-  } catch (error) {
-    sourceReceiptState = storageFailureState(error);
+    try {
+      sourceReceipt = await sourceStore.readReceipt(locator.authority, locator.requestId);
+      if (sourceReceipt && sourceRequest) {
+        assertCatalogSourceReceiptBinding(request, sourceReceipt);
+        sourceStore.assertReceiptMatchesRequest(sourceReceipt, sourceRequest);
+        await verifyStoredReceipt(sourceStore, sourceRequest, sourceReceipt, maximumPixels);
+        sourceReceiptState = "MATCH";
+      } else {
+        sourceReceiptState = sourceReceipt ? "CONFLICT" : "ABSENT";
+      }
+    } catch (error) {
+      sourceReceiptState = storageFailureState(error);
+    }
   }
   try {
     const retained = await catalogStore.readRequest(request.requestId);

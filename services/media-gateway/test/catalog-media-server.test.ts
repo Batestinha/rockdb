@@ -130,6 +130,7 @@ async function fixture() {
       kind: "ROCKDEV_PHOTO",
       protectedPhotoId: photoId,
       blobId: randomUUID(),
+      sourceLocator: { kind: "MERGIN_IMPORT", requestId: photoId },
       objectKey: `sha256/${digest.slice(0, 2)}/${digest}`,
       sha256: digest,
       byteSize: bytes.length,
@@ -271,11 +272,111 @@ describe("Catalog destination copy boundary", () => {
     expect(conflict.json()).toEqual({ error: "storage_conflict" });
   });
 
+  it("copies an exact direct finalized upload without falling back to a Mergin receipt", async () => {
+    const { server, bytes, copyRequest } = await fixture();
+    const uploadId = randomUUID();
+    const authorizedResponse = await server.inject({
+      method: "POST",
+      url: "/v1/upload-authorizations",
+      headers: { authorization: `Bearer ${tokens.api}` },
+      payload: {
+        schemaVersion: 1,
+        uploadId,
+        stagedObjectKey: `staged/rockdev/${uploadId}`,
+        expectedSha256: copyRequest.source.sha256,
+        expectedByteSize: bytes.length,
+        expectedMimeType: "image/png",
+        expectedWidth: 7,
+        expectedHeight: 5,
+        expiresAt: "2026-08-18T14:10:00.000Z",
+      },
+    });
+    expect(authorizedResponse.statusCode).toBe(200);
+    const authorized = authorizedResponse.json<{
+      uploadUrl: string;
+      requiredHeaders: Record<string, string>;
+    }>();
+    const uploadUrl = new URL(authorized.uploadUrl);
+    expect((await server.inject({
+      method: "PUT",
+      url: `${uploadUrl.pathname}${uploadUrl.search}`,
+      headers: {
+        origin: "https://rockdev.test.invalid",
+        ...authorized.requiredHeaders,
+        "content-length": String(bytes.length),
+      },
+      payload: bytes,
+    })).statusCode).toBe(204);
+    const finalizedResponse = await server.inject({
+      method: "POST",
+      url: `/v1/uploads/${uploadId}/finalize`,
+      headers: { authorization: `Bearer ${tokens.api}` },
+      payload: {
+        schemaVersion: 1,
+        uploadId,
+        stagedObjectKey: `staged/rockdev/${uploadId}`,
+      },
+    });
+    expect(finalizedResponse.statusCode).toBe(200);
+
+    if (copyRequest.source.kind !== "ROCKDEV_PHOTO") throw new Error("unexpected source kind");
+    const directRequest: CatalogMediaCopyRequestV1 = {
+      ...copyRequest,
+      requestId: randomUUID(),
+      source: {
+        ...copyRequest.source,
+        sourceLocator: { kind: "DIRECT_PROTECTED_UPLOAD", uploadId },
+      },
+    };
+    const copied = await server.inject(copyCall(directRequest));
+    expect(copied.statusCode).toBe(200);
+    expect(copied.json<CatalogMediaCopyReceiptV1>()).toMatchObject({
+      requestId: directRequest.requestId,
+      sha256: directRequest.source.sha256,
+      width: 7,
+      height: 5,
+    });
+    const inventory = await server.inject({
+      method: "POST",
+      url: "/v1/catalog-media/inventory",
+      headers: { authorization: `Bearer ${tokens.catalogCopy}` },
+      payload: { schemaVersion: 1, checks: [{ copyRequest: directRequest }] },
+    });
+    expect(inventory.json()).toMatchObject({
+      results: [{
+        sourceAuthority: "DIRECT_PROTECTED_UPLOAD",
+        sourceRequestId: uploadId,
+        sourceRequest: "MATCH",
+        sourceReceipt: "MATCH",
+        classification: "DATABASE_UNKNOWN",
+      }],
+    });
+
+    const absentUpload = structuredClone(directRequest);
+    absentUpload.requestId = randomUUID();
+    absentUpload.source.sourceLocator = {
+      kind: "DIRECT_PROTECTED_UPLOAD",
+      uploadId: randomUUID(),
+    };
+    const noFallback = await server.inject(copyCall(absentUpload));
+    expect(noFallback.statusCode).toBe(409);
+    expect(noFallback.json()).toEqual({ error: "catalog_source_finalized_upload_required" });
+
+    const changed = structuredClone(directRequest);
+    changed.requestId = randomUUID();
+    changed.source.canonicalPixelSha256 = "f".repeat(64);
+    const conflict = await server.inject(copyCall(changed));
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toEqual({ error: "catalog_source_receipt_conflict" });
+  });
+
   it("persists request-only state and fails closed without a deterministic producer receipt", async () => {
     const { server, dataRoot, copyRequest } = await fixture();
+    const absentPhotoId = randomUUID();
     const absentPhoto = { ...copyRequest, requestId: randomUUID(), source: {
       ...copyRequest.source,
-      protectedPhotoId: randomUUID(),
+      protectedPhotoId: absentPhotoId,
+      sourceLocator: { kind: "MERGIN_IMPORT", requestId: absentPhotoId },
     } } as CatalogMediaCopyRequestV1;
     const response = await server.inject(copyCall(absentPhoto));
     expect(response.statusCode).toBe(409);

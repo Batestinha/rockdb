@@ -9,6 +9,7 @@ import {
   UuidSchema,
   type CatalogMediaCopyReceiptV1,
   type CatalogMediaCopyRequestV1,
+  type CatalogRockdevPhotoSourceLocator,
   type CatalogProposalEnvelopeV1,
   type CatalogRockdevMediaImportRequestV1,
   type CatalogRockdevMediaImportResultV1,
@@ -74,6 +75,11 @@ interface SourceTopoRow {
   photo_height: number;
   background_pixel_sha256: string;
   photo_pixel_decoder_sha256: string;
+  photo_source_kind: "DIRECT" | "MERGIN";
+  photo_upload_intent_id: string | null;
+  photo_upload_intent_state: string | null;
+  photo_mergin_import_id: string | null;
+  photo_mergin_import_state: string | null;
   drawing_document_id: string;
   drawing_export_bundle_id: string;
   export_bundle_sha256: string;
@@ -198,6 +204,47 @@ function lineMappingDigest(lines: readonly LineEvidence[]): string {
   return sha256(`TOPOMARE_CATALOG_TOPO_LINE_MAPPING_V1\n${rows}`);
 }
 
+export function deriveCatalogRockdevPhotoSourceLocator(input: {
+  protectedPhotoId: string;
+  sourceKind: string;
+  uploadIntentId: string | null;
+  uploadIntentState: string | null;
+  merginImportId: string | null;
+  merginImportState: string | null;
+}): CatalogRockdevPhotoSourceLocator {
+  if (
+    input.sourceKind === "DIRECT" &&
+    input.uploadIntentState === "COMPLETED" &&
+    input.merginImportId === null &&
+    input.merginImportState === null
+  ) {
+    const uploadId = UuidSchema.safeParse(input.uploadIntentId);
+    if (uploadId.success) {
+      return { kind: "DIRECT_PROTECTED_UPLOAD", uploadId: uploadId.data };
+    }
+  }
+  if (
+    input.sourceKind === "MERGIN" &&
+    input.uploadIntentId === null &&
+    input.uploadIntentState === null &&
+    input.merginImportState === "COMPLETED"
+  ) {
+    const protectedPhotoId = UuidSchema.safeParse(input.protectedPhotoId);
+    const requestId = UuidSchema.safeParse(input.merginImportId);
+    if (
+      protectedPhotoId.success &&
+      requestId.success &&
+      requestId.data === protectedPhotoId.data
+    ) {
+      return { kind: "MERGIN_IMPORT", requestId: requestId.data };
+    }
+  }
+  throw new CatalogMediaImportError(
+    "source_evidence_invalid",
+    "Rockdev photo does not have one exact completed Catalog source locator",
+  );
+}
+
 function requestDigest(request: CatalogMediaCopyRequestV1): string {
   return sha256(canonicalJson(request));
 }
@@ -265,6 +312,14 @@ export class CatalogMediaImportService {
           kind: "ROCKDEV_PHOTO",
           protectedPhotoId: evidence.source.protected_photo_id,
           blobId: evidence.source.blob_id,
+          sourceLocator: deriveCatalogRockdevPhotoSourceLocator({
+            protectedPhotoId: evidence.source.protected_photo_id,
+            sourceKind: evidence.source.photo_source_kind,
+            uploadIntentId: evidence.source.photo_upload_intent_id,
+            uploadIntentState: evidence.source.photo_upload_intent_state,
+            merginImportId: evidence.source.photo_mergin_import_id,
+            merginImportState: evidence.source.photo_mergin_import_state,
+          }),
           objectKey: evidence.source.photo_object_key,
           sha256: evidence.source.photo_sha256,
           byteSize: safeInteger(evidence.source.photo_byte_size, "photo byte size"),
@@ -749,6 +804,11 @@ export class CatalogMediaImportService {
                  blob.height AS photo_height,
                  photo.canonical_pixel_sha256 AS background_pixel_sha256,
                  photo.pixel_decoder_sha256 AS photo_pixel_decoder_sha256,
+                 photo_submission.source_kind::text AS photo_source_kind,
+                 photo_submission.upload_intent_id::text AS photo_upload_intent_id,
+                 upload_intent.state::text AS photo_upload_intent_state,
+                 attachment_import.id::text AS photo_mergin_import_id,
+                 attachment_import.state::text AS photo_mergin_import_state,
                  document.id AS drawing_document_id,
                  bundle.id AS drawing_export_bundle_id,
                  bundle.bundle_sha256 AS export_bundle_sha256,
@@ -758,8 +818,9 @@ export class CatalogMediaImportService {
                  artifact.sha256 AS export_artifact_sha256,
                  artifact.byte_size::text AS export_byte_size,
                  artifact.mime_type AS export_mime_type
-          FROM rockdev.catalog_submissions AS submission
-          JOIN rockdev.promotion_snapshots AS snapshot ON snapshot.id = submission.snapshot_id
+          FROM rockdev.catalog_submissions AS catalog_submission
+          JOIN rockdev.promotion_snapshots AS snapshot
+            ON snapshot.id = catalog_submission.snapshot_id
           JOIN rockdev.promotion_snapshot_exports AS snapshot_export
             ON snapshot_export.snapshot_id = snapshot.id
           JOIN rockdev.drawing_export_bundles AS bundle
@@ -767,14 +828,21 @@ export class CatalogMediaImportService {
           JOIN rockdev.drawing_documents AS document
             ON document.id = bundle.drawing_document_id
           JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
+          JOIN rockdev.photo_submissions AS photo_submission
+            ON photo_submission.id = photo.submission_id
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
+          LEFT JOIN rockdev.photo_upload_intents AS upload_intent
+            ON upload_intent.id = photo_submission.upload_intent_id
+          LEFT JOIN rockdev.mergin_attachment_imports AS attachment_import
+            ON attachment_import.id = photo.id
+           AND attachment_import.photo_submission_id = photo_submission.id
           JOIN rockdev.promotion_snapshot_blobs AS snapshot_blob
             ON snapshot_blob.snapshot_id = snapshot.id
            AND snapshot_blob.blob_id = blob.id
           JOIN rockdev.drawing_export_artifacts AS artifact
             ON artifact.bundle_id = bundle.id
            AND artifact.kind = 'PNG'
-          WHERE submission.proposal_id = $1
+          WHERE catalog_submission.proposal_id = $1
             AND document.id = $2
             AND bundle.id = $3
             AND blob.sha256 = $4
@@ -788,6 +856,40 @@ export class CatalogMediaImportService {
             AND bundle.background_blob_sha256 = blob.sha256
             AND bundle.background_pixel_sha256 = photo.canonical_pixel_sha256
             AND rockdev.export_bundle_is_promotion_usable(bundle.id)
+            AND (
+              (
+                photo_submission.source_kind = 'DIRECT'
+                AND upload_intent.state = 'COMPLETED'
+                AND upload_intent.completed_at IS NOT NULL
+                AND upload_intent.expected_sha256 = blob.sha256
+                AND upload_intent.expected_byte_size = blob.byte_size
+                AND upload_intent.expected_mime_type = blob.mime_type
+                AND upload_intent.expected_width = blob.width
+                AND upload_intent.expected_height = blob.height
+                AND attachment_import.id IS NULL
+              )
+              OR
+              (
+                photo_submission.source_kind = 'MERGIN'
+                AND upload_intent.id IS NULL
+                AND attachment_import.state = 'COMPLETED'
+                AND attachment_import.completed_at IS NOT NULL
+                AND attachment_import.id = photo.id
+                AND attachment_import.derived_sha256 = blob.sha256
+                AND attachment_import.derived_byte_size = blob.byte_size
+                AND attachment_import.derived_mime_type = blob.mime_type
+                AND attachment_import.derived_width = blob.width
+                AND attachment_import.derived_height = blob.height
+                AND attachment_import.canonical_pixel_sha256 = photo.canonical_pixel_sha256
+                AND attachment_import.pixel_decoder_sha256 = photo.pixel_decoder_sha256
+                AND attachment_import.source_gateway_receipt #>> '{requestId}' =
+                    attachment_import.id::text
+                AND attachment_import.source_gateway_receipt #>> '{object,objectKey}' =
+                    blob.object_key
+                AND attachment_import.source_gateway_receipt #>> '{object,sha256}' =
+                    blob.sha256
+              )
+            )
         `,
         [
           proposalId,

@@ -23,6 +23,7 @@ const request: CatalogMediaCopyRequestV1 = {
     kind: "ROCKDEV_PHOTO",
     protectedPhotoId: randomUUID(),
     blobId: randomUUID(),
+    sourceLocator: { kind: "DIRECT_PROTECTED_UPLOAD", uploadId: randomUUID() },
     objectKey: `sha256/${"a".repeat(64).slice(0, 2)}/${"a".repeat(64)}`,
     sha256: "a".repeat(64),
     byteSize: 123,

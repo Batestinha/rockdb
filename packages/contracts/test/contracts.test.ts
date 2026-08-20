@@ -172,6 +172,10 @@ describe("catalog proposal contract", () => {
         kind: "ROCKDEV_PHOTO",
         protectedPhotoId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d36",
         blobId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d37",
+        sourceLocator: {
+          kind: "MERGIN_IMPORT",
+          requestId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d36",
+        },
         objectKey: `sha256/${"a".repeat(2)}/${"a".repeat(64)}`,
         sha256: "a".repeat(64),
         byteSize: 100,
@@ -183,6 +187,30 @@ describe("catalog proposal contract", () => {
       },
     });
     expect(request.source.kind).toBe("ROCKDEV_PHOTO");
+    expect(
+      CatalogMediaCopyRequestV1Schema.safeParse({
+        ...request,
+        source: {
+          ...request.source,
+          sourceLocator: {
+            kind: "MERGIN_IMPORT",
+            requestId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d38",
+          },
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      CatalogMediaCopyRequestV1Schema.safeParse({
+        ...request,
+        source: {
+          ...request.source,
+          sourceLocator: {
+            kind: "DIRECT_PROTECTED_UPLOAD",
+            uploadId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d38",
+          },
+        },
+      }).success,
+    ).toBe(true);
     expect(
       CatalogMediaCopyRequestV1Schema.safeParse({
         ...request,

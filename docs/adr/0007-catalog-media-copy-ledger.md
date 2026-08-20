@@ -24,18 +24,30 @@ rehashes and re-decodes the retained source, copies it, then re-reads, rehashes,
 and independently re-decodes the destination before publishing the receipt.
 There is no filesystem fallback and no input path becomes a local path.
 
-The source identity is deterministic and is part of the producer handoff:
+The source identity is explicit and is part of the producer handoff:
 
-- a `ROCKDEV_PHOTO` copy requires a `MERGIN_IMPORT` source request whose
-  request UUID is the protected-photo UUID;
+- a `ROCKDEV_PHOTO` copy carries exactly one discriminated source locator:
+  `DIRECT_PROTECTED_UPLOAD` names the immutable direct upload intent UUID,
+  while `MERGIN_IMPORT` names the completed attachment-import request UUID
+  and requires that UUID to equal the protected-photo UUID;
 - a `DRAWPILE_TOPO_PNG` copy requires a `DRAWPILE_EXPORT_WRITE` source request
   whose request UUID is the export-artifact UUID.
 
-The first rule covers the historical Mergin attachment intake targeted by the
-attachment reconciliation worker. It does not claim that direct browser
-uploads have a source-image receipt. The second rule does not create a Drawpile
-producer. Until those exact receipts exist, the copy request is durably retained
-but the operation fails closed with `catalog_source_receipt_required`.
+For a direct photo, the gateway loads only the finalized record named by the
+upload locator, revalidates its protected content-addressed object and decoded
+pixel evidence, and requires every field to equal the copy request. It never
+invents a source-image receipt. For a Mergin photo, the existing receipt-bound
+source-CAS read remains mandatory. The API derives either locator from the
+immutable photo submission plus a completed upload intent or completed Mergin
+attachment-import row. It never tries one authority and falls back to the
+other when evidence is absent. A missing exact producer checkpoint leaves the
+copy request durably retained and fails closed. Migration 028 refuses any
+pre-028 Catalog media checkpoint because adding a locator would change its
+immutable request digest rather than safely upgrading it in place.
+
+The Drawpile rule does not create a producer. Until the exact export receipt
+exists, the copy request is durably retained but the operation fails closed
+with `catalog_source_receipt_required`.
 
 A `DRAWPILE_TOPO_PNG` request accepts only the canonical source-CAS key
 `sha256/<first-two-digest-characters>/<sha256>`, exactly matching its artifact

@@ -255,6 +255,7 @@ export async function createMediaGatewayServer(
   await registerCatalogMediaRoutes({
     server,
     config,
+    protectedStore: store,
     sourceStore: sourceImageStore,
     catalogStore: catalogMediaStore,
     now,

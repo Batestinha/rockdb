@@ -437,6 +437,7 @@ async function createSubmittedTopoProposal() {
   return {
     proposalId: submitted.catalogProposalId,
     topoLocalRef,
+    uploadId: upload.uploadId,
     photoSha256,
     backgroundPixelSha256,
     bundleSha256,
@@ -697,6 +698,16 @@ describe("Catalog-owned Rockdev topo media import", () => {
     }
     expect(orphanedCopyImporter.calls).toHaveLength(2);
     const orphanedRequests = [...orphanedCopyImporter.calls];
+    const directPhotoRequest = orphanedRequests.find(
+      (request) => request.source.kind === "ROCKDEV_PHOTO",
+    );
+    expect(directPhotoRequest?.source).toMatchObject({
+      kind: "ROCKDEV_PHOTO",
+      sourceLocator: {
+        kind: "DIRECT_PROTECTED_UPLOAD",
+        uploadId: fixture.uploadId,
+      },
+    });
     const orphanedReceipts = new Map(orphanedCopyImporter.receipts);
     expect(
       (

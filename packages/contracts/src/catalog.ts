@@ -197,6 +197,24 @@ export const CatalogMediaCopyRequestIdSchema = z.string().regex(
   "Catalog media copy request ID must be one canonical lowercase UUID v1-v8",
 );
 
+export const CatalogRockdevPhotoSourceLocatorSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("DIRECT_PROTECTED_UPLOAD"),
+      uploadId: UuidSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("MERGIN_IMPORT"),
+      requestId: UuidSchema,
+    })
+    .strict(),
+]);
+export type CatalogRockdevPhotoSourceLocator = z.infer<
+  typeof CatalogRockdevPhotoSourceLocatorSchema
+>;
+
 export const CatalogMediaCopyRequestV1Schema = z
   .object({
     schemaVersion: z.literal(1),
@@ -209,6 +227,7 @@ export const CatalogMediaCopyRequestV1Schema = z
           kind: z.literal("ROCKDEV_PHOTO"),
           protectedPhotoId: UuidSchema,
           blobId: UuidSchema,
+          sourceLocator: CatalogRockdevPhotoSourceLocatorSchema,
           objectKey: SourceObjectKeySchema,
           sha256: Sha256Schema,
           byteSize: SafeByteSizeSchema,
@@ -238,6 +257,17 @@ export const CatalogMediaCopyRequestV1Schema = z
   })
   .strict()
   .superRefine((request, context) => {
+    if (
+      request.source.kind === "ROCKDEV_PHOTO" &&
+      request.source.sourceLocator.kind === "MERGIN_IMPORT" &&
+      request.source.sourceLocator.requestId !== request.source.protectedPhotoId
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["source", "sourceLocator", "requestId"],
+        message: "Mergin source request ID must match the protected photo ID",
+      });
+    }
     if (
       request.source.kind === "DRAWPILE_TOPO_PNG" &&
       request.source.objectKey !==
