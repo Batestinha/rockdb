@@ -62,6 +62,7 @@ docker run --detach --name "${container}" --user 10001:10001 \
   --mount "type=volume,src=${volume},dst=/bundle" \
   --env TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST=127.0.0.1 \
   --env TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT=59443 \
+  --env TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME=localhost \
   --env TOPOMARE_DRAWPILE_AGENT_STATE_ROOT=/bundle/state \
   --env TOPOMARE_DRAWPILE_AGENT_SERVICE_TOKEN_FILE=/bundle/secrets/service-token \
   --env TOPOMARE_DRAWPILE_AGENT_TLS_KEY_FILE=/bundle/secrets/tls-key \

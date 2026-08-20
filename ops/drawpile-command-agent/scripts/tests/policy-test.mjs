@@ -36,6 +36,16 @@ const environment = {
   TOPOMARE_DRAWPILE_AGENT_STATE_ROOT: "/var/lib/topomare/drawpile-command-agent",
   TOPOMARE_DRAWPILE_AGENT_SECRET_ROOT: "/etc/topomare/drawpile-command-agent/secrets",
   TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT: "59443",
+  TOPOMARE_DRAWPILE_NATIVE_SUBNET: "172.30.0.0/29",
+  TOPOMARE_DRAWPILE_NATIVE_GATEWAY: "172.30.0.1",
+  TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4: "172.30.0.2",
+  TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4: "172.30.0.3",
+  TOPOMARE_DRAWPILE_NATIVE_BRIDGE_NAME: "br-dp-native-test",
+  TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME:
+    "topomare-drawpile-export-control-test",
+  TOPOMARE_DRAWPILE_EXPORT_CONTROL_SUBNET: "172.31.0.0/29",
+  TOPOMARE_DRAWPILE_EXPORT_CONTROL_GATEWAY: "172.31.0.1",
+  TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4: "172.31.0.2",
   TOPOMARE_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN: "https://media.test.invalid",
   TOPOMARE_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256:
     "b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264",
@@ -59,14 +69,14 @@ const drawpileServer = model.services?.["drawpile-srv"];
 if (
   !service ||
   service.image !== environment.TOPOMARE_DRAWPILE_AGENT_IMAGE ||
-  service.network_mode !== "service:drawpile-srv" ||
+  service.network_mode !== undefined ||
   service.user !== "10001:10001" ||
   service.read_only !== true ||
   service.restart !== "unless-stopped" ||
   service.pids_limit !== 128 ||
   service.ulimits?.core === undefined ||
   service.mem_limit !== "805306368" ||
-  service.ports !== undefined || service.expose !== undefined || service.networks !== undefined ||
+  service.ports !== undefined || service.expose !== undefined ||
   service.privileged === true ||
   JSON.stringify(service).includes("/var/run/docker.sock") ||
   !service.cap_drop?.includes("ALL") ||
@@ -74,11 +84,48 @@ if (
 ) {
   throw new Error("command-agent compose isolation policy drifted");
 }
+if (
+  JSON.stringify(Object.keys(service.networks ?? {}).sort()) !==
+    JSON.stringify(["drawpile-command-native", "drawpile-export-control"]) ||
+  service.networks?.["drawpile-command-native"]?.ipv4_address !==
+    environment.TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4 ||
+  service.networks?.["drawpile-export-control"]?.ipv4_address !==
+    environment.TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4 ||
+  JSON.stringify(Object.keys(drawpileServer?.networks ?? {}).sort()) !==
+    JSON.stringify(["drawpile-command-native", "drawpile-internal"]) ||
+  drawpileServer?.networks?.["drawpile-command-native"]?.ipv4_address !==
+    environment.TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4 ||
+  drawpileServer?.networks?.["drawpile-internal"]?.ipv4_address !==
+    environment.DRAWPILE_INTERNAL_IPV4
+) {
+  throw new Error("worker, command-agent, and Drawpile networks are not disjoint");
+}
+const nativeNetwork = model.networks?.["drawpile-command-native"];
+const controlNetwork = model.networks?.["drawpile-export-control"];
+if (
+  nativeNetwork?.driver !== "bridge" ||
+  nativeNetwork?.internal !== true ||
+  nativeNetwork?.enable_ipv6 === true ||
+  nativeNetwork?.driver_opts?.["com.docker.network.bridge.name"] !==
+    environment.TOPOMARE_DRAWPILE_NATIVE_BRIDGE_NAME ||
+  nativeNetwork?.ipam?.config?.[0]?.subnet !==
+    environment.TOPOMARE_DRAWPILE_NATIVE_SUBNET ||
+  nativeNetwork?.ipam?.config?.[0]?.gateway !==
+    environment.TOPOMARE_DRAWPILE_NATIVE_GATEWAY ||
+  controlNetwork?.external !== true ||
+  controlNetwork?.name !== environment.TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME
+) {
+  throw new Error("command-agent control network policy drifted");
+}
 const serverVolumes = drawpileServer?.volumes ?? [];
 if (
   drawpileServer?.image !== environment.TOPOMARE_DRAWPILE_SERVER_IMAGE ||
   drawpileServer?.user !== "10001:10001" ||
   drawpileServer?.ulimits?.core === undefined ||
+  drawpileServer.command?.[drawpileServer.command.indexOf("--listen") + 1] !==
+    environment.TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4 ||
+  drawpileServer.command?.[drawpileServer.command.indexOf("--websocket-listen") + 1] !==
+    environment.DRAWPILE_INTERNAL_IPV4 ||
   serverVolumes.length !== 1 ||
   serverVolumes[0]?.source !== environment.DRAWPILE_STATE_DIR ||
   serverVolumes[0]?.target !== "/home/drawpile" ||
@@ -150,7 +197,9 @@ if (
 if (
   !drawpileComposeSource.includes("- --sessions\n      - /home/drawpile/sessions") ||
   !composeSource.includes("TOPOMARE_DRAWPILE_SERVER_IMAGE") ||
-  !composeSource.includes("create_host_path: false")
+  !composeSource.includes("create_host_path: false") ||
+  !composeSource.includes("drawpile-command-native") ||
+  !composeSource.includes("drawpile-export-control")
 ) {
   throw new Error("durable-sync server image or FiledHistory runtime seam drifted");
 }
@@ -190,7 +239,9 @@ if (
   !example.includes(`TOPOMARE_DRAWPILE_NATIVE_IMAGE=registry.example.invalid/`) ||
   !example.includes(`TOPOMARE_DRAWPILE_SERVER_IMAGE=registry.example.invalid/topomare/drawpile-srv-durable-sync@sha256:`) ||
   !example.includes("TOPOMARE_DRAWPILE_SERVER_SOURCE_COMMIT=") ||
-  !example.includes("TOPOMARE_DRAWPILE_SERVER_SOURCE_TREE=")
+  !example.includes("TOPOMARE_DRAWPILE_SERVER_SOURCE_TREE=") ||
+  !example.includes("TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME=") ||
+  !example.includes("TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4=")
 ) {
   throw new Error("candidate image pins or decoder contract drifted");
 }
@@ -201,9 +252,19 @@ const runtimeEvidence = {
     agentImage: environment.TOPOMARE_DRAWPILE_AGENT_IMAGE,
     stateRoot: environment.DRAWPILE_STATE_DIR,
     agentStateRoot: environment.TOPOMARE_DRAWPILE_AGENT_STATE_ROOT,
+    nativeSubnet: environment.TOPOMARE_DRAWPILE_NATIVE_SUBNET,
+    nativeGateway: environment.TOPOMARE_DRAWPILE_NATIVE_GATEWAY,
+    nativeBridge: environment.TOPOMARE_DRAWPILE_NATIVE_BRIDGE_NAME,
+    serverNativeIpv4: environment.TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4,
+    agentNativeIpv4: environment.TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4,
+    controlNetworkName: environment.TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME,
+    controlSubnet: environment.TOPOMARE_DRAWPILE_EXPORT_CONTROL_SUBNET,
+    controlGateway: environment.TOPOMARE_DRAWPILE_EXPORT_CONTROL_GATEWAY,
+    agentControlIpv4: environment.TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4,
   },
   compose: model,
   serverContainer: {
+    containerId: "server-container-id",
     configImage: environment.TOPOMARE_DRAWPILE_SERVER_IMAGE,
     configUser: "10001:10001",
     runningImageId: `sha256:${"3".repeat(64)}`,
@@ -216,14 +277,52 @@ const runtimeEvidence = {
       RW: true,
     }],
     ulimits: [{ Name: "core", Soft: 0, Hard: 0 }],
+    networks: {
+      internal: { IPAddress: environment.DRAWPILE_INTERNAL_IPV4 },
+      native: { IPAddress: environment.TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4 },
+    },
   },
   agentContainer: {
+    containerId: "agent-container-id",
     configImage: environment.TOPOMARE_DRAWPILE_AGENT_IMAGE,
     configUser: "10001:10001",
     runningImageId: `sha256:${"4".repeat(64)}`,
     expectedImageId: `sha256:${"4".repeat(64)}`,
     imageUser: "10001:10001",
     healthStatus: "healthy",
+    networks: {
+      native: { IPAddress: environment.TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4 },
+      control: { IPAddress: environment.TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4 },
+    },
+  },
+  networkRuntime: {
+    native: [{
+      Internal: true,
+      EnableIPv6: false,
+      Options: {
+        "com.docker.network.bridge.name": environment.TOPOMARE_DRAWPILE_NATIVE_BRIDGE_NAME,
+      },
+      IPAM: { Config: [{
+        Subnet: environment.TOPOMARE_DRAWPILE_NATIVE_SUBNET,
+        Gateway: environment.TOPOMARE_DRAWPILE_NATIVE_GATEWAY,
+      }] },
+      Containers: {
+        "server-container-id": { IPv4Address: `${environment.TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4}/29` },
+        "agent-container-id": { IPv4Address: `${environment.TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4}/29` },
+      },
+    }],
+    control: [{
+      Name: environment.TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME,
+      Internal: true,
+      EnableIPv6: false,
+      IPAM: { Config: [{
+        Subnet: environment.TOPOMARE_DRAWPILE_EXPORT_CONTROL_SUBNET,
+        Gateway: environment.TOPOMARE_DRAWPILE_EXPORT_CONTROL_GATEWAY,
+      }] },
+      Containers: {
+        "agent-container-id": { IPv4Address: `${environment.TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4}/29` },
+      },
+    }],
   },
   state: {
     fileType: "directory",
@@ -313,6 +412,15 @@ expectRuntimeRejection("a stale running command-agent image", (evidence) => {
 });
 expectRuntimeRejection("a greeting-only unhealthy agent", (evidence) => {
   evidence.agentContainer.healthStatus = "unhealthy";
+});
+expectRuntimeRejection("Drawpile attached to worker control", (evidence) => {
+  evidence.networkRuntime.control[0].Containers["server-container-id"] = {
+    IPv4Address: `${environment.TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4}/29`,
+  };
+});
+expectRuntimeRejection("agent listening on the native network only", (evidence) => {
+  evidence.agentContainer.networks.control.IPAddress =
+    environment.TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4;
 });
 for (const key of [
   "allowGuests",

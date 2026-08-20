@@ -14,6 +14,22 @@ import {
 } from "./private-files.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
+const BindHostSchema = z.string().superRefine((value, context) => {
+  if (value === "127.0.0.1") return;
+  const octets = value.split(".").map(Number);
+  if (
+    octets.length !== 4 ||
+    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255) ||
+    !(octets[0] === 10 ||
+      (octets[0] === 172 && octets[1]! >= 16 && octets[1]! <= 31) ||
+      (octets[0] === 192 && octets[1] === 168))
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "expected loopback or one private IPv4 bind address",
+    });
+  }
+});
 const PathSchema = z.string().min(1).refine(
   (value) => isAbsolute(value) && resolve(value) === value && value !== "/",
   "expected normalized absolute non-root path",
@@ -38,9 +54,7 @@ const OriginSchema = z.string().url().superRefine((value, context) => {
 
 const EnvironmentSchema = z
   .object({
-    TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: z
-      .enum(["127.0.0.1", "0.0.0.0", "::"])
-      .default("127.0.0.1"),
+    TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: BindHostSchema.default("127.0.0.1"),
     TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT: z.coerce
       .number()
       .int()
@@ -115,7 +129,7 @@ const EnvironmentSchema = z
   .strict();
 
 export interface DrawpileCommandAgentConfig {
-  httpsHost: "127.0.0.1" | "0.0.0.0" | "::";
+  httpsHost: string;
   httpsPort: number;
   stateRoot: string;
   serviceToken: string;

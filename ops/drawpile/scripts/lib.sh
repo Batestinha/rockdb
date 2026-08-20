@@ -557,7 +557,7 @@ drawpile_validate_compose_model() {
           after($args; "--port") == $native_port and
           after($args; "--announce-port") == $announce_port and
           after($args; "--websocket-port") == $websocket_port and
-          after($args; "--websocket-listen") == "0.0.0.0" and
+          after($args; "--websocket-listen") == $address and
           after($args; "--web-admin-port") == $admin_port and
           after($args; "--web-admin-access") == "all" and
           after($args; "--extauth") == $extauth_url and

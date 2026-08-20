@@ -27,7 +27,8 @@ The following facts were observed on 2026-08-20 without changing runtime state:
 
 The release is still blocked. No reviewed Emscripten artifact inventory exists;
 the durable server/native/command-agent candidates are only local images; the
-worker-facing command-agent network seam is unresolved; there is no export
+source-controlled disjoint command-agent network seam is not yet live-rehearsed;
+there is no export
 verifier/producer, export-job claimant, signed replay bundle, or real
 `DRAWPILE_EXPORT_WRITE` receipt producer; and no coordinated restore or live
 browser/origin acceptance has run. The tracked example records this honestly

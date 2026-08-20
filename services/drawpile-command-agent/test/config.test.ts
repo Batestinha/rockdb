@@ -20,6 +20,7 @@ describe("Drawpile command-agent private configuration", () => {
     expect(config.accountPassword.toString("ascii")).toBe("account-password-1234567890");
     expect(config.expectedPixelDecoderSha256).toBe(pixelDecoderSha256());
     expect(config.nativeExecutable).toBe(fixture.executable);
+    expect(config.httpsHost).toBe("172.31.0.2");
   });
 
   it("rejects symlink, public-mode, duplicate, and decoder-drift inputs", async () => {
@@ -75,6 +76,14 @@ describe("Drawpile command-agent private configuration", () => {
         TOPOMARE_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: "f".repeat(64),
       }),
     ).rejects.toThrow(/reviewed release/u);
+
+    const wildcardFixture = await createConfigFixture();
+    await expect(
+      loadDrawpileCommandAgentConfig({
+        ...wildcardFixture.environment,
+        TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: "0.0.0.0",
+      }),
+    ).rejects.toThrow(/private IPv4/u);
   });
 });
 
@@ -110,6 +119,7 @@ async function createConfigFixture(): Promise<{
     root,
     executable,
     environment: {
+      TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: "172.31.0.2",
       TOPOMARE_DRAWPILE_AGENT_STATE_ROOT: join(root, "state"),
       TOPOMARE_DRAWPILE_AGENT_SERVICE_TOKEN_FILE: join(root, "token"),
       TOPOMARE_DRAWPILE_AGENT_TLS_KEY_FILE: join(root, "tls-key"),

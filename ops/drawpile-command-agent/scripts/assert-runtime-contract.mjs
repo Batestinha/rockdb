@@ -71,6 +71,26 @@ export function assertRuntimeContract(evidence) {
   ) {
     fail("expected command-agent state root must be narrow and separate");
   }
+  for (const [value, label] of [
+    [expected?.serverNativeIpv4, "server native-control IPv4"],
+    [expected?.agentNativeIpv4, "agent native-control IPv4"],
+    [expected?.agentControlIpv4, "agent worker-control IPv4"],
+  ]) {
+    if (typeof value !== "string" || !/^172\.(?:1[6-9]|2[0-9]|3[01])\.(?:[0-9]{1,3})\.(?:[0-9]{1,3})$/u.test(value)) {
+      fail(`${label} must be one private IPv4 address`);
+    }
+  }
+  if (
+    new Set([
+      expected.serverNativeIpv4,
+      expected.agentNativeIpv4,
+      expected.agentControlIpv4,
+    ]).size !== 3 ||
+    typeof expected?.controlNetworkName !== "string" ||
+    !/^[a-z0-9][a-z0-9._-]{0,62}$/u.test(expected.controlNetworkName)
+  ) {
+    fail("command-agent network identities are invalid or overlap");
+  }
 
   const services = evidence.compose?.services;
   const server = services?.["drawpile-srv"];
@@ -81,7 +101,8 @@ export function assertRuntimeContract(evidence) {
   }
   if (
     commandValue(server.command, "--sessions") !== "/home/drawpile/sessions" ||
-    commandValue(server.command, "--database") !== "/home/drawpile/config.db"
+    commandValue(server.command, "--database") !== "/home/drawpile/config.db" ||
+    commandValue(server.command, "--listen") !== expected.serverNativeIpv4
   ) {
     fail("merged Compose did not retain file-backed Drawpile state");
   }
@@ -100,9 +121,26 @@ export function assertRuntimeContract(evidence) {
     server.ulimits?.core === undefined ||
     agent.image !== expected.agentImage ||
     agent.user !== SERVER_USER ||
-    agent.network_mode !== "service:drawpile-srv"
+    agent.network_mode !== undefined
   ) {
     fail("merged Compose process or namespace boundary drifted");
+  }
+  if (
+    JSON.stringify(Object.keys(server.networks ?? {}).sort()) !==
+      JSON.stringify(["drawpile-command-native", "drawpile-internal"]) ||
+    server.networks?.["drawpile-command-native"]?.ipv4_address !==
+      expected.serverNativeIpv4 ||
+    JSON.stringify(Object.keys(agent.networks ?? {}).sort()) !==
+      JSON.stringify(["drawpile-command-native", "drawpile-export-control"]) ||
+    agent.networks?.["drawpile-command-native"]?.ipv4_address !==
+      expected.agentNativeIpv4 ||
+    agent.networks?.["drawpile-export-control"]?.ipv4_address !==
+      expected.agentControlIpv4 ||
+    evidence.compose?.networks?.["drawpile-export-control"]?.name !==
+      expected.controlNetworkName ||
+    evidence.compose?.networks?.["drawpile-export-control"]?.external !== true
+  ) {
+    fail("worker-facing network is not isolated from Drawpile listeners");
   }
   const agentStateVolumes = (agent.volumes ?? []).filter(
     (volume) => volume?.target === "/var/lib/topomare/drawpile-command-agent",
@@ -154,6 +192,50 @@ export function assertRuntimeContract(evidence) {
     runtimeAgent?.healthStatus !== "healthy"
   ) {
     fail("command-agent readiness is not live and capability-attested");
+  }
+  const serverAddresses = Object.values(runtimeServer?.networks ?? {})
+    .map((network) => network?.IPAddress)
+    .filter(Boolean)
+    .sort();
+  const agentAddresses = Object.values(runtimeAgent?.networks ?? {})
+    .map((network) => network?.IPAddress)
+    .filter(Boolean)
+    .sort();
+  if (
+    JSON.stringify(serverAddresses) !==
+      JSON.stringify([
+        expected.serverNativeIpv4,
+        commandValue(server.command, "--websocket-listen"),
+      ].sort()) ||
+    JSON.stringify(agentAddresses) !==
+      JSON.stringify([
+        expected.agentNativeIpv4,
+        expected.agentControlIpv4,
+      ].sort())
+  ) {
+    fail("running network attachments differ from the disjoint Compose model");
+  }
+  const nativeRuntime = evidence.networkRuntime?.native?.[0];
+  const controlRuntime = evidence.networkRuntime?.control?.[0];
+  const networkMemberIds = (network) => Object.keys(network?.Containers ?? {});
+  if (
+    nativeRuntime?.Internal !== true ||
+    nativeRuntime?.EnableIPv6 === true ||
+    nativeRuntime?.Options?.["com.docker.network.bridge.name"] !==
+      expected.nativeBridge ||
+    nativeRuntime?.IPAM?.Config?.[0]?.Subnet !== expected.nativeSubnet ||
+    nativeRuntime?.IPAM?.Config?.[0]?.Gateway !== expected.nativeGateway ||
+    controlRuntime?.Name !== expected.controlNetworkName ||
+    controlRuntime?.Internal !== true ||
+    controlRuntime?.EnableIPv6 === true ||
+    controlRuntime?.IPAM?.Config?.[0]?.Subnet !== expected.controlSubnet ||
+    controlRuntime?.IPAM?.Config?.[0]?.Gateway !== expected.controlGateway ||
+    !networkMemberIds(nativeRuntime).includes(runtimeServer.containerId) ||
+    !networkMemberIds(nativeRuntime).includes(runtimeAgent.containerId) ||
+    networkMemberIds(controlRuntime).includes(runtimeServer.containerId) ||
+    !networkMemberIds(controlRuntime).includes(runtimeAgent.containerId)
+  ) {
+    fail("live worker-control network can reach Drawpile or lost its isolation");
   }
 
   const state = evidence.state;

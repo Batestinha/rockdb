@@ -19,7 +19,7 @@ services:
       - --websocket-port
       - ${DRAWPILE_WEBSOCKET_LISTEN_PORT:?Set DRAWPILE_WEBSOCKET_LISTEN_PORT in .env}
       - --websocket-listen
-      - 0.0.0.0
+      - ${DRAWPILE_INTERNAL_IPV4:?Set DRAWPILE_INTERNAL_IPV4 in .env}
       - --web-admin-port
       - ${DRAWPILE_ADMIN_LISTEN_PORT:?Set DRAWPILE_ADMIN_LISTEN_PORT in .env}
       - --web-admin-access

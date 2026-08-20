@@ -35,7 +35,7 @@ if (operation === "probe") {
       ["operation", "requiredServerCapability", "schemaVersion", "server"].join("\0") ||
     envelope.operation !== "probe" ||
     envelope.requiredServerCapability !== "topomare-durable-sync-v1" ||
-    envelope.server.url !== "drawpile://127.0.0.1:27750" ||
+    envelope.server.url !== "drawpile://drawpile-srv:27750" ||
     envelope.server.accountUsername !== "topomare-agent"
   ) {
     process.exit(70);
@@ -50,7 +50,7 @@ if (operation === "probe") {
   const pixels = readFileSync(6);
   if (
     envelope.operation !== "provision" ||
-    envelope.server.url !== "drawpile://127.0.0.1:27750" ||
+    envelope.server.url !== "drawpile://drawpile-srv:27750" ||
     envelope.server.accountUsername !== "topomare-agent" ||
     pixels.length !== envelope.background.rgbaByteLength
   ) {
@@ -68,7 +68,7 @@ if (operation === "probe") {
     envelope.operation !== "route-layer" ||
     envelope.provisionEvidence.sessionAlias !== "topo-0000000000000000001" ||
     envelope.provisionEvidence.photoLayerId !== 1 ||
-    envelope.server.url !== "drawpile://127.0.0.1:27750" ||
+    envelope.server.url !== "drawpile://drawpile-srv:27750" ||
     envelope.server.accountUsername !== "topomare-agent"
   ) {
     process.exit(73);

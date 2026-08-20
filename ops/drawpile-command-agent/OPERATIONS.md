@@ -37,7 +37,7 @@ serialized worst-case operations plus cleanup; do not shorten it for rotation.
 
 The child argv is exactly `probe`, `provision`, or `route-layer`. Its environment
 contains only fixed non-secret runtime settings. Probe fd3 is exactly
-`{schemaVersion:1,operation:"probe",server:{url:"drawpile://127.0.0.1:27750",accountUsername:"topomare-agent"},requiredServerCapability:"topomare-durable-sync-v1"}`;
+`{schemaVersion:1,operation:"probe",server:{url:"drawpile://drawpile-srv:27750",accountUsername:"topomare-agent"},requiredServerCapability:"topomare-durable-sync-v1"}`;
 fd7 carries the same exact pinned server certificate, and fds 4-6 carry no
 credentials or pixels. Successful probe stdout is exactly the strict private
 evidence object with operation `probe`, status `succeeded`, and serverCapability
@@ -87,6 +87,14 @@ Precreate its exact `sessions` child with mode `0700` and owner
 `realpath -e "$DRAWPILE_STATE_DIR/sessions"` must equal exactly
 `$DRAWPILE_STATE_DIR/sessions`. A symlink or nested mount can place recordings
 outside the reviewed durability epoch and is terminal deployment drift.
+
+The command agent is a two-network relay, not a shared namespace. The
+`drawpile-command-native` bridge contains exactly the server native address and
+the agent native address. The precreated `drawpile-export-control` bridge is
+internal and IPv4-only; it contains the agent's HTTPS address and, after the
+export lane is deployed, the export worker. The Drawpile server must never be a
+member. The native server certificate authenticates `drawpile-srv`, and the
+agent HTTPS certificate authenticates `drawpile-command-agent`.
 
 Provision or rotate the dedicated account through the private Drawpile
 administration API while the public route is closed, then run:

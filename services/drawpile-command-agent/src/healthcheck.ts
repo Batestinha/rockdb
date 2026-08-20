@@ -4,15 +4,23 @@ import { readStablePrivateFile } from "./private-files.js";
 
 const HealthEnvironmentSchema = z
   .object({
+    TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: z.string().min(1),
     TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT: z.coerce.number().int().min(1).max(65_535),
+    TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME: z
+      .string()
+      .regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u),
     TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE: z.string().min(1),
   })
   .strict();
 
 async function main(): Promise<void> {
   const environment = HealthEnvironmentSchema.parse({
+    TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST:
+      process.env.TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST,
     TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT:
       process.env.TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT,
+    TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME:
+      process.env.TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME,
     TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE:
       process.env.TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE,
   });
@@ -25,12 +33,12 @@ async function main(): Promise<void> {
     const body = await new Promise<Buffer>((resolve, reject) => {
       const healthRequest = request(
         {
-          host: "127.0.0.1",
+          host: environment.TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST,
           port: environment.TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT,
           path: "/healthz",
           method: "GET",
           ca: certificate,
-          servername: "localhost",
+          servername: environment.TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME,
           minVersion: "TLSv1.3",
           timeout: 2_000,
           agent: false,

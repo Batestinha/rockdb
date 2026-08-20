@@ -1,8 +1,9 @@
 name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}
 
-# Merge this candidate overlay with ../drawpile/compose.yaml. Sharing the
-# Drawpile server network namespace is intentional: its native listener is
-# loopback-only and is never published on the host.
+# Merge this candidate overlay with ../drawpile/compose.yaml. The command agent
+# is the sole bridge between two disjoint internal networks: the Drawpile
+# native-control network and the export-worker control network. The worker is
+# never attached to a network containing a Drawpile listener.
 services:
   drawpile-srv:
     # This deliberately overrides ops/drawpile/compose.yaml. Stock Drawpile
@@ -18,18 +19,49 @@ services:
         source: ${DRAWPILE_STATE_DIR:?set preowned Drawpile state root}
         target: /home/drawpile
         bind: { selinux: Z, create_host_path: false }
+    # The base target keeps the native listener on loopback. This overlay moves
+    # it to the dedicated native-control address so the separately namespaced
+    # command agent can reach it without exposing it to the export worker.
+    command:
+      - --sessions
+      - /home/drawpile/sessions
+      - --database
+      - /home/drawpile/config.db
+      - --local-host
+      - ${DRAWPILE_DOMAIN:?set Drawpile domain}
+      - --listen
+      - ${TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4:?set native-control server address}
+      - --port
+      - ${DRAWPILE_NATIVE_LISTEN_PORT:?set native port}
+      - --announce-port
+      - ${DRAWPILE_ANNOUNCE_PORT:?set announce port}
+      - --websocket-port
+      - ${DRAWPILE_WEBSOCKET_LISTEN_PORT:?set websocket port}
+      - --websocket-listen
+      - ${DRAWPILE_INTERNAL_IPV4:?set websocket bridge address}
+      - --web-admin-port
+      - ${DRAWPILE_ADMIN_LISTEN_PORT:?set admin port}
+      - --web-admin-access
+      - all
+      - --extauth
+      - ${DRAWPILE_EXTAUTH_PAGE_URL:?set external-auth page}
+    networks:
+      drawpile-internal:
+        ipv4_address: ${DRAWPILE_INTERNAL_IPV4:?set websocket bridge address}
+      drawpile-command-native:
+        ipv4_address: ${TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4:?set native-control server address}
     ulimits:
       core: { soft: 0, hard: 0 }
 
   drawpile-command-agent:
     image: ${TOPOMARE_DRAWPILE_AGENT_IMAGE:?set command-agent image}
-    network_mode: service:drawpile-srv
     depends_on:
       drawpile-srv:
         condition: service_started
     environment:
-      TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: 0.0.0.0
+      TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: ${TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4:?set worker-control agent address}
       TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT: ${TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT:?set HTTPS port}
+      TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME: drawpile-command-agent
       TOPOMARE_DRAWPILE_AGENT_STATE_ROOT: /var/lib/topomare/drawpile-command-agent
       TOPOMARE_DRAWPILE_AGENT_SERVICE_TOKEN_FILE: /run/secrets/service-token
       TOPOMARE_DRAWPILE_AGENT_TLS_KEY_FILE: /run/secrets/tls-key
@@ -49,6 +81,11 @@ services:
       TOPOMARE_DRAWPILE_AGENT_MAXIMUM_CONCURRENT_COMMANDS: ${TOPOMARE_DRAWPILE_AGENT_MAXIMUM_CONCURRENT_COMMANDS:?set concurrency}
       TOPOMARE_DRAWPILE_AGENT_MAXIMUM_CONNECTIONS: ${TOPOMARE_DRAWPILE_AGENT_MAXIMUM_CONNECTIONS:?set connection bound}
       TOPOMARE_DRAWPILE_AGENT_REQUEST_TIMEOUT_MS: ${TOPOMARE_DRAWPILE_AGENT_REQUEST_TIMEOUT_MS:?set request timeout}
+    networks:
+      drawpile-command-native:
+        ipv4_address: ${TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4:?set native-control agent address}
+      drawpile-export-control:
+        ipv4_address: ${TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4:?set worker-control agent address}
     user: "10001:10001"
     volumes:
       - type: bind
@@ -100,3 +137,18 @@ services:
     logging:
       driver: json-file
       options: { max-size: 10m, max-file: "5" }
+
+networks:
+  drawpile-command-native:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: ${TOPOMARE_DRAWPILE_NATIVE_BRIDGE_NAME:?set native-control bridge name}
+    ipam:
+      config:
+        - subnet: ${TOPOMARE_DRAWPILE_NATIVE_SUBNET:?set native-control subnet}
+          gateway: ${TOPOMARE_DRAWPILE_NATIVE_GATEWAY:?set native-control gateway}
+  drawpile-export-control:
+    external: true
+    name: ${TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME:?set precreated export-control network name}

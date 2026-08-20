@@ -55,7 +55,13 @@ set +a
 for variable_name in DRAWPILE_ADMIN_USER DRAWPILE_ADMIN_PASSWORD \
   DRAWPILE_INTERNAL_IPV4 DRAWPILE_ADMIN_LISTEN_PORT DRAWPILE_STATE_DIR \
   TOPOMARE_DRAWPILE_SERVER_IMAGE TOPOMARE_DRAWPILE_AGENT_IMAGE \
-  TOPOMARE_DRAWPILE_AGENT_STATE_ROOT; do
+  TOPOMARE_DRAWPILE_AGENT_STATE_ROOT TOPOMARE_DRAWPILE_NATIVE_SUBNET \
+  TOPOMARE_DRAWPILE_NATIVE_GATEWAY TOPOMARE_DRAWPILE_NATIVE_BRIDGE_NAME \
+  TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4 TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4 \
+  TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME \
+  TOPOMARE_DRAWPILE_EXPORT_CONTROL_SUBNET \
+  TOPOMARE_DRAWPILE_EXPORT_CONTROL_GATEWAY \
+  TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4; do
   [[ -n "${!variable_name:-}" ]] || die "${variable_name} is required"
 done
 [[ "${DRAWPILE_ADMIN_USER}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || \
@@ -122,6 +128,15 @@ agent_image_user="$(docker image inspect --format '{{.Config.User}}' \
 agent_health="$(docker inspect \
   --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' \
   "${agent_container}")"
+server_networks="$(docker inspect --format '{{json .NetworkSettings.Networks}}' \
+  "${server_container}")"
+agent_networks="$(docker inspect --format '{{json .NetworkSettings.Networks}}' \
+  "${agent_container}")"
+native_network_name="$(jq -r '.networks["drawpile-command-native"].name' \
+  <<<"${compose_json}")"
+native_network="$(docker network inspect "${native_network_name}")"
+control_network="$(docker network inspect \
+  "${TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME}")"
 
 state_file_type="$(stat -c '%F' "${DRAWPILE_STATE_DIR}")"
 state_mode="$(stat -c '%a' "${DRAWPILE_STATE_DIR}")"
@@ -156,8 +171,18 @@ evidence="$(jq -cn \
   --arg agentImage "${TOPOMARE_DRAWPILE_AGENT_IMAGE}" \
   --arg stateRoot "${DRAWPILE_STATE_DIR}" \
   --arg agentStateRoot "${TOPOMARE_DRAWPILE_AGENT_STATE_ROOT}" \
+  --arg nativeSubnet "${TOPOMARE_DRAWPILE_NATIVE_SUBNET}" \
+  --arg nativeGateway "${TOPOMARE_DRAWPILE_NATIVE_GATEWAY}" \
+  --arg nativeBridge "${TOPOMARE_DRAWPILE_NATIVE_BRIDGE_NAME}" \
+  --arg serverNativeIpv4 "${TOPOMARE_DRAWPILE_SERVER_NATIVE_IPV4}" \
+  --arg agentNativeIpv4 "${TOPOMARE_DRAWPILE_AGENT_NATIVE_IPV4}" \
+  --arg controlNetworkName "${TOPOMARE_DRAWPILE_EXPORT_CONTROL_NETWORK_NAME}" \
+  --arg controlSubnet "${TOPOMARE_DRAWPILE_EXPORT_CONTROL_SUBNET}" \
+  --arg controlGateway "${TOPOMARE_DRAWPILE_EXPORT_CONTROL_GATEWAY}" \
+  --arg agentControlIpv4 "${TOPOMARE_DRAWPILE_AGENT_CONTROL_IPV4}" \
   --argjson compose "${safe_compose_json}" \
   --arg serverConfigImage "${server_config_image}" \
+  --arg serverContainerId "${server_container}" \
   --arg serverConfigUser "${server_config_user}" \
   --arg serverRunningImageId "${server_running_image_id}" \
   --arg serverExpectedImageId "${server_expected_image_id}" \
@@ -165,11 +190,16 @@ evidence="$(jq -cn \
   --argjson serverMounts "${server_mounts}" \
   --argjson serverUlimits "${server_ulimits}" \
   --arg agentConfigImage "${agent_config_image}" \
+  --arg agentContainerId "${agent_container}" \
   --arg agentConfigUser "${agent_config_user}" \
   --arg agentRunningImageId "${agent_running_image_id}" \
   --arg agentExpectedImageId "${agent_expected_image_id}" \
   --arg agentImageUser "${agent_image_user}" \
   --arg agentHealth "${agent_health}" \
+  --argjson serverNetworks "${server_networks}" \
+  --argjson agentNetworks "${agent_networks}" \
+  --argjson nativeNetwork "${native_network}" \
+  --argjson controlNetwork "${control_network}" \
   --arg stateFileType "${state_file_type}" \
   --arg stateCanonical "${state_canonical}" \
   --arg stateMode "${state_mode}" \
@@ -186,14 +216,20 @@ evidence="$(jq -cn \
   --argjson accounts "${accounts}" \
   '{
     expected:{serverImage:$serverImage,agentImage:$agentImage,stateRoot:$stateRoot,
-      agentStateRoot:$agentStateRoot},
+      agentStateRoot:$agentStateRoot,nativeSubnet:$nativeSubnet,
+      nativeGateway:$nativeGateway,nativeBridge:$nativeBridge,
+      serverNativeIpv4:$serverNativeIpv4,agentNativeIpv4:$agentNativeIpv4,
+      controlNetworkName:$controlNetworkName,controlSubnet:$controlSubnet,
+      controlGateway:$controlGateway,agentControlIpv4:$agentControlIpv4},
     compose:$compose,
-    serverContainer:{configImage:$serverConfigImage,configUser:$serverConfigUser,
+    serverContainer:{containerId:$serverContainerId,configImage:$serverConfigImage,configUser:$serverConfigUser,
       runningImageId:$serverRunningImageId,expectedImageId:$serverExpectedImageId,
-      imageUser:$serverImageUser,mounts:$serverMounts,ulimits:$serverUlimits},
-    agentContainer:{configImage:$agentConfigImage,configUser:$agentConfigUser,
+      imageUser:$serverImageUser,mounts:$serverMounts,ulimits:$serverUlimits,
+      networks:$serverNetworks},
+    agentContainer:{containerId:$agentContainerId,configImage:$agentConfigImage,configUser:$agentConfigUser,
       runningImageId:$agentRunningImageId,expectedImageId:$agentExpectedImageId,
-      imageUser:$agentImageUser,healthStatus:$agentHealth},
+      imageUser:$agentImageUser,healthStatus:$agentHealth,networks:$agentNetworks},
+    networkRuntime:{native:$nativeNetwork,control:$controlNetwork},
     state:{fileType:$stateFileType,symlink:false,canonicalPath:$stateCanonical,
       mode:$stateMode,uid:$stateUid,gid:$stateGid,
       writableFromServer:$stateWritable,

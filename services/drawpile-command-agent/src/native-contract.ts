@@ -13,7 +13,7 @@ import type { DecodedCanonicalImage } from "@topomare/pixel-decoder";
 import { z } from "zod";
 import { verifyCommandIdentity } from "./identity.js";
 
-export const DRAWPILE_SERVER_URL = "drawpile://127.0.0.1:27750" as const;
+export const DRAWPILE_SERVER_URL = "drawpile://drawpile-srv:27750" as const;
 export const DRAWPILE_AGENT_ACCOUNT = "topomare-agent" as const;
 export const REQUIRED_DRAWPILE_SERVER_CAPABILITY =
   "topomare-durable-sync-v1" as const;

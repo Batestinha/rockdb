@@ -28,9 +28,9 @@ digest:
   state root is mode `0700`, owned by `10001:10001`, and writable, and the sole
   `topomare-agent` account binding has exactly `HOST,PERSIST,WEBSESSION`
   authority;
-- a reviewed worker-facing network topology reaches only this HTTPS listener;
-  attaching the current Drawpile server namespace to the worker network would
-  also expose every non-loopback Drawpile listener and is not an accepted seam;
+- the precreated worker-control network is internal, IPv4-only, and contains
+  the command agent but never the Drawpile server; the separate native-control
+  network contains only those two trusted services;
 - the worker origin and final network overlay are validated in the coordinated
   cutover rehearsal.
 
@@ -51,13 +51,16 @@ environment variables, command arguments, URLs, logs, or receipts.
 Core dumps are disabled for both Node and every inherited native process because
 their address spaces hold all six secrets and decoded protected pixels.
 
-The overlay is merged with `ops/drawpile/compose.yaml`; `network_mode:
-service:drawpile-srv` is required because the native protocol listener remains
-loopback-only. This candidate intentionally does not attach a worker-facing
-network. The final topology and Drawpile bind audit are a release gate, not an
-implicit compose change. The HTTPS certificate must authenticate both the
-worker-facing service name and `localhost` (used by the in-image TLS health
-check). The overlay deliberately replaces the generic stock target's
+The overlay is merged with `ops/drawpile/compose.yaml`. It gives the server and
+agent distinct process/network namespaces and connects them only through the
+internal `drawpile-command-native` bridge. The server binds its native listener
+to its fixed address there and its browser WebSocket listener to the disjoint
+`drawpile-internal` bridge. The agent alone also joins the precreated internal
+`drawpile-export-control` network and binds HTTPS only to its fixed address on
+that network. The export worker must join only that latter network. The agent
+certificate must authenticate `drawpile-command-agent`; the pinned server
+certificate must authenticate `drawpile-srv`. The overlay deliberately
+replaces the generic stock target's
 configurable `1000:1000` server identity and volume with exact `10001:10001`
 and `create_host_path: false`; do not let Compose create or chown the server
 state root implicitly.
