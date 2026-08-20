@@ -195,6 +195,10 @@ docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
       rockdev.mergin_provisioning_runs,
       rockdev.mergin_provisioning_operations
     TO topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
+    GRANT SELECT (id) ON catalog.media_reconciliation_runs
+    TO topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
+    GRANT SELECT (run_id) ON catalog.media_quarantine_events
+    TO topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
   " >/dev/null
 
 docker exec -i -e "PGPASSWORD=${owner_password}" "${test_name}" \
@@ -597,7 +601,7 @@ actual="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
   exit 1
 }
 
-provisioning_ledger_authority="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
+operator_ledger_authority="$(docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
   psql -U topomare_owner -d topomare -At --set=ON_ERROR_STOP=1 -c "
     SELECT NOT EXISTS (
       SELECT 1
@@ -608,7 +612,9 @@ provisioning_ledger_authority="$(docker exec -e "PGPASSWORD=${owner_password}" "
       ]) AS service_role(role_name)
       CROSS JOIN unnest(ARRAY[
         'rockdev.mergin_provisioning_runs',
-        'rockdev.mergin_provisioning_operations'
+        'rockdev.mergin_provisioning_operations',
+        'catalog.media_reconciliation_runs',
+        'catalog.media_quarantine_events'
       ]) AS ledger(relation_name)
       WHERE has_table_privilege(
               service_role.role_name,
@@ -622,11 +628,11 @@ provisioning_ledger_authority="$(docker exec -e "PGPASSWORD=${owner_password}" "
             )
     );
   ")"
-[[ "${provisioning_ledger_authority}" == t ]] || {
-  printf 'operator-only Mergin provisioning ledger is exposed to a runtime role\n' >&2
+[[ "${operator_ledger_authority}" == t ]] || {
+  printf 'operator-only provisioning or media-reconciliation ledger is exposed to a runtime role\n' >&2
   exit 1
 }
-unset provisioning_ledger_authority
+unset operator_ledger_authority
 
 docker exec -e "PGPASSWORD=${owner_password}" "${test_name}" \
   psql -U topomare_owner -d topomare --set=ON_ERROR_STOP=1 \

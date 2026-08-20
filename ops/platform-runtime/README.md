@@ -111,7 +111,9 @@ update columns; the narrowly scoped application-lock helper and invoker-rights
 global-permission helper needed to verify the enabled application and an
 author's launch/view authority; the pure immutable naming helper referenced by
 the Rockdev outbox shape constraint; and the attachment-enqueue function. It
-receives no IAM DML and no access to the operator-only provisioning ledger.
+receives no IAM DML and no access to the operator-only provisioning or
+media-reconciliation ledgers. The API runtime and Catalog publisher are denied
+those ledgers as well, despite their otherwise broad read access.
 Migration and
 application-registry jobs remain
 explicit `operator` profile one-shots, and identity-ledger projections remain

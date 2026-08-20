@@ -196,12 +196,15 @@ TO topomare_runtime;
 GRANT SELECT ON ALL TABLES IN SCHEMA iam, catalog, rockdev, audit
   TO topomare_catalog_publisher;
 
--- Provisioning is an operator-only boundary. The broad read grants above must
--- not expose manifests, operation intent, or immutable CE evidence to any
--- ordinary runtime service role.
+-- Provisioning and media reconciliation are operator-only boundaries. The
+-- broad read grants above must not expose manifests, operation intent,
+-- quarantine plans/evidence, or immutable CE evidence to an ordinary runtime
+-- service role.
 REVOKE ALL ON TABLE
   rockdev.mergin_provisioning_runs,
-  rockdev.mergin_provisioning_operations
+  rockdev.mergin_provisioning_operations,
+  catalog.media_reconciliation_runs,
+  catalog.media_quarantine_events
 FROM topomare_runtime, topomare_catalog_publisher, topomare_mergin_worker;
 GRANT INSERT ON
   catalog.entities,
