@@ -51,7 +51,8 @@ API + Keycloak -> ordinary outbound network (restricted by the release firewall/
 API -> exact internal media-gateway control origin on the dedicated media-control network
 API Catalog publisher -> the same control origin using a dedicated copy-only token
 API -> exact `topomare-central-api` alias on the dedicated internal browser-control network;
-       only the climbing-ingest API may join that named network to relay guarded browser requests
+       only the climbing-ingest API and WABP operator console may join that named network;
+       WABP pins its session/broker transport to `http://topomare-central-api:3200`
 retention worker -> private Postgres + the same isolated media-control network (no egress)
 media gateway + static web images -> dedicated host-publication bridge for loopback port mapping;
                                      new container-originated host/external flows are dropped
@@ -303,12 +304,19 @@ paths to the corresponding loopback web port. `auth.topomare.de` proxies only
 to the Keycloak loopback port; it must deny `/admin`, master-realm, and
 administration REST surfaces. The operator console remains a separate WABP
 surface at `wabp.topomare.de`; its browser-auth endpoints use this API.
+The WABP operator console reaches Central only through exact internal URL
+`http://topomare-central-api:3200/v1/integrations/operator-console/session` on
+`topomare-browser-control`; changing the scheme, alias, port, or path is a
+release-contract failure. WABP retains the exact canonical or Tailscale HTTPS
+browser host as the upstream `Host` when brokering login, callback, logout, and
+session projection. The public gateway must route those browser paths to WABP
+and must not publish Central's internal paths as a bypass.
 The sole climbing-ingest origin must route only its external `/api/v1/auth/*`,
 `/api/v1/integrations/climbing-ingest/submission-authorization`, and reviewed
 Catalog read paths directly to Central. `POST /api/v1/catalog/proposals` must
 instead traverse climbing-ingest's exact-receipt/Final Stamp guard; that guard
 relays to exact internal origin `http://topomare-central-api:3200` over the
-two-service `topomare-browser-control` network. The exact reviewed local
+restricted-consumer `topomare-browser-control` network. The exact reviewed local
 proposal list, source-image, finalize, and submit routes likewise proxy to the
 ingest console before the default `/api/*` denial. The browser sends the opaque
 session cookie and, for

@@ -548,6 +548,13 @@ const apiCatalogCopyMountComplies = apiCatalogCopyMounts.length === 1
   && apiCatalogCopyMounts[0].type === "bind"
   && apiCatalogCopyMounts[0].read_only === true
   && apiCatalogCopyMounts[0].bind?.create_host_path === false;
+if (
+  api?.environment?.TOPOMARE_OPERATOR_CONSOLE_ORIGIN !== "https://wabp.topomare.de" ||
+  api?.environment?.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN !==
+    "https://wa-bot-operator-console.tailfc55f6.ts.net"
+) {
+  throw new Error("Central operator-console origin policy drifted");
+}
 if (!api || !worker || !gateway || !hub || !catalog || !rockdev
   || mediaControlNetwork?.internal !== true
   || mediaControlMembers.join(",") !== "api,media-gateway,media-retention-worker"

@@ -63,7 +63,10 @@ or snapshots. Before switching traffic, retain reviewed evidence for:
 3. the configured WABP owner UUID matching
    `iam.identity_migration_ledgers.operator_console_owner_user_id` exactly;
 4. `wabp.topomare.de` and one non-placeholder exact `*.ts.net` origin
-   passing owner, wrong-user, cross-host, CSRF, logout, and revocation checks;
+   passing owner, wrong-user, cross-host, CSRF, logout, and revocation checks,
+   with WABP attached as the only external console consumer of
+   `topomare-browser-control` and pinned to exact internal session URL
+   `http://topomare-central-api:3200/v1/integrations/operator-console/session`;
 5. the Piwigo subject-only adapter and WABP callback runtime from the reviewed
    release set; and
 6. one immutable manifest containing the source commits, image digests,
