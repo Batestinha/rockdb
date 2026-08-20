@@ -115,8 +115,12 @@ are complete.
 
 ## Assemble without deployment
 
-1. Copy `.env.example` to a protected release-specific `.env` and replace all
-   example paths, origins, identities, and the zero worker digest.
+1. Copy `.env.example` to a protected release-specific `.env` and replace the
+   example paths, origins, and identities. Keep the two zero-digest deploy
+   image values only until step 5 reports the RepoDigests; they are forbidden
+   for validation or startup. The build manifest and publication receipt paths
+   must be new absolute paths below an existing operator-private directory;
+   neither file is overwritten or adopted from another VERSION.
 2. Create the three persistent directories with the numeric owners and modes
    declared in the environment file. The validator accepts only `0700` or
    `0750` non-symlink directories.
@@ -124,18 +128,58 @@ are complete.
    reads each file. The database and Redis values are intentionally duplicated
    for different UIDs; `validate.sh` proves the copies match. The Redis ACL must
    be exactly `user default on >PASSWORD ~* +@all`.
-4. Build the worker candidate from the repository root context:
+4. From an exact clean release commit, build both `linux/amd64` worker
+   candidates from the digest-pinned Dockerfile frontend and Node base:
 
    ```bash
    TOPOMARE_MERGIN_ENV_FILE=ops/mergin-production/.env \
      ops/mergin-production/scripts/build-worker-image.sh
    ```
 
-5. Push both candidates to the dedicated `ghcr.io/batestinha` packages and
-   record their immutable digests in `TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE` and
+   The builder rejects a dirty checkout, any tag other than the exact `VERSION`
+   in each dedicated package, a mutable base/frontend, the wrong platform or
+   runtime user, and an existing manifest. Its mode-`0600` manifest binds the
+   source commit/tree, Dockerfile and `.dockerignore`, every reviewed tracked
+   build input by SHA-256, and both inspected local image identities.
+   Each image also carries the exact source commit/tree, VERSION, and target as
+   inspected OCI labels; the manifest writer refuses an unlabeled or retagged
+   substitute even when invoked directly.
+
+5. Authenticate and publish only through the guarded wrapper. Give the
+   `Batestinha` classic GitHub token with package-only `write:packages` (and its
+   implied/read scope), but no `repo` or `delete:packages`, on standard input;
+   do not place it in the environment, an argument, the checkout, or either
+   receipt. The wrapper verifies both the actor and this least-privilege scope:
+
+   ```bash
+   TOPOMARE_MERGIN_ENV_FILE=ops/mergin-production/.env \
+     ops/mergin-production/scripts/publish-worker-images.sh \
+     < /protected/operator/ghcr-write-token
+   ```
+
+   The wrapper uses a new mode-`0700` temporary `DOCKER_CONFIG`, authenticates
+   before checking both tags, and treats only registry HTTP 404 as absence.
+   HTTP 401/403, network failure, or an existing tag blocks publication. It
+   repeats the absence check immediately before each serial push, independently
+   downloads and hashes the resulting single-platform manifest, requires the
+   push digest and registry digest to match, requires its config digest to equal
+   the local image ID, and verifies through GitHub that both packages are
+   private. Only then does it write the mode-`0600`, no-overwrite publication
+   receipt. The token and temporary Docker configuration are removed on exit.
+
+   A partial publish is fail-closed: if one exact VERSION tag is pushed and a
+   later push or verification fails, no receipt authorizes either image. Do not
+   delete, overwrite, adopt, or retry that VERSION. Increment `VERSION`, use the
+   two corresponding new tags and new evidence paths, rebuild both images from
+   the reviewed commit, and publish again.
+
+6. Put the two reported immutable RepoDigests in
+   `TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE` and
    `TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE`, then validate and smoke those
-   exact images. Validation must run as an operator that can read the intentionally
-   service-owned `0600` secret copies (normally root):
+   exact locally present images. Copy the two receipts into their final
+   operator-owned mode-`0600` paths if validation will run as root. Validation
+   must run as an operator that can read the intentionally service-owned `0600`
+   secret copies (normally root):
 
    ```bash
    sudo env TOPOMARE_MERGIN_ENV_FILE=ops/mergin-production/.env \
@@ -143,6 +187,10 @@ are complete.
    TOPOMARE_MERGIN_ENV_FILE=ops/mergin-production/.env \
      ops/mergin-production/scripts/smoke-worker-image.sh
    ```
+
+   Validation rebinds both receipts to the current clean commit/tree, exact
+   VERSION tags and configured RepoDigests. The smoke wrapper uses
+   `--pull never`, `--network none`, and the exact `linux/amd64` RepoDigests.
 
 `intake-worker` is behind the explicit `polling` Compose profile. Normal CE
 startup cannot accidentally begin Rockdev reconciliation.

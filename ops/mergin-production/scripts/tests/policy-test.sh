@@ -4,6 +4,7 @@ umask 077
 
 runtime_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 node --test "${runtime_dir}/scripts/tests/release-evidence-test.mjs" >/dev/null
+node --test "${runtime_dir}/scripts/tests/worker-release-evidence-test.mjs" >/dev/null
 node --disable-warning=ExperimentalWarning \
   "${runtime_dir}/scripts/tests/project-policy-test.mjs" >/dev/null
 test_dir="$(mktemp -d /tmp/topomare-mergin-production-policy.XXXXXX)"
@@ -16,6 +17,8 @@ postgres_data="${test_dir}/postgres"
 redis_data="${test_dir}/redis"
 env_file="${test_dir}/runtime.env"
 rendered_file="${test_dir}/compose.json"
+build_manifest="${test_dir}/worker-build.json"
+publication_receipt="${test_dir}/worker-publication.json"
 mkdir -m 0700 -- "${secret_dir}" "${project_data}" "${postgres_data}" "${redis_data}"
 
 current_uid="$(id -u)"
@@ -51,12 +54,61 @@ printf '%s\n' \
   >"${secret_dir}/mergin-protected-promotion-gateway-token"
 chmod 0600 "${secret_dir}"/*
 
+repository_root="$(cd -- "${runtime_dir}/../.." && pwd)"
+source_commit="$(git -C "${repository_root}" rev-parse --verify HEAD)"
+source_tree="$(git -C "${repository_root}" rev-parse --verify 'HEAD^{tree}')"
+node --input-type=module - \
+  "${runtime_dir}/scripts/verify-worker-release-evidence.mjs" \
+  "${repository_root}" "${source_commit}" "${source_tree}" \
+  "$(<"${runtime_dir}/VERSION")" "${build_manifest}" "${publication_receipt}" <<'NODE'
+import { createHash } from "node:crypto";
+import { chmod, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+
+const [modulePath, repositoryRoot, commit, tree, version, buildPath, publicationPath] =
+  process.argv.slice(2);
+const {
+  NODE_BUILD_IMAGE,
+  createWorkerBuildManifest,
+  writeWorkerPublicationReceipt,
+} = await import(pathToFileURL(modulePath));
+const intakeTag = `ghcr.io/batestinha/topomare-mergin-intake-worker:${version}`;
+const attachmentTag = `ghcr.io/batestinha/topomare-mergin-attachment-worker:${version}`;
+const intakeId = `sha256:${"2".repeat(64)}`;
+const attachmentId = `sha256:${"3".repeat(64)}`;
+const remoteDigest = `sha256:${"1".repeat(64)}`;
+const build = createWorkerBuildManifest({
+  repositoryRoot,
+  commit,
+  tree,
+  version,
+  nodeBuildImage: NODE_BUILD_IMAGE,
+  resultBytes: Buffer.from(
+    `mergin-intake-worker\t${intakeTag}\t${intakeId}\t100000001\t10001:10001\tlinux\tamd64\t${commit}\t${tree}\t${version}\tmergin-intake-worker\n` +
+    `mergin-attachment-worker\t${attachmentTag}\t${attachmentId}\t100000002\t10002:10002\tlinux\tamd64\t${commit}\t${tree}\t${version}\tmergin-attachment-worker\n`,
+  ),
+});
+const buildBytes = Buffer.from(`${JSON.stringify(build, null, 2)}\n`);
+await writeFile(buildPath, buildBytes, { flag: "wx", mode: 0o600 });
+await chmod(buildPath, 0o600);
+await writeWorkerPublicationReceipt(publicationPath, {
+  buildManifest: build,
+  buildManifestSha256: createHash("sha256").update(buildBytes).digest("hex"),
+  resultBytes: Buffer.from(
+    `mergin-intake-worker\t${intakeTag}\t${intakeId}\t${remoteDigest}\t${remoteDigest}\t${intakeId}\tapplication/vnd.oci.image.manifest.v1+json\tprivate\ttrue\n` +
+    `mergin-attachment-worker\t${attachmentTag}\t${attachmentId}\t${remoteDigest}\t${remoteDigest}\t${attachmentId}\tapplication/vnd.oci.image.manifest.v1+json\tprivate\ttrue\n`,
+  ),
+});
+NODE
+
 sed \
   -e 's/@sha256:0\{64\}/@sha256:1111111111111111111111111111111111111111111111111111111111111111/' \
   -e "s|/var/lib/topomare/mergin/projects|${project_data}|" \
   -e "s|/var/lib/topomare/mergin/postgres|${postgres_data}|" \
   -e "s|/var/lib/topomare/mergin/redis|${redis_data}|" \
   -e "s|/etc/topomare/mergin/secrets|${secret_dir}|g" \
+  -e "s|^TOPOMARE_MERGIN_WORKER_BUILD_MANIFEST_FILE=.*|TOPOMARE_MERGIN_WORKER_BUILD_MANIFEST_FILE=${build_manifest}|" \
+  -e "s|^TOPOMARE_MERGIN_WORKER_PUBLICATION_RECEIPT_FILE=.*|TOPOMARE_MERGIN_WORKER_PUBLICATION_RECEIPT_FILE=${publication_receipt}|" \
   -e "s/^MERGIN_BACKEND_UID=.*/MERGIN_BACKEND_UID=${current_uid}/" \
   -e "s/^MERGIN_BACKEND_DATA_GID=.*/MERGIN_BACKEND_DATA_GID=${current_gid}/" \
   -e "s/^MERGIN_POSTGRES_UID=.*/MERGIN_POSTGRES_UID=${current_uid}/" \

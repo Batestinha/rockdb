@@ -3,6 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 runtime_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+repository_root="$(cd -- "${runtime_dir}/../.." && pwd)"
 env_file="${TOPOMARE_MERGIN_ENV_FILE:-${runtime_dir}/.env}"
 
 die() {
@@ -20,6 +21,7 @@ require_value() {
 }
 
 require_command node
+require_command git
 node --disable-warning=ExperimentalWarning "${runtime_dir}/scripts/validate-project.mjs" >/dev/null
 require_command docker
 require_command stat
@@ -36,6 +38,9 @@ required_values=(
   COMPOSE_PROJECT_NAME MERGIN_BACKEND_IMAGE MERGIN_POSTGRES_IMAGE MERGIN_REDIS_IMAGE
   TOPOMARE_NODE_BUILD_IMAGE TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE
   TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE
+  TOPOMARE_MERGIN_WORKER_BUILD_TAG TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG
+  TOPOMARE_MERGIN_WORKER_BUILD_MANIFEST_FILE
+  TOPOMARE_MERGIN_WORKER_PUBLICATION_RECEIPT_FILE
   MERGIN_PUBLIC_ORIGIN MERGIN_HTTP_LOOPBACK_PORT MERGIN_CONTACT_EMAIL
   MERGIN_GLOBAL_WORKSPACE MERGIN_GLOBAL_STORAGE_BYTES MERGIN_SERVICE_ID
   MERGIN_DATABASE_NAME MERGIN_DATABASE_USER
@@ -72,12 +77,35 @@ for name in MERGIN_POSTGRES_IMAGE MERGIN_REDIS_IMAGE TOPOMARE_NODE_BUILD_IMAGE \
   [[ "${value}" != *@sha256:0000000000000000000000000000000000000000000000000000000000000000 ]] || \
     die "${name} still uses the example zero digest"
 done
+readonly expected_node_image='node:22-bookworm-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3'
+[[ "${TOPOMARE_NODE_BUILD_IMAGE}" == "${expected_node_image}" ]] ||
+  die 'TOPOMARE_NODE_BUILD_IMAGE differs from the reviewed immutable digest'
+version="$(<"${runtime_dir}/VERSION")"
+[[ "${TOPOMARE_MERGIN_WORKER_BUILD_TAG}" == \
+  "ghcr.io/batestinha/topomare-mergin-intake-worker:${version}" ]] ||
+  die 'intake worker build tag must use its dedicated GHCR package and exact VERSION'
+[[ "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG}" == \
+  "ghcr.io/batestinha/topomare-mergin-attachment-worker:${version}" ]] ||
+  die 'attachment worker build tag must use its dedicated GHCR package and exact VERSION'
 [[ "${TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE}" =~ \
   ^ghcr\.io/batestinha/topomare-mergin-intake-worker@sha256:[a-f0-9]{64}$ ]] ||
   die 'TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE must use the dedicated Batestinha GHCR package'
 [[ "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE}" =~ \
   ^ghcr\.io/batestinha/topomare-mergin-attachment-worker@sha256:[a-f0-9]{64}$ ]] ||
   die 'TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE must use the dedicated Batestinha GHCR package'
+
+[[ -z "$(git -C "${repository_root}" status --porcelain=v1 --untracked-files=all)" ]] ||
+  die 'Mergin production validation requires an exact clean worktree'
+source_commit="$(git -C "${repository_root}" rev-parse --verify HEAD)"
+source_tree="$(git -C "${repository_root}" rev-parse --verify 'HEAD^{tree}')"
+node "${runtime_dir}/scripts/verify-worker-release-evidence.mjs" verify \
+  "${TOPOMARE_MERGIN_WORKER_BUILD_MANIFEST_FILE}" \
+  "${TOPOMARE_MERGIN_WORKER_PUBLICATION_RECEIPT_FILE}" \
+  "${repository_root}" "${source_commit}" "${source_tree}" "${version}" \
+  "${TOPOMARE_NODE_BUILD_IMAGE}" "${TOPOMARE_MERGIN_WORKER_BUILD_TAG}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG}" \
+  "${TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE}" >/dev/null
 
 node --input-type=module - "${MERGIN_PUBLIC_ORIGIN}" <<'NODE'
 const value = process.argv[2];

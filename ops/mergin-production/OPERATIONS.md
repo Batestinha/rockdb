@@ -68,6 +68,42 @@ explicitly says `productionDeploymentAuthorized: false`: runtime assembly,
 physical client acceptance, and the coordinated production snapshot/restore
 remain separate gates.
 
+The two custom worker images have a separate source-to-registry receipt. After
+the clean build and guarded publication procedure in `README.md`, load the
+protected release environment and verify that its exact deploy RepoDigests are
+the ones bound to the source and remote manifests:
+
+```bash
+set -a
+# shellcheck disable=SC1091
+source /etc/topomare/mergin/release.env
+set +a
+release_commit="$(git rev-parse --verify HEAD)"
+release_tree="$(git rev-parse --verify 'HEAD^{tree}')"
+worker_verification="/approved/evidence/mergin-worker-images-${release_commit}.json"
+umask 077
+set -o noclobber
+ops/mergin-production/scripts/verify-worker-release-evidence.mjs verify \
+  "${TOPOMARE_MERGIN_WORKER_BUILD_MANIFEST_FILE}" \
+  "${TOPOMARE_MERGIN_WORKER_PUBLICATION_RECEIPT_FILE}" \
+  "$(pwd -P)" "${release_commit}" "${release_tree}" \
+  "$(<ops/mergin-production/VERSION)" "${TOPOMARE_NODE_BUILD_IMAGE}" \
+  "${TOPOMARE_MERGIN_WORKER_BUILD_TAG}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG}" \
+  "${TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE}" \
+  "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE}" \
+  >"${worker_verification}"
+set +o noclobber
+```
+
+The worker verifier also emits `productionDeploymentAuthorized: false`. A
+successful image receipt does not replace the native restore, provisioning,
+physical-client, role, network, production-snapshot, or gateway gates. If the
+first serial push succeeds and any later step fails, the exact VERSION is
+permanently occupied but unauthorized: keep the routes and profiles closed,
+increment VERSION, rebuild both images, and never delete, overwrite, or adopt
+the partial publication.
+
 ## Private empty-CE staging boundary
 
 An empty CE instance may be staged before physical client acceptance only as a

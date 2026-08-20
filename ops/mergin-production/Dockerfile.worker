@@ -1,6 +1,9 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
 ARG TOPOMARE_NODE_BUILD_IMAGE
+ARG TOPOMARE_SOURCE_COMMIT
+ARG TOPOMARE_SOURCE_TREE
+ARG TOPOMARE_RELEASE_VERSION
 
 FROM ${TOPOMARE_NODE_BUILD_IMAGE} AS build
 WORKDIR /src
@@ -29,8 +32,15 @@ RUN npm --workspace @topomare/contracts run build \
     && npm prune --omit=dev
 
 FROM ${TOPOMARE_NODE_BUILD_IMAGE} AS mergin-intake-worker
+ARG TOPOMARE_SOURCE_COMMIT
+ARG TOPOMARE_SOURCE_TREE
+ARG TOPOMARE_RELEASE_VERSION
 WORKDIR /app
 ENV NODE_ENV=production
+LABEL org.opencontainers.image.revision="${TOPOMARE_SOURCE_COMMIT}" \
+      org.opencontainers.image.version="${TOPOMARE_RELEASE_VERSION}" \
+      io.topomare.source.tree="${TOPOMARE_SOURCE_TREE}" \
+      io.topomare.worker.target="mergin-intake-worker"
 COPY --from=build /src/node_modules node_modules
 COPY --from=build /src/packages/contracts/package.json packages/contracts/package.json
 COPY --from=build /src/packages/contracts/dist packages/contracts/dist
@@ -44,4 +54,6 @@ USER 10001:10001
 CMD ["node", "services/api/dist/rockdev/mergin-intake-worker-main.js"]
 
 FROM mergin-intake-worker AS mergin-attachment-worker
+LABEL io.topomare.worker.target="mergin-attachment-worker"
+USER 10002:10002
 CMD ["node", "services/api/dist/rockdev/mergin-attachment-worker-main.js"]
