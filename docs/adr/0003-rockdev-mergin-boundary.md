@@ -122,8 +122,12 @@ QGIS and Mergin clients; it is not used as Rockdev's browser map or catalog.
 The reviewed public CE origin is `https://rockdevmap.topomare.de`, and the one
 Rockdev project URL is exactly
 `https://rockdevmap.topomare.de/projects/topomare/rockdev`. Protected attachment
-promotion uses only `https://rockdevphotos.topomare.de`; neither origin is an
-additional Topomare application key.
+promotion is represented only by `https://rockdevphotos.topomare.de`; neither
+origin is an additional Topomare application key. Runtime workers do not
+round-trip through either public origin: they use only the exact internal CE
+origin `http://mergin-server:5000` and, for attachment promotion, the exact
+Central media-control origin `http://media-gateway:59090` on separate internal
+Docker networks. They have no ordinary/public egress attachment.
 
 Online location proposals and state transitions are written directly to the
 canonical Rockdev ledger. They use immutable actor-scoped mutation IDs, exact

@@ -42,10 +42,10 @@ async function fixture() {
   ]);
   const environment: NodeJS.ProcessEnv = {
     TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE: database,
-    TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: "http://127.0.0.1:5000",
+    TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: "http://mergin-server:5000",
     TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: "topomare-ce",
     TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: reader,
-    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: "http://127.0.0.1:5001",
+    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: "http://media-gateway:59090",
     TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: sourceGateway,
     TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: promotionGateway,
     TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: "attachment.test-1",
@@ -184,5 +184,27 @@ describe("Mergin attachment worker private configuration", () => {
     await expect(loadMerginAttachmentWorkerConfig(shortLease.environment)).rejects.toThrow(
       /lease must cover/u,
     );
+  });
+
+  it("accepts only the two exact internal control origins", async () => {
+    const publicMergin = await fixture();
+    publicMergin.environment.TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN =
+      "https://rockdevmap.topomare.de";
+    await expect(loadMerginAttachmentWorkerConfig(publicMergin.environment)).rejects.toThrow();
+
+    const arbitraryMergin = await fixture();
+    arbitraryMergin.environment.TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN =
+      "http://server:5000";
+    await expect(loadMerginAttachmentWorkerConfig(arbitraryMergin.environment)).rejects.toThrow();
+
+    const publicGateway = await fixture();
+    publicGateway.environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN =
+      "https://rockdevphotos.topomare.de";
+    await expect(loadMerginAttachmentWorkerConfig(publicGateway.environment)).rejects.toThrow();
+
+    const arbitraryGateway = await fixture();
+    arbitraryGateway.environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN =
+      "http://media-gateway:59091";
+    await expect(loadMerginAttachmentWorkerConfig(arbitraryGateway.environment)).rejects.toThrow();
   });
 });

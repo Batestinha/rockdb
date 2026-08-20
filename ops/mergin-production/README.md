@@ -24,6 +24,13 @@ links only to `https://rockdevmap.topomare.de/projects/topomare/rockdev` for
 this deployment. Historical attachment promotion targets the separate exact
 protected-media origin `https://rockdevphotos.topomare.de`.
 
+Those are browser and provenance origins, not worker egress paths. The intake
+and attachment workers reach CE only at the exact internal origin
+`http://mergin-server:5000` on a private Mergin control network. The attachment
+worker reaches the protected-media service only at
+`http://media-gateway:59090` on Central's exact internal `media-control`
+network. Neither worker has an ordinary or public egress network.
+
 Mergin remains an offline field-editing and synchronization satellite. The
 worker requests one immutable project version at a time, validates the exact
 manifest and historical `rockdev.gpkg`, consumes Mergin's native GeoDiff for
@@ -124,8 +131,8 @@ are complete.
      ops/mergin-production/scripts/build-worker-image.sh
    ```
 
-5. Push both candidates to the release registry and record their immutable
-   digests in `TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE` and
+5. Push both candidates to the dedicated `ghcr.io/batestinha` packages and
+   record their immutable digests in `TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE` and
    `TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE`, then validate and smoke those
    exact images. Validation must run as an operator that can read the intentionally
    service-owned `0600` secret copies (normally root):
@@ -139,6 +146,12 @@ are complete.
 
 `intake-worker` is behind the explicit `polling` Compose profile. Normal CE
 startup cannot accidentally begin Rockdev reconciliation.
+
+The `attachments` profile additionally requires the pre-existing external-by-
+name Docker network `topomare-platform_media-control`. That network must still
+be Docker-internal and contain the reviewed Central media gateway; Compose
+must refuse attachment startup when it is absent. The Central backend network
+has the same pre-existence and internal-network requirement for both workers.
 
 ## Required release order
 
@@ -167,3 +180,8 @@ path.
 The existing disposable proof in `ops/mergin-acceptance` remains the native CE
 API compatibility test. It does not use this production volume and must never
 be pointed at it.
+
+Both disposable gates must be rerun from the final release commit. Follow the
+source-bound report and verification commands in `OPERATIONS.md`; report files
+from an earlier commit, including otherwise successful restore or provisioning
+runs, are not cutover evidence.

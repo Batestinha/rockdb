@@ -59,6 +59,15 @@ function requiredEnvironment(name) {
   return value;
 }
 
+function requiredLowerHexEnvironment(name, length) {
+  const value = requiredEnvironment(name);
+  const pattern = new RegExp(`^[a-f0-9]{${length}}$`, "u");
+  if (!pattern.test(value)) {
+    throw new AcceptanceError(`${name} must be ${length} lowercase hexadecimal characters`);
+  }
+  return value;
+}
+
 function parseOrigin(value) {
   let url;
   try {
@@ -449,7 +458,14 @@ function assertSha(value, label) {
   assert.match(value, /^[a-f0-9]{64}$/u, `${label} must be a lowercase SHA-256`);
 }
 
-async function verifyRestoredEvidence(http, namespace, scoutA, scoutB, reportPath) {
+async function verifyRestoredEvidence(
+  http,
+  namespace,
+  scoutA,
+  scoutB,
+  reportPath,
+  source,
+) {
   let evidence;
   try {
     evidence = JSON.parse(await readFile(reportPath, "utf8"));
@@ -459,6 +475,18 @@ async function verifyRestoredEvidence(http, namespace, scoutA, scoutB, reportPat
     });
   }
   assert.equal(evidence.schemaVersion, 1, "restore evidence schema differs");
+  assert.equal(evidence.source?.commit, source.commit, "restore evidence commit differs");
+  assert.equal(evidence.source?.tree, source.tree, "restore evidence tree differs");
+  assert.equal(
+    evidence.source?.packageLockSha256,
+    source.packageLockSha256,
+    "restore evidence dependency graph differs",
+  );
+  assert.equal(
+    evidence.source?.immutablePrivateSnapshot,
+    true,
+    "restore evidence was not produced from an immutable private snapshot",
+  );
   assertUuid(evidence.project?.id, "restored Mergin project ID");
   assert.equal(evidence.project?.path, `${namespace}/${PROJECT_NAME}`);
   assert.equal(evidence.project?.finalVersion, "v3");
@@ -626,6 +654,16 @@ async function main() {
   const scoutBPassword = requiredEnvironment("MERGIN_ACCEPTANCE_SCOUT_B_PASSWORD");
   const controlledWorkDirectory = requiredEnvironment("MERGIN_ACCEPTANCE_WORK_DIR");
   const reportPath = requiredEnvironment("MERGIN_ACCEPTANCE_REPORT_PATH");
+  const source = Object.freeze({
+    commit: requiredLowerHexEnvironment("MERGIN_ACCEPTANCE_SOURCE_COMMIT", 40),
+    tree: requiredLowerHexEnvironment("MERGIN_ACCEPTANCE_SOURCE_TREE", 40),
+    packageLockSha256: requiredLowerHexEnvironment(
+      "MERGIN_ACCEPTANCE_SOURCE_PACKAGE_LOCK_SHA256",
+      64,
+    ),
+    immutablePrivateSnapshot: true,
+    checkoutReverifiedClean: false,
+  });
   const restoreReportPath = process.env.MERGIN_ACCEPTANCE_RESTORE_REPORT_PATH;
   if (!isAbsolute(controlledWorkDirectory)) {
     throw new AcceptanceError("MERGIN_ACCEPTANCE_WORK_DIR must be absolute");
@@ -684,7 +722,14 @@ async function main() {
   assert.notEqual(scoutA.username, scoutB.username, "acceptance scouts resolved to one account");
 
   if (restoreReportPath !== undefined) {
-    await verifyRestoredEvidence(http, namespace, scoutA, scoutB, restoreReportPath);
+    await verifyRestoredEvidence(
+      http,
+      namespace,
+      scoutA,
+      scoutB,
+      restoreReportPath,
+      source,
+    );
     return;
   }
 
@@ -1007,6 +1052,7 @@ COMMIT;`,
 
   const evidence = {
     schemaVersion: 1,
+    source,
     compatibility: {
       declaredContainerTag: DECLARED_CONTAINER_TAG,
       reportedServerVersion: config.version,

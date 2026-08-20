@@ -902,7 +902,17 @@ describe("Mergin CE 2025.7.3 HTTP transport", () => {
           extractGeoPackage: defaultExtractor(),
           fetch: fixtureFetch().fetch,
         }),
-    ).toThrow(/HTTPS except on loopback/u);
+    ).toThrow(/HTTPS except on loopback or the exact internal control origin/u);
+    expect(
+      () =>
+        new MerginCe2025_7_3HttpTransport({
+          baseUrl: "http://mergin-server:5000",
+          providerNamespace: PROVIDER_NAMESPACE,
+          readCredential: async () => ({ login: "reader", password: "password" }),
+          extractGeoPackage: defaultExtractor(),
+          fetch: fixtureFetch().fetch,
+        }),
+    ).not.toThrow();
     expect(
       () =>
         new MerginCe2025_7_3HttpTransport({

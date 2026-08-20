@@ -27,7 +27,7 @@ async function fixtureEnvironment(): Promise<NodeJS.ProcessEnv> {
   );
   return {
     TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE: databaseFile,
-    TOPOMARE_MERGIN_ORIGIN: "https://mergin.example.invalid",
+    TOPOMARE_MERGIN_ORIGIN: "http://mergin-server:5000",
     TOPOMARE_MERGIN_PROVIDER_NAMESPACE: "topomare-ce",
     TOPOMARE_MERGIN_READER_CREDENTIAL_FILE: credentialFile,
     TOPOMARE_MERGIN_WORKER_INSTANCE_ID: "mergin.worker-1",
@@ -40,7 +40,7 @@ describe("Mergin intake worker config", () => {
     expect(config).toMatchObject({
       databaseUrl:
         "postgresql://topomare_mergin_worker:test-password@database:5432/topomare",
-      merginOrigin: "https://mergin.example.invalid",
+      merginOrigin: "http://mergin-server:5000",
       providerNamespace: "topomare-ce",
       workerInstanceId: "mergin.worker-1",
       pollIntervalMs: 30_000,
@@ -100,5 +100,18 @@ describe("Mergin intake worker config", () => {
     await expect(loadMerginIntakeWorkerConfig(invalidBackoff)).rejects.toThrow(
       /backoff base cannot exceed/u,
     );
+  });
+
+  it("accepts only the exact internal Mergin control origin", async () => {
+    for (const origin of [
+      "https://rockdevmap.topomare.de",
+      "http://server:5000",
+      "http://mergin-server:5001",
+      "http://mergin-server:5000/",
+    ]) {
+      const input = await fixtureEnvironment();
+      input.TOPOMARE_MERGIN_ORIGIN = origin;
+      await expect(loadMerginIntakeWorkerConfig(input)).rejects.toThrow();
+    }
   });
 });

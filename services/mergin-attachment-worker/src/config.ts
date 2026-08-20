@@ -12,32 +12,16 @@ const ReaderCredentialSchema = z
   })
   .strict();
 
-const ExactOriginSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
-    url.hostname.toLowerCase(),
-  );
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "origin must use HTTPS except on an exact loopback host",
-    });
-  }
-  if (value !== url.origin || url.username || url.password || url.search || url.hash) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "origin must be one exact credential-free origin",
-    });
-  }
-});
+const InternalMerginOriginSchema = z.literal("http://mergin-server:5000");
+const InternalGatewayOriginSchema = z.literal("http://media-gateway:59090");
 
 const EnvironmentSchema = z
   .object({
     TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE: z.string().min(1),
-    TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: ExactOriginSchema,
+    TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: InternalMerginOriginSchema,
     TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
     TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: z.string().min(1),
-    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: ExactOriginSchema,
+    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: InternalGatewayOriginSchema,
     TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: z.string().min(1),
     TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: z
@@ -208,12 +192,6 @@ export async function loadMerginAttachmentWorkerConfig(
     ]).size !== 5
   ) {
     throw new Error("Mergin attachment database, reader, and gateway credentials must differ");
-  }
-  if (
-    parsed.TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN ===
-    parsed.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN
-  ) {
-    throw new Error("Mergin and source-image gateway origins must be distinct");
   }
   if (
     // Worst-case recovery performs source-receipt reconciliation; CE config,

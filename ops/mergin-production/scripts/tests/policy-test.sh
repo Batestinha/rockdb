@@ -3,6 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 runtime_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+node --test "${runtime_dir}/scripts/tests/release-evidence-test.mjs" >/dev/null
 node --disable-warning=ExperimentalWarning \
   "${runtime_dir}/scripts/tests/project-policy-test.mjs" >/dev/null
 test_dir="$(mktemp -d /tmp/topomare-mergin-production-policy.XXXXXX)"
@@ -70,6 +71,28 @@ sed \
 chmod 0600 "${env_file}"
 
 TOPOMARE_MERGIN_ENV_FILE="${env_file}" "${runtime_dir}/scripts/validate.sh" >/dev/null
+
+wrong_worker_registry_env="${test_dir}/wrong-worker-registry.env"
+sed \
+  's|^TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE=.*|TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE=registry.example.invalid/topomare-mergin-intake-worker@sha256:1111111111111111111111111111111111111111111111111111111111111111|' \
+  "${env_file}" >"${wrong_worker_registry_env}"
+chmod 0600 "${wrong_worker_registry_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${wrong_worker_registry_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted a Mergin worker outside the dedicated GHCR package' >&2
+  exit 1
+fi
+
+wrong_media_network_env="${test_dir}/wrong-media-network.env"
+sed \
+  's/^TOPOMARE_MEDIA_CONTROL_NETWORK=.*/TOPOMARE_MEDIA_CONTROL_NETWORK=topomare-platform_backend/' \
+  "${env_file}" >"${wrong_media_network_env}"
+chmod 0600 "${wrong_media_network_env}"
+if TOPOMARE_MERGIN_ENV_FILE="${wrong_media_network_env}" \
+  "${runtime_dir}/scripts/validate.sh" >/dev/null 2>&1; then
+  echo 'validator accepted the Central backend network as media control' >&2
+  exit 1
+fi
 
 wrong_database_url="${secret_dir}/wrong-runtime-database-url"
 wrong_env="${test_dir}/wrong-runtime.env"
@@ -219,8 +242,12 @@ assert.equal(Object.hasOwn(services.database, "ports"), false);
 assert.equal(Object.hasOwn(services.redis, "ports"), false);
 assert.equal(model.networks.mergin_backend.internal, true);
 assert.notEqual(model.networks.mergin_edge.internal, true);
-assert.notEqual(model.networks.worker_egress.internal, true);
+assert.equal(model.networks.worker_control.internal, true);
 assert.equal(model.networks.topomare_platform.external, true);
+assert.equal(model.networks.topomare_platform.name, "topomare-platform_backend");
+assert.equal(model.networks.media_control.external, true);
+assert.equal(model.networks.media_control.name, "topomare-platform_media-control");
+assert.equal(Object.hasOwn(model.networks, "worker_egress"), false);
 
 for (const name of ["init-db", "server", "celery-worker", "celery-beat", "intake-worker", "attachment-worker"]) {
   assert.equal(services[name].read_only, true, `${name} root filesystem`);
@@ -248,14 +275,22 @@ for (const forbidden of [
 assert.equal(services.database.environment.POSTGRES_PASSWORD_FILE, "/run/secrets/mergin-database-password");
 assert.ok(services.redis.command.includes("/run/secrets/mergin-redis.acl"));
 assert.equal(services.redis.command.includes("--requirepass"), false);
-assert.equal(services["intake-worker"].environment.TOPOMARE_MERGIN_ORIGIN, "https://rockdevmap.topomare.de");
+assert.equal(services["intake-worker"].environment.TOPOMARE_MERGIN_ORIGIN, "http://mergin-server:5000");
 assert.deepEqual(
   Object.keys(services["intake-worker"].networks).sort(),
-  ["topomare_platform", "worker_egress"],
+  ["topomare_platform", "worker_control"],
 );
 assert.deepEqual(
   Object.keys(services["attachment-worker"].networks).sort(),
-  ["topomare_platform", "worker_egress"],
+  ["media_control", "topomare_platform", "worker_control"],
+);
+assert.equal(
+  services["attachment-worker"].environment.TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN,
+  "http://mergin-server:5000",
+);
+assert.equal(
+  services["attachment-worker"].environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN,
+  "http://media-gateway:59090",
 );
 assert.equal(
   services["attachment-worker"].environment.TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE,
@@ -273,7 +308,11 @@ assert.deepEqual(attachmentSecretTargets, [
   "/run/secrets/mergin-protected-promotion-gateway-token",
   "/run/secrets/topomare-database-url",
 ]);
-assert.deepEqual(Object.keys(services.server.networks).sort(), ["mergin_backend", "mergin_edge"]);
+assert.deepEqual(
+  Object.keys(services.server.networks).sort(),
+  ["mergin_backend", "mergin_edge", "worker_control"],
+);
+assert.deepEqual(services.server.networks.worker_control.aliases, ["mergin-server"]);
 for (const name of ["database", "redis", "celery-worker", "celery-beat"]) {
   assert.deepEqual(Object.keys(services[name].networks), ["mergin_backend"]);
 }

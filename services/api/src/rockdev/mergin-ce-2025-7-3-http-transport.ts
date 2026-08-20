@@ -1187,8 +1187,18 @@ function parseBaseUrl(input: string | URL): URL {
     url.hostname.endsWith(".localhost") ||
     isIpv4Loopback(url.hostname) ||
     url.hostname === "[::1]";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    throw new TypeError("Mergin base URL must use HTTPS except on loopback");
+  const internalControl =
+    url.protocol === "http:" &&
+    url.hostname === "mergin-server" &&
+    url.port === "5000";
+  if (
+    url.protocol !== "https:" &&
+    !(url.protocol === "http:" && loopback) &&
+    !internalControl
+  ) {
+    throw new TypeError(
+      "Mergin base URL must use HTTPS except on loopback or the exact internal control origin",
+    );
   }
   if (url.username || url.password || url.search || url.hash || url.pathname !== "/") {
     throw new TypeError("Mergin base URL must be an origin without credentials or a path");

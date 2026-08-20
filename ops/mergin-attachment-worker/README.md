@@ -30,8 +30,12 @@ credential JSON, the source-only `MERGIN_IMPORT` gateway token, and the
 independent `MERGIN_PROTECTED_PROMOTION` token. The loader rejects shared
 inodes, equal credential values (including equal gateway-authority tokens), the
 normal reconciler database role, the normal reconciler CE credential, and a
-gateway origin equal to the CE origin. Secrets are never accepted directly in
-environment variables.
+CE or gateway origin other than the two exact internal control origins.
+Historical CE reads use `http://mergin-server:5000` on Mergin's internal
+`worker_control` network. Source and promotion calls use
+`http://media-gateway:59090` on Central's internal `media-control` network.
+The worker has no ordinary/public egress attachment. Secrets are never
+accepted directly in environment variables.
 
 Provisioning expects an owner-only session to create a one-row temporary table
 named `pg_temp.mergin_attachment_worker_password_input`, stream the new opaque

@@ -8,7 +8,7 @@ const MAX_SECRET_BYTES = 16 * 1024;
 const WorkerEnvironmentSchema = z
   .object({
     TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE: z.string().min(1),
-    TOPOMARE_MERGIN_ORIGIN: z.string().url(),
+    TOPOMARE_MERGIN_ORIGIN: z.literal("http://mergin-server:5000"),
     TOPOMARE_MERGIN_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
     TOPOMARE_MERGIN_READER_CREDENTIAL_FILE: z.string().min(1),
     TOPOMARE_MERGIN_WORKER_INSTANCE_ID: z

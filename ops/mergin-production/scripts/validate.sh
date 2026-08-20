@@ -52,8 +52,9 @@ required_values=(
   TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE
   TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE
   TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE
-  TOPOMARE_PLATFORM_NETWORK TOPOMARE_MERGIN_PROVIDER_NAMESPACE
-  TOPOMARE_MERGIN_WORKER_INSTANCE_ID TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN
+  TOPOMARE_PLATFORM_NETWORK TOPOMARE_MEDIA_CONTROL_NETWORK
+  TOPOMARE_MERGIN_PROVIDER_NAMESPACE TOPOMARE_MERGIN_WORKER_INSTANCE_ID
+  TOPOMARE_MERGIN_ATTACHMENT_PUBLIC_ORIGIN
   TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID
 )
 for name in "${required_values[@]}"; do require_value "${name}"; done
@@ -71,6 +72,12 @@ for name in MERGIN_POSTGRES_IMAGE MERGIN_REDIS_IMAGE TOPOMARE_NODE_BUILD_IMAGE \
   [[ "${value}" != *@sha256:0000000000000000000000000000000000000000000000000000000000000000 ]] || \
     die "${name} still uses the example zero digest"
 done
+[[ "${TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE}" =~ \
+  ^ghcr\.io/batestinha/topomare-mergin-intake-worker@sha256:[a-f0-9]{64}$ ]] ||
+  die 'TOPOMARE_MERGIN_INTAKE_WORKER_IMAGE must use the dedicated Batestinha GHCR package'
+[[ "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE}" =~ \
+  ^ghcr\.io/batestinha/topomare-mergin-attachment-worker@sha256:[a-f0-9]{64}$ ]] ||
+  die 'TOPOMARE_MERGIN_ATTACHMENT_WORKER_IMAGE must use the dedicated Batestinha GHCR package'
 
 node --input-type=module - "${MERGIN_PUBLIC_ORIGIN}" <<'NODE'
 const value = process.argv[2];
@@ -81,9 +88,15 @@ if (url.protocol !== "https:" || url.username || url.password || url.pathname !=
 NODE
 [[ "${MERGIN_PUBLIC_ORIGIN}" == 'https://rockdevmap.topomare.de' ]] ||
   die 'MERGIN_PUBLIC_ORIGIN must be https://rockdevmap.topomare.de'
-[[ "${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN}" == \
+[[ "${TOPOMARE_MERGIN_ATTACHMENT_PUBLIC_ORIGIN}" == \
    'https://rockdevphotos.topomare.de' ]] ||
-  die 'Mergin attachment gateway must be https://rockdevphotos.topomare.de'
+  die 'Mergin attachment public origin must be https://rockdevphotos.topomare.de'
+[[ "${TOPOMARE_PLATFORM_NETWORK}" == 'topomare-platform_backend' ]] ||
+  die 'TOPOMARE_PLATFORM_NETWORK must be the exact Central backend network'
+[[ "${TOPOMARE_MEDIA_CONTROL_NETWORK}" == 'topomare-platform_media-control' ]] ||
+  die 'TOPOMARE_MEDIA_CONTROL_NETWORK must be the exact Central media-control network'
+[[ "${TOPOMARE_PLATFORM_NETWORK}" != "${TOPOMARE_MEDIA_CONTROL_NETWORK}" ]] ||
+  die 'Central backend and media-control networks must be distinct'
 
 [[ "${MERGIN_HTTP_LOOPBACK_PORT}" =~ ^[0-9]+$ ]] &&
   (( MERGIN_HTTP_LOOPBACK_PORT >= 1024 && MERGIN_HTTP_LOOPBACK_PORT <= 65535 )) ||
@@ -120,14 +133,14 @@ if (!boundedInteger(poll, 250, 60_000) ||
 NODE
 
 node --input-type=module - \
-  "${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN}" "${MERGIN_PUBLIC_ORIGIN}" <<'NODE'
+  "${TOPOMARE_MERGIN_ATTACHMENT_PUBLIC_ORIGIN}" "${MERGIN_PUBLIC_ORIGIN}" <<'NODE'
 const [gatewayValue, merginValue] = process.argv.slice(2);
 const gateway = new URL(gatewayValue);
 if (gateway.protocol !== "https:" || gateway.username || gateway.password ||
     gatewayValue !== gateway.origin || gateway.pathname !== "/" ||
     gateway.search || gateway.hash ||
     gateway.origin === new URL(merginValue).origin) {
-  throw new Error("attachment gateway must be one distinct credential-free HTTPS origin");
+  throw new Error("attachment public origin must be one distinct credential-free HTTPS origin");
 }
 NODE
 

@@ -31,6 +31,75 @@ epoch before performing a state-changing step.
   through `../mergin-attachment-worker`, and provide database, historical CE
   reader, source-only `MERGIN_IMPORT`, and protected-promotion token files with
   distinct inodes and values.
+- The external-by-name networks `topomare-platform_backend` and
+  `topomare-platform_media-control` already exist and remain Docker-internal.
+  The latter contains the exact reviewed Central `media-gateway` service. The
+  Mergin release creates only its own internal `worker_control` network; neither
+  worker has an ordinary/public egress attachment. Inspect and retain the full
+  `docker network inspect` documents before starting a worker profile.
+
+The two disposable reports are commit-scoped release inputs, not evergreen
+certificates. Create both from the final clean release commit and retain them
+outside the checkout at new mode-`0600` paths:
+
+```bash
+umask 077
+release_commit="$(git rev-parse --verify HEAD)"
+MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL=1 \
+MERGIN_ACCEPTANCE_REPORT_PATH="/approved/evidence/mergin-native-${release_commit}.json" \
+  ops/mergin-acceptance/run.sh
+TOPOMARE_MERGIN_GATE_POSTGIS_IMAGE='postgis/postgis:16-3.4@sha256:REVIEWED_64_HEX_DIGEST' \
+MERGIN_PROVISIONING_GATE_REPORT_PATH="/approved/evidence/mergin-provisioning-${release_commit}.json" \
+  ops/mergin-production/provisioning-gate/run.sh
+
+release_tree="$(git rev-parse --verify "${release_commit}^{tree}")"
+package_lock_sha256="$(sha256sum package-lock.json | awk '{print $1}')"
+ops/mergin-production/scripts/verify-release-evidence.mjs \
+  "${release_commit}" "${release_tree}" "${package_lock_sha256}" \
+  "/approved/evidence/mergin-native-${release_commit}.json" \
+  "/approved/evidence/mergin-provisioning-${release_commit}.json" \
+  >"/approved/evidence/mergin-disposable-verification-${release_commit}.json"
+```
+
+The verifier rejects stale source identities, a native pass without the
+quiesced empty-target restore, incomplete provisioning or revocation evidence,
+symlinks, non-private report modes, and changed pins. Its successful output
+explicitly says `productionDeploymentAuthorized: false`: runtime assembly,
+physical client acceptance, and the coordinated production snapshot/restore
+remain separate gates.
+
+## Private empty-CE staging boundary
+
+An empty CE instance may be staged before physical client acceptance only as a
+loopback-only infrastructure rehearsal. This does not authorize DNS or gateway
+traffic, account/project provisioning, or either worker profile. Resolve the
+three configured bind paths first; each must be a newly created empty directory
+owned exactly as declared in the release environment. Stop if any path already
+exists with unexplained contents.
+
+After the source-bound native restore report passes, the worker candidates are
+published by digest, and `scripts/validate.sh` plus
+`scripts/smoke-worker-image.sh` pass against the protected release environment,
+the bounded private startup is:
+
+```bash
+docker compose --env-file /etc/topomare/mergin/release.env \
+  -f ops/mergin-production/compose.yaml up -d database redis
+docker compose --env-file /etc/topomare/mergin/release.env \
+  -f ops/mergin-production/compose.yaml --profile operator run --rm init-db
+docker compose --env-file /etc/topomare/mergin/release.env \
+  -f ops/mergin-production/compose.yaml up -d server celery-worker celery-beat
+curl --noproxy '*' --fail --silent --show-error --max-time 5 \
+  http://127.0.0.1:58300/config
+```
+
+Render the environment first and use its configured loopback port if it is not
+`58300`. Confirm the response reports CE `2025.6.2`, build
+`8e650d6ba51695ba3071b0a7ed34e864e1773aa8`, and self-registration disabled.
+The command intentionally omits `--profile polling` and
+`--profile attachments`. Keep `rockdevmap.topomare.de` and
+`rockdevphotos.topomare.de` on the closed gateway response throughout this
+stage.
 
 ## First initialization
 
@@ -157,7 +226,21 @@ nullable hints; the migration-026 importer is the only authoritative byte path.
 Before enabling polling, query the registered project and record its immutable
 local ID, provider namespace, upstream UUID, path, schema version, registrar,
 enabled state, and current cursor. Confirm the current upstream path resolves
-to that UUID. Start exactly one release of the worker:
+to that UUID. Retain the exact worker-network inventories first:
+
+```bash
+umask 077
+docker network inspect topomare-platform_backend \
+  > /approved/evidence/topomare-platform-backend-network.json
+docker network inspect topomare-platform_media-control \
+  > /approved/evidence/topomare-platform-media-control-network.json
+```
+
+Both retained documents must report `"Internal": true`; the media-control
+document must list the exact currently reviewed Central media-gateway
+container. Stop if either network is missing, not internal, ambiguously owned,
+or contains an unexpected member. Then start exactly one release of each
+worker:
 
 ```bash
 docker compose --env-file ops/mergin-production/.env \

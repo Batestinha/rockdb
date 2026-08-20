@@ -52,11 +52,23 @@ bootstrap-only Unix socket. If a run fails after Compose starts, `run.sh`
 prints redacted service status, container state, and bounded logs before it
 removes the disposable resources.
 
+The wrapper requires a clean Git checkout, archives the exact commit into a
+private read-only source tree, and executes the exercise only from that tree.
+The retained report binds the commit, tree, and package-lock digest and records
+the final clean-checkout attestation. A report is published exactly once, with
+mode `0600`, only after the requested exercise, optional restore rehearsal,
+source recheck, and resource teardown all succeed. A failed restore can never
+leave an earlier non-restore report at the requested destination.
+
 To retain the machine-readable evidence outside the disposable directory:
 
 ```bash
 MERGIN_ACCEPTANCE_REPORT_PATH=/tmp/mergin-acceptance-report.json ./run.sh
 ```
+
+The destination must be an absolute new path outside the checkout, below an
+existing non-symlink directory. The runner refuses to overwrite an existing
+file or follow a destination symlink.
 
 The retained report contains no password or bearer token. In restore mode it
 also records the backup-manifest digest and the exact successful quiescence,

@@ -196,7 +196,11 @@ services:
   server:
     <<: *mergin-service
     command: [server]
-    networks: [mergin_backend, mergin_edge]
+    networks:
+      mergin_backend: {}
+      mergin_edge: {}
+      worker_control:
+        aliases: [mergin-server]
     depends_on:
       database: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -237,7 +241,7 @@ services:
     user: ${TOPOMARE_MERGIN_WORKER_UID:?set worker UID}:${TOPOMARE_MERGIN_WORKER_GID:?set worker GID}
     environment:
       TOPOMARE_MERGIN_WORKER_DATABASE_URL_FILE: /run/secrets/topomare-database-url
-      TOPOMARE_MERGIN_ORIGIN: ${MERGIN_PUBLIC_ORIGIN:?set MERGIN_PUBLIC_ORIGIN}
+      TOPOMARE_MERGIN_ORIGIN: http://mergin-server:5000
       TOPOMARE_MERGIN_PROVIDER_NAMESPACE: ${TOPOMARE_MERGIN_PROVIDER_NAMESPACE:?set provider namespace}
       TOPOMARE_MERGIN_READER_CREDENTIAL_FILE: /run/secrets/mergin-reader-credential
       TOPOMARE_MERGIN_WORKER_INSTANCE_ID: ${TOPOMARE_MERGIN_WORKER_INSTANCE_ID:?set worker instance ID}
@@ -263,7 +267,7 @@ services:
         target: /run/secrets/mergin-reader-credential
         read_only: true
         bind: { selinux: z }
-    networks: [topomare_platform, worker_egress]
+    networks: [topomare_platform, worker_control]
     depends_on:
       server: { condition: service_healthy }
     read_only: true
@@ -286,10 +290,10 @@ services:
     user: ${TOPOMARE_MERGIN_ATTACHMENT_WORKER_UID:?set attachment worker UID}:${TOPOMARE_MERGIN_ATTACHMENT_WORKER_GID:?set attachment worker GID}
     environment:
       TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE: /run/secrets/topomare-database-url
-      TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: ${MERGIN_PUBLIC_ORIGIN:?set MERGIN_PUBLIC_ORIGIN}
+      TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: http://mergin-server:5000
       TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: ${TOPOMARE_MERGIN_PROVIDER_NAMESPACE:?set provider namespace}
       TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: /run/secrets/mergin-attachment-reader-credential
-      TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: ${TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN:?set source-image gateway origin}
+      TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: http://media-gateway:59090
       TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: /run/secrets/mergin-import-gateway-token
       TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: /run/secrets/mergin-protected-promotion-gateway-token
       TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: ${TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID:?set attachment worker instance ID}
@@ -320,7 +324,7 @@ services:
         target: /run/secrets/mergin-protected-promotion-gateway-token
         read_only: true
         bind: { selinux: z }
-    networks: [topomare_platform, worker_egress]
+    networks: [media_control, topomare_platform, worker_control]
     depends_on:
       server: { condition: service_healthy }
     read_only: true
@@ -342,8 +346,12 @@ networks:
     enable_ipv6: false
   mergin_edge:
     enable_ipv6: false
-  worker_egress:
+  worker_control:
+    internal: true
     enable_ipv6: false
   topomare_platform:
     external: true
     name: ${TOPOMARE_PLATFORM_NETWORK:?set TOPOMARE_PLATFORM_NETWORK}
+  media_control:
+    external: true
+    name: ${TOPOMARE_MEDIA_CONTROL_NETWORK:?set TOPOMARE_MEDIA_CONTROL_NETWORK}

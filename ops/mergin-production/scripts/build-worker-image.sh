@@ -19,12 +19,14 @@ set +a
   printf '%s\n' 'error: TOPOMARE_NODE_BUILD_IMAGE must be digest-pinned' >&2
   exit 1
 }
-[[ "${TOPOMARE_MERGIN_WORKER_BUILD_TAG:-}" =~ ^[^[:space:]@]+:[^[:space:]@]+$ ]] || {
-  printf '%s\n' 'error: TOPOMARE_MERGIN_WORKER_BUILD_TAG must be an explicit local build tag' >&2
+[[ "${TOPOMARE_MERGIN_WORKER_BUILD_TAG:-}" =~ \
+  ^ghcr\.io/batestinha/topomare-mergin-intake-worker:[a-z0-9][a-z0-9._-]{0,127}$ ]] || {
+  printf '%s\n' 'error: TOPOMARE_MERGIN_WORKER_BUILD_TAG must use the dedicated Batestinha GHCR package and an explicit tag' >&2
   exit 1
 }
-[[ "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG:-}" =~ ^[^[:space:]@]+:[^[:space:]@]+$ ]] || {
-  printf '%s\n' 'error: TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG must be an explicit local build tag' >&2
+[[ "${TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG:-}" =~ \
+  ^ghcr\.io/batestinha/topomare-mergin-attachment-worker:[a-z0-9][a-z0-9._-]{0,127}$ ]] || {
+  printf '%s\n' 'error: TOPOMARE_MERGIN_ATTACHMENT_WORKER_BUILD_TAG must use the dedicated Batestinha GHCR package and an explicit tag' >&2
   exit 1
 }
 
