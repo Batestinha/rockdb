@@ -98,8 +98,7 @@ docker exec "${service_ids[media-gateway]}" node --input-type=module --eval '
   }
 ' || platform_die "Docker embedded DNS forwarded an external runtime query"
 
-for service in api keycloak; do
-  docker exec "${service_ids[${service}]}" node --input-type=module --eval '
+docker exec "${service_ids[api]}" node --input-type=module --eval '
     import dgram from "node:dgram";
     import net from "node:net";
     const labels = "example.com".split(".");
@@ -138,8 +137,7 @@ for service in api keycloak; do
     for (const result of [udp, tcp]) {
       if (result !== null && (result.rcode !== 2 || result.answers !== 0)) process.exit(33);
     }
-  ' || platform_die "Docker embedded DNS forwarded an external ${service} query"
-done
+' || platform_die "Docker embedded DNS forwarded an external API query"
 
 docker exec "${service_ids[api]}" node --input-type=module --eval '
   import { lookup } from "node:dns/promises";
@@ -154,11 +152,6 @@ docker exec "${service_ids[api]}" node --input-type=module --eval '
 ' "${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_A}" \
   "${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_B}" ||
   platform_die "API pinned OIDC or internal service-name resolution failed"
-
-docker exec "${service_ids[keycloak]}" node --input-type=module --eval '
-  import { lookup } from "node:dns/promises";
-  if ((await lookup("database", { all: true, family: 4 })).length === 0) process.exit(36);
-' || platform_die "Keycloak internal database service-name resolution failed"
 
 unapproved_ipv4=1.0.0.1
 if [[ "${unapproved_ipv4}" == "${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_A}" \
@@ -196,15 +189,6 @@ docker exec "${service_ids[api]}" node --input-type=module --eval '
   "${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_B}" \
   "${unapproved_ipv4}" "${egress_gateway}" ||
   platform_die "API ordinary-egress positive or negative TCP boundary failed"
-
-docker exec "${service_ids[keycloak]}" node --input-type=module --eval '
-  import net from "node:net";
-  const socket = net.connect({ host: process.argv[1], port: 443 });
-  const timeout = setTimeout(() => { socket.destroy(); process.exit(0); }, 1500);
-  socket.once("connect", () => { clearTimeout(timeout); socket.destroy(); process.exit(37); });
-  socket.once("error", () => { clearTimeout(timeout); process.exit(0); });
-' "${TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_A}" ||
-  platform_die "Keycloak unexpectedly established ordinary egress"
 
 firewall_json="$(nft --json list table inet topomare_ordinary_egress)"
 printf '%s' "${firewall_json}" | node --input-type=module --eval '

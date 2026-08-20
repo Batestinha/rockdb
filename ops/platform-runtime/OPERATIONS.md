@@ -67,17 +67,25 @@ active `NetworkSettings.Ports` entries and loopback smoke.
    Rockdev cutover preflights.
 3. Record one capture-epoch manifest and take coordinated snapshots. Do not
    snapshot one component and let writes resume before the rest are captured.
-4. Start only Postgres. Run `provision-service-database-roles` first so existing
-   clusters create/adopt the exact runtime, Catalog publisher, and Mergin worker
+4. Start only Postgres. On an existing deployment, require a container
+   recreation, not a restart, so the inert external-DNS setting is effective.
+   Run `provision-service-database-roles` first so existing clusters
+   create/adopt the exact runtime, Catalog publisher, and Mergin worker
    logins and rotate them from the mounted credentials. Then run `migrate`,
    `provision-runtime-access`, `provision-media-retention-access`, and
    `reconcile-applications`, in that order. Review every receipt. Keep
    application and worker processes stopped until both role rotators have
    terminated stale sessions and the grants are complete.
-5. Install/validate the host-publication guard without restarting Docker, then
-   start Keycloak/API/web behind loopback. On an existing deployment, recreate
-   exactly `media-gateway`, `hub-web`, `catalog-web`, and `rockdev-web` after
-   the external bridge exists; a restart cannot add a network attachment.
+5. On an existing deployment, stop API and Keycloak before installing the
+   ordinary-egress guard; the new policy does not govern their old project
+   egress bridge. Install/validate both the host-publication and
+   ordinary-egress guards without restarting Docker, then start Keycloak/API/web
+   behind loopback. Recreate, rather than restart, exactly `keycloak`, `api`,
+   `media-retention-worker`, `media-gateway`, `hub-web`, `catalog-web`, and
+   `rockdev-web` in dependency-safe order after both external bridges exist.
+   Verify the old `${COMPOSE_PROJECT_NAME}_egress` network has zero members
+   before removing only that network. A restart cannot detach the old network,
+   attach the new one, replace DNS settings, or rewrite the API host pins.
    Run `validate.sh --require-running-bindings`, `smoke.sh`, and authenticated
    browser/API negative tests through a local exact-Host gateway route.
 6. Apply the already-approved signed identity ledger through the dedicated

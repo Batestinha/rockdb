@@ -227,6 +227,10 @@ account cannot read the complete credential set.
    applies `container_file_t:s0` only to the exact validated bind sources. This
    is required because the long bind API preserves `create_host_path:false`
    but does not reliably apply its `z`/`Z` request.
+   On an existing host, installing the guard does not constrain the old
+   Compose-managed egress bridge. Stop API and Keycloak first, then follow the
+   recreation and empty-old-network retirement sequence in
+   [ORDINARY-EGRESS.md](ORDINARY-EGRESS.md); a restart is insufficient.
 5. On a first installation only, create the exact one-use sentinel named in
    `TOPOMARE_POSTGRES_INITIALIZE_SENTINEL_FILE`, owned by the configured
    Postgres UID, mode `0600`, containing only

@@ -120,3 +120,24 @@ ordinary-egress bridge, has the fixed source address and exact host pins, and
 that Keycloak has no ordinary-egress attachment. Any missing boundary-test
 evidence is a release blocker, not permission to re-enable Docker's ordinary
 unrestricted network.
+
+## Existing-host adoption
+
+Installing this guard does not retroactively constrain a container attached to
+the old Compose-managed `${COMPOSE_PROJECT_NAME}_egress` bridge. Keep public
+maintenance active and stop the existing API and Keycloak before the first
+ordinary-egress installation. After both guards and external bridges validate:
+
+1. recreate Postgres before running the role/migration sequence so its inert
+   external-DNS setting is effective;
+2. recreate `keycloak`, `api`, `media-retention-worker`, `media-gateway`,
+   `hub-web`, `catalog-web`, and `rockdev-web` in dependency-safe order;
+3. run `validate.sh --require-running-bindings`, which requires Keycloak to have
+   no egress attachment and the API to be the sole fixed-address member of
+   `topomare-ordinary-egress`; and
+4. inspect the exact old `${COMPOSE_PROJECT_NAME}_egress` network and remove
+   only that network, only after its member set is empty.
+
+A container restart is insufficient: Docker retains its old network
+attachments, resolver settings and `/etc/hosts`. Do not reopen public traffic
+or delete the old network on name alone if any endpoint remains attached.
