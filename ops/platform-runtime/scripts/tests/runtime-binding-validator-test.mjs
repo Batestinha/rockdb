@@ -14,10 +14,16 @@ const specifications = [
   "catalog-web=8080/tcp@127.0.0.1:3211",
   "rockdev-web=8080/tcp@127.0.0.1:3212",
 ];
-const publicationServices = new Set(["media-gateway", "hub-web", "catalog-web", "rockdev-web"]);
+const publicationServices = new Set([
+  "keycloak",
+  "media-gateway",
+  "hub-web",
+  "catalog-web",
+  "rockdev-web",
+]);
 const expectedNetworks = new Map([
   ["database", [`${project}_backend`]],
-  ["keycloak", [`${project}_backend`]],
+  ["keycloak", [`${project}_backend`, "topomare-host-publication"]],
   ["api", [
     `${project}_backend`,
     `${project}_media-control`,
@@ -113,6 +119,13 @@ inactiveEffectivePort.find((inspection) =>
   .NetworkSettings.Ports["8080/tcp"] = null;
 assert.notEqual(validate(inactiveEffectivePort).status, 0,
   "validator accepted a requested but inactive engine port mapping");
+
+const inactiveKeycloakPort = structuredClone(inspections);
+inactiveKeycloakPort.find((inspection) =>
+  inspection.Config.Labels["com.docker.compose.service"] === "keycloak")
+  .NetworkSettings.Ports["8080/tcp"] = null;
+assert.notEqual(validate(inactiveKeycloakPort).status, 0,
+  "validator accepted an inactive Keycloak loopback mapping");
 
 const externalDns = structuredClone(inspections);
 externalDns.find((inspection) =>

@@ -126,11 +126,13 @@ node --input-type=module --eval '
   const networks = compose.slice(compose.lastIndexOf("\nnetworks:\n"));
   const exactCount = (haystack, needle) => haystack.split(needle).length - 1;
   if (!keycloak.includes("    dns: [127.0.0.1]\n")
-    || !keycloak.includes("    networks: [backend]\n") || keycloak.includes("egress")) {
+    || !keycloak.includes("    networks: [backend, host-publication]\n")
+    || keycloak.includes("ordinary-egress")) {
     throw new Error("normal Keycloak ordinary-egress boundary drifted");
   }
   if (!bootstrap.includes("    dns: [127.0.0.1]\n")
-    || !bootstrap.includes("    networks: [backend]\n") || bootstrap.includes("egress")) {
+    || !bootstrap.includes("    networks: [backend, host-publication]\n")
+    || bootstrap.includes("ordinary-egress")) {
     throw new Error("bootstrap Keycloak ordinary-egress boundary drifted");
   }
   if (!api.includes("    dns: [127.0.0.1]\n")

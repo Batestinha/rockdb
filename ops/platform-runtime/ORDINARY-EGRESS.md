@@ -25,6 +25,9 @@ disabled. A priority-before-Docker nftables chain drops every other forwarded
 flow and every new flow to the host.
 
 Keycloak and its bootstrap profile deliberately have no egress attachment.
+Their loopback-only HTTP and management listeners use the separate reply-only
+`topomare-host-publication` bridge because Docker does not activate published
+ports for a container attached only to the internal Postgres bridge.
 Enabling SMTP or an external identity provider is a later release change. It
 must add a distinct, source-identifiable path and exact reviewed destination
 policy with positive and negative tests; it must not broaden the API rule.

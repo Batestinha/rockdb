@@ -53,13 +53,14 @@ if (expectedByService.size !== bindingSpecifications.length) fail("duplicate exp
 const publicationOnlyServices = new Set([
   "catalog-web",
   "hub-web",
+  "keycloak",
   "media-gateway",
   "rockdev-web",
 ]);
 const externalDnsConstrainedServices = new Set(expectedByService.keys());
 const expectedNetworksByService = new Map([
   ["database", [`${projectName}_backend`]],
-  ["keycloak", [`${projectName}_backend`]],
+  ["keycloak", [`${projectName}_backend`, "topomare-host-publication"]],
   ["api", [
     `${projectName}_backend`,
     `${projectName}_media-control`,

@@ -516,6 +516,7 @@ printf '%s' "${rendered_json}" | node --input-type=module --eval '
   const model = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   const publication = model.networks?.["host-publication"];
   const expectedNetworks = new Map([
+    ["keycloak", ["backend", "host-publication"]],
     ["media-gateway", ["host-publication", "media-control"]],
     ["hub-web", ["frontend", "host-publication"]],
     ["catalog-web", ["frontend", "host-publication"]],

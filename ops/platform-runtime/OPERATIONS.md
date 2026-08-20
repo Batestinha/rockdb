@@ -54,7 +54,7 @@ mandatory DNS/TCP probes are defined in
 [ORDINARY-EGRESS.md](ORDINARY-EGRESS.md); absent probe evidence blocks release.
 The separate `topomare-host-publication` bridge is never ordinary egress: its
 versioned nftables guard, systemd-before-Docker ordering, disabled masquerade
-and inter-container communication, inert DNS upstream, exact four-member set,
+and inter-container communication, inert DNS upstream, exact five-member set,
 and live negative probes are mandatory. A requested `ports:` entry in rendered
 Compose is not evidence of publication; the release gate requires the matching
 active `NetworkSettings.Ports` entries and loopback smoke.

@@ -55,8 +55,9 @@ API -> exact `topomare-central-api` alias on the dedicated internal browser-cont
        only the climbing-ingest API and WABP operator console may join that named network;
        WABP pins its session/broker transport to `http://topomare-central-api:3200`
 retention worker -> private Postgres + the same isolated media-control network (no egress)
-media gateway + static web images -> dedicated host-publication bridge for loopback port mapping;
-                                     new container-originated host/external flows are dropped
+Keycloak + media gateway + static web images -> dedicated host-publication bridge for loopback
+                                                port mapping; new container-originated
+                                                host/external flows are dropped
 ```
 
 Postgres is never published. All runtime and management ports bind host
@@ -71,7 +72,7 @@ capability-free,
 and have `no-new-privileges`. No service mounts the Docker socket.
 
 Docker does not activate a published port for a container attached only to an
-`internal: true` bridge. The four otherwise-no-egress services therefore also
+`internal: true` bridge. The five running otherwise-no-egress services therefore also
 join the externally declared `topomare-host-publication` bridge. Its fixed
 `topomare-pub0` interface is guarded by an nftables table at a priority before
 Docker/firewalld: only conntrack **reply-direction** traffic is accepted, so a
@@ -82,6 +83,9 @@ to container loopback; even a direct UDP or TCP query to Docker's
 `127.0.0.11` resolver must return `SERVFAIL` with zero answers. The persistent
 systemd unit is a required dependency of future Docker starts, so a reboot
 cannot restore these containers before the guard.
+The normal and bootstrap Keycloak services use the same guarded publication
+path and are never run concurrently; the normal eight-service runtime therefore
+has exactly five members on this bridge.
 
 The API is the sole member of the separately guarded
 `topomare-ordinary-egress` bridge. Its fixed source address may reach only the
@@ -285,7 +289,7 @@ TOPOMARE_PLATFORM_ENV_FILE=ops/platform-runtime/.env \
 The running-binding gate reads `NetworkSettings.Ports`, not only the requested
 Compose model. It therefore fails if Docker records `HostConfig.PortBindings`
 but silently omits the active mapping. It also proves the exact seven
-loopback-only listeners, the four-member publication network, inert DNS
+loopback-only listeners, the five-member publication network, inert DNS
 upstream and live external-TCP/direct-embedded-DNS denial before any public
 gateway route is switched.
 

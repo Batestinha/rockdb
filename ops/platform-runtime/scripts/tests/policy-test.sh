@@ -572,7 +572,7 @@ if (!api || !keycloak || !worker || !gateway || !hub || !catalog || !rockdev
   || browserControlMembers.join(",") !== "api"
   || hostPublicationNetwork?.external !== true
   || hostPublicationNetwork?.name !== "topomare-host-publication"
-  || hostPublicationMembers.join(",") !== "catalog-web,hub-web,media-gateway,rockdev-web"
+  || hostPublicationMembers.join(",") !== "catalog-web,hub-web,keycloak,media-gateway,rockdev-web"
   || ordinaryEgressNetwork?.external !== true
   || ordinaryEgressNetwork?.name !== "topomare-ordinary-egress"
   || ordinaryEgressMembers.join(",") !== "api"
@@ -614,7 +614,7 @@ if (!api || !keycloak || !worker || !gateway || !hub || !catalog || !rockdev
     "auth.topomare.de=1.1.1.1",
     "auth.topomare.de=8.8.8.8",
   ])
-  || Object.keys(keycloak.networks ?? {}).join(",") !== "backend"
+  || Object.keys(keycloak.networks ?? {}).sort().join(",") !== "backend,host-publication"
   || JSON.stringify(keycloak.dns) !== JSON.stringify(["127.0.0.1"])
   || api.environment?.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN !== "http://media-gateway:59090"
   || api.environment?.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN !== "https://rockdevphotos.topomare.de"
