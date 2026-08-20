@@ -23,7 +23,10 @@ services:
       ROCKDB_HTTP_HOST: 0.0.0.0
       ROCKDB_HTTP_PORT: "3200"
       ROCKDB_PLATFORM_PROVIDER_ORIGIN: "${ROCKDB_PLATFORM_PROVIDER_ORIGIN:?set exact provider origin}"
-      ROCKDB_PLATFORM_PROVIDER_TOKEN_FILE: /run/secrets/platform-provider-token
+      ROCKDB_PLATFORM_OIDC_ISSUER: "${ROCKDB_PLATFORM_OIDC_ISSUER:?set canonical Platform OIDC issuer}"
+      ROCKDB_PLATFORM_OIDC_AUDIENCE: topomare-api
+      ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID: "${ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID:?set dedicated RockDB service client ID}"
+      ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE: /run/secrets/platform-provider-client-secret
       ROCKDB_ROCKDEV_EVIDENCE_ORIGIN: "${ROCKDB_ROCKDEV_EVIDENCE_ORIGIN:?set exact provider origin}"
       ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE: /run/secrets/rockdev-evidence-token
       ROCKDB_MEDIA_ORIGIN: http://media:3201
@@ -41,8 +44,8 @@ services:
         uid: "10001"
         gid: "10001"
         mode: 0400
-      - source: platform_provider_token
-        target: platform-provider-token
+      - source: platform_provider_oidc_client_secret
+        target: platform-provider-client-secret
         uid: "10001"
         gid: "10001"
         mode: 0400
@@ -294,8 +297,8 @@ secrets:
     file: "${ROCKDB_MIGRATOR_DATABASE_URL_SECRET_FILE:?set absolute private secret path}"
   reconciliation_database_url:
     file: "${ROCKDB_RECONCILIATION_DATABASE_URL_SECRET_FILE:?set absolute private secret path}"
-  platform_provider_token:
-    file: "${ROCKDB_PLATFORM_PROVIDER_TOKEN_SECRET_FILE:?set absolute private secret path}"
+  platform_provider_oidc_client_secret:
+    file: "${ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE:?set absolute private secret path}"
   rockdev_evidence_token:
     file: "${ROCKDB_ROCKDEV_EVIDENCE_TOKEN_SECRET_FILE:?set absolute private secret path}"
   rockdev_source_token:

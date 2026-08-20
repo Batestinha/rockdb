@@ -17,7 +17,12 @@ import {
 } from "../src/rockdev-evidence-provider.js";
 
 const TOKEN = "provider-token-that-is-at-least-thirty-two-bytes";
+const PLATFORM_ACCESS_TOKEN = `${"a".repeat(64)}.${"b".repeat(64)}.${"c".repeat(64)}`;
 const NOW = new Date("2026-08-20T12:00:00.000Z");
+
+function platformTokenProvider() {
+  return { getToken: vi.fn(async () => PLATFORM_ACCESS_TOKEN) };
+}
 
 describe("Platform authorization provider boundary", () => {
   it("accepts only fresh request-bound decisions and projects opaque actor evidence", async () => {
@@ -58,7 +63,7 @@ describe("Platform authorization provider boundary", () => {
     });
     const provider = new HttpPlatformAuthorizationProvider(
       "http://platform-provider:3100",
-      TOKEN,
+      platformTokenProvider(),
       1_000,
       300_000,
       fetchImplementation,
@@ -80,7 +85,7 @@ describe("Platform authorization provider boundary", () => {
   it("fails closed for an unbound decision", async () => {
     const provider = new HttpPlatformAuthorizationProvider(
       "http://platform-provider:3100",
-      TOKEN,
+      platformTokenProvider(),
       1_000,
       300_000,
       async (_url, init) => {
@@ -114,7 +119,7 @@ describe("Platform authorization provider boundary", () => {
   it("rejects an allowed actor whose credential kind is not request-bound", async () => {
     const provider = new HttpPlatformAuthorizationProvider(
       "http://platform-provider:3100",
-      TOKEN,
+      platformTokenProvider(),
       1_000,
       300_000,
       async (_url, init) => {

@@ -26,7 +26,7 @@ const releaseSecretFiles = [
   "ROCKDB_PUBLISHER_DATABASE_URL_SECRET_FILE",
   "ROCKDB_MIGRATOR_DATABASE_URL_SECRET_FILE",
   "ROCKDB_RECONCILIATION_DATABASE_URL_SECRET_FILE",
-  "ROCKDB_PLATFORM_PROVIDER_TOKEN_SECRET_FILE",
+  "ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE",
   "ROCKDB_ROCKDEV_EVIDENCE_TOKEN_SECRET_FILE",
   "ROCKDB_ROCKDEV_SOURCE_TOKEN_SECRET_FILE",
   "ROCKDB_MEDIA_COPY_TOKEN_SECRET_FILE",
@@ -120,6 +120,34 @@ export function validateReleaseEnvironment(environment, composeText, allowDocume
     assert(origin.protocol === "https:" && origin.origin === value && !origin.username && !origin.password,
       `${key} must be one credential-free exact HTTPS origin`);
   }
+
+  const oidcIssuerValue = environment.get("ROCKDB_PLATFORM_OIDC_ISSUER");
+  let oidcIssuer;
+  try {
+    oidcIssuer = new URL(oidcIssuerValue ?? "");
+  } catch {
+    throw new Error("ROCKDB_PLATFORM_OIDC_ISSUER must be one canonical HTTPS issuer");
+  }
+  assert(
+    oidcIssuer.protocol === "https:" &&
+      oidcIssuer.href.replace(/\/$/u, "") === oidcIssuerValue &&
+      oidcIssuer.pathname === "/realms/topomare" &&
+      !oidcIssuer.username &&
+      !oidcIssuer.password &&
+      !oidcIssuer.search &&
+      !oidcIssuer.hash,
+    "ROCKDB_PLATFORM_OIDC_ISSUER must be the canonical Topomare realm HTTPS issuer",
+  );
+  assert(
+    environment.get("ROCKDB_PLATFORM_OIDC_AUDIENCE") === "topomare-api",
+    "ROCKDB_PLATFORM_OIDC_AUDIENCE must be topomare-api",
+  );
+  assert(
+    /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u.test(
+      environment.get("ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID") ?? "",
+    ) && environment.get("ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID") !== "topomare-api",
+    "ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID must be one stable identifier",
+  );
 
   const decoderDigest = environment.get("ROCKDB_MEDIA_EXPECTED_PIXEL_DECODER_SHA256");
   assert(decoderDigest !== undefined && /^[a-f0-9]{64}$/u.test(decoderDigest),
@@ -232,6 +260,23 @@ export function validateComposeText(composeText) {
       assert(block.includes('restart: "no"'), `${service} must never restart automatically`);
     }
   }
+
+  const apiBlock = blocks.get("api") ?? "";
+  for (const boundary of [
+    'ROCKDB_PLATFORM_PROVIDER_ORIGIN: "${ROCKDB_PLATFORM_PROVIDER_ORIGIN:?set exact provider origin}"',
+    'ROCKDB_PLATFORM_OIDC_ISSUER: "${ROCKDB_PLATFORM_OIDC_ISSUER:?set canonical Platform OIDC issuer}"',
+    'ROCKDB_PLATFORM_OIDC_AUDIENCE: topomare-api',
+    'ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID: "${ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID:?set dedicated RockDB service client ID}"',
+    'ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE: /run/secrets/platform-provider-client-secret',
+    'source: platform_provider_oidc_client_secret',
+    'target: platform-provider-client-secret',
+  ]) {
+    assert(apiBlock.includes(boundary), `API is missing OIDC boundary: ${boundary}`);
+  }
+  assert(
+    !apiBlock.includes("ROCKDB_PLATFORM_PROVIDER_TOKEN"),
+    "API must not retain a static Platform provider token fallback",
+  );
 
   for (const requiredBoundary of [
     "internal: true",

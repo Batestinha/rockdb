@@ -41,6 +41,14 @@ The consumer schemas in this repository are strict mirrors used to fail closed
 at runtime. Cutover remains blocked until the owning repositories publish the
 same schema IDs and compatibility fixtures.
 
+RockDB authenticates to the Platform endpoint with its dedicated
+`topomare-rockdb-api-service` confidential client. It obtains short-lived
+client-credentials tokens from the canonical issuer, accepts only a sole
+`topomare-api` audience, exact service-client party, RS256 JWT, and bounded
+lifetime, and refreshes before expiry. No static production Platform JWT is
+stored or accepted as a fallback. The pinned owner fixture lives at
+`packages/contracts/fixtures/platform-request-authorization-v1.json`.
+
 ## Proposal and publication lifecycle
 
 Rockdev and Rockingest submit immutable envelopes. The authenticated actor must

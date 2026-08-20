@@ -51,7 +51,10 @@ services:
       ROCKDB_HTTP_HOST: 0.0.0.0
       ROCKDB_HTTP_PORT: "3200"
       ROCKDB_PLATFORM_PROVIDER_ORIGIN: "${ROCKDB_DEV_PLATFORM_PROVIDER_ORIGIN:-http://platform-provider:3100}"
-      ROCKDB_PLATFORM_PROVIDER_TOKEN_FILE: /run/development-secrets/platform-provider-token
+      ROCKDB_PLATFORM_OIDC_ISSUER: "${ROCKDB_DEV_PLATFORM_OIDC_ISSUER:-http://platform-provider:3100/realms/topomare}"
+      ROCKDB_PLATFORM_OIDC_AUDIENCE: topomare-api
+      ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID: "${ROCKDB_DEV_PLATFORM_PROVIDER_OIDC_CLIENT_ID:-topomare-rockdb-api-service}"
+      ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE: /run/development-secrets/platform-provider-client-secret
       ROCKDB_ROCKDEV_EVIDENCE_ORIGIN: "${ROCKDB_DEV_ROCKDEV_EVIDENCE_ORIGIN:-http://rockdev-provider:3300}"
       ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE: /run/development-secrets/rockdev-evidence-token
       ROCKDB_MEDIA_ORIGIN: http://media:3201
@@ -59,7 +62,7 @@ services:
       ROCKDB_PROVIDER_TIMEOUT_MS: "${ROCKDB_DEV_PROVIDER_TIMEOUT_MS:-5000}"
       ROCKDB_MEDIA_COPY_TIMEOUT_MS: "${ROCKDB_DEV_MEDIA_COPY_TIMEOUT_MS:-60000}"
     volumes:
-      - ./secrets/platform-provider-token:/run/development-secrets/platform-provider-token:ro
+      - ./secrets/platform-provider-client-secret:/run/development-secrets/platform-provider-client-secret:ro
       - ./secrets/rockdev-evidence-token:/run/development-secrets/rockdev-evidence-token:ro
       - ./secrets/media-copy-token:/run/development-secrets/media-copy-token:ro
     ports:

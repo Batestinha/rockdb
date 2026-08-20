@@ -43,6 +43,29 @@ const ServiceOriginSchema = z.string().url().superRefine((value, context) => {
   }
 });
 
+const OidcIssuerSchema = z.string().url().superRefine((value, context) => {
+  const url = new URL(value);
+  const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+  const dockerServiceName = /^[a-z][a-z0-9-]{0,62}$/u.test(url.hostname);
+  const canonical = url.href.replace(/\/$/u, "");
+  if (
+    value !== canonical ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !(
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && (loopback || dockerServiceName))
+    )
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "OIDC issuer must be a canonical credential-free HTTPS URL or private development URL",
+    });
+  }
+});
+
 const ConfigSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -51,7 +74,12 @@ const ConfigSchema = z
     ROCKDB_HTTP_HOST: z.string().min(1),
     ROCKDB_HTTP_PORT: z.coerce.number().int().min(1).max(65_535),
     ROCKDB_PLATFORM_PROVIDER_ORIGIN: ServiceOriginSchema,
-    ROCKDB_PLATFORM_PROVIDER_TOKEN_FILE: z.string().min(1),
+    ROCKDB_PLATFORM_OIDC_ISSUER: OidcIssuerSchema,
+    ROCKDB_PLATFORM_OIDC_AUDIENCE: z.literal("topomare-api"),
+    ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u),
+    ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     ROCKDB_ROCKDEV_EVIDENCE_ORIGIN: ServiceOriginSchema,
     ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE: z.string().min(1),
     ROCKDB_MEDIA_ORIGIN: ServiceOriginSchema,
@@ -102,7 +130,13 @@ export interface RockdbConfig {
   httpHost: string;
   httpPort: number;
   providerTimeoutMs: number;
-  platformProvider: { origin: string; token: string };
+  platformProvider: {
+    origin: string;
+    oidcIssuer: string;
+    oidcAudience: "topomare-api";
+    oidcClientId: string;
+    oidcClientSecret: string;
+  };
   rockdevEvidenceProvider: { origin: string; token: string };
   media: { origin: string; token: string; timeoutMs: number };
 }
@@ -117,10 +151,26 @@ export async function loadConfig(
   }
   if (
     production &&
-    [parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN, parsed.ROCKDB_ROCKDEV_EVIDENCE_ORIGIN]
+    [
+      parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
+      parsed.ROCKDB_ROCKDEV_EVIDENCE_ORIGIN,
+      parsed.ROCKDB_PLATFORM_OIDC_ISSUER,
+    ]
       .some((origin) => new URL(origin).protocol !== "https:")
   ) {
-    throw new Error("production Platform and Rockdev providers require HTTPS origins");
+    throw new Error("production Platform, OIDC, and Rockdev providers require HTTPS origins");
+  }
+  if (
+    production &&
+    new URL(parsed.ROCKDB_PLATFORM_OIDC_ISSUER).pathname !== "/realms/topomare"
+  ) {
+    throw new Error("production OIDC issuer must be the Topomare realm");
+  }
+  if (
+    parsed.ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID ===
+    parsed.ROCKDB_PLATFORM_OIDC_AUDIENCE
+  ) {
+    throw new Error("Platform service client must differ from its resource audience");
   }
   if (production) {
     const readDatabase = databaseIdentity(parsed.ROCKDB_DATABASE_URL);
@@ -132,12 +182,18 @@ export async function loadConfig(
       throw new Error("production read and publisher database roles must be distinct");
     }
   }
-  const [platformToken, rockdevToken, mediaToken] = await Promise.all([
-    readSecret(parsed.ROCKDB_PLATFORM_PROVIDER_TOKEN_FILE, production),
+  const [platformClientSecret, rockdevToken, mediaToken] = await Promise.all([
+    readSecret(
+      parsed.ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE,
+      production,
+    ),
     readSecret(parsed.ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE, production),
     readSecret(parsed.ROCKDB_MEDIA_COPY_TOKEN_FILE, production),
   ]);
-  if (production && new Set([platformToken, rockdevToken, mediaToken]).size !== 3) {
+  if (
+    production &&
+    new Set([platformClientSecret, rockdevToken, mediaToken]).size !== 3
+  ) {
     throw new Error("production provider and media credentials must be pairwise distinct");
   }
   return {
@@ -149,7 +205,10 @@ export async function loadConfig(
     providerTimeoutMs: parsed.ROCKDB_PROVIDER_TIMEOUT_MS,
     platformProvider: {
       origin: parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
-      token: platformToken,
+      oidcIssuer: parsed.ROCKDB_PLATFORM_OIDC_ISSUER,
+      oidcAudience: parsed.ROCKDB_PLATFORM_OIDC_AUDIENCE,
+      oidcClientId: parsed.ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID,
+      oidcClientSecret: platformClientSecret,
     },
     rockdevEvidenceProvider: {
       origin: parsed.ROCKDB_ROCKDEV_EVIDENCE_ORIGIN,

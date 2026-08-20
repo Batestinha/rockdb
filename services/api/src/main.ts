@@ -1,6 +1,7 @@
 import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
 import { loadConfig } from "./config.js";
 import { createDatabasePool } from "./database.js";
+import { OidcClientCredentialsTokenProvider } from "./oidc-client-credentials-token-provider.js";
 import { HttpPlatformAuthorizationProvider } from "./platform-authorization-provider.js";
 import { HttpRockdevEvidenceProvider } from "./rockdev-evidence-provider.js";
 import { createServer } from "./server.js";
@@ -8,9 +9,16 @@ import { createServer } from "./server.js";
 const config = await loadConfig();
 const readPool = createDatabasePool(config.databaseUrl);
 const writePool = createDatabasePool(config.publisherDatabaseUrl);
+const platformAccessToken = new OidcClientCredentialsTokenProvider({
+  issuer: config.platformProvider.oidcIssuer,
+  audience: config.platformProvider.oidcAudience,
+  clientId: config.platformProvider.oidcClientId,
+  clientSecret: config.platformProvider.oidcClientSecret,
+  timeoutMs: config.providerTimeoutMs,
+});
 const platformAuthorization = new HttpPlatformAuthorizationProvider(
   config.platformProvider.origin,
-  config.platformProvider.token,
+  platformAccessToken,
   config.providerTimeoutMs,
 );
 const rockdevEvidence = new HttpRockdevEvidenceProvider(

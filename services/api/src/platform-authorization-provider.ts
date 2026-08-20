@@ -10,8 +10,13 @@ import {
 } from "@topomare/rockdb-contracts";
 import { z } from "zod";
 import { readBoundedResponseText } from "./bounded-response.js";
+import type { BearerTokenProvider } from "./oidc-client-credentials-token-provider.js";
 
-const ProviderTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
+const ProviderTokenSchema = z
+  .string()
+  .min(128)
+  .max(8_192)
+  .regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u);
 
 export type PlatformCredential = z.infer<typeof PlatformRequestCredentialV1Schema>;
 
@@ -78,18 +83,16 @@ function uniqueSorted<T extends string>(values: T[]): T[] {
 
 export class HttpPlatformAuthorizationProvider implements PlatformAuthorizationProvider {
   readonly #origin: string;
-  readonly #authorization: string;
 
   constructor(
     origin: string,
-    token: string,
+    private readonly tokenProvider: BearerTokenProvider,
     private readonly timeoutMs: number,
     private readonly maximumEvidenceTtlMs = 300_000,
     private readonly fetchImplementation: typeof fetch = fetch,
     private readonly now: () => Date = () => new Date(),
   ) {
     this.#origin = RockdbServiceOriginSchema.parse(origin);
-    this.#authorization = `Bearer ${ProviderTokenSchema.parse(token)}`;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 30_000) {
       throw new Error("platform provider timeout must be from 250 to 30000 milliseconds");
     }
@@ -117,13 +120,16 @@ export class HttpPlatformAuthorizationProvider implements PlatformAuthorizationP
     });
     let response: Response;
     try {
+      const token = ProviderTokenSchema.parse(
+        await this.tokenProvider.getToken(),
+      );
       response = await this.fetchImplementation(
         `${this.#origin}/internal/v1/request-authorization`,
         {
           method: "POST",
           redirect: "error",
           headers: {
-            authorization: this.#authorization,
+            authorization: `Bearer ${token}`,
             "content-type": "application/json",
             accept: "application/json",
           },

@@ -43,10 +43,18 @@ release environment:
 - one reconciliation-evidence volume whose root is mode `0700` and owned by
   `10002:10002`;
 - distinct read, write, migrator, and reconciliation PostgreSQL credentials;
-- five provider/media bearer-token files. The API and media copies of the
+- one dedicated Platform OIDC client-secret file and four provider/media
+  bearer-token files. The API and media copies of the
   catalog-copy credential contain the same reviewed value but are separate
   files owned by UID 10001 and UID 10002 respectively; all other values are
   distinct.
+
+The Platform service secret belongs only to the dedicated
+`topomare-rockdb-api-service` confidential client. The API obtains short-lived
+client-credentials JWTs from the canonical issuer, validates their sole
+`topomare-api` audience and exact authorized party, caches them only until the
+early-refresh boundary, and never persists them. A token endpoint failure
+fails authorization closed; there is no static production token fallback.
 
 Every secret path must be absolute, non-symlink, single-line, at most 4096
 bytes, mode `0400`, and owned by the numeric UID that consumes it. Compose
