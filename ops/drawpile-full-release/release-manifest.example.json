@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "release": "topomare-drawpile-full",
+  "version": "1.0.0-precutover.1",
+  "releaseDecision": "NOT_ACCEPTED",
+  "sources": {
+    "central": {
+      "commit": "44c4bf05a2df9ea07f92693c25714c609a662cdc",
+      "tree": "1c6db971aeafb5c5d5ef338df60da28ca9af3c6d"
+    },
+    "drawpileFork": {
+      "commit": "0a0b6fe3e592aac7ada8882614a94b4eaa73bb3b",
+      "tree": "03c1fc7320a424b8130e35b8b6300d35087838e6",
+      "upstreamTag": "2.3.0",
+      "upstreamCommit": "ff243e30e25f5ee08b6d5e750a00b33e114ef8b9"
+    }
+  },
+  "images": [
+    { "role": "api", "reference": "MISSING", "imageId": "MISSING", "sizeBytes": 0, "user": "MISSING" },
+    { "role": "drawpile-command-agent", "reference": "MISSING", "imageId": "MISSING", "sizeBytes": 0, "user": "10001:10001" },
+    { "role": "drawpile-export-agent", "reference": "MISSING", "imageId": "MISSING", "sizeBytes": 0, "user": "MISSING" },
+    { "role": "drawpile-native", "reference": "MISSING", "imageId": "MISSING", "sizeBytes": 0, "user": "10001:10001" },
+    { "role": "drawpile-outbox-worker", "reference": "MISSING", "imageId": "MISSING", "sizeBytes": 0, "user": "MISSING" },
+    { "role": "drawpile-server", "reference": "MISSING", "imageId": "MISSING", "sizeBytes": 0, "user": "10001:10001" },
+    { "role": "media-gateway", "reference": "MISSING", "imageId": "MISSING", "sizeBytes": 0, "user": "MISSING" },
+    { "role": "rockdev-web", "reference": "MISSING", "imageId": "MISSING", "sizeBytes": 0, "user": "MISSING" }
+  ],
+  "browser": {
+    "origin": "https://rockdevdraw.topomare.de",
+    "clientUrl": "https://rockdevdraw.topomare.de/drawpile/",
+    "websocketUrl": "wss://rockdevdraw.topomare.de/drawpile-web/ws",
+    "authPageUrl": "https://rockdevdraw.topomare.de/drawpile-auth/",
+    "manifestUrl": "https://rockdevdraw.topomare.de/drawpile/deployment-manifest.json",
+    "manifestSha256": "MISSING",
+    "artifactCount": 0,
+    "artifactsComplete": false,
+    "connectSrc": ["'self'"]
+  },
+  "gateway": {
+    "mediaGatewayImageRole": "media-gateway",
+    "authority": "DRAWPILE_EXPORT_WRITE",
+    "writePath": "/v1/source-images/drawpile-export/:requestId",
+    "requestBinding": "SourceImageWriteRequestV1",
+    "receiptBinding": "SourceImageReceiptV1",
+    "canonicalPngObjectKeyConstraint": "rockdev_drawing_export_png_canonical_object_key"
+  },
+  "dataPreflight": {
+    "legacySessionFileCount": 0,
+    "centralDrawingDocumentCount": 0,
+    "centralExportJobCount": 0,
+    "centralExportBundleCount": 0,
+    "centralExportArtifactCount": 0,
+    "checkedAt": "2026-08-20T01:46:00.000Z"
+  },
+  "snapshots": {
+    "epochId": "MISSING",
+    "services": ["central-postgres", "drawpile-state", "keycloak", "media-gateway-storage"],
+    "restoreReceiptSha256": "MISSING"
+  },
+  "evidence": [
+    { "kind": "browser-source-policy", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "browser-artifact-inventory", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "browser-interactive-auth", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "native-durability", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "server-account-policy", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "websocket-origin-and-real-ip", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "provision-route-crash-replay", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "export-replay-known-answer", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "drawpile-export-write-receipt", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "catalog-copy-rehearsal", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "orphan-object-reconciliation", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "coordinated-backup-restore", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" },
+    { "kind": "live-negative-matrix", "status": "NOT_RUN", "performedAt": "MISSING", "reviewedBy": "MISSING", "receiptPath": "MISSING", "receiptSha256": "MISSING" }
+  ],
+  "approval": {
+    "status": "NOT_ACCEPTED",
+    "reviewedBy": "MISSING",
+    "acceptedAt": "MISSING"
+  }
+}
