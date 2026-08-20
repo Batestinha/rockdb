@@ -98,6 +98,15 @@ run_mergin_sql_test db/tests/026_mergin_attachment_import.sql
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username topomare_test --dbname topomare_test --no-psqlrc \
   < db/tests/027_drawpile_png_object_key.sql
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username topomare_test --dbname topomare_test --no-psqlrc \
+  < db/tests/028_catalog_media_source_locator.sql
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username topomare_test --dbname topomare_test --no-psqlrc \
+  < db/tests/029_catalog_media_reconciliation.sql
+npm run catalog-media:test-engine-closure
+npm run catalog-media:test-database-access-policy
+npm run catalog-media:test-quiescence-policy
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --dry-run
 TOPOMARE_DATABASE_URL="$database_url" npm run drawpile:provision-identities -- --check
 TOPOMARE_TEST_DATABASE_URL="$database_url" npm run test:integration

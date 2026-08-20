@@ -24,6 +24,10 @@
     "iam:reconcile-applications": "tsx scripts/reconcile-application-registry.ts",
     "drawpile:provision-identities": "tsx scripts/provision-drawpile-identities.ts",
     "mergin:provision": "tsx scripts/provision-mergin-accounts-and-projects.ts",
+    "catalog-media:reconcile": "tsx scripts/catalog-media-reconciliation.ts",
+    "catalog-media:test-engine-closure": "node --test ops/catalog-media-reconciliation/engine-closure.test.mjs",
+    "catalog-media:test-database-access-policy": "node --test ops/catalog-media-reconciliation/database-access-policy.test.mjs",
+    "catalog-media:test-quiescence-policy": "node --test ops/catalog-media-reconciliation/quiescence-policy.test.mjs",
     "dev:api": "npm --workspace @topomare/api run dev"
   },
   "dependencies": {
