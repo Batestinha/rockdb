@@ -1,0 +1,13 @@
+[Unit]
+Description=Topomare ordinary-container egress firewall
+After=local-fs.target firewalld.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+Environment=TOPOMARE_PLATFORM_ENV_FILE=/etc/topomare/platform-runtime.env
+ExecStart=/usr/local/libexec/topomare-platform/scripts/ordinary-egress.sh apply
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

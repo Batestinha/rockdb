@@ -47,6 +47,10 @@ fi
 if [[ "${test_disposable}" != 1 ]]; then
   "${script_dir}/host-publication.sh" validate >/dev/null
 fi
+"${script_dir}/ordinary-egress.sh" validate-config >/dev/null
+if [[ "${test_disposable}" != 1 ]]; then
+  "${script_dir}/ordinary-egress.sh" validate >/dev/null
+fi
 
 [[ "${TOPOMARE_API_LOOPBACK_PORT:-}" == 13200 ]] ||
   platform_die "API host-loopback port must be 13200 for the versioned gateway"

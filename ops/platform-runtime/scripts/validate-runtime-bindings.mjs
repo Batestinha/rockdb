@@ -1,4 +1,5 @@
 import process from "node:process";
+import { isIPv4 } from "node:net";
 
 function fail(message) {
   process.stderr.write(`error: effective runtime binding validation failed: ${message}\n`);
@@ -27,8 +28,23 @@ function activeBindings(bindingMap) {
   }).sort();
 }
 
-const [projectName, networkContainersJson, ...bindingSpecifications] = process.argv.slice(2);
-if (!projectName || !networkContainersJson || bindingSpecifications.length === 0) {
+const [
+  projectName,
+  publicationNetworkContainersJson,
+  egressNetworkContainersJson,
+  oidcIpv4A,
+  oidcIpv4B,
+  ...bindingSpecifications
+] = process.argv.slice(2);
+if (
+  !projectName ||
+  !publicationNetworkContainersJson ||
+  !egressNetworkContainersJson ||
+  !isIPv4(oidcIpv4A ?? "") ||
+  !isIPv4(oidcIpv4B ?? "") ||
+  oidcIpv4A === oidcIpv4B ||
+  bindingSpecifications.length === 0
+) {
   fail("validator invocation is incomplete");
 }
 
@@ -40,14 +56,15 @@ const publicationOnlyServices = new Set([
   "media-gateway",
   "rockdev-web",
 ]);
+const externalDnsConstrainedServices = new Set(expectedByService.keys());
 const expectedNetworksByService = new Map([
   ["database", [`${projectName}_backend`]],
-  ["keycloak", [`${projectName}_backend`, `${projectName}_egress`]],
+  ["keycloak", [`${projectName}_backend`]],
   ["api", [
     `${projectName}_backend`,
-    `${projectName}_egress`,
     `${projectName}_media-control`,
     "topomare-browser-control",
+    "topomare-ordinary-egress",
   ]],
   ["media-gateway", [`${projectName}_media-control`, "topomare-host-publication"]],
   ["media-retention-worker", [`${projectName}_backend`, `${projectName}_media-control`]],
@@ -98,14 +115,34 @@ for (const [service, expected] of expectedByService) {
   if (hasPublicationNetwork !== publicationOnlyServices.has(service)) {
     fail(`host-publication membership drifted for ${service}`);
   }
-  if (publicationOnlyServices.has(service)
+  if (externalDnsConstrainedServices.has(service)
     && JSON.stringify(inspection.HostConfig?.Dns) !== JSON.stringify(["127.0.0.1"])) {
     fail(`external DNS forwarding is not disabled for ${service}`);
   }
+  if (service === "api") {
+    if (networks["topomare-ordinary-egress"]?.IPAddress !== "172.30.253.2") {
+      fail("API ordinary-egress source address drifted");
+    }
+    const hostPins = inspection.HostConfig?.ExtraHosts;
+    if (!Array.isArray(hostPins) || hostPins.length !== 2) {
+      fail("API OIDC host pins drifted");
+    }
+    const pinnedAddresses = hostPins.map((entry) => {
+      const match = /^auth\.topomare\.de(?::|=)(\d+\.\d+\.\d+\.\d+)$/u.exec(entry);
+      if (!match) fail("API OIDC host pin shape drifted");
+      return match[1];
+    }).sort();
+    if (JSON.stringify(pinnedAddresses) !== JSON.stringify([oidcIpv4A, oidcIpv4B].sort())) {
+      fail("API OIDC host pin addresses drifted");
+    }
+  } else if ((inspection.HostConfig?.ExtraHosts ?? []).some((entry) =>
+    entry.startsWith("auth.topomare.de:") || entry.startsWith("auth.topomare.de="))) {
+    fail(`OIDC host pin leaked to ${service}`);
+  }
 }
 
-const networkContainers = JSON.parse(networkContainersJson);
-const actualMemberIds = Object.keys(networkContainers).sort();
+const publicationNetworkContainers = JSON.parse(publicationNetworkContainersJson);
+const actualMemberIds = Object.keys(publicationNetworkContainers).sort();
 const expectedMemberIds = [...publicationOnlyServices]
   .map((service) => inspectionsByService.get(service)?.Id)
   .sort();
@@ -113,4 +150,13 @@ if (JSON.stringify(actualMemberIds) !== JSON.stringify(expectedMemberIds)) {
   fail("host-publication network has an unexpected member set");
 }
 
-process.stdout.write("effective loopback bindings and publication-only isolation validated\n");
+const egressNetworkContainers = JSON.parse(egressNetworkContainersJson);
+const apiId = inspectionsByService.get("api")?.Id;
+if (
+  JSON.stringify(Object.keys(egressNetworkContainers).sort()) !== JSON.stringify([apiId]) ||
+  egressNetworkContainers[apiId]?.IPv4Address !== "172.30.253.2/29"
+) {
+  fail("ordinary-egress network does not have the exact API-only member set");
+}
+
+process.stdout.write("effective loopback bindings, publication isolation and API-only egress validated\n");

@@ -49,6 +49,9 @@ commit and one versioned deployment manifest:
 The host firewall or an authenticated egress proxy must also constrain the
 ordinary Docker egress network to reviewed OIDC, media, Mergin, mail, and map
 destinations. The Compose network by itself is not an egress allowlist.
+The reduced launch's API-only decision, literal-address rotation procedure and
+mandatory DNS/TCP probes are defined in
+[ORDINARY-EGRESS.md](ORDINARY-EGRESS.md); absent probe evidence blocks release.
 The separate `topomare-host-publication` bridge is never ordinary egress: its
 versioned nftables guard, systemd-before-Docker ordering, disabled masquerade
 and inter-container communication, inert DNS upstream, exact four-member set,

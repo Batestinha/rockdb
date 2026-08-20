@@ -97,6 +97,8 @@ sed \
   -e "s/^TOPOMARE_MEDIA_GATEWAY_GID=.*/TOPOMARE_MEDIA_GATEWAY_GID=$(id -g)/" \
   -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_UID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_UID=$(id -u)/" \
   -e "s/^TOPOMARE_MEDIA_RETENTION_WORKER_GID=.*/TOPOMARE_MEDIA_RETENTION_WORKER_GID=$(id -g)/" \
+  -e 's/^TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_A=.*/TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_A=1.1.1.1/' \
+  -e 's/^TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_B=.*/TOPOMARE_ORDINARY_EGRESS_OIDC_IPV4_B=8.8.8.8/' \
   -e 's/^TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=.*/TOPOMARE_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256=b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264/' \
   -e 's|00000000-0000-4000-8000-000000000001|018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a|' \
   "${runtime_dir}/.env.example" >"${fixture_env}"
@@ -107,6 +109,7 @@ TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" "${runtime_dir}/scripts/render-realm
 TOPOMARE_RUNTIME_TEST_DISPOSABLE=1 TOPOMARE_PLATFORM_ENV_FILE="${fixture_env}" \
   "${runtime_dir}/scripts/validate.sh" >/dev/null
 node "${runtime_dir}/scripts/tests/runtime-binding-validator-test.mjs" >/dev/null
+"${runtime_dir}/scripts/tests/ordinary-egress-policy-test.sh" >/dev/null
 
 layout_root="${test_dir}/installed-host-publication"
 layout_runtime="${layout_root}/usr/local/libexec/topomare-platform"
@@ -498,6 +501,7 @@ import { readFile } from "node:fs/promises";
 const model = JSON.parse(await readFile(process.argv[2], "utf8"));
 const expectedFixtureUser = process.argv[3];
 const api = model.services?.api;
+const keycloak = model.services?.keycloak;
 const worker = model.services?.["media-retention-worker"];
 const gateway = model.services?.["media-gateway"];
 const hub = model.services?.["hub-web"];
@@ -508,6 +512,7 @@ const retentionRoleProvisioner = model.services?.["provision-media-retention-acc
 const mediaControlNetwork = model.networks?.["media-control"];
 const browserControlNetwork = model.networks?.["browser-control"];
 const hostPublicationNetwork = model.networks?.["host-publication"];
+const ordinaryEgressNetwork = model.networks?.egress;
 const mediaControlMembers = Object.entries(model.services ?? {})
   .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "media-control"))
   .map(([name]) => name)
@@ -518,6 +523,10 @@ const browserControlMembers = Object.entries(model.services ?? {})
   .sort();
 const hostPublicationMembers = Object.entries(model.services ?? {})
   .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "host-publication"))
+  .map(([name]) => name)
+  .sort();
+const ordinaryEgressMembers = Object.entries(model.services ?? {})
+  .filter(([, service]) => Object.hasOwn(service.networks ?? {}, "egress"))
   .map(([name]) => name)
   .sort();
 const expectedGatewayMounts = new Map([
@@ -555,7 +564,7 @@ if (
 ) {
   throw new Error("Central operator-console origin policy drifted");
 }
-if (!api || !worker || !gateway || !hub || !catalog || !rockdev
+if (!api || !keycloak || !worker || !gateway || !hub || !catalog || !rockdev
   || mediaControlNetwork?.internal !== true
   || mediaControlMembers.join(",") !== "api,media-gateway,media-retention-worker"
   || browserControlNetwork?.internal !== true
@@ -564,6 +573,11 @@ if (!api || !worker || !gateway || !hub || !catalog || !rockdev
   || hostPublicationNetwork?.external !== true
   || hostPublicationNetwork?.name !== "topomare-host-publication"
   || hostPublicationMembers.join(",") !== "catalog-web,hub-web,media-gateway,rockdev-web"
+  || ordinaryEgressNetwork?.external !== true
+  || ordinaryEgressNetwork?.name !== "topomare-ordinary-egress"
+  || ordinaryEgressMembers.join(",") !== "api"
+  || Object.values(model.services ?? {}).some((service) =>
+    JSON.stringify(service.dns) !== JSON.stringify(["127.0.0.1"]))
   || !serviceRoleProvisioner || serviceRoleProvisioner.read_only !== true
   || serviceRoleProvisioner.privileged === true
   || serviceRoleProvisioner.ports !== undefined
@@ -594,7 +608,14 @@ if (!api || !worker || !gateway || !hub || !catalog || !rockdev
   || !worker.security_opt?.includes("no-new-privileges:true")
   || Object.keys(api.networks ?? {}).sort().join(",") !== "backend,browser-control,egress,media-control"
   || api.networks?.["browser-control"]?.aliases?.join(",") !== "topomare-central-api"
-  || api.extra_hosts !== undefined
+  || api.networks?.egress?.ipv4_address !== "172.30.253.2"
+  || JSON.stringify(api.dns) !== JSON.stringify(["127.0.0.1"])
+  || JSON.stringify(api.extra_hosts) !== JSON.stringify([
+    "auth.topomare.de=1.1.1.1",
+    "auth.topomare.de=8.8.8.8",
+  ])
+  || Object.keys(keycloak.networks ?? {}).join(",") !== "backend"
+  || JSON.stringify(keycloak.dns) !== JSON.stringify(["127.0.0.1"])
   || api.environment?.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN !== "http://media-gateway:59090"
   || api.environment?.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN !== "https://rockdevphotos.topomare.de"
   || api.environment?.TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN !== "http://media-gateway:59090"
@@ -615,7 +636,7 @@ if (!api || !worker || !gateway || !hub || !catalog || !rockdev
   || !apiCatalogCopyMountComplies
   || !gatewayMountsComply
   || JSON.stringify(model).includes("/var/run/docker.sock")) {
-  throw new Error("operator, runtime, or host-publication Compose isolation drifted");
+  throw new Error("operator, runtime, publication, or ordinary-egress Compose isolation drifted");
 }
 NODE
 

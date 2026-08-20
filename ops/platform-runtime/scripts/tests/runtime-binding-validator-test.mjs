@@ -17,12 +17,12 @@ const specifications = [
 const publicationServices = new Set(["media-gateway", "hub-web", "catalog-web", "rockdev-web"]);
 const expectedNetworks = new Map([
   ["database", [`${project}_backend`]],
-  ["keycloak", [`${project}_backend`, `${project}_egress`]],
+  ["keycloak", [`${project}_backend`]],
   ["api", [
     `${project}_backend`,
-    `${project}_egress`,
     `${project}_media-control`,
     "topomare-browser-control",
+    "topomare-ordinary-egress",
   ]],
   ["media-gateway", [`${project}_media-control`, "topomare-host-publication"]],
   ["media-retention-worker", [`${project}_backend`, `${project}_media-control`]],
@@ -43,6 +43,8 @@ function parsedBindings(specification) {
   return ports;
 }
 
+const oidcAddresses = ["1.1.1.1", "8.8.8.8"];
+const dnsConstrainedServices = new Set(expectedNetworks.keys());
 const inspections = specifications.map((specification, index) => {
   const service = specification.slice(0, specification.indexOf("="));
   const ports = parsedBindings(specification);
@@ -54,12 +56,19 @@ const inspections = specifications.map((specification, index) => {
     } },
     State: { Running: true },
     HostConfig: {
-      Dns: publicationServices.has(service) ? ["127.0.0.1"] : [],
+      Dns: dnsConstrainedServices.has(service) ? ["127.0.0.1"] : [],
+      ExtraHosts: service === "api"
+        ? oidcAddresses.map((address) => `auth.topomare.de:${address}`)
+        : null,
       PortBindings: structuredClone(ports),
     },
     NetworkSettings: {
       Ports: structuredClone(ports),
-      Networks: Object.fromEntries(expectedNetworks.get(service).map((network) => [network, {}])),
+      Networks: Object.fromEntries(expectedNetworks.get(service).map((network) => [network, {
+        IPAddress: service === "api" && network === "topomare-ordinary-egress"
+          ? "172.30.253.2"
+          : "",
+      }])),
     },
   };
 });
@@ -68,12 +77,26 @@ const networkContainers = Object.fromEntries(inspections
     inspection.Config.Labels["com.docker.compose.service"],
   ))
   .map((inspection) => [inspection.Id, { Name: inspection.Config.Labels["com.docker.compose.service"] }]));
+const apiInspection = inspections.find((inspection) =>
+  inspection.Config.Labels["com.docker.compose.service"] === "api");
+const egressNetworkContainers = {
+  [apiInspection.Id]: {
+    Name: "api",
+    IPv4Address: "172.30.253.2/29",
+  },
+};
 
-function validate(candidateInspections = inspections, candidateMembers = networkContainers) {
+function validate(
+  candidateInspections = inspections,
+  candidateMembers = networkContainers,
+  candidateEgressMembers = egressNetworkContainers,
+) {
   return spawnSync(process.execPath, [
     validator,
     project,
     JSON.stringify(candidateMembers),
+    JSON.stringify(candidateEgressMembers),
+    ...oidcAddresses,
     ...specifications,
   ], {
     encoding: "utf8",
@@ -93,7 +116,7 @@ assert.notEqual(validate(inactiveEffectivePort).status, 0,
 
 const externalDns = structuredClone(inspections);
 externalDns.find((inspection) =>
-  inspection.Config.Labels["com.docker.compose.service"] === "media-gateway")
+  inspection.Config.Labels["com.docker.compose.service"] === "api")
   .HostConfig.Dns = [];
 assert.notEqual(validate(externalDns).status, 0,
   "validator accepted Docker external DNS forwarding");
@@ -106,8 +129,27 @@ assert.notEqual(validate(inspections, unexpectedMember).status, 0,
 const extraEgressNetwork = structuredClone(inspections);
 extraEgressNetwork.find((inspection) =>
   inspection.Config.Labels["com.docker.compose.service"] === "hub-web")
-  .NetworkSettings.Networks[`${project}_egress`] = {};
+  .NetworkSettings.Networks["topomare-ordinary-egress"] = {};
 assert.notEqual(validate(extraEgressNetwork).status, 0,
   "validator accepted an extra ordinary-egress attachment");
+
+const keycloakEgress = structuredClone(inspections);
+keycloakEgress.find((inspection) =>
+  inspection.Config.Labels["com.docker.compose.service"] === "keycloak")
+  .NetworkSettings.Networks["topomare-ordinary-egress"] = { IPAddress: "172.30.253.3" };
+assert.notEqual(validate(keycloakEgress).status, 0,
+  "validator accepted Keycloak ordinary-egress membership");
+
+const hostPinDrift = structuredClone(inspections);
+hostPinDrift.find((inspection) =>
+  inspection.Config.Labels["com.docker.compose.service"] === "api")
+  .HostConfig.ExtraHosts[1] = "auth.topomare.de:9.9.9.9";
+assert.notEqual(validate(hostPinDrift).status, 0,
+  "validator accepted an unreviewed API OIDC host pin");
+
+const extraEgressMember = structuredClone(egressNetworkContainers);
+extraEgressMember["f".repeat(64)] = { Name: "unexpected", IPv4Address: "172.30.253.3/29" };
+assert.notEqual(validate(inspections, networkContainers, extraEgressMember).status, 0,
+  "validator accepted an unexpected ordinary-egress member");
 
 process.stdout.write("effective runtime binding validator tests passed\n");

@@ -47,7 +47,8 @@ host Caddy / Cloudflare Tunnel
   -> 127.0.0.1:59000 Keycloak health management (never gateway-routed)
 
 API + Keycloak -> private Postgres network
-API + Keycloak -> ordinary outbound network (restricted by the release firewall/proxy gate)
+API -> API-only ordinary outbound bridge; exact pinned auth IPv4 addresses on TCP 443 only
+Keycloak -> no ordinary outbound attachment in the reduced launch
 API -> exact internal media-gateway control origin on the dedicated media-control network
 API Catalog publisher -> the same control origin using a dedicated copy-only token
 API -> exact `topomare-central-api` alias on the dedicated internal browser-control network;
@@ -81,6 +82,16 @@ to container loopback; even a direct UDP or TCP query to Docker's
 `127.0.0.11` resolver must return `SERVFAIL` with zero answers. The persistent
 systemd unit is a required dependency of future Docker starts, so a reboot
 cannot restore these containers before the guard.
+
+The API is the sole member of the separately guarded
+`topomare-ordinary-egress` bridge. Its fixed source address may reach only the
+two literal IPv4 addresses reviewed for `auth.topomare.de`, on TCP 443. The
+same values provide its exact `/etc/hosts` rows. Every service and one-shot
+uses an inert external DNS upstream while Docker's embedded resolver retains
+internal service-name answers. Media control remains internal; Mergin and map
+URLs are browser destinations; and the reduced launch configures neither SMTP
+nor an external identity provider. The complete install, rotation, and probe
+contract is in [ORDINARY-EGRESS.md](ORDINARY-EGRESS.md).
 
 Postgres initializes distinct owner/migrator, API runtime, Catalog publisher,
 Mergin intake worker, and Keycloak roles. The API receives separate
@@ -195,15 +206,21 @@ account cannot read the complete credential set.
    dedicated mode-`0700` non-symlink directory. Prepare the complete
    application-registry declaration with all applications disabled except the
    hub until their individual backends are ready. Install the persistent
-   host-publication firewall and external bridge before any normal runtime
-   service is created:
+   host-publication firewall and API-only ordinary-egress firewall/bridge
+   before any normal runtime service is created. The canonical root-owned
+   environment at `/etc/topomare/platform-runtime.env` must contain the two
+   currently reviewed OIDC IPv4 values:
 
    ```bash
    sudo ops/platform-runtime/scripts/host-publication.sh install
+   sudo env TOPOMARE_PLATFORM_ENV_FILE=/etc/topomare/platform-runtime.env \
+     ops/platform-runtime/scripts/ordinary-egress.sh review-dns
+   sudo env TOPOMARE_PLATFORM_ENV_FILE=/etc/topomare/platform-runtime.env \
+     ops/platform-runtime/scripts/ordinary-egress.sh install
    ```
 
-   This installs only the dedicated nftables policy, its systemd unit and the
-   Docker ordering drop-in; it does not restart Docker. All runtime starts use
+   These install only the two dedicated nftables policies, systemd units and
+   Docker ordering drop-ins; they do not restart Docker. All runtime starts use
    `scripts/compose.sh`. That root-only wrapper refuses to invoke Compose unless
    the installed guard, live nftables table, bridge options and persistent
    files exactly match this release. It also verifies enforcing SELinux and
@@ -361,10 +378,15 @@ enabled:
 
 ```bash
 ops/platform-runtime/scripts/tests/policy-test.sh
+ops/platform-runtime/scripts/tests/ordinary-egress-policy-test.sh
 ops/platform-runtime/scripts/tests/database-role-test.sh
 sudo ops/platform-runtime/scripts/tests/startup-test.sh
 sudo env TOPOMARE_PLATFORM_ENV_FILE=/etc/topomare/platform-runtime.env \
   ops/platform-runtime/scripts/tests/host-publication-boundary-test.sh
+sudo env \
+  TOPOMARE_PLATFORM_ENV_FILE=/etc/topomare/platform-runtime.env \
+  TOPOMARE_ORDINARY_EGRESS_BOUNDARY_SENTINEL=TOPOMARE_ORDINARY_EGRESS_BOUNDARY_V1 \
+  ops/platform-runtime/scripts/tests/ordinary-egress-boundary-test.sh
 ```
 
 The startup test uses a uniquely named disposable `/tmp` root, the production
@@ -378,5 +400,9 @@ The host-publication boundary test uses one uniquely named disposable bridge,
 container and nftables table. It proves positive loopback publication and
 negative Internet TCP, host-gateway, and explicit `127.0.0.11` UDP/TCP DNS
 flows, then removes only those labelled disposable resources.
+The ordinary-egress boundary test separately proves internal service-name
+resolution, inert external DNS, exact OIDC TCP success, and wrong-address,
+wrong-port and host-gateway denial. It performs two TCP handshakes and no HTTP
+requests, then removes only its uniquely labelled disposable resources.
 
 [ghcr-auth]: https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry
