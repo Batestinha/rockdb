@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import {
+  parseEnvironment,
+  renderCompose,
+  validateImageReference,
+  validateReleaseEnvironment,
+  validateRenderedCompose,
+} from "./validate-deployment.mjs";
+
+const environmentPath = new URL("./.env.example", import.meta.url);
+const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("documentation configuration renders and validates only in explicit example mode", () => {
+  const model = renderCompose(environmentPath.pathname);
+  assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
+  assert.throws(() => validateReleaseEnvironment(environment), /image_documentation_only/u);
+});
+
+test("image references must use a digest and never a tag", () => {
+  const digest = "12".repeat(32);
+  assert.equal(validateImageReference(`ghcr.io/batestinha/rockdb-api@sha256:${digest}`, "api"),
+    `ghcr.io/batestinha/rockdb-api@sha256:${digest}`);
+  assert.throws(() => validateImageReference("ghcr.io/batestinha/rockdb-api:latest", "api"),
+    /image_not_digest_pinned/u);
+});
+
+test("rendered Compose enforces loopback publication and provider isolation", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const publicApi = structuredClone(model);
+  publicApi.services.api.ports[0].host_ip = "0.0.0.0";
+  assert.throws(() => validateRenderedCompose(publicApi, environment, { allowExample: true }),
+    /published_port_invalid:api/u);
+
+  const mergedDatabase = structuredClone(model);
+  mergedDatabase.services.api.networks = { app: {}, providers: {} };
+  assert.throws(() => validateRenderedCompose(mergedDatabase, environment, { allowExample: true }),
+    /api_networks_invalid/u);
+
+  const publicDatabase = structuredClone(model);
+  publicDatabase.services.database.ports = [{ host_ip: "0.0.0.0", published: 5432, target: 5432 }];
+  assert.throws(() => validateRenderedCompose(publicDatabase, environment, { allowExample: true }),
+    /private_service_published/u);
+});
+
+test("release environment pins the self-contained database and low-concurrency integration", () => {
+  const candidate = new Map(environment);
+  candidate.set("ROCKDB_PROVIDER_NETWORK", "another-network");
+  assert.throws(() => validateReleaseEnvironment(candidate, { allowExample: true }),
+    /provider_network_invalid/u);
+
+  const concurrent = new Map(environment);
+  concurrent.set("ROCKDB_MEDIA_MAX_CONCURRENT_COPIES", "2");
+  assert.throws(() => validateReleaseEnvironment(concurrent, { allowExample: true }),
+    /media_copy_concurrency_invalid/u);
+
+  const sharedSecret = new Map(environment);
+  sharedSecret.set("ROCKDB_API_PASSWORD_SECRET_FILE",
+    sharedSecret.get("ROCKDB_PUBLISHER_PASSWORD_SECRET_FILE"));
+  assert.throws(() => validateReleaseEnvironment(sharedSecret, { allowExample: true }),
+    /secret_paths_not_distinct/u);
+  assert.equal(candidate.has("ROCKDB_SOURCE_COMMIT"), false);
+});

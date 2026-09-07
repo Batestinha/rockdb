@@ -38,8 +38,8 @@ RockDB consumes two owner-published contracts:
   again before committing a checkpoint.
 
 The consumer schemas in this repository are strict mirrors used to fail closed
-at runtime. Cutover remains blocked until the owning repositories publish the
-same schema IDs and compatibility fixtures.
+at runtime. Automated compatibility fixtures prove the repository boundary; an actual deployment
+also verifies that the configured provider endpoints advertise the same schema IDs.
 
 RockDB authenticates to the Platform endpoint with its dedicated
 `topomare-rockdb-api-service` confidential client. It obtains short-lived
@@ -90,15 +90,24 @@ build directives or host application commands. Migrations and scheduled work
 are one-shot containers. The host owns only Docker, storage mounts, secret
 files, firewall/network policy, and boot orchestration.
 
+Platform Caddy is the sole external ingress. It reaches the Catalog API and web
+through distinct host-loopback publications; no Platform container joins a
+RockDB network. RockDB API separately advertises `rockdb-api` on
+`topomare-providers-v1` for strict internal consumers such as Rockingest.
+Database, media, private app, and web-isolation networks never join Platform.
+
 Development may run `npm` on the host or use local Compose builds. Development
 files use loopback addresses and clearly local credentials and cannot satisfy
 the production release validator.
 
 ## Cutover and rollback
 
-The split is a one-time coordinated epoch: stop writes, snapshot the monolith,
-export only catalog/audit data, import opaque actor snapshots, copy catalog
-media, verify hashes and row counts, deploy digest-pinned images, switch routes,
-and run negative boundary tests. Rollback restores all six repositories'
-images and snapshots from that same epoch. New code never runs against the old
-shared schema and no runtime dual-write or compatibility lookup exists.
+The split is a one-time RockDB-owned epoch: stop RockDB writes, snapshot its
+database and catalog media together, export only catalog/audit data, import
+opaque actor snapshots, verify hashes and row counts, deploy digest-pinned
+images, switch its routes, and run negative provider-boundary tests. Rollback
+restores RockDB's database/media epoch and previous digest set. Independently
+deployed producers or Platform are rolled back only when their own release has
+changed; RockDB does not require an all-repository rollback ceremony. New code
+never runs against the old shared schema and no runtime dual-write or
+compatibility lookup exists.

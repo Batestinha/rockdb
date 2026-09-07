@@ -3,10 +3,12 @@
 These Dockerfiles are release inputs, not production Compose build targets.
 Every `FROM` is supplied through a build argument so CI must provide exact
 base references ending in `@sha256:<digest>`. A release is rejected if its
-final API, media, web, or operator image is not also recorded by immutable
-digest. `base-images.env.example` documents the three required arguments with
+final database, API, media, web, or operator image is not also recorded by immutable
+digest. `base-images.env.example` documents the four required arguments with
 deliberately unusable placeholder references; it is not release input.
 
+- `Dockerfile.database` packages the PostGIS database initialization and
+  refuses foreign or partially initialized RockDB volumes.
 - `Dockerfile.api` contains only the compiled catalog API and its runtime
   dependencies.
 - `Dockerfile.media` contains only the compiled catalog-media gateway and its

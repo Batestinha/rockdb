@@ -4,7 +4,7 @@ import { OidcClientCredentialsTokenProvider } from "../src/oidc-client-credentia
 const ISSUER = "https://identity.example.test/realms/topomare";
 const AUDIENCE = "topomare-api";
 const CLIENT_ID = "topomare-rockdb-api-service";
-const CLIENT_SECRET = "client-secret-that-is-long-enough-for-testing";
+const CLIENT_SECRET = "client+/secret-that-is-long-enough-for-testing==";
 const START = new Date("2026-08-20T12:00:00.000Z");
 
 describe("OIDC client-credentials access-token provider", () => {

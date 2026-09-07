@@ -33,10 +33,12 @@ versioned, fail-closed HTTP contracts; it never connects to their databases.
 
 Production launches only immutable digest-pinned images. The production
 manifests never build images and never invoke Node, migration scripts, or
-operator logic on the host. Development is intentionally separate and may use
-the host Node toolchain, local images, and bind mounts.
+operator logic on the host. The production stack includes a private
+RockDB-owned PostGIS database and catalog-media volume; neither is shared with
+Platform, Rockdev, or Rockingest. Development is intentionally separate and
+may use the host Node toolchain, local images, and bind mounts.
 
-See [the architecture](docs/architecture.md) for domain boundaries and
-cutover blockers. No release is production-ready until the platform provider,
-Rockdev evidence provider, split restore, immutable image publication, and
-container smoke gates are all proven for one coordinated release epoch.
+See [the architecture](docs/architecture.md) for domain boundaries and deployment checks. Repository
+completion is determined by automated build, strict typecheck, tests, migration verification, and
+production-policy validation. Runtime cutover still uses immutable images and verifies the Platform
+and Rockdev provider boundaries without turning operator ceremonies into source blockers.

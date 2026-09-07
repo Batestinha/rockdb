@@ -1,0 +1,9 @@
+ARG ROCKDB_POSTGIS_IMAGE
+FROM ${ROCKDB_POSTGIS_IMAGE}
+
+COPY --chmod=0555 ops/database/postgres-init.sh /docker-entrypoint-initdb.d/010-rockdb-roles.sh
+COPY --chmod=0555 ops/database/production-entrypoint.sh /usr/local/bin/rockdb-database-entrypoint
+COPY --chmod=0555 ops/database/backup-restore.sh /usr/local/bin/rockdb-backup-restore
+
+ENTRYPOINT ["rockdb-database-entrypoint"]
+CMD ["postgres"]

@@ -89,7 +89,11 @@ const ConfigSchema = z
   })
   .passthrough();
 
-async function readSecret(path: string, production: boolean): Promise<string> {
+async function readSecret(
+  path: string,
+  production: boolean,
+  allowedValue = /^[A-Za-z0-9._~-]{32,512}$/u,
+): Promise<string> {
   if (production && !isAbsolute(path)) {
     throw new Error("production secret files must use absolute paths");
   }
@@ -103,7 +107,7 @@ async function readSecret(path: string, production: boolean): Promise<string> {
       throw new Error("production secret file must not be group/world accessible");
     }
     const value = (await handle.readFile("utf8")).trim();
-    if (!/^[A-Za-z0-9._~-]{32,512}$/u.test(value)) {
+    if (!allowedValue.test(value)) {
       throw new Error("secret file contains an invalid token");
     }
     return value;
@@ -186,6 +190,7 @@ export async function loadConfig(
     readSecret(
       parsed.ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE,
       production,
+      /^[A-Za-z0-9+/=._~-]{32,512}$/u,
     ),
     readSecret(parsed.ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE, production),
     readSecret(parsed.ROCKDB_MEDIA_COPY_TOKEN_FILE, production),

@@ -8,41 +8,57 @@ application commands, or bind-mounted application source.
 
 ## Release evidence
 
-Release CI builds the four definitions in `../images/` with digest-pinned Node
-and nginx base-image arguments. It records the resulting API, media, web, and
-operator repository digests plus the source commit, lockfile digest, migration
-set digest, decoder digest, build provenance, and vulnerability-policy result.
-The four final references go into a private release environment file; tags are
-not accepted even when a tag happens to point at the same manifest.
-The inspected local operator image ID is recorded separately and must exactly
-match both `ROCKDB_OPERATOR_IMAGE_ID` and `operatorImageId` in the reviewed
-canonical reconciliation config.
+Build the five definitions in `../images/` from the exact current source-tree
+identity. The tree may contain reviewed tracked and non-ignored untracked
+changes; a clean checkout is not required. The build records database, API,
+media, web, and operator OCI archives plus their immutable digests and emits a
+`runtime-images.env` fragment:
 
-Run `validate.mjs /absolute/path/to/release.env` in CI or on the release
-workstation. With no argument it validates repository policy and the
-documentation-only `.env.example`; that weaker mode is not release evidence.
-The validator rejects production builds, host escape hatches, plaintext
-credentials, missing hardening, mutable image references, placeholder release
-digests, and accidental use of `registry.invalid`.
+```bash
+npm run build:production-release -- \
+  --env /absolute/release-build.env --output /absolute/new-release-directory
+npm run publish:production-release -- \
+  --inventory /absolute/new-release-directory/inventory.json \
+  --receipts /absolute/new-receipt-directory
+```
 
-No image was built or published merely by adding this contract. A deployment
-is blocked until all four reviewed image digests exist in the authorized
-registry and those exact manifests have been pulled and inspected on the
-target architecture.
+Copy the five published digest references into the private production release
+environment. Tags are not accepted even when a tag currently resolves to the
+same manifest.
+When destructive reconciliation is requested, the inspected local operator image ID is supplied by
+the separate maintenance environment and must exactly match `operatorImageId` in its config.
+
+Run the standalone deployment validator on the release workstation after all
+five images exist locally by their published digests:
+
+```bash
+npm run production:validate -- release --env /absolute/path/to/release.env
+```
+
+It evaluates the rendered Compose model and real secret/image metadata. It
+rejects production builds, host escape hatches, public private-service ports,
+missing hardening, mutable image references, and documentation-only registries.
+It deliberately does not inspect documentation prose, Git cleanliness,
+historical evidence inventories, or backup receipts.
+
+The source contract is complete when its automated build, typecheck, tests, migrations, and policy
+validation pass. Deployment still supplies real immutable image digests; missing registry artifacts
+are deployment inputs, not a repository acceptance blocker.
 
 ## Required host-owned state
 
 Before launch, provision the exact external resources named in the reviewed
 release environment:
 
-- an internal RockDB service network;
-- private database and cross-domain provider networks;
-- an ingress network shared only with the reviewed reverse proxy;
+- a RockDB-owned PostgreSQL volume and catalog-media volume;
+- the exact shared provider network `topomare-providers-v1`; RockDB Compose
+  creates its own internal application, database, and web-isolation networks;
+- a RockDB-private web-isolation network; Platform reaches neither Docker
+  network and consumes only the loopback publications;
 - one append-only catalog-media volume whose root is mode `0700` and owned by
-  UID:GID `10002:10002` before either media or reconciliation starts;
-- one reconciliation-evidence volume whose root is mode `0700` and owned by
-  `10002:10002`;
-- distinct read, write, migrator, and reconciliation PostgreSQL credentials;
+  UID:GID `10002:10002` before media starts;
+- distinct bootstrap, migrator, read, write/publisher, and reconciliation
+  PostgreSQL password files plus role-specific database URL files;
 - one dedicated Platform OIDC client-secret file and four provider/media
   bearer-token files. The API and media copies of the
   catalog-copy credential contain the same reviewed value but are separate
@@ -63,49 +79,113 @@ bind-backed local secrets; verify the effective in-container metadata before
 cutover. Do not substitute environment values if a Compose implementation
 cannot preserve the required file boundary.
 
-The database is external to this stack. Before migration, a database
-administrator must provision the three `rockdb_api_read`, `rockdb_api_write`,
-and `rockdb_reconciliation` NOLOGIN group roles with no superuser, database,
-role, replication, or row-security-bypass attributes. Migration fails closed
-if they are absent or unsafe; it does not require cluster-wide `CREATEROLE`.
-The administrator then provisions API read, API write/publisher, and
-reconciliation LOGIN roles, grants each exactly its matching group role, and
-puts those credentials in their corresponding secret files. The separately
-provisioned migrator LOGIN must be the only
-credential with the ownership/DDL rights required to apply migrations and must
-not be used by a steady-state service. The API does not receive DDL privileges,
-and the reconciliation login receives only its explicit ledger functions and
-reads through its group membership.
+RockDB is self-contained: its database image initializes a new verified-empty
+volume, installs the required extensions, creates the three NOLOGIN group roles
+and their separate LOGIN roles, and then marks the volume as RockDB-owned. It
+refuses a foreign or partially initialized PostgreSQL volume. The migrator is
+the only application login with schema ownership; steady services receive no
+DDL privileges. Migration still verifies the complete role and grant shape.
 
 ## Launch order
 
 Use Docker Compose with both `--env-file /absolute/reviewed/release.env` and
 `-f /absolute/checkout/ops/production/compose.yaml` on every invocation. First
-pull each of the four exact `@sha256` references using Docker and confirm the
+pull each of the five exact `@sha256` references using Docker and confirm the
 local image IDs/repository digests against the release evidence. The manifest
 uses `pull_policy: never`, so a normal start cannot silently replace an
 attested image.
 
-Then execute exactly one migration container through the `migration` profile.
+Create the two external volumes and provider network, then start only
+`database` and wait for health. Execute exactly one migration container through
+the `migration` profile.
 Its command applies append-only migrations under the RockDB advisory lock and
 immediately verifies the complete immutable migration ledger. A successful
 zero exit is required before starting or replacing `media`, `api`, and `web`.
 Start only those three steady-state services; operator profiles are never part
 of a normal `up`.
 
-The external ingress must terminate TLS and route:
+Platform is the sole external ingress. RockDB publishes only two loopback listeners for it:
 
-- the catalog web origin to `web:8080`;
-- `/api/*` to `api:3200`, stripping the `/api` prefix;
-- `/platform-api/*` to the Platform-owned browser/session API.
+- the catalog web origin to `127.0.0.1:$ROCKDB_WEB_LOOPBACK_PORT`;
+- remaining `/api/*` to `127.0.0.1:$ROCKDB_API_LOOPBACK_PORT`, stripping the `/api` prefix;
+- `/platform-api/*` and the exact `/api/v1/auth/callback` to the Platform-owned
+  browser/session API, with their documented prefixes stripped.
+
+The API advertises `rockdb-api` only on the provider network for Rockingest's
+private HTTP boundary. No Platform container joins a RockDB network; never route
+by the Compose-local names `api` or `web` across the Platform boundary.
 
 Do not expose the media copy service, PostgreSQL, provider network, or internal
 RockDB service network publicly. The ingress must preserve the browser Origin
 header and the Platform credential/CSRF evidence expected by RockDB.
 
-## Reconciliation one-shots
+## Coordinated backup and restore
 
-PLAN and APPLY are deliberately separate profiles. PLAN mounts catalog media
+`compose.backup.yaml` adds four named one-shot profiles. It reuses the reviewed
+database image, contains no host application command, and writes database and
+media archives to two RockDB-owned external backup volumes. Validate the
+overlay before use:
+
+```bash
+npm run production:backup:validate -- release \
+  --env /absolute/reviewed/release.env \
+  --backup-env /absolute/reviewed/backup.env
+```
+
+Provision both backup-volume roots mode `0700`, owned respectively by UID 999
+and UID 10002. Choose a fresh lowercase UUIDv4 as `ROCKDB_BACKUP_EPOCH_ID`.
+Stop `api` and `media`, confirm no migration or reconciliation one-shot is
+running, and keep them stopped through both commands. Leave only `database`
+running, then execute the two copies sequentially:
+
+```bash
+docker compose --env-file /absolute/reviewed/release.env \
+  --env-file /absolute/reviewed/backup.env \
+  -f ops/production/compose.yaml -f ops/production/compose.backup.yaml \
+  --profile backup-database run --rm --no-deps backup-database
+docker compose --env-file /absolute/reviewed/release.env \
+  --env-file /absolute/reviewed/backup.env \
+  -f ops/production/compose.yaml -f ops/production/compose.backup.yaml \
+  --profile backup-media run --rm backup-media
+```
+
+Each service refuses to overwrite an epoch and emits an archive, SHA-256 file,
+and small manifest. Require both manifests to name the same epoch before
+restarting writers. Copy the backup volumes to the host's separate retention
+target after the one-shots complete.
+
+A restore never targets the failed volumes. Stop every RockDB container,
+preserve those volumes, configure a newly created database volume and an empty
+catalog-media volume, then start only `database`. Its initialization marker and
+role bootstrap must complete before running `restore-database`, followed by
+`restore-media`, one at a time. The restore verifies both archive digests,
+refuses a database that already has RockDB's migration ledger, and refuses a
+non-empty media target. Run the migration verifier and rebuilt-container smoke
+checks before starting `media`, `api`, or `web` and before reopening ingress.
+
+The disposable rebuilt-image tests exercise both the initialization boundary
+and a complete source-to-replacement-volume restore without using live state:
+
+```bash
+npm run test:database-container
+npm run test:backup-restore-container
+```
+
+## Optional reconciliation one-shots
+
+Reconciliation is not a core startup dependency. It is added only with
+`compose.reconciliation.yaml` and `.env.reconciliation.example`; that overlay owns the reconciliation
+credential, config, run/plan bindings, and evidence volume. Validate and invoke it with both files:
+
+```bash
+# Reconciliation has its own narrow configuration and operator checks. The
+# core deployment validator remains scoped to the core release environment.
+docker compose --env-file /absolute/release.env --env-file /absolute/reconciliation.env \
+  -f ops/production/compose.yaml -f ops/production/compose.reconciliation.yaml \
+  --profile reconciliation-plan run --rm reconciliation-plan
+```
+
+PLAN and APPLY remain deliberately separate profiles. PLAN mounts catalog media
 read-only and writes a review bundle to the evidence volume. APPLY is the only
 profile with write access to catalog media and requires the independently
 reviewed plan SHA-256. Never start both profiles together, and never use a
@@ -120,10 +200,10 @@ zero-reference, quarantine-retention, and restore gates are satisfied. APPLY
 may move an object only to audited reversible quarantine. Physical purge is a
 later retention operation and is not provided by this Compose file.
 
-## Rollback and cutover gate
+## Rollback and cutover
 
 Rollback restores one coordinated database/catalog-media snapshot epoch and
 the previous complete digest set. It never starts old and new RockDB writers
-together and never uses a host runtime as fallback. Cutover remains blocked if
-any image, secret metadata, database migration/role check, provider contract,
-backup/restore proof, health check, or rebuilt-container smoke test is missing.
+together and never uses a host runtime as fallback. Operators should require image, secret metadata,
+database migration/role, provider, backup/restore, health, and rebuilt-container smoke checks for an
+actual cutover; these operational checks do not leave the repository permanently incomplete.

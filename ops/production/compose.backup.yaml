@@ -1,0 +1,139 @@
+name: rockdb
+
+services:
+  backup-database:
+    profiles: [backup-database]
+    image: "${ROCKDB_DATABASE_IMAGE:?set the same immutable database image used by the core release}"
+    pull_policy: never
+    user: "999:999"
+    read_only: true
+    init: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=999,gid=999"]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1.0
+    environment:
+      ROCKDB_BACKUP_EPOCH_ID: "${ROCKDB_BACKUP_EPOCH_ID:?set one new lowercase UUID for both backup operations}"
+    secrets:
+      - source: bootstrap_password
+        target: rockdb-bootstrap-password
+        uid: "999"
+        gid: "999"
+        mode: 0400
+    volumes:
+      - type: volume
+        source: database_backups
+        target: /var/lib/rockdb/database-backups
+        volume: { nocopy: true }
+    networks: [database]
+    depends_on:
+      database:
+        condition: service_healthy
+    entrypoint: [/usr/local/bin/rockdb-backup-restore]
+    command: [backup-database]
+
+  backup-media:
+    profiles: [backup-media]
+    image: "${ROCKDB_DATABASE_IMAGE:?set the same immutable database image used by the core release}"
+    pull_policy: never
+    user: "10002:10002"
+    read_only: true
+    init: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=10002,gid=10002"]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1.0
+    environment:
+      ROCKDB_BACKUP_EPOCH_ID: "${ROCKDB_BACKUP_EPOCH_ID:?set the same lowercase UUID used for the database backup}"
+    volumes:
+      - type: volume
+        source: catalog_media
+        target: /var/lib/rockdb/catalog-media
+        read_only: true
+        volume: { nocopy: true }
+      - type: volume
+        source: media_backups
+        target: /var/lib/rockdb/media-backups
+        volume: { nocopy: true }
+    network_mode: none
+    entrypoint: [/usr/local/bin/rockdb-backup-restore]
+    command: [backup-media]
+
+  restore-database:
+    profiles: [restore-database]
+    image: "${ROCKDB_DATABASE_IMAGE:?set the same immutable database image used by the target release}"
+    pull_policy: never
+    user: "999:999"
+    read_only: true
+    init: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=999,gid=999"]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1.0
+    environment:
+      ROCKDB_BACKUP_EPOCH_ID: "${ROCKDB_BACKUP_EPOCH_ID:?set the exact backup epoch to restore}"
+    secrets:
+      - source: bootstrap_password
+        target: rockdb-bootstrap-password
+        uid: "999"
+        gid: "999"
+        mode: 0400
+    volumes:
+      - type: volume
+        source: database_backups
+        target: /var/lib/rockdb/database-backups
+        read_only: true
+        volume: { nocopy: true }
+    networks: [database]
+    depends_on:
+      database:
+        condition: service_healthy
+    entrypoint: [/usr/local/bin/rockdb-backup-restore]
+    command: [restore-database]
+
+  restore-media:
+    profiles: [restore-media]
+    image: "${ROCKDB_DATABASE_IMAGE:?set the same immutable database image used by the target release}"
+    pull_policy: never
+    user: "10002:10002"
+    read_only: true
+    init: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=10002,gid=10002"]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1.0
+    environment:
+      ROCKDB_BACKUP_EPOCH_ID: "${ROCKDB_BACKUP_EPOCH_ID:?set the exact backup epoch to restore}"
+    volumes:
+      - type: volume
+        source: catalog_media
+        target: /var/lib/rockdb/catalog-media
+        volume: { nocopy: true }
+      - type: volume
+        source: media_backups
+        target: /var/lib/rockdb/media-backups
+        read_only: true
+        volume: { nocopy: true }
+    network_mode: none
+    entrypoint: [/usr/local/bin/rockdb-backup-restore]
+    command: [restore-media]
+
+volumes:
+  database_backups:
+    external: true
+    name: "${ROCKDB_DATABASE_BACKUP_VOLUME:?set the external append-only database-backup volume}"
+  media_backups:
+    external: true
+    name: "${ROCKDB_MEDIA_BACKUP_VOLUME:?set the external append-only media-backup volume}"

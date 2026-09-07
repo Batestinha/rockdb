@@ -17,14 +17,27 @@ COPY packages/pixel-decoder packages/pixel-decoder
 COPY services/media-gateway services/media-gateway
 RUN npm --workspace @topomare/rockdb-contracts run build \
  && npm --workspace @topomare/rockdb-pixel-decoder run build \
- && npm --workspace @topomare/rockdb-media run build \
- && npm prune --omit=dev --workspace @topomare/rockdb-media --include-workspace-root=false \
- && node -e "for (const name of ['fastify','sharp','zod','@topomare/rockdb-contracts','@topomare/rockdb-pixel-decoder']) require.resolve(name); for (const name of ['pg','react','antd','@topomare/rockdb-api']) { try { require.resolve(name); process.exit(1); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; } }"
+ && npm --workspace @topomare/rockdb-media run build
+
+FROM ${ROCKDB_NODE_BUILD_IMAGE} AS production-dependencies
+WORKDIR /workspace
+COPY package.json package-lock.json ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
+COPY packages/web-ui/package.json packages/web-ui/package.json
+COPY services/api/package.json services/api/package.json
+COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY apps/catalog-web/package.json apps/catalog-web/package.json
+COPY ops/operator/package.json ops/operator/package.json
+RUN npm ci --omit=dev --workspace @topomare/rockdb-media --include-workspace-root=false
+COPY --from=build /workspace/packages/contracts/dist packages/contracts/dist
+COPY --from=build /workspace/packages/pixel-decoder/dist packages/pixel-decoder/dist
+RUN node -e "for (const name of ['fastify','sharp','zod','@topomare/rockdb-contracts','@topomare/rockdb-pixel-decoder']) require.resolve(name); for (const name of ['pg','react','antd','@topomare/rockdb-api']) { try { require.resolve(name); process.exit(1); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; } }"
 
 FROM ${ROCKDB_NODE_RUNTIME_IMAGE} AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=build --chown=0:0 /workspace/node_modules ./node_modules
+COPY --from=production-dependencies --chown=0:0 /workspace/node_modules ./node_modules
 COPY --from=build --chown=0:0 /workspace/packages/contracts/package.json ./packages/contracts/package.json
 COPY --from=build --chown=0:0 /workspace/packages/contracts/dist ./packages/contracts/dist
 COPY --from=build --chown=0:0 /workspace/packages/pixel-decoder/package.json ./packages/pixel-decoder/package.json

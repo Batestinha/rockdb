@@ -72,7 +72,7 @@ export class OidcClientCredentialsTokenProvider
     if (input.clientId === input.audience) {
       throw new Error("OIDC service client ID must differ from its audience");
     }
-    if (!/^[A-Za-z0-9._~-]{32,512}$/u.test(input.clientSecret)) {
+    if (!/^[A-Za-z0-9+/=._~-]{32,512}$/u.test(input.clientSecret)) {
       throw new Error("OIDC service client secret is invalid");
     }
     if (

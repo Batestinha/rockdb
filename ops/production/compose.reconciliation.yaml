@@ -1,0 +1,114 @@
+name: rockdb
+
+services:
+  reconciliation-plan:
+    profiles: [reconciliation-plan]
+    image: "${ROCKDB_OPERATOR_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
+    pull_policy: never
+    user: "10002:10002"
+    read_only: true
+    init: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10002,gid=10002]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 2.0
+    environment:
+      NODE_ENV: production
+      ROCKDB_RECONCILIATION_DATABASE_URL_FILE: /run/secrets/rockdb-reconciliation-database-url
+      ROCKDB_RECONCILIATION_IMAGE_ID: "${ROCKDB_OPERATOR_IMAGE_ID:?set the inspected operator image ID}"
+    secrets:
+      - source: reconciliation_database_url
+        target: rockdb-reconciliation-database-url
+        uid: "10002"
+        gid: "10002"
+        mode: 0400
+    configs:
+      - source: reconciliation_config
+        target: /run/reconciliation/config.json
+        uid: "10002"
+        gid: "10002"
+        mode: 0444
+    volumes:
+      - type: volume
+        source: catalog_media
+        target: /var/lib/rockdb/catalog-media
+        read_only: true
+        volume: { nocopy: true }
+      - type: volume
+        source: reconciliation_evidence
+        target: /var/lib/rockdb/reconciliation
+        volume: { nocopy: true }
+    networks: [database]
+    command:
+      - node
+      - /app/operator/catalog-media-reconciliation.js
+      - --plan
+      - --config
+      - /run/reconciliation/config.json
+      - --run-id
+      - "${ROCKDB_RECONCILIATION_RUN_ID:?set a fresh reconciliation run UUID}"
+
+  reconciliation-apply:
+    profiles: [reconciliation-apply]
+    image: "${ROCKDB_OPERATOR_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
+    pull_policy: never
+    user: "10002:10002"
+    read_only: true
+    init: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10002,gid=10002]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 2.0
+    environment:
+      NODE_ENV: production
+      ROCKDB_RECONCILIATION_DATABASE_URL_FILE: /run/secrets/rockdb-reconciliation-database-url
+      ROCKDB_RECONCILIATION_IMAGE_ID: "${ROCKDB_OPERATOR_IMAGE_ID:?set the inspected operator image ID}"
+    secrets:
+      - source: reconciliation_database_url
+        target: rockdb-reconciliation-database-url
+        uid: "10002"
+        gid: "10002"
+        mode: 0400
+    configs:
+      - source: reconciliation_config
+        target: /run/reconciliation/config.json
+        uid: "10002"
+        gid: "10002"
+        mode: 0444
+    volumes:
+      - type: volume
+        source: catalog_media
+        target: /var/lib/rockdb/catalog-media
+        volume: { nocopy: true }
+      - type: volume
+        source: reconciliation_evidence
+        target: /var/lib/rockdb/reconciliation
+        volume: { nocopy: true }
+    networks: [database]
+    command:
+      - node
+      - /app/operator/catalog-media-reconciliation.js
+      - --apply
+      - --config
+      - /run/reconciliation/config.json
+      - --plan-sha256
+      - "${ROCKDB_RECONCILIATION_PLAN_SHA256:?set the independently reviewed plan digest}"
+
+secrets:
+  reconciliation_database_url:
+    file: "${ROCKDB_RECONCILIATION_DATABASE_URL_SECRET_FILE:?set absolute private secret path}"
+
+configs:
+  reconciliation_config:
+    file: "${ROCKDB_RECONCILIATION_CONFIG_FILE:?set exact reviewed reconciliation config path}"
+
+volumes:
+  reconciliation_evidence:
+    external: true
+    name: "${ROCKDB_RECONCILIATION_EVIDENCE_VOLUME:?set exact external evidence volume}"

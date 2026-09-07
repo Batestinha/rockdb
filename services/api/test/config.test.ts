@@ -28,6 +28,17 @@ describe("RockDB API configuration", () => {
     expect(environment.ROCKDB_PLATFORM_PROVIDER_TOKEN_FILE).toBeUndefined();
   });
 
+  it("accepts standard Base64 characters in an OIDC client secret", async () => {
+    const environment = await developmentEnvironment();
+    await writeFile(
+      environment.ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE!,
+      "p+/".repeat(16),
+      { mode: 0o600 },
+    );
+    const config = await loadConfig(environment);
+    expect(config.platformProvider.oidcClientSecret).toBe("p+/".repeat(16));
+  });
+
   it("requires production HTTPS, the Topomare realm, and distinct credentials", async () => {
     const environment = await developmentEnvironment();
     environment.NODE_ENV = "production";

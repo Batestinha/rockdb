@@ -1,13 +1,68 @@
 name: rockdb
 
 services:
+  database:
+    image: "${ROCKDB_DATABASE_IMAGE:?set an immutable database image reference ending in @sha256:<64 lowercase hex>}"
+    pull_policy: never
+    restart: on-failure
+    environment:
+      POSTGRES_DB: rockdb
+      POSTGRES_USER: rockdb_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/rockdb-bootstrap-password
+      ROCKDB_MIGRATOR_PASSWORD_FILE: /run/secrets/rockdb-migrator-password
+      ROCKDB_API_PASSWORD_FILE: /run/secrets/rockdb-api-password
+      ROCKDB_PUBLISHER_PASSWORD_FILE: /run/secrets/rockdb-publisher-password
+      ROCKDB_RECONCILIATION_PASSWORD_FILE: /run/secrets/rockdb-reconciliation-password
+    secrets:
+      - source: bootstrap_password
+        target: rockdb-bootstrap-password
+        uid: "999"
+        gid: "999"
+        mode: 0400
+      - source: migrator_password
+        target: rockdb-migrator-password
+        uid: "999"
+        gid: "999"
+        mode: 0400
+      - source: api_password
+        target: rockdb-api-password
+        uid: "999"
+        gid: "999"
+        mode: 0400
+      - source: publisher_password
+        target: rockdb-publisher-password
+        uid: "999"
+        gid: "999"
+        mode: 0400
+      - source: reconciliation_password
+        target: rockdb-reconciliation-password
+        uid: "999"
+        gid: "999"
+        mode: 0400
+    volumes:
+      - type: volume
+        source: database_data
+        target: /var/lib/postgresql/data
+        volume: { nocopy: true }
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U rockdb_bootstrap -d rockdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    stop_grace_period: 60s
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.0
+    security_opt: ["no-new-privileges:true"]
+
   api:
     image: "${ROCKDB_API_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
     pull_policy: never
     user: "10001:10001"
     read_only: true
     init: true
-    restart: unless-stopped
+    restart: on-failure
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
@@ -59,8 +114,16 @@ services:
         uid: "10001"
         gid: "10001"
         mode: 0400
-    networks: [app, database, providers, edge]
+    networks:
+      app: {}
+      database: {}
+      providers:
+        aliases: [rockdb-api]
+    ports:
+      - "127.0.0.1:${ROCKDB_API_LOOPBACK_PORT:?set RockDB API loopback port}:3200"
     depends_on:
+      database:
+        condition: service_healthy
       media:
         condition: service_healthy
     healthcheck:
@@ -80,7 +143,7 @@ services:
     user: "10002:10002"
     read_only: true
     init: true
-    restart: unless-stopped
+    restart: on-failure
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
@@ -101,7 +164,7 @@ services:
       ROCKDB_MEDIA_COPY_VERIFIER_ID: "${ROCKDB_MEDIA_COPY_VERIFIER_ID:?set immutable verifier identity}"
       ROCKDB_MEDIA_MAX_OBJECT_BYTES: "${ROCKDB_MEDIA_MAX_OBJECT_BYTES:-67108864}"
       ROCKDB_MEDIA_MAX_PIXELS: "${ROCKDB_MEDIA_MAX_PIXELS:-25000000}"
-      ROCKDB_MEDIA_MAX_CONCURRENT_COPIES: "${ROCKDB_MEDIA_MAX_CONCURRENT_COPIES:-2}"
+      ROCKDB_MEDIA_MAX_CONCURRENT_COPIES: "${ROCKDB_MEDIA_MAX_CONCURRENT_COPIES:-1}"
       ROCKDB_MEDIA_PROVIDER_TIMEOUT_MS: "${ROCKDB_MEDIA_PROVIDER_TIMEOUT_MS:-30000}"
     secrets:
       - source: rockdev_source_token
@@ -138,7 +201,7 @@ services:
     user: "101:101"
     read_only: true
     init: true
-    restart: unless-stopped
+    restart: on-failure
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
@@ -149,6 +212,8 @@ services:
     cpus: 0.5
     stop_grace_period: 15s
     networks: [edge]
+    ports:
+      - "127.0.0.1:${ROCKDB_WEB_LOOPBACK_PORT:?set RockDB web loopback port}:8080"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/live"]
       interval: 15s
@@ -181,122 +246,28 @@ services:
         gid: "10003"
         mode: 0400
     networks: [database]
+    depends_on:
+      database:
+        condition: service_healthy
     command: ["node", "/app/operator/migrate-and-verify.mjs"]
 
-  reconciliation-plan:
-    profiles: [reconciliation-plan]
-    image: "${ROCKDB_OPERATOR_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
-    pull_policy: never
-    user: "10002:10002"
-    read_only: true
-    init: true
-    restart: "no"
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10002,gid=10002
-    pids_limit: 128
-    mem_limit: 1g
-    cpus: 2.0
-    environment:
-      NODE_ENV: production
-      ROCKDB_RECONCILIATION_DATABASE_URL_FILE: /run/secrets/rockdb-reconciliation-database-url
-      ROCKDB_RECONCILIATION_IMAGE_ID: "${ROCKDB_OPERATOR_IMAGE_ID:?set the inspected operator image ID}"
-    secrets:
-      - source: reconciliation_database_url
-        target: rockdb-reconciliation-database-url
-        uid: "10002"
-        gid: "10002"
-        mode: 0400
-    configs:
-      - source: reconciliation_config
-        target: /run/reconciliation/config.json
-        uid: "10002"
-        gid: "10002"
-        mode: 0444
-    volumes:
-      - type: volume
-        source: catalog_media
-        target: /var/lib/rockdb/catalog-media
-        read_only: true
-        volume:
-          nocopy: true
-      - type: volume
-        source: reconciliation_evidence
-        target: /var/lib/rockdb/reconciliation
-        volume:
-          nocopy: true
-    networks: [database]
-    command:
-      - node
-      - /app/operator/catalog-media-reconciliation.js
-      - --plan
-      - --config
-      - /run/reconciliation/config.json
-      - --run-id
-      - "${ROCKDB_RECONCILIATION_RUN_ID:?set a fresh reconciliation run UUID}"
-
-  reconciliation-apply:
-    profiles: [reconciliation-apply]
-    image: "${ROCKDB_OPERATOR_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
-    pull_policy: never
-    user: "10002:10002"
-    read_only: true
-    init: true
-    restart: "no"
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10002,gid=10002
-    pids_limit: 128
-    mem_limit: 1g
-    cpus: 2.0
-    environment:
-      NODE_ENV: production
-      ROCKDB_RECONCILIATION_DATABASE_URL_FILE: /run/secrets/rockdb-reconciliation-database-url
-      ROCKDB_RECONCILIATION_IMAGE_ID: "${ROCKDB_OPERATOR_IMAGE_ID:?set the inspected operator image ID}"
-    secrets:
-      - source: reconciliation_database_url
-        target: rockdb-reconciliation-database-url
-        uid: "10002"
-        gid: "10002"
-        mode: 0400
-    configs:
-      - source: reconciliation_config
-        target: /run/reconciliation/config.json
-        uid: "10002"
-        gid: "10002"
-        mode: 0444
-    volumes:
-      - type: volume
-        source: catalog_media
-        target: /var/lib/rockdb/catalog-media
-        volume:
-          nocopy: true
-      - type: volume
-        source: reconciliation_evidence
-        target: /var/lib/rockdb/reconciliation
-        volume:
-          nocopy: true
-    networks: [database]
-    command:
-      - node
-      - /app/operator/catalog-media-reconciliation.js
-      - --apply
-      - --config
-      - /run/reconciliation/config.json
-      - --plan-sha256
-      - "${ROCKDB_RECONCILIATION_PLAN_SHA256:?set the independently reviewed plan digest}"
-
 secrets:
+  bootstrap_password:
+    file: "${ROCKDB_BOOTSTRAP_PASSWORD_SECRET_FILE:?set absolute private bootstrap password path}"
+  migrator_password:
+    file: "${ROCKDB_MIGRATOR_PASSWORD_SECRET_FILE:?set absolute private migrator password path}"
+  api_password:
+    file: "${ROCKDB_API_PASSWORD_SECRET_FILE:?set absolute private API password path}"
+  publisher_password:
+    file: "${ROCKDB_PUBLISHER_PASSWORD_SECRET_FILE:?set absolute private publisher password path}"
+  reconciliation_password:
+    file: "${ROCKDB_RECONCILIATION_PASSWORD_SECRET_FILE:?set absolute private reconciliation password path}"
   api_database_url:
     file: "${ROCKDB_API_DATABASE_URL_SECRET_FILE:?set absolute private secret path}"
   publisher_database_url:
     file: "${ROCKDB_PUBLISHER_DATABASE_URL_SECRET_FILE:?set absolute private secret path}"
   migrator_database_url:
     file: "${ROCKDB_MIGRATOR_DATABASE_URL_SECRET_FILE:?set absolute private secret path}"
-  reconciliation_database_url:
-    file: "${ROCKDB_RECONCILIATION_DATABASE_URL_SECRET_FILE:?set absolute private secret path}"
   platform_provider_oidc_client_secret:
     file: "${ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE:?set absolute private secret path}"
   rockdev_evidence_token:
@@ -308,28 +279,22 @@ secrets:
   api_media_copy_token:
     file: "${ROCKDB_API_MEDIA_COPY_TOKEN_SECRET_FILE:?set absolute private secret path}"
 
-configs:
-  reconciliation_config:
-    file: "${ROCKDB_RECONCILIATION_CONFIG_FILE:?set exact reviewed reconciliation config path}"
-
 volumes:
+  database_data:
+    external: true
+    name: "${ROCKDB_DATABASE_VOLUME:?set exact external database volume}"
   catalog_media:
     external: true
     name: "${ROCKDB_CATALOG_MEDIA_VOLUME:?set exact external catalog-media volume}"
-  reconciliation_evidence:
-    external: true
-    name: "${ROCKDB_RECONCILIATION_EVIDENCE_VOLUME:?set exact external evidence volume}"
-
 networks:
   app:
     internal: true
     name: "${ROCKDB_APP_NETWORK:?set exact private RockDB service network}"
   database:
-    external: true
+    internal: true
     name: "${ROCKDB_DATABASE_NETWORK:?set exact private database network}"
   providers:
     external: true
     name: "${ROCKDB_PROVIDER_NETWORK:?set exact cross-domain provider network}"
   edge:
-    external: true
-    name: "${ROCKDB_EDGE_NETWORK:?set exact ingress network}"
+    name: "${ROCKDB_EDGE_NETWORK:?set exact private publication network}"
