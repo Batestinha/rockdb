@@ -239,7 +239,7 @@ export class CatalogReadService {
                    ),
                    CASE WHEN unaccent(context.problem_names) ILIKE '%' || unaccent($1) || '%'
                      THEN 0.6 ELSE 0 END
-                 )::float8
+                 )::float8 END
           FROM catalog.topos AS topos
           JOIN catalog.entities AS topo_entity ON topo_entity.id = topos.entity_id
           JOIN catalog.entity_versions AS versions

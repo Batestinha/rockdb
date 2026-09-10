@@ -1,0 +1,56 @@
+services:
+  media-copy:
+    profiles: [heavy]
+    image: "${ROCKDB_MEDIA_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
+    pull_policy: never
+    user: "62011:62011"
+    read_only: true
+    init: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=62011,gid=62011
+    pids_limit: 128
+    mem_limit: 2g
+    cpus: 2.0
+    environment:
+      NODE_ENV: production
+      ROCKDB_MEDIA_HTTP_HOST: 0.0.0.0
+      ROCKDB_MEDIA_HTTP_PORT: "3201"
+      ROCKDB_MEDIA_DATA_ROOT: /var/lib/rockdb/catalog-media
+      ROCKDB_MEDIA_ROCKDEV_SOURCE_ORIGIN: "${ROCKDB_MEDIA_ROCKDEV_SOURCE_ORIGIN:?set exact Rockdev source origin}"
+      ROCKDB_MEDIA_ROCKDEV_SOURCE_TOKEN_FILE: /run/secrets/rockdev-source-token
+      ROCKDB_MEDIA_COPY_TOKEN_FILE: /run/secrets/media-copy-token
+      ROCKDB_MEDIA_EXPECTED_PIXEL_DECODER_SHA256: "${ROCKDB_MEDIA_EXPECTED_PIXEL_DECODER_SHA256:?set reviewed decoder digest}"
+      ROCKDB_MEDIA_COPY_VERIFIER_ID: "${ROCKDB_MEDIA_COPY_VERIFIER_ID:?set immutable verifier identity}"
+      ROCKDB_MEDIA_MAX_OBJECT_BYTES: "${ROCKDB_MEDIA_MAX_OBJECT_BYTES:-67108864}"
+      ROCKDB_MEDIA_MAX_PIXELS: "${ROCKDB_MEDIA_MAX_PIXELS:-25000000}"
+      ROCKDB_MEDIA_MAX_CONCURRENT_COPIES: "1"
+      ROCKDB_MEDIA_PROVIDER_TIMEOUT_MS: "${ROCKDB_MEDIA_PROVIDER_TIMEOUT_MS:-30000}"
+      ROCKDB_MEDIA_COPY_RUN_ONCE: "true"
+    secrets:
+      - source: rockdev_source_token
+        target: rockdev-source-token
+        uid: "62011"
+        gid: "62011"
+        mode: 0400
+      - source: media_copy_token
+        target: media-copy-token
+        uid: "62011"
+        gid: "62011"
+        mode: 0400
+    volumes:
+      - type: volume
+        source: catalog_media
+        target: /var/lib/rockdb/catalog-media
+        volume: { nocopy: true }
+    networks: [providers]
+    command:
+      - /usr/bin/flock
+      - --shared
+      - --nonblock
+      - --no-fork
+      - /var/lib/rockdb/catalog-media/.media-reconciliation.lock
+      - node
+      - dist/media-copy-once.js

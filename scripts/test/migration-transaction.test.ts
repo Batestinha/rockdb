@@ -11,6 +11,7 @@ describe("migration transaction ownership", () => {
       "003_catalog_media.sql",
       "004_catalog_media_reconciliation.sql",
       "005_database_roles.sql",
+      "006_runtime_extension_schema_usage.sql",
     ]);
     for (const migration of migrations) {
       expect(sqlForRunnerTransaction(migration.version, migration.sql)).toBe(migration.sql);

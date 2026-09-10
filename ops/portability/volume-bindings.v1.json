@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "topomare.volume-bindings.v1",
+  "service": "rockdb",
+  "dataPolicy": "clean-start",
+  "bindings": [
+    {
+      "volume": "topomare-rockdb-postgres-v1",
+      "path": "/var/lib/topomare/rockdb/postgres",
+      "class": "state",
+      "uid": 999,
+      "gid": 999,
+      "mode": "0750"
+    },
+    {
+      "volume": "topomare-rockdb-catalog-media-v1",
+      "path": "/srv/topomare-data/apps/rockdb/catalog-media",
+      "class": "bulk",
+      "uid": 62011,
+      "gid": 62011,
+      "mode": "0700"
+    }
+  ]
+}

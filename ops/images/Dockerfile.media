@@ -35,6 +35,7 @@ COPY --from=build /workspace/packages/pixel-decoder/dist packages/pixel-decoder/
 RUN node -e "for (const name of ['fastify','sharp','zod','@topomare/rockdb-contracts','@topomare/rockdb-pixel-decoder']) require.resolve(name); for (const name of ['pg','react','antd','@topomare/rockdb-api']) { try { require.resolve(name); process.exit(1); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; } }"
 
 FROM ${ROCKDB_NODE_RUNTIME_IMAGE} AS runtime
+RUN test -x /usr/bin/flock
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=production-dependencies --chown=0:0 /workspace/node_modules ./node_modules
@@ -44,7 +45,7 @@ COPY --from=build --chown=0:0 /workspace/packages/pixel-decoder/package.json ./p
 COPY --from=build --chown=0:0 /workspace/packages/pixel-decoder/dist ./packages/pixel-decoder/dist
 COPY --from=build --chown=0:0 /workspace/services/media-gateway/package.json ./services/media-gateway/package.json
 COPY --from=build --chown=0:0 /workspace/services/media-gateway/dist ./services/media-gateway/dist
-RUN install -d -o 10002 -g 10002 -m 0700 /var/lib/rockdb/catalog-media
-USER 10002:10002
+RUN install -d -o 62011 -g 62011 -m 0700 /var/lib/rockdb/catalog-media
+USER 62011:62011
 WORKDIR /app/services/media-gateway
 CMD ["node", "dist/main.js"]

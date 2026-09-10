@@ -56,13 +56,13 @@ release environment:
 - a RockDB-private web-isolation network; Platform reaches neither Docker
   network and consumes only the loopback publications;
 - one append-only catalog-media volume whose root is mode `0700` and owned by
-  UID:GID `10002:10002` before media starts;
+  UID:GID `62011:62011` before media starts;
 - distinct bootstrap, migrator, read, write/publisher, and reconciliation
   PostgreSQL password files plus role-specific database URL files;
 - one dedicated Platform OIDC client-secret file and four provider/media
   bearer-token files. The API and media copies of the
   catalog-copy credential contain the same reviewed value but are separate
-  files owned by UID 10001 and UID 10002 respectively; all other values are
+  files owned by UID 62006 and UID 62011 respectively; all other values are
   distinct.
 
 The Platform service secret belongs only to the dedicated
@@ -133,7 +133,7 @@ npm run production:backup:validate -- release \
 ```
 
 Provision both backup-volume roots mode `0700`, owned respectively by UID 999
-and UID 10002. Choose a fresh lowercase UUIDv4 as `ROCKDB_BACKUP_EPOCH_ID`.
+and UID 62011. Choose a fresh lowercase UUIDv4 as `ROCKDB_BACKUP_EPOCH_ID`.
 Stop `api` and `media`, confirm no migration or reconciliation one-shot is
 running, and keep them stopped through both commands. Leave only `database`
 running, then execute the two copies sequentially:
@@ -170,6 +170,48 @@ and a complete source-to-replacement-volume restore without using live state:
 npm run test:database-container
 npm run test:backup-restore-container
 ```
+
+## Queued catalog media copies
+
+The continuously available `media` gateway has a 256 MiB budget. Its existing
+copy route persists each immutable request and returns a completed receipt only
+after checking its request binding and the retained object's SHA-256 using a
+64 KiB streaming buffer. It never fetches source images or decodes catalog
+pixels. The API submits photo/export requests concurrently and polls the
+internal `503 {"error":"catalog_copy_pending"}` response within its existing
+copy timeout. Public successful media-import responses remain 201/200 with the
+same schema; unavailable or deferred work retains the existing 503 response.
+
+Platform's host dispatcher submits the fixed `rockdb-media-copy` job through
+the global heavy-work queue. Only that admitted, digest-pinned 2 GiB one-shot
+fetches, decodes, and stores source images. Do not invoke its Compose service
+directly. A batch processes at most 100 eligible requests and continues after
+individual failures. Requests and completed receipts remain immutable.
+
+The dispatcher reads `catalog/copy-requests/<request-id>.json` beneath the
+profile's catalog-media root. A matching `copy-receipts/<request-id>.json`
+means completion. Otherwise the lexicographically latest
+`copy-attempts/<request-id>/<8-digit-attempt>.json` controls eligibility. These
+append-only, canonical JSON records (one trailing LF, at most 8192 bytes) use
+`topomare.rockdb.media-copy-attempt.v1` and bind `requestId`, `requestSha256`,
+`attempt`, `attemptedAt`, `status`, `retryAfter`, and `errorCode`. The digest
+covers the canonical request JSON without its trailing LF. Files are 0600 and
+directories 0700, owned by the reserved media identity (62011).
+
+`retryable_failure` records have a future ISO `retryAfter`, starting at 30
+seconds and doubling to a one-hour cap. `terminal_failure` records have a null
+retry time and require operator investigation; never overwrite retained
+requests, receipts, or attempts to force a retry. A new host queue request ID
+is used for each eligible batch. Startup leaves `.tmp-<UUID>` files untouched
+because another process may still be committing them; cleanup requires
+quiesced, reviewed reconciliation.
+
+The reviewed digest-pinned Node runtime base must provide `/usr/bin/flock`;
+media and operator image builds check this capability. The worker holds a
+shared kernel lock on `.media-reconciliation.lock` in the private media root.
+Reconciliation APPLY holds the exclusive lock and fails if a copy is active,
+so a copy that outlives an HTTP timeout cannot race catalog quarantine. These
+locks release automatically when their containers stop.
 
 ## Optional reconciliation one-shots
 

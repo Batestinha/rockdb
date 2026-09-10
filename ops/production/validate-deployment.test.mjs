@@ -7,10 +7,39 @@ import {
   validateImageReference,
   validateReleaseEnvironment,
   validateRenderedCompose,
+  validateMediaCopyBoundary,
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./.env.example", import.meta.url);
+const systemdUnitPath = new URL("./systemd/topomare-rockdb.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("systemd lifecycle requires the portable storage guard", async () => {
+  const unit = await readFile(systemdUnitPath, "utf8");
+  assert.match(unit, /Requires=docker\.service topomare-storage-guard\.service/u);
+  assert.match(unit, /ConditionPathIsMountPoint=\/srv\/topomare-data/u);
+  assert.match(unit, /BindsTo=srv-topomare\\x2ddata\.mount/u);
+  assert.doesNotMatch(unit, /topomare-storage\.target/u);
+});
+
+test("queued copies require the one-shot shared lock and isolate the 2 GiB budget", () => {
+  const services = {
+    media: { mem_limit: 268435456, cpus: 0.5 },
+    "media-copy": {
+      profiles: ["heavy"], restart: "no", mem_limit: 2147483648,
+      environment: { ROCKDB_MEDIA_COPY_RUN_ONCE: "true" },
+      command: ["/usr/bin/flock", "--shared", "--nonblock", "--no-fork",
+        "/var/lib/rockdb/catalog-media/.media-reconciliation.lock", "node", "dist/media-copy-once.js"],
+    },
+  };
+  assert.doesNotThrow(() => validateMediaCopyBoundary(services));
+  const bypass = structuredClone(services);
+  bypass["media-copy"].command = ["node", "dist/media-copy-once.js"];
+  assert.throws(() => validateMediaCopyBoundary(bypass), /media_copy_one_shot_invalid/u);
+  const oversized = structuredClone(services);
+  oversized.media.mem_limit = 2147483648;
+  assert.throws(() => validateMediaCopyBoundary(oversized), /media_copy_resource_boundary_invalid/u);
+});
 
 test("documentation configuration renders and validates only in explicit example mode", () => {
   const model = renderCompose(environmentPath.pathname);

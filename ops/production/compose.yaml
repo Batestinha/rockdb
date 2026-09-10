@@ -59,14 +59,14 @@ services:
   api:
     image: "${ROCKDB_API_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
     pull_policy: never
-    user: "10001:10001"
+    user: "62006:62006"
     read_only: true
     init: true
     restart: on-failure
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=10001,gid=10001
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=62006,gid=62006
     pids_limit: 128
     mem_limit: 512m
     cpus: 1.0
@@ -91,28 +91,28 @@ services:
     secrets:
       - source: api_database_url
         target: rockdb-database-url
-        uid: "10001"
-        gid: "10001"
+        uid: "62006"
+        gid: "62006"
         mode: 0400
       - source: publisher_database_url
         target: rockdb-publisher-database-url
-        uid: "10001"
-        gid: "10001"
+        uid: "62006"
+        gid: "62006"
         mode: 0400
       - source: platform_provider_oidc_client_secret
         target: platform-provider-client-secret
-        uid: "10001"
-        gid: "10001"
+        uid: "62006"
+        gid: "62006"
         mode: 0400
       - source: rockdev_evidence_token
         target: rockdev-evidence-token
-        uid: "10001"
-        gid: "10001"
+        uid: "62006"
+        gid: "62006"
         mode: 0400
       - source: api_media_copy_token
         target: media-copy-token
-        uid: "10001"
-        gid: "10001"
+        uid: "62006"
+        gid: "62006"
         mode: 0400
     networks:
       app: {}
@@ -140,17 +140,17 @@ services:
   media:
     image: "${ROCKDB_MEDIA_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
     pull_policy: never
-    user: "10002:10002"
+    user: "62011:62011"
     read_only: true
     init: true
     restart: on-failure
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10002,gid=10002
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=62011,gid=62011
     pids_limit: 128
-    mem_limit: 2g
-    cpus: 2.0
+    mem_limit: 256m
+    cpus: 0.5
     stop_grace_period: 60s
     environment:
       NODE_ENV: production
@@ -169,13 +169,13 @@ services:
     secrets:
       - source: rockdev_source_token
         target: rockdev-source-token
-        uid: "10002"
-        gid: "10002"
+        uid: "62011"
+        gid: "62011"
         mode: 0400
       - source: media_copy_token
         target: media-copy-token
-        uid: "10002"
-        gid: "10002"
+        uid: "62011"
+        gid: "62011"
         mode: 0400
     volumes:
       - type: volume
@@ -225,14 +225,14 @@ services:
     profiles: [migration]
     image: "${ROCKDB_OPERATOR_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
     pull_policy: never
-    user: "10003:10003"
+    user: "62012:62012"
     read_only: true
     init: true
     restart: "no"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=10003,gid=10003
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=62012,gid=62012
     pids_limit: 64
     mem_limit: 256m
     cpus: 1.0
@@ -242,8 +242,8 @@ services:
     secrets:
       - source: migrator_database_url
         target: rockdb-migrator-database-url
-        uid: "10003"
-        gid: "10003"
+        uid: "62012"
+        gid: "62012"
         mode: 0400
     networks: [database]
     depends_on:

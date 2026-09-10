@@ -18,7 +18,7 @@
     "typecheck": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm --workspace @topomare/rockdb-web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
     "test": "npm run production:validate:test && npm run production:backup:test && npm run test:production-release && npm run test:scripts && npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm run test --workspaces --if-present",
-    "test:scripts": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && vitest run scripts/test",
+    "test:scripts": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && node --test scripts/tests/host-portability-fixture.test.mjs scripts/tests/run-native-ci.test.mjs && vitest run --dir scripts/test",
     "test:integration": "npm --workspace @topomare/rockdb-api run test:integration",
     "test:integration:isolated": "./scripts/integration-test.sh",
     "test:database-container": "bash scripts/tests/database-container-test.sh",

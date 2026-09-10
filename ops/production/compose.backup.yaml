@@ -39,13 +39,13 @@ services:
     profiles: [backup-media]
     image: "${ROCKDB_DATABASE_IMAGE:?set the same immutable database image used by the core release}"
     pull_policy: never
-    user: "10002:10002"
+    user: "62011:62011"
     read_only: true
     init: true
     restart: "no"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=10002,gid=10002"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=62011,gid=62011"]
     pids_limit: 64
     mem_limit: 256m
     cpus: 1.0
@@ -104,13 +104,13 @@ services:
     profiles: [restore-media]
     image: "${ROCKDB_DATABASE_IMAGE:?set the same immutable database image used by the target release}"
     pull_policy: never
-    user: "10002:10002"
+    user: "62011:62011"
     read_only: true
     init: true
     restart: "no"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=10002,gid=10002"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=62011,gid=62011"]
     pids_limit: 64
     mem_limit: 256m
     cpus: 1.0

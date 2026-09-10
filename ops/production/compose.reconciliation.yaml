@@ -5,13 +5,13 @@ services:
     profiles: [reconciliation-plan]
     image: "${ROCKDB_OPERATOR_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
     pull_policy: never
-    user: "10002:10002"
+    user: "62011:62011"
     read_only: true
     init: true
     restart: "no"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10002,gid=10002]
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=62011,gid=62011]
     pids_limit: 128
     mem_limit: 1g
     cpus: 2.0
@@ -22,14 +22,14 @@ services:
     secrets:
       - source: reconciliation_database_url
         target: rockdb-reconciliation-database-url
-        uid: "10002"
-        gid: "10002"
+        uid: "62011"
+        gid: "62011"
         mode: 0400
     configs:
       - source: reconciliation_config
         target: /run/reconciliation/config.json
-        uid: "10002"
-        gid: "10002"
+        uid: "62011"
+        gid: "62011"
         mode: 0444
     volumes:
       - type: volume
@@ -55,13 +55,13 @@ services:
     profiles: [reconciliation-apply]
     image: "${ROCKDB_OPERATOR_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
     pull_policy: never
-    user: "10002:10002"
+    user: "62011:62011"
     read_only: true
     init: true
     restart: "no"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10002,gid=10002]
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=62011,gid=62011]
     pids_limit: 128
     mem_limit: 1g
     cpus: 2.0
@@ -72,14 +72,14 @@ services:
     secrets:
       - source: reconciliation_database_url
         target: rockdb-reconciliation-database-url
-        uid: "10002"
-        gid: "10002"
+        uid: "62011"
+        gid: "62011"
         mode: 0400
     configs:
       - source: reconciliation_config
         target: /run/reconciliation/config.json
-        uid: "10002"
-        gid: "10002"
+        uid: "62011"
+        gid: "62011"
         mode: 0444
     volumes:
       - type: volume
@@ -92,6 +92,11 @@ services:
         volume: { nocopy: true }
     networks: [database]
     command:
+      - /usr/bin/flock
+      - --exclusive
+      - --nonblock
+      - --no-fork
+      - /var/lib/rockdb/catalog-media/.media-reconciliation.lock
       - node
       - /app/operator/catalog-media-reconciliation.js
       - --apply

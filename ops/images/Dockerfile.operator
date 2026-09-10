@@ -32,6 +32,7 @@ COPY --from=build /workspace/packages/contracts/dist packages/contracts/dist
 RUN node -e "for (const name of ['pg','zod','@topomare/rockdb-contracts']) require.resolve(name); for (const name of ['fastify','sharp','react','antd','@topomare/rockdb-api','@topomare/rockdb-media']) { try { require.resolve(name); process.exit(1); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; } }"
 
 FROM ${ROCKDB_NODE_RUNTIME_IMAGE} AS runtime
+RUN test -x /usr/bin/flock
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=production-dependencies --chown=0:0 /workspace/node_modules ./node_modules
@@ -42,6 +43,6 @@ COPY --from=build --chown=0:0 /workspace/operator-dist ./operator
 COPY --chown=0:0 db/migrations ./db/migrations
 COPY --chmod=0555 ops/images/secret-env-entrypoint.sh /usr/local/bin/rockdb-secret-env
 COPY --chown=0:0 ops/images/migrate-and-verify.mjs ./operator/migrate-and-verify.mjs
-USER 10003:10003
+USER 62012:62012
 ENTRYPOINT ["/usr/local/bin/rockdb-secret-env"]
 CMD ["node", "/app/operator/migrate-and-verify.mjs"]

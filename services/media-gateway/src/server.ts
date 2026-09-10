@@ -4,13 +4,11 @@ import { registerCatalogMediaRoutes } from "./catalog-media-routes.js";
 import { CatalogMediaStore } from "./catalog-media-store.js";
 import type { MediaGatewayConfig } from "./config.js";
 import { GatewayHttpError } from "./http-error.js";
-import { HttpRockdevSourceClient, type RockdevSourceClient } from "./rockdev-source-client.js";
 
 export async function createMediaGatewayServer(
   config: MediaGatewayConfig,
   options: {
     logger?: boolean;
-    sourceClient?: RockdevSourceClient;
   } = {},
 ): Promise<FastifyInstance> {
   const server = Fastify({
@@ -24,12 +22,6 @@ export async function createMediaGatewayServer(
     config.maxPixels,
   );
   await catalogStore.initialize();
-  const sourceClient = options.sourceClient ?? new HttpRockdevSourceClient(
-    config.rockdevSourceOrigin,
-    config.rockdevSourceToken,
-    config.providerTimeoutMs,
-    config.maxObjectBytes,
-  );
 
   server.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) {
@@ -58,6 +50,6 @@ export async function createMediaGatewayServer(
     }
   });
 
-  await registerCatalogMediaRoutes({ server, config, catalogStore, sourceClient });
+  await registerCatalogMediaRoutes({ server, config, catalogStore });
   return server;
 }

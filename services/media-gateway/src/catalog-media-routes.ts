@@ -6,15 +6,10 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { constantTimeTextEqual } from "./capability.js";
-import { CatalogMediaStore } from "./catalog-media-store.js";
+import type { CatalogMediaStore } from "./catalog-media-store.js";
 import { CatalogStoreError } from "./catalog-store-error.js";
 import type { MediaGatewayConfig } from "./config.js";
-import { decodeImageEvidence } from "./decoder.js";
 import { GatewayHttpError } from "./http-error.js";
-import {
-  RockdevSourceError,
-  type RockdevSourceClient,
-} from "./rockdev-source-client.js";
 
 const CopyPathSchema = z.object({ requestId: CatalogMediaCopyRequestIdSchema }).strict();
 const InventoryRequestSchema = z
@@ -34,23 +29,6 @@ const InventoryRequestSchema = z
   })
   .strict();
 
-class CapacityGate {
-  #active = 0;
-  constructor(private readonly capacity: number) {}
-
-  async run<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.#active >= this.capacity) {
-      throw new GatewayHttpError(503, "catalog_copy_capacity_exhausted");
-    }
-    this.#active += 1;
-    try {
-      return await operation();
-    } finally {
-      this.#active -= 1;
-    }
-  }
-}
-
 function requireToken(request: FastifyRequest, token: string): void {
   const authorization = request.headers.authorization;
   if (
@@ -62,13 +40,7 @@ function requireToken(request: FastifyRequest, token: string): void {
   }
 }
 
-function mapSourceError(error: unknown): never {
-  if (error instanceof RockdevSourceError) {
-    throw new GatewayHttpError(
-      error.code === "unavailable" ? 503 : 409,
-      `rockdev_source_${error.code}`,
-    );
-  }
+function mapStoreError(error: unknown): never {
   if (error instanceof CatalogStoreError) {
     throw new GatewayHttpError(
       error.code === "permission_denied" ? 403 : error.code === "not_found" ? 404 : 409,
@@ -80,14 +52,11 @@ function mapSourceError(error: unknown): never {
 
 export async function registerCatalogMediaRoutes(options: {
   server: FastifyInstance;
-  config: MediaGatewayConfig;
-  catalogStore: CatalogMediaStore;
-  sourceClient: RockdevSourceClient;
-  now?: () => Date;
+  config: Pick<MediaGatewayConfig, "catalogCopyToken" | "catalogCopyVerifierId">;
+  catalogStore: Pick<CatalogMediaStore, "prepareRequest" | "replayPrepared" | "readLatestAttempt" |
+    "readRequest" | "readReceipt" | "assertReceiptMatchesRequest" | "inspectObjectPresence">;
 }): Promise<void> {
-  const { server, config, catalogStore, sourceClient } = options;
-  const now = options.now ?? (() => new Date());
-  const capacity = new CapacityGate(config.maxConcurrentCatalogCopies);
+  const { server, config, catalogStore } = options;
 
   server.post(
     "/v1/catalog-media/copies/:requestId",
@@ -99,34 +68,16 @@ export async function registerCatalogMediaRoutes(options: {
         throw new GatewayHttpError(409, "catalog_copy_request_echo_mismatch");
       }
       try {
-        const receipt = await capacity.run(async () => {
-          await catalogStore.prepareRequest(copyRequest);
-          const replay = await catalogStore.replayPrepared(
-            copyRequest,
-            config.catalogCopyVerifierId,
-          );
-          if (replay) return replay;
-          const source = await sourceClient.fetch(copyRequest);
-          const decoded = await decodeImageEvidence(source.bytes, config.maxPixels);
-          if (
-            decoded.mimeType !== source.mimeType ||
-            decoded.width !== source.width ||
-            decoded.height !== source.height ||
-            decoded.canonicalPixelSha256 !== source.canonicalPixelSha256 ||
-            decoded.pixelDecoderSha256 !== source.pixelDecoderSha256
-          ) {
-            throw new GatewayHttpError(409, "rockdev_source_decode_conflict");
-          }
-          return catalogStore.copyPrepared(
-            copyRequest,
-            source,
-            config.catalogCopyVerifierId,
-            now,
-          );
-        });
-        return reply.send(receipt);
+        await catalogStore.prepareRequest(copyRequest);
+        const receipt = await catalogStore.replayPrepared(copyRequest, config.catalogCopyVerifierId);
+        if (receipt) return reply.send(receipt);
+        const attempt = await catalogStore.readLatestAttempt(copyRequest);
+        if (attempt?.status === "terminal_failure") {
+          throw new GatewayHttpError(409, "catalog_copy_terminal_failure");
+        }
+        return reply.code(503).header("retry-after", "1").send({ error: "catalog_copy_pending" });
       } catch (error) {
-        mapSourceError(error);
+        mapStoreError(error);
       }
     },
   );
@@ -152,7 +103,7 @@ export async function registerCatalogMediaRoutes(options: {
           const receipt = await catalogStore.readReceipt(copyRequest.requestId);
           retainedReceipt = receipt !== undefined;
           if (receipt) catalogStore.assertReceiptMatchesRequest(receipt, copyRequest);
-          physicalObject = (await catalogStore.inspectObject(copyRequest.source.sha256)).state === "PRESENT";
+          physicalObject = await catalogStore.inspectObjectPresence(copyRequest.source.sha256);
         } catch {
           conflict = true;
         }
