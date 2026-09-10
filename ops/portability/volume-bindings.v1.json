@@ -9,7 +9,7 @@
       "class": "state",
       "uid": 999,
       "gid": 999,
-      "mode": "0750"
+      "mode": "0700"
     },
     {
       "volume": "topomare-rockdb-catalog-media-v1",
