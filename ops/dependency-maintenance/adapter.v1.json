@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "topomare.dependency-adapter.v1",
+  "application": "rockdb",
+  "repository": "https://github.com/Batestinha/rockdb",
+  "channels": {
+    "npm:@rolldown/pluginutils": "prerelease",
+    "npm:gensync": "prerelease"
+  },
+  "historicalPaths": [],
+  "validationChecks": [
+    "rockdb:source-build",
+    "rockdb:contract-authentication",
+    "rockdb:offline-acceptance",
+    "rockdb:rebuilt-container"
+  ],
+  "rollbackChecks": [
+    "rockdb:upgrade-accepted-write-rollback",
+    "rockdb:forced-rollback"
+  ],
+  "requiredState": [
+    "catalog-database",
+    "canonical-media",
+    "source-evidence",
+    "submission-receipts",
+    "queues",
+    "session-projections",
+    "configuration"
+  ]
+}
