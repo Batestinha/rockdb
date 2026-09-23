@@ -5,6 +5,9 @@ import { OidcClientCredentialsTokenProvider } from "./oidc-client-credentials-to
 import { HttpPlatformAuthorizationProvider } from "./platform-authorization-provider.js";
 import { HttpRockdevEvidenceProvider } from "./rockdev-evidence-provider.js";
 import { createServer } from "./server.js";
+import { HttpRockingestEvidenceProvider } from "./rockingest-evidence-provider.js";
+import { HttpCatalogMediaReader } from "./catalog-media-reader.js";
+import { HttpSourceCopyVerifier } from "./source-copy-verifier.js";
 
 const config = await loadConfig();
 const readPool = createDatabasePool(config.databaseUrl);
@@ -37,6 +40,11 @@ const server = createServer({
   platformAuthorization,
   rockdevEvidence,
   catalogMediaObjectImporter,
+  catalogMediaReader: new HttpCatalogMediaReader(config.media.origin, config.media.token),
+  ...(config.requireSourceCopy?{sourceCopyVerifier:new HttpSourceCopyVerifier(config.media.origin,config.media.token)}:{}),
+  enabledSourceFamilies: config.enabledSourceFamilies,
+  ...(config.rockingestEvidenceProvider ? { rockingestEvidence: new HttpRockingestEvidenceProvider(
+    config.rockingestEvidenceProvider.origin, config.rockingestEvidenceProvider.token, config.providerTimeoutMs) } : {}),
 });
 
 let shuttingDown = false;

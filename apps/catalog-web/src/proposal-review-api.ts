@@ -5,6 +5,7 @@ import {
   CatalogRockdevMediaImportResultV1Schema,
   CatalogPublicationResponseSchema,
   CatalogSearchPageSchema,
+  CatalogSourcePresentationPageV2Schema,
   type CatalogProposalDispositionRequest,
   type CatalogProposalReviewSort,
   type CatalogProposalSource,
@@ -12,29 +13,20 @@ import {
   type CatalogPublicationBody,
   type CatalogRockdevMediaImportRequestV1,
   type CatalogSortDirection,
+  type CatalogReadEntityKind,
 } from "@topomare/rockdb-contracts";
-import { apiRequest } from "@topomare/rockdb-web-ui";
+import { catalogRequest } from "./catalog-request.js";
 
-async function responseError(response: Response): Promise<Error> {
-  let message = `request failed (${response.status})`;
-  try {
-    const body = (await response.json()) as { message?: unknown; error?: unknown };
-    if (typeof body.message === "string" && body.message.trim() !== "") {
-      message = body.message;
-    } else if (typeof body.error === "string" && body.error.trim() !== "") {
-      message = body.error;
-    }
-  } catch {
-    // Preserve the status-derived message for non-JSON responses.
-  }
-  return new Error(message);
+function boundProposal<T extends { proposalId: string }>(result: T, proposalId: string): T {
+  if (result.proposalId !== proposalId) throw new Error("Catalog returned a different proposal");
+  return result;
 }
 
 export async function loadProposalReviewPage(input: {
   query: string;
   sourceSystem?: CatalogProposalSource;
   state?: CatalogProposalState;
-  entityKind?: "PLACE" | "PROBLEM" | "TOPO";
+  entityKind?: CatalogReadEntityKind;
   sort: CatalogProposalReviewSort;
   direction: CatalogSortDirection;
   limit: number;
@@ -51,73 +43,79 @@ export async function loadProposalReviewPage(input: {
   if (input.sourceSystem) params.set("sourceSystem", input.sourceSystem);
   if (input.state) params.set("state", input.state);
   if (input.entityKind) params.set("entityKind", input.entityKind);
-  const response = await apiRequest(
-    `/v1/catalog/review/proposals?${params.toString()}`,
+  const body = await catalogRequest(
+    `/v2/catalog/review/proposals?${params.toString()}`,
     input.signal ? { signal: input.signal } : {},
   );
-  if (!response.ok) throw await responseError(response);
-  return CatalogProposalReviewPageSchema.parse(await response.json());
+  const page = CatalogProposalReviewPageSchema.parse(body);
+  if (page.limit !== input.limit || page.offset !== input.offset) throw new Error("Catalog returned a different review page");
+  return page;
 }
 
 export async function loadProposalReviewDetail(proposalId: string, signal?: AbortSignal) {
-  const response = await apiRequest(
-    `/v1/catalog/review/proposals/${encodeURIComponent(proposalId)}`,
+  const body = await catalogRequest(
+    `/v2/catalog/review/proposals/${encodeURIComponent(proposalId)}`,
     signal ? { signal } : {},
   );
-  if (!response.ok) throw await responseError(response);
-  return CatalogProposalReviewDetailSchema.parse(await response.json());
+  const detail = CatalogProposalReviewDetailSchema.parse(body);
+  if (detail.proposal.id !== proposalId) throw new Error("Catalog returned a different proposal");
+  return detail;
 }
 
 export async function decideProposal(
   proposalId: string,
   request: CatalogProposalDispositionRequest,
 ) {
-  const response = await apiRequest(
-    `/v1/catalog/review/proposals/${encodeURIComponent(proposalId)}/decision`,
+  const body = await catalogRequest(
+    `/v2/catalog/review/proposals/${encodeURIComponent(proposalId)}/decision`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(request),
     },
   );
-  if (!response.ok) throw await responseError(response);
-  return CatalogProposalDispositionResponseSchema.parse(await response.json());
+  return boundProposal(CatalogProposalDispositionResponseSchema.parse(body), proposalId);
 }
 
 export async function publishProposal(proposalId: string, request: CatalogPublicationBody) {
-  const response = await apiRequest(
-    `/v1/catalog/proposals/${encodeURIComponent(proposalId)}/publish`,
+  const body = await catalogRequest(
+    `/v2/catalog/proposals/${encodeURIComponent(proposalId)}/publish`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(request),
     },
   );
-  if (!response.ok) throw await responseError(response);
-  return CatalogPublicationResponseSchema.parse(await response.json());
+  return boundProposal(CatalogPublicationResponseSchema.parse(body), proposalId);
 }
 
 export async function importRockdevProposalMedia(
   proposalId: string,
   request: CatalogRockdevMediaImportRequestV1,
 ) {
-  const response = await apiRequest(
-    `/v1/catalog/review/proposals/${encodeURIComponent(proposalId)}/media-import`,
+  const body = await catalogRequest(
+    `/v2/catalog/review/proposals/${encodeURIComponent(proposalId)}/media-import`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(request),
     },
   );
-  if (!response.ok) throw await responseError(response);
-  return CatalogRockdevMediaImportResultV1Schema.parse(await response.json());
+  return boundProposal(CatalogRockdevMediaImportResultV1Schema.parse(body), proposalId);
 }
 
 export async function searchCatalogMergeTargets(input: {
   query: string;
-  entityKind: "PLACE" | "PROBLEM";
+  entityKind: CatalogReadEntityKind;
   signal?: AbortSignal;
 }) {
+  if (["TOPO", "ACCESS_FEATURE", "ACCESS_MAP", "PLACE_CONTEXT"].includes(input.entityKind)) {
+    const params = new URLSearchParams({ q: input.query, entityKind: input.entityKind, limit: "25", offset: "0" });
+    const page = CatalogSourcePresentationPageV2Schema.parse(await catalogRequest(`/v2/catalog/source-evidence?${params}`, input.signal ? { signal: input.signal } : {}));
+    if (page.items.some(item => item.change.entityKind !== input.entityKind)) throw new Error("Catalog returned a different source target family");
+    return { results: page.items.map(item => ({ id: item.id, name: item.change.name, entityKind: item.change.entityKind,
+      version: item.version, ancestors: [], placeKind: undefined })) };
+  }
   const params = new URLSearchParams({
     q: input.query,
     entityKind: input.entityKind,
@@ -126,10 +124,13 @@ export async function searchCatalogMergeTargets(input: {
     limit: "25",
     offset: "0",
   });
-  const response = await apiRequest(
-    `/v1/catalog/search?${params.toString()}`,
+  const body = await catalogRequest(
+    `/v3/catalog/search?${params.toString()}`,
     input.signal ? { signal: input.signal } : {},
   );
-  if (!response.ok) throw await responseError(response);
-  return CatalogSearchPageSchema.parse(await response.json());
+  const page = CatalogSearchPageSchema.parse(body);
+  if (page.limit !== 25 || page.offset !== 0 || page.results.some(item => item.entityKind !== input.entityKind)) {
+    throw new Error("Catalog returned a different target search");
+  }
+  return page;
 }

@@ -1,3 +1,4 @@
+import { CatalogSearchPageSchema, CatalogTreePageSchema } from "@topomare/rockdb-contracts";
 import type {
   CatalogReadEntityKind,
   CatalogSearchPage,
@@ -5,13 +6,19 @@ import type {
   CatalogSearchSort,
   CatalogSortDirection,
   CatalogTreeNode,
+  CatalogTreePage,
+  CharacteristicFilter,
+  CharacteristicKey,
+  CharacteristicStars,
 } from "@topomare/rockdb-contracts";
-import { apiRequest, AppShell, AuthGate } from "@topomare/rockdb-web-ui";
+import { AppShell, AuthGate } from "@topomare/rockdb-web-ui";
 import {
   Alert,
   Button,
+  Descriptions,
   Empty,
   Input,
+  InputNumber,
   List,
   Pagination,
   Segmented,
@@ -34,10 +41,13 @@ import {
   Mountain,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { catalogRequest } from "./catalog-request.js";
 import { ProposalReview } from "./ProposalReview.js";
+import {CharacteristicTags} from "./Characteristics.js";
+import { SourceEvidenceView } from "./SourceEvidence.js";
 
-type View = "Browse" | "Search" | "Review";
+type View = "Browse" | "Search" | "Sources" | "Review";
 type TreeSort = "NAME" | "KIND" | "UPDATED";
 
 interface SearchScope {
@@ -47,6 +57,7 @@ interface SearchScope {
 
 interface CatalogTreeDataNode extends TreeDataNode {
   catalogNode: CatalogTreeNode;
+  pageOffset?: number;
   children?: CatalogTreeDataNode[];
 }
 
@@ -55,12 +66,18 @@ const placeLabels: Record<NonNullable<CatalogTreeNode["placeKind"]>, string> = {
   AREA: "Area",
   CRAG: "Crag",
   SECTOR: "Sector",
+  WALL: "Wall",
   BOULDER: "Boulder",
 };
 
 function entityLabel(entity: Pick<CatalogTreeNode, "entityKind" | "placeKind">): string {
   if (entity.entityKind === "PROBLEM") return "Problem";
+  if (entity.entityKind === "ROUTE") return "Route";
+  if (entity.entityKind === "PITCH") return "Pitch";
   if (entity.entityKind === "TOPO") return "Topo";
+  if (entity.entityKind === "ACCESS_FEATURE") return "Access feature";
+  if (entity.entityKind === "ACCESS_MAP") return "Access map";
+  if (entity.entityKind === "PLACE_CONTEXT") return "Place context";
   return placeLabels[entity.placeKind ?? "AREA"];
 }
 
@@ -68,12 +85,16 @@ async function fetchTree(input: {
   parentId?: string;
   sort: TreeSort;
   direction: CatalogSortDirection;
-}): Promise<CatalogTreeNode[]> {
-  const params = new URLSearchParams({ sort: input.sort, direction: input.direction });
+  offset: number;
+  signal: AbortSignal;
+}): Promise<CatalogTreePage> {
+  const params = new URLSearchParams({ sort: input.sort, direction: input.direction, limit: "100", offset: String(input.offset) });
   if (input.parentId) params.set("parentId", input.parentId);
-  const response = await apiRequest(`/v1/catalog/tree?${params.toString()}`);
-  if (!response.ok) throw new Error(`catalog tree failed (${response.status})`);
-  return ((await response.json()) as { nodes: CatalogTreeNode[] }).nodes;
+  const page = CatalogTreePageSchema.parse(await catalogRequest(`/v3/catalog/tree?${params}`, { signal: input.signal }));
+  if (page.parentId !== (input.parentId ?? null) || page.limit !== 100 || page.offset !== input.offset) {
+    throw new Error("Catalog returned a different hierarchy page");
+  }
+  return page;
 }
 
 function toTreeNode(node: CatalogTreeNode): CatalogTreeDataNode {
@@ -101,72 +122,111 @@ function BrowseView({ onSearchWithin }: { onSearchWithin: (scope: SearchScope) =
   const [sort, setSort] = useState<TreeSort>("NAME");
   const [direction, setDirection] = useState<CatalogSortDirection>("ASC");
   const [error, setError] = useState<string>();
+  const [rootPage, setRootPage] = useState<CatalogTreePage>();
+  const [loadingRoot, setLoadingRoot] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const generation = useRef<AbortController | null>(null);
+  const pending = useRef(new Set<string>());
 
-  useEffect(() => {
-    setNodes(undefined);
-    setSelected(undefined);
-    setError(undefined);
-    void fetchTree({ sort, direction })
-      .then((result) => setNodes(result.map(toTreeNode)))
-      .catch((caught) => setError(caught instanceof Error ? caught.message : "Tree failed"));
-  }, [direction, sort]);
-
-  const loadData = async (treeNode: CatalogTreeDataNode) => {
-    const children = (await fetchTree({
-      parentId: treeNode.catalogNode.id,
-      sort,
-      direction,
-    })).map(toTreeNode);
-    const addChildren = (items: CatalogTreeDataNode[]): CatalogTreeDataNode[] =>
-      items.map((item) =>
-        item.key === treeNode.key
-          ? { ...item, children }
-          : { ...item, ...(item.children ? { children: addChildren(item.children) } : {}) },
-      );
-    setNodes((current) => addChildren(current ?? []));
+  const loadPage = async (parent: CatalogTreeNode | undefined, offset: number) => {
+    const controller = generation.current;
+    const key = `${parent?.id ?? "root"}:${offset}`;
+    if (!controller || controller.signal.aborted || pending.current.has(key)) return;
+    pending.current.add(key);
+    if (!parent) setLoadingRoot(true);
+    try {
+      const page = await fetchTree({ ...(parent ? { parentId: parent.id } : {}), sort, direction, offset, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const append = (current: CatalogTreeDataNode[]): CatalogTreeDataNode[] => {
+        const byId = new Map(current.filter(item => item.pageOffset === undefined).map(item => [item.key, item]));
+        for (const node of page.nodes) {
+          const previous = byId.get(node.id);
+          byId.set(node.id, { ...toTreeNode(node), ...(previous?.children ? { children: previous.children } : {}) });
+        }
+        const items = [...byId.values()];
+        const nextOffset = page.offset + page.nodes.length;
+        if (parent && page.nodes.length > 0 && nextOffset < page.total) {
+          items.push({ key: `page:${parent.id}:${nextOffset}`, catalogNode: parent, pageOffset: nextOffset,
+            selectable: false, isLeaf: true,
+            title: <Button type="link" onClick={(event) => {
+              event.stopPropagation();
+              void loadPage(parent, nextOffset).catch(() => undefined);
+            }}>Load more under {parent.name}</Button> });
+        }
+        return items;
+      };
+      if (parent) {
+        const update = (items: CatalogTreeDataNode[]): CatalogTreeDataNode[] => items.map(item =>
+          item.key === parent.id ? { ...item, children: append(offset === 0 ? [] : item.children ?? []) }
+            : { ...item, ...(item.children ? { children: update(item.children) } : {}) });
+        setNodes(current => update(current ?? []));
+      } else {
+        setNodes(current => append(offset === 0 ? [] : current ?? []));
+        setRootPage(page);
+      }
+      setError(undefined);
+    } catch (caught) {
+      if (!controller.signal.aborted) {
+        setError(caught instanceof Error ? caught.message : "Tree failed");
+        throw caught;
+      }
+    } finally {
+      if (generation.current === controller) {
+        pending.current.delete(key);
+        if (!parent) setLoadingRoot(false);
+      }
+    }
   };
 
-  if (error) {
-    return <Alert type="error" showIcon message="Could not load the catalog" description={error} />;
-  }
-  if (!nodes) return <Skeleton active />;
-  if (nodes.length === 0) return <Empty description="No climbing areas have been published yet." />;
+  useEffect(() => {
+    const controller = new AbortController();
+    generation.current = controller;
+    pending.current.clear();
+    setNodes(undefined);
+    setRootPage(undefined);
+    setSelected(undefined);
+    setError(undefined);
+    void loadPage(undefined, 0).catch(() => undefined);
+    return () => controller.abort();
+  }, [direction, sort, refresh]);
+
+  if (!nodes) return error ? <Alert type="error" showIcon message="Could not load the catalog" description={error}
+    action={<Button onClick={() => setRefresh(value => value + 1)}>Retry</Button>} /> : <Skeleton active />;
+  const nextRootOffset = rootPage ? rootPage.offset + rootPage.nodes.length : 0;
   return (
     <>
       <div className="catalog-toolbar">
         <Space wrap>
           <Typography.Text type="secondary">Sort hierarchy</Typography.Text>
-          <Select<TreeSort>
-            aria-label="Sort hierarchy"
-            value={sort}
-            onChange={setSort}
-            options={[
-              { value: "NAME", label: "Name" },
-              { value: "KIND", label: "Content type" },
-              { value: "UPDATED", label: "Recently updated" },
-            ]}
-          />
-          <Button
-            aria-label={direction === "ASC" ? "Sort descending" : "Sort ascending"}
+          <Select<TreeSort> aria-label="Sort hierarchy" value={sort} onChange={setSort} options={[
+            { value: "NAME", label: "Name" }, { value: "KIND", label: "Content type" }, { value: "UPDATED", label: "Recently updated" },
+          ]} />
+          <Button aria-label={direction === "ASC" ? "Sort descending" : "Sort ascending"}
             icon={direction === "ASC" ? <ArrowDownAZ size={17} /> : <ArrowUpAZ size={17} />}
-            onClick={() => setDirection((current) => current === "ASC" ? "DESC" : "ASC")}
-          >
+            onClick={() => setDirection(current => current === "ASC" ? "DESC" : "ASC")}>
             {direction === "ASC" ? "Ascending" : "Descending"}
           </Button>
+          <Button onClick={() => setRefresh(value => value + 1)}>Refresh</Button>
         </Space>
-        {selected?.entityKind === "PLACE" ? (
-          <Button type="primary" ghost onClick={() => onSearchWithin(selected)}>
-            Search within {selected.name}
-          </Button>
+        {selected && ["PLACE", "ROUTE"].includes(selected.entityKind) ? (
+          <Button type="primary" ghost onClick={() => onSearchWithin(selected)}>Search within {selected.name}</Button>
         ) : null}
       </div>
-      <Tree<CatalogTreeDataNode>
-        showLine
-        blockNode
-        loadData={loadData}
-        treeData={nodes}
-        onSelect={(_keys, info) => setSelected(info.node.catalogNode)}
-      />
+      {error ? <Alert type="error" showIcon message="Could not load this page" description={error} /> : null}
+      {nodes.length === 0 ? <Empty description="No climbing areas have been published yet." /> : (
+        <Tree<CatalogTreeDataNode> key={`${sort}:${direction}:${refresh}`} showLine blockNode
+          loadData={node => loadPage(node.catalogNode, 0)} treeData={nodes}
+          onSelect={(_keys, info) => { if (info.node.pageOffset === undefined) setSelected(info.node.catalogNode); }} />
+      )}
+      {rootPage && rootPage.nodes.length > 0 && nextRootOffset < rootPage.total ? (
+        <Button loading={loadingRoot} onClick={() => { void loadPage(undefined, nextRootOffset).catch(() => undefined); }}>Load more places</Button>
+      ) : null}
+      {selected?.entityKind === "PLACE" ? <section><Typography.Title level={3}>Source evidence around {selected.name}</Typography.Title>
+        <SourceEvidenceView key={selected.id} placeId={selected.id} /></section> : null}
+      {selected?.entityKind === "PROBLEM" ? <section>
+        <Typography.Title level={3}>{selected.name}</Typography.Title>
+        <CharacteristicTags values={selected.characteristics}/>
+      </section> : null}
     </>
   );
 }
@@ -190,6 +250,15 @@ function SearchView({ scope, onClearScope }: {
   const [page, setPage] = useState<CatalogSearchPage>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const [characteristicKeys,setCharacteristicKeys]=useState<CharacteristicKey[]>([]);
+  const [acceptedStars,setAcceptedStars]=useState<CharacteristicStars[]>([]);
+  const [minimumHighballHeight,setMinimumHighballHeight]=useState<number>();
+  const [usableTideHeight,setUsableTideHeight]=useState<number>();
+  const characteristicFilters=useMemo<CharacteristicFilter[]>(()=>characteristicKeys.map(key=>{
+    if(key==="HIGHBALL")return {key,...(minimumHighballHeight?{minimumKnownHeightMetres:minimumHighballHeight}:{})};
+    if(key==="TIDE_DEPENDENT")return {key,...(usableTideHeight!==undefined?{usableAtHeightMetres:usableTideHeight}:{})};
+    return {key,...(acceptedStars.length?{acceptedStars}:{})};
+  }),[acceptedStars,characteristicKeys,minimumHighballHeight,usableTideHeight]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -202,15 +271,17 @@ function SearchView({ scope, onClearScope }: {
         offset: String(offset),
       });
       if (entityKind) params.set("entityKind", entityKind);
-      if (placeKind && entityKind !== "PROBLEM") params.set("placeKind", placeKind);
+      if (placeKind && (!entityKind || entityKind === "PLACE")) params.set("placeKind", placeKind);
       if (gradeSystem.trim()) params.set("gradeSystem", gradeSystem.trim());
       if (scope) params.set("ancestorId", scope.id);
+      if(characteristicFilters.length)params.set("characteristics",JSON.stringify(characteristicFilters));
       setLoading(true);
       setError(undefined);
-      void apiRequest(`/v1/catalog/search?${params.toString()}`, { signal: controller.signal })
-        .then(async (response) => {
-          if (!response.ok) throw new Error(`catalog search failed (${response.status})`);
-          setPage((await response.json()) as CatalogSearchPage);
+      void catalogRequest(`/v3/catalog/search?${params}`, { signal: controller.signal })
+        .then((body) => {
+          const next = CatalogSearchPageSchema.parse(body);
+          if (next.limit !== limit || next.offset !== offset) throw new Error("Catalog returned a different search page");
+          if (!controller.signal.aborted) setPage(next);
         })
         .catch((caught) => {
           if (!controller.signal.aborted) {
@@ -225,7 +296,7 @@ function SearchView({ scope, onClearScope }: {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [direction, entityKind, gradeSystem, limit, offset, placeKind, query, scope, sort]);
+  }, [characteristicFilters,direction, entityKind, gradeSystem, limit, offset, placeKind, query, scope, sort]);
 
   const updateEntityKind = (value: CatalogReadEntityKind | undefined) => {
     setEntityKind(value);
@@ -264,7 +335,12 @@ function SearchView({ scope, onClearScope }: {
           options={[
             { value: "PLACE", label: "Places" },
             { value: "PROBLEM", label: "Problems" },
+            { value: "ROUTE", label: "Routes" },
+            { value: "PITCH", label: "Pitches" },
             { value: "TOPO", label: "Topos" },
+            { value: "ACCESS_FEATURE", label: "Access features" },
+            { value: "ACCESS_MAP", label: "Access maps" },
+            { value: "PLACE_CONTEXT", label: "Place context" },
           ]}
         />
         <Select
@@ -288,6 +364,45 @@ function SearchView({ scope, onClearScope }: {
             setGradeSystem(event.target.value);
             setOffset(0);
           }}
+        />
+        <Select<CharacteristicKey[]>
+          mode="multiple"
+          allowClear
+          aria-label="Required characteristics"
+          placeholder="Characteristic presence"
+          value={characteristicKeys}
+          onChange={value=>{setCharacteristicKeys(value);setOffset(0);}}
+          options={[
+            {value:"LANDING",label:"Landing"},{value:"HIGHBALL",label:"Highball"},
+            {value:"TIDE_DEPENDENT",label:"Tide dependent"},{value:"APPROACH_DISTANCE",label:"Approach distance"},
+            {value:"APPROACH_STEEPNESS",label:"Approach steepness"},{value:"APPROACH_SAFETY",label:"Approach safety"},
+          ]}
+        />
+        <Select<CharacteristicStars[]>
+          mode="multiple"
+          allowClear
+          aria-label="Accepted characteristic stars"
+          placeholder="Any stars"
+          value={acceptedStars}
+          onChange={value=>{setAcceptedStars(value);setOffset(0);}}
+          options={[{value:3,label:"★★★ · 3 of 3"},{value:2,label:"★★ · 2 of 3"},
+            {value:1,label:"★ · 1 of 3"}]}
+        />
+        <InputNumber<number>
+          aria-label="Minimum known highball height in metres"
+          placeholder="Min highball m"
+          min={0.01} max={100} step={0.1}
+          value={minimumHighballHeight??null}
+          onChange={value=>{setMinimumHighballHeight(value??undefined);setOffset(0);}}
+          disabled={!characteristicKeys.includes("HIGHBALL")}
+        />
+        <InputNumber<number>
+          aria-label="Usable tide height in metres"
+          placeholder="Usable tide m"
+          min={0} max={20} step={0.1}
+          value={usableTideHeight??null}
+          onChange={value=>{setUsableTideHeight(value??undefined);setOffset(0);}}
+          disabled={!characteristicKeys.includes("TIDE_DEPENDENT")}
         />
         <Select<CatalogSearchSort>
           aria-label="Sort results"
@@ -350,12 +465,17 @@ function SearchView({ scope, onClearScope }: {
                   <Space direction="vertical" size={2}>
                     {path ? <Typography.Text type="secondary">{path}</Typography.Text> : null}
                     {result.summary ? <Typography.Text>{result.summary}</Typography.Text> : null}
+                    {result.characteristics.length>0?<CharacteristicTags values={result.characteristics}/>:null}
                   </Space>
                 )}
               />
               <Space wrap>
                 <Tag>{entityLabel(result)}</Tag>
+                {result.routeType ? <Tag>{result.routeType === "MULTIPITCH" ? "Multipitch" : "Sport"}</Tag> : null}
+                {result.lengthMetres ? <Tag>{result.lengthMetres} m</Tag> : null}
                 {grade ? <Tag color="blue">{grade}</Tag> : null}
+                {result.sourceMedia ? <Tag color="purple">{result.sourceMedia.width}×{result.sourceMedia.height} source raster</Tag> : null}
+                {result.sourceUncertaintyMeters !== undefined ? <Tag>±{result.sourceUncertaintyMeters} m</Tag> : null}
                 {result.topoMedia ? (
                   <Tag color="purple">
                     {result.topoMedia.export.width}×{result.topoMedia.export.height} catalog media
@@ -400,6 +520,7 @@ function Catalog({ userName }: { userName: string }) {
   const viewOptions = useMemo(() => [
     { value: "Browse" as const, label: "Browse", icon: <ListTree size={16} /> },
     { value: "Search" as const, label: "Search", icon: <Search size={16} /> },
+    { value: "Sources" as const, label: "Source evidence", icon: <ImageIcon size={16} /> },
     { value: "Review" as const, label: "Review proposals", icon: <FileCheck2 size={16} /> },
   ], []);
 
@@ -449,7 +570,7 @@ function Catalog({ userName }: { userName: string }) {
             {...(scope ? { scope } : {})}
             onClearScope={() => setScope(undefined)}
           />
-        ) : (
+        ) : view === "Sources" ? <SourceEvidenceView /> : (
           <ProposalReview
             {...(reviewProposalId ? { proposalId: reviewProposalId } : {})}
             onSelect={(proposalId) => {

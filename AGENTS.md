@@ -67,3 +67,9 @@ reads or writes another domain's database or object-storage namespace.
   smoke tests for every changed image. When container execution is explicitly
   out of scope, report that gate as unrun rather than substituting host tests.
 - Commit meaningful milestones and inspect `git status` after each commit.
+
+## Brand wording
+
+User-facing Portuguese uses “Topo & Maré” without an article: “de Topo & Maré”,
+“em Topo & Maré”, and “para Topo & Maré”. Use “Hub” as the Hub header subtitle.
+Presentation names do not change stable application identifiers.

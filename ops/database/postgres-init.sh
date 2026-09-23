@@ -86,6 +86,10 @@ GRANT CONNECT ON DATABASE rockdb TO
   rockdb_migrator, rockdb_api, rockdb_publisher, rockdb_reconciliation_worker;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO rockdb_migrator;
+-- A schema-scoped restore retains the migration ledger but does not include
+-- public's ACL. Restore targets need the same extension access as migration006.
+GRANT USAGE ON SCHEMA public TO
+  rockdb_api_read, rockdb_api_write, rockdb_reconciliation;
 SQL
 } | psql --set=ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}"
 

@@ -28,7 +28,7 @@ function invariant(condition, code) {
 
 export function parseReleaseEnvironment(text) {
   const environment = new Map();
-  for (const [index, line] of text.split(/\n/u).entries()) {
+  for (const [index, line] of text.split(/\r?\n/u).entries()) {
     if (line === "" || line.startsWith("#")) continue;
     const separator = line.indexOf("=");
     invariant(separator > 0, `environment_line_invalid:${index + 1}`);

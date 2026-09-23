@@ -54,13 +54,15 @@ function parseArguments() {
   return { environmentPath: resolve(arguments_[1]), outputPath: resolve(arguments_[3]) };
 }
 
-async function buildTarget(target, environment, outputPath) {
+async function buildTarget(target, environment, outputPath, source) {
   const archivePath = join(outputPath, `${target.role}.oci.tar`);
   const metadataPath = join(outputPath, `${target.role}.metadata.json`);
   const arguments_ = [
     "buildx", "build", "--file", target.dockerfile,
     "--platform", "linux/amd64", "--provenance=mode=max", "--sbom=true",
     "--metadata-file", metadataPath, "--output", `type=oci,dest=${archivePath}`,
+    "--label", `org.opencontainers.image.revision=${source.commit}`,
+    "--label", `de.topomare.source.tree=${source.tree}`,
   ];
   for (const key of target.buildArguments) {
     arguments_.push("--build-arg", `${key}=${environment.get(key)}`);
@@ -97,7 +99,7 @@ async function main() {
   await mkdir(outputPath, { mode: 0o700 });
   const artifacts = [];
   for (const target of releaseTargets) {
-    artifacts.push(await buildTarget(target, environment, outputPath));
+    artifacts.push(await buildTarget(target, environment, outputPath, source));
   }
   const finalSource = await worktreeSourceIdentity(root);
   if (source.commit !== finalSource.commit || source.tree !== finalSource.tree) {

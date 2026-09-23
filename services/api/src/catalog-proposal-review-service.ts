@@ -5,6 +5,12 @@ import {
   CatalogProposalDispositionRequestSchema,
   CatalogProposalDispositionResponseSchema,
   CatalogProposalEnvelopeV1Schema,
+  CatalogProposalEnvelopeV2Schema,
+  CatalogProposalEnvelopeV3Schema,
+  CatalogProposalEnvelopeV4Schema,
+  catalogChangeReferencesV2,
+  catalogChangeReferencesV3,
+  catalogChangeReferencesV4,
   CatalogProposalPublicationResultSchema,
   CatalogProposalReferencedEntitySchema,
   CatalogProposalReviewDecisionSchema,
@@ -15,7 +21,7 @@ import {
   UuidSchema,
   type CatalogProposalDispositionRequest,
   type CatalogProposalDispositionResponse,
-  type CatalogProposalEnvelopeV1,
+  type CatalogStoredProposalEnvelope,
   type CatalogProposalReviewDetail,
   type CatalogProposalReviewPage,
   type CatalogProposalReviewSort,
@@ -28,7 +34,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { DatabasePool } from "./database.js";
 
-type ProposalEntityKind = CatalogProposalEnvelopeV1["changes"][number]["entityKind"];
+type ProposalEntityKind = CatalogStoredProposalEnvelope["changes"][number]["entityKind"];
 
 export interface CatalogProposalReviewListInput {
   query: string;
@@ -56,7 +62,12 @@ interface ProposalSummaryRow {
   change_count: number | null;
   place_count: number | null;
   problem_count: number | null;
+  route_count: number | null;
+  pitch_count: number | null;
   topo_count: number | null;
+  access_feature_count?: number | null;
+  access_map_count?: number | null;
+  place_context_count?: number | null;
   evidence_count: number | null;
   total_count: number;
 }
@@ -142,19 +153,25 @@ function iso(value: Date | string): string {
   return new Date(value).toISOString();
 }
 
-function titleForEnvelope(envelope: CatalogProposalEnvelopeV1): string {
+function titleForEnvelope(envelope: CatalogStoredProposalEnvelope): string {
   for (const change of envelope.changes) {
-    if ("name" in change && change.name.trim() !== "") return change.name;
+    if ("name" in change && typeof change.name === "string" && change.name.trim() !== "") return change.name;
+    if (change.entityKind === "PITCH") return `Pitch ${change.pitchNumber}`;
   }
   return envelope.sourceRecordId.slice(0, 240);
 }
 
-function changeCounts(envelope: CatalogProposalEnvelopeV1) {
+function changeCounts(envelope: CatalogStoredProposalEnvelope) {
   return {
     total: envelope.changes.length,
     places: envelope.changes.filter((change) => change.entityKind === "PLACE").length,
     problems: envelope.changes.filter((change) => change.entityKind === "PROBLEM").length,
+    routes: envelope.changes.filter((change) => change.entityKind === "ROUTE").length,
+    pitches: envelope.changes.filter((change) => change.entityKind === "PITCH").length,
     topos: envelope.changes.filter((change) => change.entityKind === "TOPO").length,
+    ...(envelope.changes.some(change => change.entityKind === "ACCESS_FEATURE") ? { accessFeatures: envelope.changes.filter(change => change.entityKind === "ACCESS_FEATURE").length } : {}),
+    ...(envelope.changes.some(change => change.entityKind === "ACCESS_MAP") ? { accessMaps: envelope.changes.filter(change => change.entityKind === "ACCESS_MAP").length } : {}),
+    ...(envelope.changes.some(change => change.entityKind === "PLACE_CONTEXT") ? { placeContexts: envelope.changes.filter(change => change.entityKind === "PLACE_CONTEXT").length } : {}),
   };
 }
 
@@ -174,6 +191,8 @@ function summaryFromRow(row: ProposalSummaryRow) {
     row.change_count === null ||
     row.place_count === null ||
     row.problem_count === null ||
+    row.route_count === null ||
+    row.pitch_count === null ||
     row.topo_count === null ||
     row.evidence_count === null
   ) {
@@ -194,7 +213,12 @@ function summaryFromRow(row: ProposalSummaryRow) {
       total: row.change_count,
       places: row.place_count,
       problems: row.problem_count,
+      routes: row.route_count,
+      pitches: row.pitch_count,
       topos: row.topo_count,
+      ...(row.access_feature_count ? { accessFeatures: row.access_feature_count } : {}),
+      ...(row.access_map_count ? { accessMaps: row.access_map_count } : {}),
+      ...(row.place_context_count ? { placeContexts: row.place_context_count } : {}),
     },
     evidenceCount: row.evidence_count,
   });
@@ -228,10 +252,12 @@ export class CatalogProposalReviewService {
                  proposals.source_version,
                  proposals.state::text AS state,
                  left(coalesce((
-                   SELECT nullif(btrim(change.value->>'name'), '')
+                   SELECT coalesce(nullif(btrim(change.value->>'name'), ''),
+                     CASE WHEN change.value->>'entityKind' = 'PITCH'
+                       THEN 'Pitch ' || (change.value->>'pitchNumber') END)
                    FROM jsonb_array_elements(proposals.payload->'changes')
                      WITH ORDINALITY AS change(value, ordinal)
-                   WHERE change.value ? 'name'
+                   WHERE change.value ? 'name' OR change.value->>'entityKind' = 'PITCH'
                    ORDER BY change.ordinal
                    LIMIT 1
                  ), proposals.source_record_id), 240) AS title,
@@ -254,8 +280,21 @@ export class CatalogProposalReviewService {
                  (
                    SELECT count(*)::integer
                    FROM jsonb_array_elements(proposals.payload->'changes') AS change
+                   WHERE change->>'entityKind' = 'ROUTE'
+                 ) AS route_count,
+                 (
+                   SELECT count(*)::integer
+                   FROM jsonb_array_elements(proposals.payload->'changes') AS change
+                   WHERE change->>'entityKind' = 'PITCH'
+                 ) AS pitch_count,
+                 (
+                   SELECT count(*)::integer
+                   FROM jsonb_array_elements(proposals.payload->'changes') AS change
                    WHERE change->>'entityKind' = 'TOPO'
                  ) AS topo_count,
+                 (SELECT count(*)::integer FROM jsonb_array_elements(proposals.payload->'changes') AS change WHERE change->>'entityKind'='ACCESS_FEATURE') AS access_feature_count,
+                 (SELECT count(*)::integer FROM jsonb_array_elements(proposals.payload->'changes') AS change WHERE change->>'entityKind'='ACCESS_MAP') AS access_map_count,
+                 (SELECT count(*)::integer FROM jsonb_array_elements(proposals.payload->'changes') AS change WHERE change->>'entityKind'='PLACE_CONTEXT') AS place_context_count,
                  jsonb_array_length(proposals.payload->'provenance') AS evidence_count,
                  proposals.payload
           FROM authorized AS proposals
@@ -314,7 +353,7 @@ export class CatalogProposalReviewService {
                page.state, page.title, page.payload_sha256, page.submitted_by,
                page.submitted_by_name, page.submitted_at, page.updated_at,
                page.change_count, page.place_count, page.problem_count,
-               page.topo_count, page.evidence_count,
+               page.route_count, page.pitch_count, page.topo_count, page.access_feature_count, page.access_map_count, page.place_context_count, page.evidence_count,
                (SELECT count(*)::integer FROM filtered) AS total_count
         FROM (SELECT true) AS result_metadata
         LEFT JOIN page ON true
@@ -373,8 +412,10 @@ export class CatalogProposalReviewService {
       : (
           await this.pool.query<{
             id: string;
-            entity_kind: "PLACE" | "PROBLEM" | "TOPO";
+            entity_kind: ProposalEntityKind;
             place_kind: string | null;
+            route_type: string | null;
+            pitch_number: number | null;
             name: string | null;
             visibility: string;
             state: string;
@@ -384,13 +425,18 @@ export class CatalogProposalReviewService {
               SELECT entities.id,
                      entities.kind::text AS entity_kind,
                      places.place_kind::text AS place_kind,
-                     coalesce(places.canonical_name, problems.canonical_name) AS name,
+                     coalesce(places.canonical_name, problems.canonical_name, routes.canonical_name,
+                       pitches.canonical_name, source.canonical_name, 'Pitch ' || pitches.pitch_number::text) AS name,
+                     routes.route_type, pitches.pitch_number,
                      entities.visibility::text AS visibility,
                      entities.state::text AS state,
                      entities.current_version
               FROM catalog.entities AS entities
               LEFT JOIN catalog.places AS places ON places.entity_id = entities.id
               LEFT JOIN catalog.problems AS problems ON problems.entity_id = entities.id
+              LEFT JOIN catalog.routes AS routes ON routes.entity_id = entities.id
+              LEFT JOIN catalog.pitches AS pitches ON pitches.entity_id = entities.id
+              LEFT JOIN catalog.source_presentations source ON source.entity_id=entities.id
               WHERE entities.id = ANY($1::uuid[])
               ORDER BY entities.id
             `,
@@ -401,6 +447,8 @@ export class CatalogProposalReviewService {
             id: entity.id,
             entityKind: entity.entity_kind,
             ...(entity.place_kind ? { placeKind: entity.place_kind } : {}),
+            ...(entity.route_type ? { routeType: entity.route_type } : {}),
+            ...(entity.pitch_number ? { pitchNumber: entity.pitch_number } : {}),
             ...(entity.name ? { name: entity.name } : {}),
             visibility: entity.visibility,
             state: entity.state,
@@ -520,12 +568,21 @@ export class CatalogProposalReviewService {
       });
     }
 
+    const activeV1 = envelope.schemaVersion === 1 && !!(await this.pool.query(
+      "SELECT proposal_id FROM catalog.active_v1_proposals WHERE proposal_id=$1", [proposalId])).rows[0];
+    const sourceMedia = envelope.schemaVersion === 2 && envelope.changes.some(change => "raster" in change)
+      ? (await this.pool.query<{ checkpoint_id: string; asset_id: string; copied_at: Date | string }>(
+        "SELECT id AS checkpoint_id,asset_id,copied_at FROM catalog.source_media_checkpoints WHERE proposal_id=$1", [proposalId])).rows[0] : undefined;
     return CatalogProposalReviewDetailSchema.parse({
       proposal,
       envelope,
+      archivedContract: envelope.schemaVersion === 1 && !activeV1,
+      ...(activeV1 ? { activeIntake: "topomare.rockdb.catalog-proposal-envelope.v1" } : {}),
       referencedCatalogEntities,
       decisions,
       ...(mediaImport ? { mediaImport } : {}),
+      ...(sourceMedia ? { sourceMedia: { checkpointId: sourceMedia.checkpoint_id, assetId: sourceMedia.asset_id,
+        copiedByService: "rockdb-media", copiedAt: iso(sourceMedia.copied_at) } } : {}),
       ...(publication ? { publication } : {}),
     });
   }
@@ -551,6 +608,10 @@ export class CatalogProposalReviewService {
       const proposal = await this.loadProposal(client, proposalId, true);
       if (!proposal) {
         throw new CatalogProposalReviewError("proposal_not_found", "catalog proposal was not found");
+      }
+      if (![2, 3, 4].includes(proposal.schema_version) && !(await client.query(
+        "SELECT proposal_id FROM catalog.active_v1_proposals WHERE proposal_id=$1", [proposalId])).rows[0]) {
+        throw new CatalogProposalReviewError("archived_proposal", "Historical proposals are read-only; submit current changes from the source review.");
       }
       this.validatedEnvelope(proposal);
 
@@ -688,6 +749,8 @@ export class CatalogProposalReviewService {
                jsonb_array_length(proposals.payload->'changes') AS change_count,
                0::integer AS place_count,
                0::integer AS problem_count,
+               0::integer AS route_count,
+               0::integer AS pitch_count,
                0::integer AS topo_count,
                jsonb_array_length(proposals.payload->'provenance') AS evidence_count
         FROM catalog.publication_proposals AS proposals
@@ -702,8 +765,13 @@ export class CatalogProposalReviewService {
     return result.rows[0];
   }
 
-  private validatedEnvelope(row: ProposalDetailRow): CatalogProposalEnvelopeV1 {
-    const parsed = CatalogProposalEnvelopeV1Schema.safeParse(row.payload);
+  private validatedEnvelope(row: ProposalDetailRow): CatalogStoredProposalEnvelope {
+    const parsed = row.schema_version === 1
+      ? CatalogProposalEnvelopeV1Schema.safeParse(row.payload)
+      : row.schema_version === 2
+        ? CatalogProposalEnvelopeV2Schema.safeParse(row.payload)
+        : row.schema_version === 4 ? CatalogProposalEnvelopeV4Schema.safeParse(row.payload)
+        : CatalogProposalEnvelopeV3Schema.safeParse(row.payload);
     if (!parsed.success) {
       throw new CatalogProposalReviewError(
         "proposal_integrity_failed",
@@ -728,8 +796,29 @@ export class CatalogProposalReviewService {
     return envelope;
   }
 
-  private referencedCatalogIds(envelope: CatalogProposalEnvelopeV1): string[] {
+  private referencedCatalogIds(envelope: CatalogStoredProposalEnvelope): string[] {
     const ids = new Set<string>();
+    if (envelope.schemaVersion === 2) {
+      for (const change of envelope.changes) {
+        if (change.targetCatalogEntityId) ids.add(change.targetCatalogEntityId);
+        for (const reference of catalogChangeReferencesV2(change)) if (reference.kind === "CATALOG") ids.add(reference.catalogEntityId);
+      }
+      return [...ids].sort();
+    }
+    if (envelope.schemaVersion === 3) {
+      for (const change of envelope.changes) {
+        if (change.targetCatalogEntityId) ids.add(change.targetCatalogEntityId);
+        for (const reference of catalogChangeReferencesV3(change)) if (reference.kind === "CATALOG") ids.add(reference.catalogEntityId);
+      }
+      return [...ids].sort();
+    }
+    if (envelope.schemaVersion === 4) {
+      for (const change of envelope.changes) {
+        if (change.targetCatalogEntityId) ids.add(change.targetCatalogEntityId);
+        for (const reference of catalogChangeReferencesV4(change)) if (reference.kind === "CATALOG") ids.add(reference.catalogEntityId);
+      }
+      return [...ids].sort();
+    }
     for (const change of envelope.changes) {
       if (change.targetCatalogEntityId) ids.add(change.targetCatalogEntityId);
       if (change.entityKind === "PLACE" && change.parent?.kind === "CATALOG") {

@@ -1,6 +1,7 @@
 import type {
-  CatalogProposalEnvelopeV1,
+  CatalogStoredProposalEnvelope,
   CatalogProposalReferencedEntity,
+  CatalogReadEntityKind,
   CatalogProposalReviewDetail,
   CatalogProposalReviewSort,
   CatalogProposalSource,
@@ -9,6 +10,7 @@ import type {
   CatalogRockdevMediaImportRequestV1,
   CatalogSearchResult,
   CatalogSortDirection,
+  CatalogSourcePresentationChangeV2,
 } from "@topomare/rockdb-contracts";
 import {
   Alert,
@@ -52,8 +54,12 @@ import {
   publishProposal,
   searchCatalogMergeTargets,
 } from "./proposal-review-api.js";
+import { problemSafetyItems } from "./ProblemSafety.js";
+import {CharacteristicTags} from "./Characteristics.js";
+import { catalogRequest } from "./catalog-request.js";
+import { SourceChangePresentation } from "./SourceEvidence.js";
 
-type ProposalChange = CatalogProposalEnvelopeV1["changes"][number];
+type ProposalChange = CatalogStoredProposalEnvelope["changes"][number];
 type ReviewOutcome = "ACCEPT" | "REQUEST_CHANGES" | "REJECT";
 type DraftDecision =
   | { action: "CREATE" }
@@ -97,20 +103,22 @@ function shortDigest(value: string): string {
 function sourceReference(reference: { kind: "SOURCE"; localRef: string } | {
   kind: "CATALOG";
   catalogEntityId: string;
+  catalogVersion?: number;
 }): string {
   return reference.kind === "SOURCE"
     ? `Proposal item ${reference.localRef}`
-    : `Catalog entity ${reference.catalogEntityId}`;
+    : `Catalog entity ${reference.catalogEntityId}${reference.catalogVersion ? ` · expected version ${reference.catalogVersion}` : ""}`;
 }
 
 function changeTitle(change: ProposalChange): string {
-  if (change.entityKind === "TOPO") return `Topo ${change.localRef}`;
-  return change.name;
+  if (change.entityKind === "TOPO") return "name" in change ? change.name : `Topo ${change.localRef}`;
+  if (change.entityKind === "PROBLEM" && "stableCode" in change) return change.name ?? change.stableCode;
+  return change.entityKind === "PITCH" ? change.name ?? `Pitch ${change.pitchNumber}` : change.name!;
 }
 
 function changeIcon(change: ProposalChange): ReactNode {
   if (change.entityKind === "PLACE") return <MapPin size={18} />;
-  if (change.entityKind === "PROBLEM") return <CircleDot size={18} />;
+  if (["PROBLEM", "ROUTE", "PITCH"].includes(change.entityKind)) return <CircleDot size={18} />;
   return <Image size={18} />;
 }
 
@@ -129,6 +137,13 @@ function ChangeMetadata({
   const target = change.targetCatalogEntityId
     ? referencedEntities.get(change.targetCatalogEntityId)
     : undefined;
+  if ("review" in change) return <Descriptions size="small" column={1}>
+    <Descriptions.Item label="Publication">Members · {change.review.sourceDocumentIds.length} source documents · {change.review.citationIds.length} citations</Descriptions.Item>
+    <Descriptions.Item label="Final Stamp">{change.review.finalStampId} · revision {change.review.subjectRevision}</Descriptions.Item>
+    <Descriptions.Item label="Reviewer">{change.review.reviewerId}</Descriptions.Item>
+    <Descriptions.Item label="Place">{sourceReference(change.place)}</Descriptions.Item>
+    {"raster" in change ? <Descriptions.Item label="Source image">{change.raster.width} × {change.raster.height} · {shortDigest(change.raster.sha256)}</Descriptions.Item> : null}
+  </Descriptions>;
   if (change.entityKind === "PLACE") {
     return (
       <Descriptions size="small" column={{ xs: 1, md: 2 }}>
@@ -160,6 +175,7 @@ function ChangeMetadata({
     return (
       <Descriptions size="small" column={{ xs: 1, md: 2 }}>
         <Descriptions.Item label="Boulder">{sourceReference(change.boulder)}</Descriptions.Item>
+        {"stableCode" in change ? <Descriptions.Item label="Problem code">{change.stableCode}</Descriptions.Item> : null}
         <Descriptions.Item label="Visibility">{change.visibility}</Descriptions.Item>
         <Descriptions.Item label="Grade">
           {[change.gradeSystem, change.gradeValue].filter(Boolean).join(" ") || "Not supplied"}
@@ -170,6 +186,9 @@ function ChangeMetadata({
         <Descriptions.Item label="Description" span={2}>
           {change.description || "Not supplied"}
         </Descriptions.Item>
+        {"characteristics" in change?<Descriptions.Item label="Characteristics" span={2}>
+          <CharacteristicTags values={change.characteristics}/>
+        </Descriptions.Item>:problemSafetyItems("safety" in change?change.safety:undefined,Boolean(change.targetCatalogEntityId))}
         {change.targetCatalogEntityId ? (
           <Descriptions.Item label="Observed Catalog target" span={2}>
             {referencedEntityLabel(target)} · expected version {change.baseCatalogVersion}
@@ -177,6 +196,49 @@ function ChangeMetadata({
         ) : null}
       </Descriptions>
     );
+  }
+  if (change.entityKind === "ROUTE" || change.entityKind === "PITCH") {
+    return (
+      <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+        <Descriptions.Item label={change.entityKind === "ROUTE" ? "Place" : "Route"}>
+          {sourceReference(change.entityKind === "ROUTE" ? change.place : change.route)}
+        </Descriptions.Item>
+        <Descriptions.Item label={change.entityKind === "ROUTE" ? "Route type" : "Pitch number"}>
+          {change.entityKind === "ROUTE" ? change.routeType : change.pitchNumber}
+        </Descriptions.Item>
+        <Descriptions.Item label="Visibility">{change.visibility}</Descriptions.Item>
+        <Descriptions.Item label="Grade">
+          {[change.gradeSystem, change.gradeValue].filter(Boolean).join(" ") || "Not supplied"}
+        </Descriptions.Item>
+        <Descriptions.Item label="Length">{change.lengthMetres ? `${change.lengthMetres} m` : "Not supplied"}</Descriptions.Item>
+        <Descriptions.Item label="Local reference"><Typography.Text code copyable>{change.localRef}</Typography.Text></Descriptions.Item>
+        <Descriptions.Item label="Description" span={2}>{change.description || "Not supplied"}</Descriptions.Item>
+        {change.targetCatalogEntityId ? (
+          <Descriptions.Item label="Observed Catalog target" span={2}>
+            {referencedEntityLabel(target)} · expected version {change.baseCatalogVersion}
+          </Descriptions.Item>
+        ) : null}
+      </Descriptions>
+    );
+  }
+  if(change.entityKind==="ACCESS_FEATURE"){
+    return <Descriptions size="small" column={{xs:1,md:2}}>
+      <Descriptions.Item label="Feature">{change.featureKind}</Descriptions.Item>
+      <Descriptions.Item label="Visibility">{change.visibility}</Descriptions.Item>
+      {change.featureKind==="PARKING"?<>
+        <Descriptions.Item label="Served places" span={2}>{change.servedPlaces.map(sourceReference).join("; ")}</Descriptions.Item>
+        <Descriptions.Item label="Capacity">{change.capacity??"Not recorded"}</Descriptions.Item>
+      </>:change.featureKind==="SECTOR_MARKER"?
+        <Descriptions.Item label="Sector">{sourceReference(change.place)}</Descriptions.Item>:<>
+          <Descriptions.Item label="Parking">{sourceReference(change.parking)}</Descriptions.Item>
+          <Descriptions.Item label="Destination">{sourceReference(change.destination.kind==="BOULDER"
+            ?change.destination.boulder:change.destination.accessPoint)}</Descriptions.Item>
+          <Descriptions.Item label="Direction">{change.direction}</Descriptions.Item>
+          <Descriptions.Item label="Distance">{Math.round(change.distanceMetres)} m</Descriptions.Item>
+        </>}
+      <Descriptions.Item label="Characteristics" span={2}><CharacteristicTags values={change.characteristics}/></Descriptions.Item>
+      <Descriptions.Item label="Notes" span={2}>{change.notes||"Not supplied"}</Descriptions.Item>
+    </Descriptions>;
   }
   return (
     <Descriptions size="small" column={{ xs: 1, md: 2 }}>
@@ -215,7 +277,7 @@ function ReviewQueue({ onSelect }: { onSelect: (proposalId: string) => void }) {
   const [query, setQuery] = useState("");
   const [sourceSystem, setSourceSystem] = useState<CatalogProposalSource>();
   const [state, setState] = useState<CatalogProposalState>();
-  const [entityKind, setEntityKind] = useState<"PLACE" | "PROBLEM" | "TOPO">();
+  const [entityKind, setEntityKind] = useState<CatalogReadEntityKind>();
   const [sort, setSort] = useState<CatalogProposalReviewSort>("SUBMITTED");
   const [direction, setDirection] = useState<CatalogSortDirection>("DESC");
   const [limit, setLimit] = useState(25);
@@ -240,7 +302,7 @@ function ReviewQueue({ onSelect }: { onSelect: (proposalId: string) => void }) {
         offset,
         signal: controller.signal,
       })
-        .then(setPage)
+        .then((next) => { if (!controller.signal.aborted) setPage(next); })
         .catch((caught) => {
           if (!controller.signal.aborted) {
             setError(caught instanceof Error ? caught.message : "Review queue failed");
@@ -305,7 +367,12 @@ function ReviewQueue({ onSelect }: { onSelect: (proposalId: string) => void }) {
           options={[
             { value: "PLACE", label: "Places" },
             { value: "PROBLEM", label: "Problems" },
+            { value: "ROUTE", label: "Routes" },
+            { value: "PITCH", label: "Pitches" },
             { value: "TOPO", label: "Topos" },
+            { value: "ACCESS_FEATURE", label: "Geographic features" },
+            { value: "ACCESS_MAP", label: "Source maps" },
+            { value: "PLACE_CONTEXT", label: "Place observations" },
           ]}
         />
         <Select<CatalogProposalReviewSort>
@@ -367,7 +434,12 @@ function ReviewQueue({ onSelect }: { onSelect: (proposalId: string) => void }) {
                     {proposal.sourceRecordId} · {proposal.sourceVersion}
                   </Typography.Text>
                   <Typography.Text type="secondary">
-                    {proposal.changes.total} changes ({proposal.changes.places} places, {proposal.changes.problems} problems, {proposal.changes.topos} topos) · {proposal.evidenceCount} evidence records
+                    {proposal.changes.total} changes ({[
+                      [proposal.changes.places, "places"], [proposal.changes.problems, "problems"],
+                      [proposal.changes.routes, "routes"], [proposal.changes.pitches, "pitches"],
+                      [proposal.changes.topos, "topos"], [proposal.changes.accessFeatures, "geographic features"],
+                      [proposal.changes.accessMaps, "source maps"], [proposal.changes.placeContexts, "place observations"],
+                    ].filter(([count]) => typeof count === "number" && count > 0).map(([count, label]) => `${count} ${label}`).join(", ")}) · {proposal.evidenceCount} evidence records
                   </Typography.Text>
                   <Typography.Text type="secondary">
                     Submitted {readableDate(proposal.submittedAt)} by {proposal.submittedBy.displayName}
@@ -404,7 +476,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
   const [outcome, setOutcome] = useState<ReviewOutcome>("ACCEPT");
   const [reason, setReason] = useState("");
   const [drafts, setDrafts] = useState<Record<string, DraftDecision>>({});
-  const [mergeTargets, setMergeTargets] = useState<Record<string, CatalogSearchResult[]>>({});
+  const [mergeTargets, setMergeTargets] = useState<Record<string, Pick<CatalogSearchResult, "id" | "name" | "entityKind" | "version" | "placeKind" | "ancestors">[]>>({});
   const [mergeLoading, setMergeLoading] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [importingMedia, setImportingMedia] = useState(false);
@@ -420,6 +492,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
     setError(undefined);
     void loadProposalReviewDetail(proposalId, controller.signal)
       .then((nextDetail) => {
+        if (controller.signal.aborted) return;
         setDetail(nextDetail);
         setDrafts(Object.fromEntries(nextDetail.envelope.changes.map((change) => [
           change.localRef,
@@ -432,7 +505,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
             : { action: "CREATE" as const },
         ])));
         setMediaRights(Object.fromEntries(nextDetail.envelope.changes.flatMap((change) =>
-          change.entityKind === "TOPO"
+          change.entityKind === "TOPO" && "photoBlobSha256" in change
             ? [[change.localRef, { photo: "", export: "" }] as const]
             : [],
         )));
@@ -457,22 +530,23 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
     () => new Map(detail?.referencedCatalogEntities.map((entity) => [entity.id, entity]) ?? []),
     [detail],
   );
-  const containsTopo = detail?.envelope.changes.some((change) => change.entityKind === "TOPO") ?? false;
+  const containsTopo = detail?.envelope.changes.some((change) => change.entityKind === "TOPO" && "photoBlobSha256" in change) ?? false;
   const topoChanges = detail?.envelope.changes.filter(
-    (change): change is Extract<ProposalChange, { entityKind: "TOPO" }> =>
-      change.entityKind === "TOPO",
+    (change): change is Extract<ProposalChange, { entityKind: "TOPO"; photoBlobSha256: string }> =>
+      change.entityKind === "TOPO" && "photoBlobSha256" in change,
   ) ?? [];
+  const sourceChanges = detail?.envelope.changes.filter((change): change is CatalogSourcePresentationChangeV2 => "review" in change) ?? [];
   const importedTopoRefs = new Set(
     detail?.mediaImport?.checkpoints.map((checkpoint) => checkpoint.localRef) ?? [],
   );
-  const topoMediaReady = !containsTopo || (
+  const topoMediaReady = (!sourceChanges.some(change => "raster" in change) || !!detail?.sourceMedia) && (!containsTopo || (
     importedTopoRefs.size === topoChanges.length &&
     topoChanges.every((change) => importedTopoRefs.has(change.localRef))
-  );
-  const actionable = detail?.proposal.state === "SUBMITTED" || detail?.proposal.state === "IN_REVIEW";
+  ));
+  const actionable = detail && !detail.archivedContract && ["SUBMITTED", "IN_REVIEW"].includes(detail.proposal.state);
 
   const searchTargets = async (change: ProposalChange, query: string) => {
-    if (change.entityKind === "TOPO" || query.trim().length < 2) return;
+    if ((change.entityKind === "TOPO" && "photoBlobSha256" in change) || query.trim().length < 2) return;
     setMergeLoading(change.localRef);
     try {
       const page = await searchCatalogMergeTargets({ query, entityKind: change.entityKind });
@@ -485,7 +559,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
   };
 
   const submit = async () => {
-    if (!detail || reason.trim() === "") return;
+    if (!detail || !actionable || reason.trim() === "") return;
     setSubmitting(true);
     setError(undefined);
     try {
@@ -525,7 +599,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
   };
 
   const importMedia = async () => {
-    if (!detail || topoChanges.length === 0 || detail.mediaImport) return;
+    if (!detail || !actionable || topoChanges.length === 0 || detail.mediaImport) return;
     setImportingMedia(true);
     setError(undefined);
     try {
@@ -587,7 +661,8 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
       key: "decision",
       width: 310,
       render: (_, change) => {
-        if (change.entityKind === "TOPO") {
+        if (!actionable) return <Typography.Text type="secondary">Read-only</Typography.Text>;
+        if (change.entityKind === "TOPO" && "photoBlobSha256" in change) {
           return (
             <Space direction="vertical" size={4}>
               <Tag color={importedTopoRefs.has(change.localRef) ? "green" : "orange"}>
@@ -655,7 +730,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
                 }}
                 options={(mergeTargets[change.localRef] ?? []).map((candidate) => ({
                   value: candidate.id,
-                  label: `${candidate.name} · ${candidate.entityKind}${candidate.placeKind ? `/${candidate.placeKind}` : ""} · v${candidate.version}`,
+                  label: `${candidate.name} · ${candidate.entityKind}${candidate.placeKind ? `/${candidate.placeKind}` : ""} · ${candidate.ancestors.map(item => item.name).join(" / ")} · v${candidate.version}`,
                 }))}
               />
             ) : null}
@@ -672,6 +747,8 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
         <Tag color={stateColors[detail.proposal.state]}>{stateLabels[detail.proposal.state]}</Tag>
       </div>
       <Typography.Title level={3}>{detail.proposal.title}</Typography.Title>
+      {detail.archivedContract ? <Alert type="info" showIcon message="Historical proposal"
+        description="This retained proposal is read-only. Submit any new changes from the source review." /> : null}
       <Descriptions bordered size="small" column={{ xs: 1, md: 2 }}>
         <Descriptions.Item label="Source">{sourceLabels[detail.proposal.sourceSystem]}</Descriptions.Item>
         <Descriptions.Item label="State">{stateLabels[detail.proposal.state]}</Descriptions.Item>
@@ -712,6 +789,20 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
       </Card>
 
       <Card className="catalog-review-section" title={`Proposed changes (${detail.envelope.changes.length})`}>
+        {sourceChanges.length ? <Space direction="vertical" size="large" style={{ width: "100%" }}>
+          <Alert type="info" showIcon message="Reviewed Rockingest source evidence" description="Publication rechecks the exact source revision, dependencies and human Final Stamp. Catalog copies and verifies the source image through its dedicated media service." />
+          {actionable ? <Button loading={importingMedia} onClick={async () => {
+            setImportingMedia(true); setError(undefined);
+            try {
+              await catalogRequest(`/v2/catalog/review/proposals/${proposalId}/source-evidence`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+              load();
+            } catch (caught) { setError(caught instanceof Error ? caught.message : "Source verification failed"); }
+            finally { setImportingMedia(false); }
+          }}>Verify source evidence{sourceChanges.some(change => "raster" in change) ? " and prepare image" : ""}</Button> : null}
+          {sourceChanges.map(change => <SourceChangePresentation key={change.localRef} change={change}
+            {...(detail.sourceMedia ? { rasterUrl: `/v2/catalog/review/proposals/${proposalId}/source-raster` } : {})} />)}
+          {detail.sourceMedia ? <Typography.Text type="secondary">Image copied by Catalog media · {readableDate(detail.sourceMedia.copiedAt)}</Typography.Text> : null}
+        </Space> : null}
         {containsTopo ? (
           <Alert
             className="catalog-review-alert"
@@ -940,7 +1031,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
           </Popconfirm>
         </Card>
       ) : null}
-      {!actionable && !detail.publication ? (
+      {!actionable && !detail.archivedContract && !detail.publication ? (
         <Alert
           className="catalog-review-section"
           type={detail.proposal.state === "REJECTED" ? "error" : "warning"}

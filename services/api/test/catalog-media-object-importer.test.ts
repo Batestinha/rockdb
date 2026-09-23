@@ -65,6 +65,33 @@ function receipt() {
 }
 
 describe("HTTP Catalog media object importer", () => {
+  it("polls only the internal pending response and preserves the successful receipt contract", async () => {
+    const expected = receipt();
+    const fetchImplementation = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "catalog_copy_pending" }), {
+        status: 503, headers: { "content-type": "application/json" },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(expected), {
+        status: 200, headers: { "content-type": "application/json" },
+      }));
+    const importer = new HttpCatalogMediaObjectImporter("http://media-gateway:59090",
+      "catalog-copy-token-that-is-at-least-thirty-two-bytes", 1_500, fetchImplementation);
+    await expect(importer.copy(request)).resolves.toEqual(expected);
+    expect(fetchImplementation).toHaveBeenCalledTimes(2);
+    expect(fetchImplementation.mock.calls[0]?.[1]?.signal).toBe(fetchImplementation.mock.calls[1]?.[1]?.signal);
+  });
+
+  it("bounds pending retries by one overall deadline", async () => {
+    const fetchImplementation = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({ error: "catalog_copy_pending" }),
+      { status: 503, headers: { "content-type": "application/json" } },
+    ));
+    const importer = new HttpCatalogMediaObjectImporter("http://media-gateway:59090",
+      "catalog-copy-token-that-is-at-least-thirty-two-bytes", 1_000, fetchImplementation);
+    await expect(importer.copy(request)).rejects.toBeInstanceOf(CatalogMediaObjectImporterError);
+    expect(fetchImplementation.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
   it("uses only the Catalog-copy credential and accepts one exactly bound receipt", async () => {
     const expected = receipt();
     const fetchImplementation = vi.fn<typeof fetch>(async (url, init) => {

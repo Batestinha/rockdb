@@ -1,7 +1,22 @@
+import {CatalogCapabilitiesV4Schema,CatalogProposalEnvelopeV4Schema,requireCatalogCapabilitiesV4,CATALOG_PROPOSAL_V4_CONTRACT,CATALOG_V4_FAMILY_CONTRACTS} from "@topomare/rockdb-contracts";
 import {
-  CatalogPlaceKindSchema,
+  CatalogPlaceKindV2Schema,
+  CatalogCapabilitiesV2Schema,
+  CATALOG_PROPOSAL_V2_CONTRACT,
+  CATALOG_V2_FAMILY_CONTRACTS,
   CatalogProposalDispositionRequestSchema,
-  CatalogProposalEnvelopeV1Schema,
+  CatalogProposalEnvelopeV2Schema,
+  CatalogClimbingIngestIntakeV1Schema,
+  CatalogMediaPresentationAssetSchema,
+  requireCatalogCapabilitiesV2,
+  CatalogCapabilitiesV3Schema,
+  CatalogProposalEnvelopeV3Schema,
+  CATALOG_PROPOSAL_V3_CONTRACT,
+  CATALOG_V3_FAMILY_CONTRACTS,
+  CHARACTERISTIC_REGISTRY_CONTRACT,
+  CHARACTERISTIC_REGISTRY_SHA256,
+  CHARACTERISTIC_REGISTRY_VERSION,
+  requireCatalogCapabilitiesV3,
   CatalogProposalReviewSortSchema,
   CatalogProposalSourceSchema,
   CatalogProposalStateSchema,
@@ -11,8 +26,9 @@ import {
   CatalogSearchSortSchema,
   CatalogSortDirectionSchema,
   UuidSchema,
+  CharacteristicFilterSchema,
 } from "@topomare/rockdb-contracts";
-import Fastify, { type FastifyRequest } from "fastify";
+import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
 import { z, ZodError } from "zod";
 import { recordActorSnapshot } from "./actor-snapshot.js";
 import {
@@ -38,28 +54,13 @@ import {
   type PlatformCredential,
 } from "./platform-authorization-provider.js";
 import type { RockdevEvidenceProvider } from "./rockdev-evidence-provider.js";
+import { RockingestEvidenceProviderError, type RockingestEvidenceProvider } from "./rockingest-evidence-provider.js";
+import { CatalogSourceMediaError, CatalogSourceMediaService } from "./catalog-source-media-service.js";
+import { CatalogSourceReadService } from "./catalog-source-read-service.js";
+import { CatalogMediaReadError, type CatalogMediaReader, type CatalogReadableAsset } from "./catalog-media-reader.js";
+import { SourceCopyError, type SourceCopyVerifier } from "./source-copy-verifier.js";
 
-const CatalogSearchQuerySchema = z
-  .object({
-    q: z.string().trim().max(240).default(""),
-    entityKind: CatalogReadEntityKindSchema.optional(),
-    placeKind: CatalogPlaceKindSchema.optional(),
-    gradeSystem: z.string().trim().min(1).max(50).optional(),
-    ancestorId: UuidSchema.optional(),
-    sort: CatalogSearchSortSchema.default("RELEVANCE"),
-    direction: CatalogSortDirectionSchema.default("DESC"),
-    limit: z.coerce.number().int().min(1).max(100).default(50),
-    offset: z.coerce.number().int().min(0).max(100_000).default(0),
-  })
-  .strict();
-
-const CatalogTreeQuerySchema = z
-  .object({
-    parentId: UuidSchema.optional(),
-    sort: z.enum(["NAME", "KIND", "UPDATED"]).default("NAME"),
-    direction: CatalogSortDirectionSchema.default("ASC"),
-  })
-  .strict();
+import { CatalogSearchQuerySchema, CatalogTreeQuerySchema } from "@topomare/rockdb-contracts";
 
 const CatalogProposalParamsSchema = z.object({ proposalId: UuidSchema }).strict();
 const CatalogProposalReviewQuerySchema = z
@@ -67,7 +68,7 @@ const CatalogProposalReviewQuerySchema = z
     q: z.string().trim().max(240).default(""),
     sourceSystem: CatalogProposalSourceSchema.optional(),
     state: CatalogProposalStateSchema.optional(),
-    entityKind: z.enum(["PLACE", "PROBLEM", "TOPO"]).optional(),
+    entityKind: CatalogReadEntityKindSchema.optional(),
     sort: CatalogProposalReviewSortSchema.default("SUBMITTED"),
     direction: CatalogSortDirectionSchema.default("DESC"),
     limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -111,12 +112,56 @@ export function createServer(input: {
   platformAuthorization: PlatformAuthorizationProvider;
   rockdevEvidence: RockdevEvidenceProvider;
   catalogMediaObjectImporter: CatalogMediaObjectImporter;
+  rockingestEvidence?: RockingestEvidenceProvider;
+  catalogMediaReader?: CatalogMediaReader;
+  sourceCopyVerifier?: SourceCopyVerifier;
+  enabledSourceFamilies?: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
   const proposals = new CatalogProposalService(input.writePool);
   const proposalReviews = new CatalogProposalReviewService(input.writePool);
-  const publications = new CatalogPublicationService(input.writePool);
+  const sourceMedia = input.rockingestEvidence ? new CatalogSourceMediaService(input.writePool,
+    input.rockingestEvidence, input.catalogMediaObjectImporter, () => new Date(), input.enabledSourceFamilies ?? []) : undefined;
+  const publications = new CatalogPublicationService(input.writePool, sourceMedia);
   const catalogRead = new CatalogReadService(input.readPool);
+  const sourceRead = new CatalogSourceReadService(input.readPool);
+  let activeRasterReads = 0;
+  const sendSourceRaster = async (asset: CatalogReadableAsset, reply: FastifyReply) => {
+    if (!input.catalogMediaReader) return reply.code(503).send({ error: "catalog_media_unavailable" });
+    if (activeRasterReads >= 2) return reply.code(429).header("retry-after", "1").send({ error: "catalog_media_reader_busy" });
+    activeRasterReads++;
+    let released = false;
+    const release = () => { if (!released) { activeRasterReads--; released = true; } };
+    reply.raw.once("finish", release).once("close", release);
+    try {
+      const bytes = await input.catalogMediaReader.read(asset);
+      return reply.type(asset.mimeType).header("content-length", bytes.length)
+        .header("x-content-type-options", "nosniff").header("cross-origin-resource-policy", "same-origin")
+        .header("content-security-policy", "default-src 'none'; sandbox").send(bytes);
+    } catch (error) { release(); throw error; }
+  };
+  const capabilities = () => CatalogCapabilitiesV2Schema.parse({
+    schemaVersion: 2, contract: "topomare.rockdb.catalog-capabilities.v2", proposalContract: CATALOG_PROPOSAL_V2_CONTRACT,
+    families: [...(["PLACE", "PROBLEM", "ROUTE", "PITCH", "ROCKDEV_TOPO"] as const), ...(input.enabledSourceFamilies ?? [])]
+      .map(family => ({ family, contract: CATALOG_V2_FAMILY_CONTRACTS[family] })),
+  });
+  const capabilitiesV3=()=>CatalogCapabilitiesV3Schema.parse({schemaVersion:3,
+    contract:"topomare.rockdb.catalog-capabilities.v3",proposalContract:CATALOG_PROPOSAL_V3_CONTRACT,
+    characteristicRegistry:{contract:CHARACTERISTIC_REGISTRY_CONTRACT,version:CHARACTERISTIC_REGISTRY_VERSION,
+      sha256:CHARACTERISTIC_REGISTRY_SHA256},
+    families:(["PLACE","PROBLEM","ROUTE","PITCH","ROCKDEV_TOPO","ACCESS_FEATURE"] as const)
+      .map(family=>({family,contract:CATALOG_V3_FAMILY_CONTRACTS[family]})),
+  });
+  const capabilitiesV4=()=>CatalogCapabilitiesV4Schema.parse({schemaVersion:4,
+    contract:"topomare.rockdb.catalog-capabilities.v4",proposalContract:CATALOG_PROPOSAL_V4_CONTRACT,
+    characteristicRegistry:{contract:CHARACTERISTIC_REGISTRY_CONTRACT,version:CHARACTERISTIC_REGISTRY_VERSION,
+      sha256:CHARACTERISTIC_REGISTRY_SHA256},
+    families:(["PLACE","PROBLEM","ROUTE","PITCH","ROCKDEV_TOPO","ACCESS_FEATURE"] as const)
+      .map(family=>({family,contract:CATALOG_V4_FAMILY_CONTRACTS[family]})),
+  });
+  if ((input.enabledSourceFamilies?.length ?? 0) > 0 && !input.rockingestEvidence) {
+    throw new Error("source capabilities require the commissioned Rockingest provider");
+  }
   const catalogMediaImports = new CatalogMediaImportService(
     input.writePool,
     input.catalogMediaObjectImporter,
@@ -180,6 +225,13 @@ export function createServer(input: {
         ...(error.deniedReason ? { reason: error.deniedReason } : {}),
       });
     }
+    if (error instanceof RockingestEvidenceProviderError || error instanceof CatalogSourceMediaError) {
+      return reply.code(error.code === "proposal_not_found" ? 404 :
+        ["unavailable", "source_media_unavailable"].includes(error.code) ? 503 : 409)
+        .send({ error: error.code, message: error.message });
+    }
+    if(error instanceof SourceCopyError)return reply.code(error.code==="source_copy_required"?409:503).send({error:error.code});
+    if (error instanceof CatalogMediaReadError) return reply.code(503).send({ error: "catalog_media_unavailable" });
     server.log.error(error);
     return reply.code(500).send({ error: "internal_error" });
   });
@@ -253,8 +305,17 @@ export function createServer(input: {
     }
   });
 
-  server.get("/v1/catalog/search", async (request) => {
+  const catalogSearchHandler=async(request:FastifyRequest,reply:FastifyReply)=>{
+    reply.header("cache-control", "no-store");
     const query = CatalogSearchQuerySchema.parse(request.query);
+    let characteristicFilters:ReturnType<typeof CharacteristicFilterSchema.parse>[]=[];
+    if(query.characteristics){
+      let decoded:unknown;
+      try{decoded=JSON.parse(query.characteristics);}catch{return reply.code(400).send({error:"invalid_characteristic_filters"});}
+      const parsed=CharacteristicFilterSchema.array().max(16).safeParse(decoded);
+      if(!parsed.success)return reply.code(400).send({error:"invalid_characteristic_filters"});
+      characteristicFilters=parsed.data;
+    }
     const visibilities = await optionalReadVisibilities(request);
     return catalogRead.search(
       {
@@ -267,32 +328,106 @@ export function createServer(input: {
         direction: query.direction,
         limit: query.limit,
         offset: query.offset,
+        characteristicFilters,
       },
       visibilities,
     );
-  });
+  };
+  server.get("/v2/catalog/search",catalogSearchHandler);
+  server.get("/v3/catalog/search",catalogSearchHandler);
 
-  server.get("/v1/catalog/tree", async (request) => {
+  const catalogTreeHandler=async(request:FastifyRequest,reply:FastifyReply)=>{
+    reply.header("cache-control", "no-store");
     const query = CatalogTreeQuerySchema.parse(request.query);
     const visibilities = await optionalReadVisibilities(request);
-    return {
-      nodes: await catalogRead.tree(
-        {
-          ...(query.parentId ? { parentId: query.parentId } : {}),
-          sort: query.sort,
-          direction: query.direction,
-        },
-        visibilities,
-      ),
-    };
+    return catalogRead.tree({
+      ...(query.parentId ? { parentId: query.parentId } : {}),
+      sort: query.sort,
+      direction: query.direction,
+      limit: query.limit,
+      offset: query.offset,
+    }, visibilities);
+  };
+  server.get("/v2/catalog/tree",catalogTreeHandler);
+  server.get("/v3/catalog/tree",catalogTreeHandler);
+
+  server.get("/v2/catalog/capabilities", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    await authorize(request, "catalog.propose");
+    return capabilities();
+  });
+
+  server.get("/v3/catalog/capabilities",async(request,reply)=>{
+    reply.header("cache-control","no-store");
+    await authorize(request,"catalog.propose");
+    return capabilitiesV3();
+  });
+
+  server.get("/v4/catalog/capabilities",async(request,reply)=>{
+    reply.header("cache-control","no-store");
+    await authorize(request,"catalog.propose");
+    return capabilitiesV4();
+  });
+
+  server.get("/v2/catalog/source-evidence", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const authorization = await authorize(request, "catalog.view");
+    if (!authorization.catalogVisibilities.includes("MEMBERS")) return reply.code(403).send({ error: "members_required" });
+    const query = z.object({ placeId: UuidSchema.optional(), entityKind: z.enum(["TOPO", "ACCESS_FEATURE", "ACCESS_MAP", "PLACE_CONTEXT"]).optional(),
+      q: z.string().trim().max(240).default(""), limit: z.coerce.number().int().min(1).max(100).default(25),
+      offset: z.coerce.number().int().min(0).max(100_000).default(0) }).strict().parse(request.query);
+    return sourceRead.list({ query: query.q, limit: query.limit, offset: query.offset,
+      ...(query.placeId ? { placeId: query.placeId } : {}), ...(query.entityKind ? { entityKind: query.entityKind } : {}) }, authorization.catalogVisibilities);
+  });
+
+  server.get("/v2/catalog/source-evidence/:id/raster", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const authorization = await authorize(request, "catalog.view");
+    if (!authorization.catalogVisibilities.includes("MEMBERS")) return reply.code(403).send({ error: "members_required" });
+    const { id } = z.object({ id: UuidSchema }).strict().parse(request.params);
+    const presentation = await sourceRead.get(id, authorization.catalogVisibilities);
+    if (!presentation?.media) return reply.code(404).send({ error: "source_raster_not_found" });
+    return sendSourceRaster(presentation.media, reply);
   });
 
   server.post("/v1/catalog/proposals", async (request, reply) => {
-    const envelope = CatalogProposalEnvelopeV1Schema.parse(request.body);
-    const authorization = await authorize(request, "catalog.propose");
+    reply.header("cache-control", "no-store");
+    const envelope = CatalogClimbingIngestIntakeV1Schema.parse(request.body);
+    const authorization = await authorize(request, "climbing_ingest.review");
+    if (authorization.actor.topomareUserId !== envelope.submittedByUserId || authorization.actor.credentialKind !== "BROWSER_SESSION") {
+      return reply.code(403).send({ error: "submitter_mismatch" });
+    }
+    await input.sourceCopyVerifier?.verify(envelope.provenance);
+    await recordActorSnapshot(input.writePool, authorization.actor);
+    try {
+      const stored = await proposals.submitV1(envelope, authorization.actor.providerDecisionId);
+      return reply.code(stored.created ? 201 : 200).send(stored);
+    } catch (error) {
+      if (error instanceof ProposalConflictError) return reply.code(409).send({ error: "idempotency_conflict" });
+      throw error;
+    }
+  });
+
+  server.post("/v2/catalog/proposals", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const envelope = CatalogProposalEnvelopeV2Schema.parse(request.body);
+    const authorization = await authorize(request, envelope.sourceSystem === "CLIMBING_INGEST" ? "climbing_ingest.review" : "catalog.propose");
     if (authorization.actor.topomareUserId !== envelope.submittedByUserId) {
       return reply.code(403).send({ error: "submitter_mismatch" });
     }
+    if (envelope.sourceSystem === "CLIMBING_INGEST" && authorization.actor.credentialKind !== "BROWSER_SESSION") {
+      return reply.code(403).send({ error: "human_browser_session_required" });
+    }
+    if(envelope.sourceSystem==="CLIMBING_INGEST")await input.sourceCopyVerifier?.verify(envelope.provenance);
+    if(envelope.changes.some(change=>change.entityKind==="PROBLEM"&&change.safety!==undefined)){
+      return reply.code(409).send({error:"problem_safety_retired"});
+    }
+    if (envelope.changes.some(change => "review" in change) &&
+        (authorization.actor.credentialKind !== "BROWSER_SESSION" || !authorization.catalogVisibilities.includes("MEMBERS"))) {
+      return reply.code(403).send({ error: "human_member_session_required" });
+    }
+    try { requireCatalogCapabilitiesV2(envelope, capabilities()); }
+    catch { return reply.code(409).send({ error: "catalog_family_unavailable" }); }
     await recordActorSnapshot(input.writePool, authorization.actor);
     try {
       const stored = await proposals.submit(
@@ -308,7 +443,45 @@ export function createServer(input: {
     }
   });
 
-  server.get("/v1/catalog/review/proposals", async (request, reply) => {
+  server.post("/v3/catalog/proposals",async(request,reply)=>{
+    reply.header("cache-control","no-store");
+    const envelope=CatalogProposalEnvelopeV3Schema.parse(request.body);
+    const authorization=await authorize(request,"catalog.propose");
+    if(authorization.actor.topomareUserId!==envelope.submittedByUserId)return reply.code(403).send({error:"submitter_mismatch"});
+    if(envelope.changes.some(change=>change.entityKind==="ACCESS_FEATURE")&&
+      !authorization.catalogVisibilities.includes("MEMBERS"))return reply.code(403).send({error:"members_required"});
+    try{requireCatalogCapabilitiesV3(envelope,capabilitiesV3());}
+    catch{return reply.code(409).send({error:"catalog_family_unavailable"});}
+    await recordActorSnapshot(input.writePool,authorization.actor);
+    try{
+      const stored=await proposals.submitV3(envelope,authorization.actor.providerDecisionId);
+      return reply.code(stored.created?201:200).send(stored);
+    }catch(error){
+      if(error instanceof ProposalConflictError)return reply.code(409).send({error:"idempotency_conflict"});
+      throw error;
+    }
+  });
+
+  server.post("/v4/catalog/proposals",async(request,reply)=>{
+    reply.header("cache-control","no-store");
+    const envelope=CatalogProposalEnvelopeV4Schema.parse(request.body);
+    const authorization=await authorize(request,"catalog.propose");
+    if(authorization.actor.topomareUserId!==envelope.submittedByUserId)return reply.code(403).send({error:"submitter_mismatch"});
+    if(envelope.changes.some(change=>change.entityKind==="ACCESS_FEATURE")&&
+      !authorization.catalogVisibilities.includes("MEMBERS"))return reply.code(403).send({error:"members_required"});
+    try{requireCatalogCapabilitiesV4(envelope,capabilitiesV4());}
+    catch{return reply.code(409).send({error:"catalog_family_unavailable"});}
+    await recordActorSnapshot(input.writePool,authorization.actor);
+    try{
+      const stored=await proposals.submitV4(envelope,authorization.actor.providerDecisionId);
+      return reply.code(stored.created?201:200).send(stored);
+    }catch(error){
+      if(error instanceof ProposalConflictError)return reply.code(409).send({error:"idempotency_conflict"});
+      throw error;
+    }
+  });
+
+  server.get("/v2/catalog/review/proposals", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const query = CatalogProposalReviewQuerySchema.parse(request.query);
     const authorization = await authorize(request, "catalog.review", {
@@ -329,7 +502,7 @@ export function createServer(input: {
     );
   });
 
-  server.get("/v1/catalog/review/proposals/:proposalId", async (request, reply) => {
+  server.get("/v2/catalog/review/proposals/:proposalId", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const { proposalId } = CatalogProposalParamsSchema.parse(request.params);
     await authorize(request, "catalog.review", { resourceId: proposalId });
@@ -344,7 +517,7 @@ export function createServer(input: {
     }
   });
 
-  server.post("/v1/catalog/review/proposals/:proposalId/decision", async (request, reply) => {
+  server.post("/v2/catalog/review/proposals/:proposalId/decision", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const { proposalId } = CatalogProposalParamsSchema.parse(request.params);
     const body = CatalogProposalDispositionRequestSchema.parse(request.body);
@@ -364,7 +537,7 @@ export function createServer(input: {
     }
   });
 
-  server.post("/v1/catalog/review/proposals/:proposalId/media-import", async (request, reply) => {
+  server.post("/v2/catalog/review/proposals/:proposalId/media-import", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const { proposalId } = CatalogProposalParamsSchema.parse(request.params);
     const body = CatalogRockdevMediaImportRequestV1Schema.parse(request.body);
@@ -389,7 +562,35 @@ export function createServer(input: {
     }
   });
 
-  server.post("/v1/catalog/proposals/:proposalId/publish", async (request, reply) => {
+  server.post("/v2/catalog/review/proposals/:proposalId/source-evidence", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const { proposalId } = CatalogProposalParamsSchema.parse(request.params);
+    z.object({}).strict().parse(request.body ?? {});
+    const authorization = await authorize(request, "catalog.review", { resourceId: proposalId });
+    if (!authorization.catalogVisibilities.includes("MEMBERS")) return reply.code(403).send({ error: "members_required" });
+    if (!sourceMedia) return reply.code(503).send({ error: "source_evidence_unavailable" });
+    const prepared = await sourceMedia.prepare(proposalId);
+    if (!prepared) return reply.code(409).send({ error: "source_evidence_not_required" });
+    return { proposalId, sourceEvidenceSha256: prepared.evidence.evidenceSha256, expiresAt: prepared.evidence.expiresAt,
+      ...(prepared.checkpoint ? { checkpointId: prepared.checkpoint.checkpointId } : {}) };
+  });
+
+  server.get("/v2/catalog/review/proposals/:proposalId/source-raster", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const { proposalId } = CatalogProposalParamsSchema.parse(request.params);
+    const authorization = await authorize(request, "catalog.review", { resourceId: proposalId });
+    if (!authorization.catalogVisibilities.includes("MEMBERS")) return reply.code(403).send({ error: "members_required" });
+    const row = (await input.writePool.query<{ asset: unknown }>(`SELECT jsonb_build_object('assetId',a.id,'objectKey',a.object_key,
+      'sha256',a.sha256,'byteSize',a.byte_size,'mimeType',a.mime_type,'width',a.width,'height',a.height,
+      'canonicalPixelSha256',a.canonical_pixel_sha256,'pixelDecoderSha256',a.pixel_decoder_sha256) AS asset
+      FROM catalog.source_media_checkpoints cp JOIN catalog.media_assets a ON a.id=cp.asset_id WHERE cp.proposal_id=$1`, [proposalId])).rows[0];
+    if (!row) return reply.code(404).send({ error: "source_raster_not_found" });
+    const asset = CatalogMediaPresentationAssetSchema.parse(row.asset);
+    return sendSourceRaster(asset, reply);
+  });
+
+  server.post("/v2/catalog/proposals/:proposalId/publish", async (request, reply) => {
+    reply.header("cache-control", "no-store");
     const { proposalId } = CatalogProposalParamsSchema.parse(request.params);
     const body = CatalogPublicationBodySchema.parse(request.body);
     const authorization = await authorize(request, "catalog.publish", { resourceId: proposalId });

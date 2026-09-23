@@ -1,0 +1,71 @@
+# syntax=docker/dockerfile:1.7
+
+# Rebuild the Catalog application roles on their currently attested runtime
+# foundations. Database and media images remain unchanged for this additive
+# contract release; migrations are carried by the operator role.
+ARG ROCKDB_BUILD_IMAGE
+ARG ROCKDB_API_BASE_IMAGE
+ARG ROCKDB_WEB_BASE_IMAGE
+ARG ROCKDB_OPERATOR_BASE_IMAGE
+
+FROM ${ROCKDB_BUILD_IMAGE} AS build
+USER 0:0
+WORKDIR /workspace
+ENV NODE_ENV=development
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
+COPY packages/web-ui/package.json packages/web-ui/package.json
+COPY services/api/package.json services/api/package.json
+COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY apps/catalog-web/package.json apps/catalog-web/package.json
+COPY ops/operator/package.json ops/operator/package.json
+RUN npm ci
+COPY packages/contracts packages/contracts
+COPY packages/web-ui packages/web-ui
+COPY services/api services/api
+COPY apps/catalog-web apps/catalog-web
+COPY scripts scripts
+COPY db db
+COPY ops/operator ops/operator
+COPY ops/images/migrate-and-verify.mjs ops/images/migrate-and-verify.mjs
+RUN npm --workspace @topomare/rockdb-contracts run build \
+ && npm --workspace @topomare/rockdb-api run build \
+ && npm --workspace @topomare/rockdb-web-ui run build \
+ && npm --workspace @topomare/rockdb-web run build \
+ && npx tsc -p scripts/tsconfig.operator.json
+
+FROM ${ROCKDB_API_BASE_IMAGE} AS api
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/api/dist
+COPY --from=build --chown=0:0 /workspace/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /workspace/services/api/dist /app/services/api/dist
+ARG ROCKDB_SOURCE_COMMIT
+ARG ROCKDB_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDB_SOURCE_TREE}
+USER 62006:62006
+
+FROM ${ROCKDB_WEB_BASE_IMAGE} AS web
+USER 0:0
+RUN rm -rf /usr/share/nginx/html/*
+COPY --from=build --chown=0:0 /workspace/apps/catalog-web/dist /usr/share/nginx/html
+ARG ROCKDB_SOURCE_COMMIT
+ARG ROCKDB_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDB_SOURCE_TREE}
+USER 101:101
+
+FROM ${ROCKDB_OPERATOR_BASE_IMAGE} AS operator
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/operator /app/db/migrations
+COPY --from=build --chown=0:0 /workspace/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /workspace/operator-dist /app/operator
+COPY --from=build --chown=0:0 /workspace/ops/images/migrate-and-verify.mjs /app/operator/migrate-and-verify.mjs
+COPY --from=build --chown=0:0 /workspace/db/migrations /app/db/migrations
+COPY --from=build --chown=0:0 /workspace/ops/operator/package.json /app/ops/operator/package.json
+ARG ROCKDB_SOURCE_COMMIT
+ARG ROCKDB_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDB_SOURCE_TREE}
+USER 62012:62012

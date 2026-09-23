@@ -15,7 +15,7 @@
     "@topomare/rockdb-contracts": "0.1.0",
     "@topomare/rockdb-pixel-decoder": "0.1.0",
     "fastify": "^5.8.5",
-    "sharp": "0.35.3",
+    "sharp": "0.35.4",
     "zod": "^3.25.76"
   },
   "devDependencies": {

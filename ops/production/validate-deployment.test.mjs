@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
   parseEnvironment,
@@ -7,14 +9,47 @@ import {
   validateImageReference,
   validateReleaseEnvironment,
   validateRenderedCompose,
+  validateMediaCopyBoundary,
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./.env.example", import.meta.url);
+const systemdUnitPath = new URL("./systemd/topomare-rockdb.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("systemd lifecycle requires the portable storage guard", async () => {
+  const unit = await readFile(systemdUnitPath, "utf8");
+  assert.match(unit, /Requires=docker\.service topomare-storage-guard\.service/u);
+  assert.match(unit, /ConditionPathIsMountPoint=\/srv\/topomare-data/u);
+  assert.match(unit, /BindsTo=srv-topomare\\x2ddata\.mount/u);
+  assert.doesNotMatch(unit, /topomare-storage\.target/u);
+});
+
+test("queued copies require the one-shot shared lock and isolate the 2 GiB budget", () => {
+  const services = {
+    media: { mem_limit: 268435456, cpus: 0.5 },
+    "media-copy": {
+      profiles: ["heavy"], restart: "no", mem_limit: 2147483648,
+      environment: { ROCKDB_MEDIA_COPY_RUN_ONCE: "true" },
+      command: ["/usr/bin/flock", "--shared", "--nonblock", "--no-fork",
+        "/var/lib/rockdb/catalog-media/.media-reconciliation.lock", "node", "dist/media-copy-once.js"],
+    },
+  };
+  assert.doesNotThrow(() => validateMediaCopyBoundary(services));
+  const bypass = structuredClone(services);
+  bypass["media-copy"].command = ["node", "dist/media-copy-once.js"];
+  assert.throws(() => validateMediaCopyBoundary(bypass), /media_copy_one_shot_invalid/u);
+  const oversized = structuredClone(services);
+  oversized.media.mem_limit = 2147483648;
+  assert.throws(() => validateMediaCopyBoundary(oversized), /media_copy_resource_boundary_invalid/u);
+});
 
 test("documentation configuration renders and validates only in explicit example mode", () => {
   const model = renderCompose(environmentPath.pathname);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
+  const missingCopyToken = structuredClone(model);
+  delete missingCopyToken.services.media.environment.ROCKDB_SOURCE_COPY_TOKEN_FILE;
+  assert.throws(() => validateRenderedCompose(missingCopyToken, environment, { allowExample: true }),
+    /source_copy_media_secret_missing/u);
   assert.throws(() => validateReleaseEnvironment(environment), /image_documentation_only/u);
 });
 
@@ -24,6 +59,52 @@ test("image references must use a digest and never a tag", () => {
     `ghcr.io/batestinha/rockdb-api@sha256:${digest}`);
   assert.throws(() => validateImageReference("ghcr.io/batestinha/rockdb-api:latest", "api"),
     /image_not_digest_pinned/u);
+});
+
+test("commissioned and retained local registry images pass the complete deployment contract", async () => {
+  const temporary = await mkdtemp(join(tmpdir(), "rockdb-local-deployment-"));
+  try {
+    for (const host of ["127.0.0.1", "169.254.74.1"]) {
+      const selected = new Map(environment);
+      for (const role of ["database", "api", "media", "web", "operator"]) {
+        const key = `ROCKDB_${role.toUpperCase()}_IMAGE`;
+        const image = `${host}:5055/topomare/rockdb-${role}@sha256:${"12".repeat(32)}`;
+        assert.equal(validateImageReference(image, key), image);
+        selected.set(key, image);
+      }
+      const selectedPath = join(temporary, `${host}.env`);
+      await writeFile(selectedPath, [...selected].map(([key, value]) => `${key}=${value}`).join("\n") + "\n");
+      const model = renderCompose(selectedPath);
+      assert.doesNotThrow(() => validateRenderedCompose(model, selected, { allowExample: true }));
+    }
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
+
+test("local registry allowance rejects foreign endpoints, namespaces, roles and tags", () => {
+  for (const repository of [
+    "169.254.74.1:5056/topomare/rockdb-api",
+    "127.0.0.1:5056/topomare/rockdb-api",
+    "169.254.74.2:5055/topomare/rockdb-api",
+    "localhost:5055/topomare/rockdb-api",
+    "169.254.74.1:5055/other/rockdb-api",
+    "169.254.74.1:5055/topomare/rockingest-api",
+    "169.254.74.1:5055/topomare/rockdb-ingestion",
+    "169.254.74.1:5055/topomare/rockdb-api/../operator",
+    "169.254.74.1:5055/topomare/rockdb-api:latest",
+    "ghcr.io/batestinha/rockdb-api:latest",
+  ]) {
+    assert.throws(() => validateImageReference(`${repository}@sha256:${"12".repeat(32)}`, "api"),
+      /image_not_digest_pinned/u);
+  }
+  for (const image of [
+    "169.254.74.1:5055/topomare/rockdb-api:latest",
+    `169.254.74.1:5055/topomare/rockdb-api@sha256:${"ab".repeat(31)}`,
+    `169.254.74.1:5055/topomare/rockdb-api@sha256:${"AB".repeat(32)}`,
+  ]) {
+    assert.throws(() => validateImageReference(image, "api"), /image_not_digest_pinned/u);
+  }
 });
 
 test("rendered Compose enforces loopback publication and provider isolation", () => {

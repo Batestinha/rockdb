@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { parseEnvironment, productionComposeFiles, sourceEvidenceEnabled, validateSourceEvidenceBoundary, validateReleaseEnvironment } from "./validate-deployment.mjs";
+
+const base = parseEnvironment(await readFile(new URL("./.env.example", import.meta.url), "utf8"));
+const flags = ["ROCKDB_ENABLE_ROCKINGEST_TOPO", "ROCKDB_ENABLE_ACCESS_FEATURE", "ROCKDB_ENABLE_ACCESS_MAP", "ROCKDB_ENABLE_PLACE_CONTEXT"];
+test("member pages permit verified local raster blobs only as images", async () => {
+  const nginx = await readFile(new URL("../images/nginx.conf", import.meta.url), "utf8");
+  const policies = [...nginx.matchAll(/add_header Content-Security-Policy "([^"]+)" always;/g)];
+  assert.equal(policies.length, 2);
+  for (const [, policy] of policies) {
+    const directives = new Map(policy.split(";").map(value => value.trim().split(/\s+/)).filter(parts => parts[0]).map(([name, ...sources]) => [name, sources]));
+    assert.deepEqual(directives.get("img-src"), ["'self'", "data:", "blob:"]);
+    assert.deepEqual(directives.get("default-src"), ["'self'"]);
+    assert.deepEqual(directives.get("connect-src"), ["'self'"]);
+    assert.deepEqual(directives.get("object-src"), ["'none'"]);
+    for (const [name, sources] of directives) if (name !== "img-src") assert.ok(!sources.includes("blob:"));
+  }
+});
+function fixture() {
+  const env = new Map(base); env.set("ROCKDB_SOURCE_EVIDENCE_ENABLED", "true");
+  for (const flag of flags) env.set(flag, "true");
+  env.set("ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN", "https://rockingest-provider:4103");
+  env.set("ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN", "https://rockingest-provider:4103");
+  env.set("ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE", "/etc/topomare/rockdb/secrets/rockingest-evidence-token");
+  env.set("ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE", "/etc/topomare/rockdb/secrets/rockingest-source-token");
+  env.set("ROCKDB_ROCKINGEST_PROVIDER_CA_FILE", "/etc/topomare/rockdb/secrets/rockingest-provider-ca");
+  const ca = { source: "rockingest_provider_ca", target: "rockingest-provider-ca", uid: "0", gid: "0", mode: "0444" };
+  const model = { services: {
+    api: { environment: { ...Object.fromEntries(flags.map(flag => [flag, "true"])),
+      NODE_EXTRA_CA_CERTS: "/run/secrets/rockingest-provider-ca",
+      ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: env.get("ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN"), ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: "/run/secrets/rockingest-evidence-token" },
+      secrets: [{ source: "rockingest_evidence_token", target: "rockingest-evidence-token", uid: "62006", gid: "62006", mode: "0400" }, ca] },
+    "media-copy": { environment: { ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN: env.get("ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN"),
+      NODE_EXTRA_CA_CERTS: "/run/secrets/rockingest-provider-ca", ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE: "/run/secrets/rockingest-source-token" },
+      secrets: [{ source: "rockingest_source_token", target: "rockingest-source-token", uid: "62011", gid: "62011", mode: "0400" }, ca] },
+    media: { secrets: [] },
+  }, secrets: { rockingest_evidence_token: { file: env.get("ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE") },
+    rockingest_source_token: { file: env.get("ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE") },
+    rockingest_provider_ca: { file: env.get("ROCKDB_ROCKINGEST_PROVIDER_CA_FILE") } } };
+  return { env, model };
+}
+test("source evidence commissioning selects the real Compose overlay and its effective unit", async () => {
+  assert.equal(sourceEvidenceEnabled(base), false);
+  assert.equal(productionComposeFiles(base).length, 2);
+  const { env, model } = fixture();
+  assert.equal(productionComposeFiles(env).length, 3);
+  assert.match(productionComposeFiles(env)[2], /compose\.source-evidence\.yaml$/);
+  assert.doesNotThrow(() => validateReleaseEnvironment(env, { allowExample: true }));
+  assert.doesNotThrow(() => validateSourceEvidenceBoundary(model, env));
+  const unit = await readFile(new URL("./systemd/topomare-rockdb-source-evidence.conf", import.meta.url), "utf8");
+  for (const verb of ["ExecStart", "ExecReload", "ExecStop"]) assert.match(unit, new RegExp(`${verb}=/usr/bin/docker compose .*--file ops/production/compose.heavy.yaml --file ops/production/compose.source-evidence.yaml --file /etc/topomare/rockdb/compose.security.yaml`));
+  const commands = verb => unit.split("\n").filter(line => line.startsWith(`${verb}=`)).map(line => line.slice(verb.length + 1));
+  assert.deepEqual(commands("ExecReload"), ["", commands("ExecStart")[1],
+    "/usr/local/libexec/topomare-host-portability/cli.mjs verify-containers --profile /etc/topomare/host-profile.json --service rockdb"]);
+  assert.match(commands("ExecStart")[1], /--wait --wait-timeout 900$/);
+  assert.deepEqual(commands("ExecStopPost"), ["", `-${commands("ExecStop")[1]}`]);
+  assert.match(commands("ExecStop")[1], /stop --timeout 90$/);
+  assert.match(unit, /--no-build --pull never/);
+  assert.match(unit, /--env-file \/etc\/topomare\/rockdb\/runtime.env --env-file \/etc\/topomare\/rockdb\/release.env/);
+  const ownerRuntime = JSON.parse(await readFile(new URL("../portability/runtime-configuration.v1.json", import.meta.url), "utf8"));
+  assert.deepEqual(ownerRuntime.composeFiles, [
+    "ops/production/compose.yaml",
+    "ops/production/compose.heavy.yaml",
+    "ops/production/compose.source-evidence.yaml",
+  ]);
+  assert.deepEqual(ownerRuntime.composeProfiles, ["core"]);
+});
+test("source evidence validation rejects omitted overlays, false capability claims and credential leakage", () => {
+  const { env, model } = fixture();
+  const omitted = structuredClone(model); delete omitted.services.api.environment.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN;
+  assert.throws(() => validateSourceEvidenceBoundary(omitted, env), /api_binding_invalid/);
+  const disabled = new Map(env); disabled.set("ROCKDB_SOURCE_EVIDENCE_ENABLED", "false");
+  assert.throws(() => sourceEvidenceEnabled(disabled), /without_provider_overlay/);
+  const changed = structuredClone(model); changed.services.api.environment.ROCKDB_ENABLE_ACCESS_MAP = "false";
+  assert.throws(() => validateSourceEvidenceBoundary(changed, env), /render_mismatch/);
+  const leaked = structuredClone(model); leaked.services.media.secrets.push(model.services["media-copy"].secrets[0]);
+  assert.throws(() => validateSourceEvidenceBoundary(leaked, env), /wrong_service/);
+  const worldReadable = structuredClone(model); worldReadable.services["media-copy"].secrets[0].mode = "0444";
+  assert.throws(() => validateSourceEvidenceBoundary(worldReadable, env), /secret_binding_invalid/);
+  const shared = new Map(env); shared.set("ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE", env.get("ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE"));
+  assert.throws(() => validateReleaseEnvironment(shared, { allowExample: true }), /not_distinct/);
+  const insecure = new Map(env); insecure.set("ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN", "http://ingest.internal");
+  assert.throws(() => validateReleaseEnvironment(insecure, { allowExample: true }), /origin_invalid/);
+  const wrongPort = new Map(env); wrongPort.set("ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN", "https://rockingest-provider:4100");
+  assert.throws(() => validateReleaseEnvironment(wrongPort, { allowExample: true }), /source_provider_origin_invalid/);
+  const missingCa = structuredClone(model); delete missingCa.services.api.environment.NODE_EXTRA_CA_CERTS;
+  assert.throws(() => validateSourceEvidenceBoundary(missingCa, env), /ca_environment_invalid/);
+  const extraCa = structuredClone(model); extraCa.services.media.secrets.push(extraCa.services.api.secrets[1]);
+  assert.throws(() => validateSourceEvidenceBoundary(extraCa, env), /ca_scope_invalid/);
+  const disabledVerification = structuredClone(model); disabledVerification.services.api.environment.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+  assert.throws(() => validateSourceEvidenceBoundary(disabledVerification, env), /tls_verification_disabled/);
+});

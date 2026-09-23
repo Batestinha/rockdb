@@ -4,10 +4,16 @@ import {
   CatalogMediaCopyRequestV1Schema,
   CatalogProposalDispositionRequestSchema,
   CatalogProposalEnvelopeV1Schema,
+  CatalogProposalEnvelopeV2Schema,
+  CatalogCapabilitiesV2Schema,
+  CATALOG_PROPOSAL_V2_CONTRACT,
+  CATALOG_V2_FAMILY_CONTRACTS,
   CatalogPublicationBodySchema,
   CatalogRockdevMediaImportRequestV1Schema,
   CatalogSearchPageSchema,
   CatalogTreeNodeSchema,
+  CatalogTreePageSchema,
+  CatalogProposalReviewDetailSchema,
   PlatformAuthorizationRequestV1Schema,
   PlatformAuthorizationResponseV1Schema,
   PlatformResourceScopeV1Schema,
@@ -21,6 +27,68 @@ const PROPOSAL_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c";
 const REQUEST_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d";
 
 describe("RockDB catalog proposal contracts", () => {
+  it("accepts complete problem safety without changing historical absent payloads", () => {
+    const base = { ...basePlaceProposal(), schemaVersion: 2, contract: CATALOG_PROPOSAL_V2_CONTRACT,
+      sourceSystem: "ROCKDEV", changes: [
+        { entityKind: "PLACE", localRef: "boulder", placeKind: "BOULDER", name: "Boulder", aliases: [], visibility: "MEMBERS" },
+        { entityKind: "PROBLEM", localRef: "problem", boulder: { kind: "SOURCE", localRef: "boulder" }, name: "Problem", visibility: "MEMBERS" },
+      ] };
+    const historical = CatalogProposalEnvelopeV2Schema.parse(base);
+    expect(historical.changes[1]).not.toHaveProperty("safety");
+    expect(historical).toEqual(base);
+    const safety = { fallZone: 2, crashpadCount: null, sitpadCount: 1 };
+    const problem = { ...base.changes[1], safety };
+    expect(CatalogProposalEnvelopeV2Schema.parse({ ...base, changes: [base.changes[0], problem] }).changes[1]).toEqual(problem);
+    for (const invalid of [
+      { fallZone: 0, crashpadCount: null, sitpadCount: null },
+      { fallZone: 4, crashpadCount: null, sitpadCount: null },
+      { fallZone: 2, crashpadCount: 0, sitpadCount: null },
+      { fallZone: 2, crashpadCount: 1.5, sitpadCount: null },
+      { fallZone: 2, crashpadCount: Number.MAX_SAFE_INTEGER + 1, sitpadCount: null },
+      { fallZone: 2, crashpadCount: null },
+      { fallZone: 2, crashpadCount: null, sitpadCount: null, other: true },
+      null,
+    ]) {
+      expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...base, changes: [base.changes[0], { ...base.changes[1], safety: invalid }] }).success).toBe(false);
+    }
+  });
+  it("binds reconciled V2 routes and pitches to one subject and an exact accepted parent version", () => {
+    const base = { ...basePlaceProposal(), schemaVersion: 2, contract: CATALOG_PROPOSAL_V2_CONTRACT };
+    const route = { entityKind: "ROUTE", localRef: `cluster:${ENTITY_ID}`, routeType: "MULTIPITCH",
+      place: { kind: "CATALOG", catalogEntityId: PROPOSAL_ID, catalogVersion: 4 }, name: "Long ridge", visibility: "MEMBERS" };
+    const input = { ...base, sourceSystem: "CLIMBING_INGEST", changes: [route] };
+    expect(CatalogProposalEnvelopeV2Schema.parse(input)).toEqual(input);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [route, { ...route, localRef: `cluster:${REQUEST_ID}` }] }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [{ ...route, place: { kind: "CATALOG", catalogEntityId: PROPOSAL_ID } }] }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [{ ...route, gradeValue: "6b" }] }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [{ ...route, localRef: "cluster:------------------------------------" }] }).success).toBe(false);
+    const pitch = { entityKind: "PITCH", localRef: `cluster:${ENTITY_ID}`, route: route.place, pitchNumber: 2, visibility: "MEMBERS" };
+    expect(CatalogProposalEnvelopeV2Schema.parse({ ...input, changes: [pitch] }).changes[0]).toEqual(pitch);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [{ ...pitch, pitchNumber: 0 }] }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse(basePlaceProposal()).success).toBe(false);
+  });
+
+  it("validates the complete V2 wall/route/pitch graph without fabricating a pitch name", () => {
+    const base = { ...basePlaceProposal(), schemaVersion: 2, contract: CATALOG_PROPOSAL_V2_CONTRACT, sourceSystem: "ROCKDEV" };
+    const wall = { ...base.changes[0], localRef: "wall", placeKind: "WALL" };
+    const route = { entityKind: "ROUTE", localRef: "route", routeType: "MULTIPITCH", place: { kind: "SOURCE", localRef: "wall" }, name: "Long ridge", visibility: "MEMBERS" };
+    const pitch = { entityKind: "PITCH", localRef: "pitch", route: { kind: "SOURCE", localRef: "route" }, pitchNumber: 1, visibility: "MEMBERS" };
+    expect(CatalogProposalEnvelopeV2Schema.parse({ ...base, changes: [wall, route, pitch] }).changes[2]).toEqual(pitch);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...base, changes: [wall, { ...route, routeType: "SPORT" }, pitch] }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...base, changes: [wall, route, pitch, { ...pitch, localRef: "other-pitch" }] }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...base, changes: [{ ...wall, placeKind: "BOULDER" }, route, pitch] }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...base, changes: [{ ...wall, parent: { kind: "SOURCE", localRef: "wall" } }] }).success).toBe(false);
+  });
+
+  it("requires exact V2 capability families and rejects duplicate or downgraded advertisements", () => {
+    const capabilities = { schemaVersion: 2, contract: "topomare.rockdb.catalog-capabilities.v2", proposalContract: CATALOG_PROPOSAL_V2_CONTRACT,
+      families: [{ family: "ROUTE", contract: CATALOG_V2_FAMILY_CONTRACTS.ROUTE }] };
+    expect(CatalogCapabilitiesV2Schema.parse(capabilities)).toEqual(capabilities);
+    expect(CatalogCapabilitiesV2Schema.safeParse({ ...capabilities, families: [...capabilities.families, ...capabilities.families] }).success).toBe(false);
+    expect(CatalogCapabilitiesV2Schema.safeParse({ ...capabilities, families: [{ family: "ROUTE", contract: CATALOG_V2_FAMILY_CONTRACTS.PROBLEM }] }).success).toBe(false);
+    expect(CatalogCapabilitiesV2Schema.safeParse({ ...capabilities, schemaVersion: 1 }).success).toBe(false);
+  });
+
   it("accepts a versioned source proposal with opaque Topomare identity", () => {
     const proposal = basePlaceProposal();
     expect(CatalogProposalEnvelopeV1Schema.parse(proposal)).toEqual(proposal);
@@ -207,7 +275,7 @@ describe("external provider contracts", () => {
       contract: "topomare.platform.request-authorization.v1",
       requestId: REQUEST_ID,
       method: "GET",
-      path: "/v1/catalog/review/proposals",
+      path: "/v2/catalog/review/proposals",
       credential: { kind: "BEARER", authorization: "Bearer opaque-token" },
       permissionKey: "catalog.review",
       requestResourceScope: true,
@@ -295,6 +363,34 @@ describe("external provider contracts", () => {
 });
 
 describe("catalog read contracts", () => {
+  it("binds V2 hierarchy pages to their parent, kinds and bounds", () => {
+    const node = { id: ENTITY_ID, parentId: USER_ID, entityKind: "PITCH", pitchNumber: 1, name: "Pitch 1", characteristics: [],
+      visibility: "MEMBERS", version: 1, updatedAt: "2026-08-20T12:00:00.000Z", childCount: 0 };
+    const page = { parentId: USER_ID, nodes: [node], total: 2, limit: 1, offset: 0 };
+    expect(CatalogTreePageSchema.parse(page)).toEqual(page);
+    for (const invalid of [
+      { ...page, parentId: PROPOSAL_ID },
+      { ...page, nodes: [node, node] },
+      { ...page, limit: 101 },
+      { ...page, nodes: [{ ...node, entityKind: "ROUTE" }] },
+    ]) expect(CatalogTreePageSchema.safeParse(invalid).success).toBe(false);
+  });
+
+  it("marks retained V1 review evidence read-only without widening its historical schema", () => {
+    const envelope = basePlaceProposal();
+    const detail = { envelope, archivedContract: true, referencedCatalogEntities: [], decisions: [],
+      proposal: { id: PROPOSAL_ID, sourceSystem: envelope.sourceSystem, sourceRecordId: envelope.sourceRecordId,
+        sourceVersion: envelope.sourceVersion, state: "SUBMITTED", title: "Historical area", payloadSha256: "a".repeat(64),
+        submittedBy: { userId: USER_ID, displayName: "Curator" }, submittedAt: "2026-08-20T12:00:00.000Z", updatedAt: "2026-08-20T12:00:00.000Z",
+        changes: { total: 1, places: 1, problems: 0, routes: 0, pitches: 0, topos: 0 }, evidenceCount: 1 } };
+    expect(CatalogProposalReviewDetailSchema.parse(detail).archivedContract).toBe(true);
+    expect(CatalogProposalReviewDetailSchema.safeParse({ ...detail, archivedContract: false }).success).toBe(false);
+    const current = { ...detail, envelope: { ...envelope, schemaVersion: 2, contract: CATALOG_PROPOSAL_V2_CONTRACT }, archivedContract: false };
+    expect(CatalogProposalReviewDetailSchema.parse(current).archivedContract).toBe(false);
+    expect(CatalogProposalReviewDetailSchema.safeParse({ ...current, archivedContract: true }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV1Schema.safeParse({ ...envelope, changes: [{ ...envelope.changes[0], placeKind: "WALL" }] }).success).toBe(false);
+  });
+
   it("models paged ancestry and explicit hierarchy child counts", () => {
     expect(CatalogSearchPageSchema.parse({
       results: [{
@@ -302,7 +398,7 @@ describe("catalog read contracts", () => {
         entityKind: "PROBLEM",
         name: "North Ridge",
         parentId: USER_ID,
-        ancestors: [{ id: USER_ID, placeKind: "BOULDER", name: "North Block" }],
+        ancestors: [{ id: USER_ID, entityKind: "PLACE", placeKind: "BOULDER", name: "North Block" }],
         gradeSystem: "Font",
         gradeValue: "6A",
         visibility: "MEMBERS",

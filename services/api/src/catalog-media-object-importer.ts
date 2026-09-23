@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   canonicalJson,
   CatalogMediaCopyReceiptV1Schema,
@@ -37,22 +38,34 @@ export class HttpCatalogMediaObjectImporter implements CatalogMediaObjectImporte
 
   async copy(requestInput: CatalogMediaCopyRequestV1) {
     const request = CatalogMediaCopyRequestV1Schema.parse(requestInput);
+    const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
-      response = await this.fetchImplementation(
-        `${this.#origin}/v1/catalog-media/copies/${encodeURIComponent(request.requestId)}`,
-        {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            authorization: this.#authorization,
-            "content-type": "application/json",
-            accept: "application/json",
+      while (true) {
+        response = await this.fetchImplementation(
+          `${this.#origin}/v1/catalog-media/copies/${encodeURIComponent(request.requestId)}`,
+          {
+            method: "POST",
+            redirect: "error",
+            headers: {
+              authorization: this.#authorization,
+              "content-type": "application/json",
+              accept: "application/json",
+            },
+            body: JSON.stringify(request),
+            signal,
           },
-          body: JSON.stringify(request),
-          signal: AbortSignal.timeout(this.timeoutMs),
-        },
-      );
+        );
+        if (response.status !== 503) break;
+        const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
+        if (contentType !== "application/json") break;
+        const body = JSON.parse(await readBoundedResponseText(response, 1_024)) as unknown;
+        const pending = z.object({ error: z.literal("catalog_copy_pending") }).strict().safeParse(body);
+        if (!pending.success) break;
+        // Both immutable copy requests are submitted independently. Poll only the
+        // explicit internal queued response, within the original overall deadline.
+        await delay(1_000, undefined, { signal });
+      }
     } catch {
       throw new CatalogMediaObjectImporterError("Catalog media gateway request failed");
     }
@@ -104,7 +117,7 @@ export class HttpCatalogMediaObjectImporter implements CatalogMediaObjectImporte
       receipt.sha256 !== source.sha256 ||
       receipt.byteSize !== source.byteSize ||
       receipt.mimeType !== source.mimeType ||
-      (source.kind === "ROCKDEV_PHOTO" &&
+      (source.kind !== "DRAWPILE_TOPO_PNG" &&
         (receipt.width !== source.width ||
           receipt.height !== source.height ||
           receipt.canonicalPixelSha256 !== source.canonicalPixelSha256 ||

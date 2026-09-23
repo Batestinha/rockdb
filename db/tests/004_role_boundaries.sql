@@ -1,7 +1,19 @@
 \set ON_ERROR_STOP on
 
 DO $$
+DECLARE relation_name text;
 BEGIN
+  FOREACH relation_name IN ARRAY ARRAY['catalog.routes','catalog.pitches'] LOOP
+    IF NOT has_table_privilege('rockdb_api_read',relation_name,'SELECT')
+      OR has_table_privilege('rockdb_api_read',relation_name,'INSERT,UPDATE,DELETE,TRUNCATE')
+      OR NOT has_table_privilege('rockdb_api_write',relation_name,'SELECT')
+      OR NOT has_table_privilege('rockdb_api_write',relation_name,'INSERT')
+      OR NOT has_table_privilege('rockdb_api_write',relation_name,'UPDATE')
+      OR has_table_privilege('rockdb_api_write',relation_name,'DELETE,TRUNCATE')
+      OR has_table_privilege('rockdb_reconciliation',relation_name,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') THEN
+      RAISE EXCEPTION 'route/pitch role boundary is invalid for %',relation_name;
+    END IF;
+  END LOOP;
   IF NOT has_table_privilege('rockdb_api_read', 'catalog.entities', 'SELECT')
      OR NOT has_table_privilege('rockdb_api_read', 'catalog.places', 'SELECT')
      OR NOT has_table_privilege('rockdb_api_read', 'catalog.problems', 'SELECT')
@@ -27,6 +39,9 @@ BEGIN
   IF has_schema_privilege('rockdb_api_write', 'catalog', 'CREATE')
      OR has_schema_privilege('rockdb_reconciliation', 'catalog', 'CREATE') THEN
     RAISE EXCEPTION 'RockDB runtime role has schema creation privilege';
+  END IF;
+  IF has_table_privilege('rockdb_api_write','catalog.source_references','UPDATE,DELETE,TRUNCATE') THEN
+    RAISE EXCEPTION 'publication role can mutate retained source bindings';
   END IF;
   IF EXISTS (
     SELECT 1

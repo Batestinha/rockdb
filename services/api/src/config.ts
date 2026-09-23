@@ -82,10 +82,17 @@ const ConfigSchema = z
     ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     ROCKDB_ROCKDEV_EVIDENCE_ORIGIN: ServiceOriginSchema,
     ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE: z.string().min(1),
+    ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: ServiceOriginSchema.optional(),
+    ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: z.string().min(1).optional(),
+    ROCKDB_ENABLE_ROCKINGEST_TOPO: z.enum(["true", "false"]).default("false"),
+    ROCKDB_ENABLE_ACCESS_FEATURE: z.enum(["true", "false"]).default("false"),
+    ROCKDB_ENABLE_ACCESS_MAP: z.enum(["true", "false"]).default("false"),
+    ROCKDB_ENABLE_PLACE_CONTEXT: z.enum(["true", "false"]).default("false"),
     ROCKDB_MEDIA_ORIGIN: ServiceOriginSchema,
     ROCKDB_MEDIA_COPY_TOKEN_FILE: z.string().min(1),
     ROCKDB_PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(5_000),
     ROCKDB_MEDIA_COPY_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(60_000),
+    ROCKDB_REQUIRE_SOURCE_COPY: z.enum(["true","false"]).default("false"),
   })
   .passthrough();
 
@@ -134,6 +141,7 @@ export interface RockdbConfig {
   httpHost: string;
   httpPort: number;
   providerTimeoutMs: number;
+  requireSourceCopy: boolean;
   platformProvider: {
     origin: string;
     oidcIssuer: string;
@@ -142,6 +150,8 @@ export interface RockdbConfig {
     oidcClientSecret: string;
   };
   rockdevEvidenceProvider: { origin: string; token: string };
+  rockingestEvidenceProvider?: { origin: string; token: string };
+  enabledSourceFamilies: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
   media: { origin: string; token: string; timeoutMs: number };
 }
 
@@ -150,6 +160,16 @@ export async function loadConfig(
 ): Promise<RockdbConfig> {
   const parsed = ConfigSchema.parse(environment);
   const production = parsed.NODE_ENV === "production";
+  const enabledSourceFamilies: RockdbConfig["enabledSourceFamilies"] =
+    (["ROCKINGEST_TOPO", "ACCESS_FEATURE", "ACCESS_MAP", "PLACE_CONTEXT"] as const)
+      .filter(family => parsed[`ROCKDB_ENABLE_${family}`] === "true");
+  if ((parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN === undefined) !== (parsed.ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE === undefined) ||
+      (enabledSourceFamilies.length > 0 && !parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN)) {
+    throw new Error("Rockingest capabilities require a commissioned evidence origin and private provider token");
+  }
+  if (production && parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN && new URL(parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN).protocol !== "https:") {
+    throw new Error("production Rockingest evidence requires an HTTPS origin");
+  }
   if (production && parsed.ROCKDB_HTTP_HOST === "127.0.0.1") {
     throw new Error("production API must bind to the container network, not host loopback");
   }
@@ -195,9 +215,11 @@ export async function loadConfig(
     readSecret(parsed.ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE, production),
     readSecret(parsed.ROCKDB_MEDIA_COPY_TOKEN_FILE, production),
   ]);
+  const rockingestToken = parsed.ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE
+    ? await readSecret(parsed.ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE, production) : undefined;
   if (
     production &&
-    new Set([platformClientSecret, rockdevToken, mediaToken]).size !== 3
+    new Set([platformClientSecret, rockdevToken, mediaToken, ...(rockingestToken ? [rockingestToken] : [])]).size !== (rockingestToken ? 4 : 3)
   ) {
     throw new Error("production provider and media credentials must be pairwise distinct");
   }
@@ -208,6 +230,7 @@ export async function loadConfig(
     httpHost: parsed.ROCKDB_HTTP_HOST,
     httpPort: parsed.ROCKDB_HTTP_PORT,
     providerTimeoutMs: parsed.ROCKDB_PROVIDER_TIMEOUT_MS,
+    requireSourceCopy: parsed.ROCKDB_REQUIRE_SOURCE_COPY === "true",
     platformProvider: {
       origin: parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
       oidcIssuer: parsed.ROCKDB_PLATFORM_OIDC_ISSUER,
@@ -219,6 +242,10 @@ export async function loadConfig(
       origin: parsed.ROCKDB_ROCKDEV_EVIDENCE_ORIGIN,
       token: rockdevToken,
     },
+    ...(rockingestToken && parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN ? {
+      rockingestEvidenceProvider: { origin: parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN, token: rockingestToken },
+    } : {}),
+    enabledSourceFamilies,
     media: {
       origin: parsed.ROCKDB_MEDIA_ORIGIN,
       token: mediaToken,

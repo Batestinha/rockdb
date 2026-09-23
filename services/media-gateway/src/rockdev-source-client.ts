@@ -58,6 +58,9 @@ export class HttpRockdevSourceClient implements RockdevSourceClient {
   }
 
   async fetch(copyRequest: CatalogMediaCopyRequestV1): Promise<VerifiedCatalogSource> {
+    if (copyRequest.source.kind === "ROCKINGEST_RASTER") {
+      throw new RockdevSourceError("invalid", "Rockingest source rasters require the Rockingest provider");
+    }
     const request = RockdevCatalogSourceRequestV1Schema.parse({
       schemaVersion: 1,
       contract: "topomare.rockdev.catalog-source.v1",
@@ -150,7 +153,7 @@ export class HttpRockdevSourceClient implements RockdevSourceClient {
   }
 }
 
-async function readExactResponseBytes(
+export async function readExactResponseBytes(
   response: Response,
   expectedBytes: number,
   maximumBytes: number,

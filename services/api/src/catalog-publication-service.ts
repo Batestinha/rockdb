@@ -4,14 +4,27 @@ import {
   CatalogPublicationBodySchema,
   CatalogPublicationRequestSchema,
   CatalogPublicationResponseSchema,
+  CatalogProposalEnvelopeV2Schema,
+  CatalogProposalEnvelopeV3Schema,
+  CatalogProposalEnvelopeV4Schema,
   CatalogProposalEnvelopeV1Schema,
+  catalogChangeReferencesV2,
+  catalogChangeReferencesV3,
+  catalogChangeReferencesV4,
+  CatalogCharacteristicV3Schema,
   UuidSchema,
   type CatalogPublicationRequest,
   type CatalogPublicationResponse,
+  type CatalogProposalEnvelopeV2,
+  type CatalogProposalEnvelopeV3,
+  type CatalogProposalEnvelopeV4,
+  type CatalogEntityReferenceV2,
   type CatalogProposalEnvelopeV1,
 } from "@topomare/rockdb-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "./database.js";
+import type { CatalogSourceMediaService, PreparedSourceEvidence } from "./catalog-source-media-service.js";
+import { projectActiveV1ForPublication } from "./catalog-v1-compatibility.js";
 
 export { CatalogPublicationBodySchema, CatalogPublicationRequestSchema };
 export type { CatalogPublicationRequest };
@@ -25,10 +38,15 @@ export class CatalogPublicationError extends Error {
   }
 }
 
-type ProposalChange = CatalogProposalEnvelopeV1["changes"][number];
+type CurrentEnvelope=CatalogProposalEnvelopeV2|CatalogProposalEnvelopeV3|CatalogProposalEnvelopeV4;
+type ProposalChange = CurrentEnvelope["changes"][number];
 type PlaceChange = Extract<ProposalChange, { entityKind: "PLACE" }>;
 type ProblemChange = Extract<ProposalChange, { entityKind: "PROBLEM" }>;
-type TopoChange = Extract<ProposalChange, { entityKind: "TOPO" }>;
+type RouteChange = Extract<ProposalChange, { entityKind: "ROUTE" }>;
+type PitchChange = Extract<ProposalChange, { entityKind: "PITCH" }>;
+type TopoChange = Extract<ProposalChange, { entityKind: "TOPO"; origin: "ROCKDEV_DRAWPILE" }>;
+type SourceChange = Extract<ProposalChange, { review: unknown }>;
+type RockdevAccessChange=Extract<CatalogProposalEnvelopeV3["changes"][number],{entityKind:"ACCESS_FEATURE"}>;
 type PublicationDecision = CatalogPublicationRequest["decisions"][number];
 
 interface PublishedEntity {
@@ -67,6 +85,9 @@ function sha256(value: string): string {
 function publicationConstraintError(error: unknown): CatalogPublicationError | undefined {
   if (typeof error !== "object" || error === null) return undefined;
   const postgresError = error as { code?: unknown; constraint?: unknown };
+  if (postgresError.code === "23505" && postgresError.constraint === "pitches_route_entity_id_pitch_number_key") {
+    return new CatalogPublicationError("pitch_number_conflict", "another pitch already occupies this number in the selected route");
+  }
   if (postgresError.code !== "23514" || typeof postgresError.constraint !== "string") {
     return undefined;
   }
@@ -75,6 +96,9 @@ function publicationConstraintError(error: unknown): CatalogPublicationError | u
       "place_hierarchy_cycle",
       "publication would create a cycle in the catalog place hierarchy",
     );
+  }
+  if (["catalog_route_requires_climbing_place", "catalog_pitch_requires_multipitch_route"].includes(postgresError.constraint)) {
+    return new CatalogPublicationError("reference_kind_mismatch", "route and pitch parents must retain their required Catalog kinds");
   }
   if (
     postgresError.constraint === "catalog_problem_requires_boulder" ||
@@ -128,7 +152,7 @@ function orderPlaces(changes: PlaceChange[], allChanges: Map<string, ProposalCha
 }
 
 export class CatalogPublicationService {
-  constructor(private readonly pool: DatabasePool) {}
+  constructor(private readonly pool: DatabasePool, private readonly sourceMedia?: Pick<CatalogSourceMediaService, "prepare">) {}
 
   async publish(
     requestInput: CatalogPublicationRequest,
@@ -145,6 +169,7 @@ export class CatalogPublicationService {
       ),
     };
     const requestSha256 = sha256(canonicalJson(normalizedRequest));
+    const preparedSource = this.sourceMedia ? await this.sourceMedia.prepare(request.proposalId) : undefined;
     const client = await this.pool.connect();
 
     try {
@@ -164,15 +189,30 @@ export class CatalogPublicationService {
         throw new CatalogPublicationError("proposal_not_found", "catalog proposal was not found");
       }
 
-      const parsedEnvelope = CatalogProposalEnvelopeV1Schema.safeParse(proposal.payload);
-      if (!parsedEnvelope.success) {
+      let originalV1: CatalogProposalEnvelopeV1 | undefined;
+      let currentEnvelope:CurrentEnvelope|undefined;
+      if (proposal.schema_version === 1 && (await client.query(
+        "SELECT proposal_id FROM catalog.active_v1_proposals WHERE proposal_id=$1", [request.proposalId])).rows[0]) {
+        originalV1 = CatalogProposalEnvelopeV1Schema.parse(proposal.payload);
+      }else if(proposal.schema_version===2){
+        const parsed=CatalogProposalEnvelopeV2Schema.safeParse(proposal.payload);
+        if(parsed.success)currentEnvelope=parsed.data;
+      }else if(proposal.schema_version===3){
+        const parsed=CatalogProposalEnvelopeV3Schema.safeParse(proposal.payload);
+        if(parsed.success)currentEnvelope=parsed.data;
+      }else if(proposal.schema_version===4){
+        const parsed=CatalogProposalEnvelopeV4Schema.safeParse(proposal.payload);
+        if(parsed.success)currentEnvelope=parsed.data;
+      }else{
+        throw new CatalogPublicationError("archived_proposal", "Historical proposals are read-only; submit current changes from the source review.");
+      }
+      if(!originalV1&&!currentEnvelope){
         throw new CatalogPublicationError(
           "proposal_integrity_failed",
           "proposal payload does not match the catalog proposal contract",
         );
       }
-      const envelope = parsedEnvelope.data;
-      this.assertProposalIntegrity(proposal, envelope);
+      this.assertProposalIntegrity(proposal, originalV1 ?? currentEnvelope!);
 
       if (proposal.state === "ACCEPTED") {
         const replay = await this.acceptedReplay(client, request.proposalId, requestSha256);
@@ -185,10 +225,15 @@ export class CatalogPublicationService {
           `proposal in state ${proposal.state} cannot be published`,
         );
       }
+      let envelope: CurrentEnvelope;
+      try { envelope = originalV1 ? await projectActiveV1ForPublication(client, originalV1) : currentEnvelope!; }
+      catch { throw new CatalogPublicationError("reference_kind_mismatch", "V1 proposal requires valid current Catalog references"); }
 
       const topoChanges = envelope.changes.filter(
-        (change): change is TopoChange => change.entityKind === "TOPO",
+        (change): change is TopoChange => change.entityKind === "TOPO" && change.origin === "ROCKDEV_DRAWPILE",
       );
+      const sourceChanges = envelope.changes.filter((change): change is SourceChange => "review" in change);
+      for (const change of sourceChanges) this.assertPreparedSource(preparedSource, request.proposalId, proposal.payload_sha256, change);
       const topoCheckpoints = await this.loadTopoCheckpoints(
         client,
         request.proposalId,
@@ -242,17 +287,31 @@ export class CatalogPublicationService {
         )
         .map((decision) => decision.targetEntityId)
         .sort();
-      if (existingTargets.length > 0) {
-        await client.query(
+      const acceptedReferences = envelope.changes.flatMap(change=>envelope.schemaVersion===4
+        ? catalogChangeReferencesV4(change as CatalogProposalEnvelopeV4["changes"][number])
+        : envelope.schemaVersion===3
+        ? catalogChangeReferencesV3(change as CatalogProposalEnvelopeV3["changes"][number])
+        : catalogChangeReferencesV2(change as CatalogProposalEnvelopeV2["changes"][number]))
+        .filter(reference => reference.kind === "CATALOG");
+      const lockedIds = [...new Set([...existingTargets, ...acceptedReferences.map(reference => reference.catalogEntityId)])].sort();
+      if (lockedIds.length > 0) {
+        const locked = await client.query<{ id: string; state: string; current_version: number }>(
           `
-            SELECT id
+            SELECT id, state, current_version
             FROM catalog.entities
             WHERE id = ANY($1::uuid[])
             ORDER BY id
             FOR UPDATE
           `,
-          [existingTargets],
+          [lockedIds],
         );
+        const rows = new Map(locked.rows.map(row => [row.id.toLowerCase(), row]));
+        for (const reference of acceptedReferences) {
+          const row = rows.get(reference.catalogEntityId.toLowerCase());
+          if (!row || row.state !== "PUBLISHED" || row.current_version !== reference.catalogVersion) {
+            throw new CatalogPublicationError("catalog_reference_version_conflict", "a selected Catalog reference is missing, retired or changed since review");
+          }
+        }
       }
 
       const published = new Map<string, PublishedEntity>();
@@ -341,6 +400,9 @@ export class CatalogPublicationService {
             throw new CatalogPublicationError("catalog_shape_missing", "catalog place row is missing");
           }
         }
+        if(envelope.schemaVersion>=3&&"characteristics" in change){
+          await this.replaceCharacteristics(client,entity.entityId,request.proposalId,change.characteristics);
+        }
         await this.recordPublication(
           client,
           request.proposalId,
@@ -352,7 +414,7 @@ export class CatalogPublicationService {
           authorizationDecisionId,
           request.reason,
           requestSha256,
-          { parentEntityId: parentId },
+          { parentEntityId: parentId }, originalV1,
         );
         published.set(change.localRef, entity);
       }
@@ -366,45 +428,22 @@ export class CatalogPublicationService {
           throw new CatalogPublicationError("boulder_required", "problem must reference a boulder");
         }
         const entity = published.get(change.localRef)!;
-        if (entity.version === 1) {
-          await client.query(
-            `
-              INSERT INTO catalog.problems (
-                entity_id, boulder_entity_id, canonical_name, grade_system, grade_value, description
-              ) VALUES ($1, $2, $3, $4, $5, $6)
-            `,
-            [
-              entity.entityId,
-              boulderId,
-              change.name,
-              change.gradeSystem ?? null,
-              change.gradeValue ?? null,
-              change.description ?? null,
-            ],
-          );
-        } else {
-          const updated = await client.query(
-            `
-              UPDATE catalog.problems
-              SET boulder_entity_id = $2,
-                  canonical_name = $3,
-                  grade_system = $4,
-                  grade_value = $5,
-                  description = $6
-              WHERE entity_id = $1
-            `,
-            [
-              entity.entityId,
-              boulderId,
-              change.name,
-              change.gradeSystem ?? null,
-              change.gradeValue ?? null,
-              change.description ?? null,
-            ],
-          );
-          if (updated.rowCount !== 1) {
-            throw new CatalogPublicationError("catalog_shape_missing", "catalog problem row is missing");
-          }
+        if ("stableCode" in change) {
+          const retained = await this.problemStableCode(client, entity.entityId);
+          if (retained && retained !== change.stableCode) throw new CatalogPublicationError(
+            "problem_stable_code_conflict", "an accepted problem's immutable code cannot change");
+        }
+        const problemRow = await client.query(entity.version===1
+          ?`INSERT INTO catalog.problems(entity_id,boulder_entity_id,canonical_name,grade_system,grade_value,description)
+            VALUES($1,$2,$3,$4,$5,$6)`
+          :`UPDATE catalog.problems SET boulder_entity_id=$2,canonical_name=$3,grade_system=$4,
+            grade_value=$5,description=$6 WHERE entity_id=$1`,
+          [entity.entityId,boulderId,change.name ?? ("stableCode" in change ? change.stableCode : null),change.gradeSystem??null,change.gradeValue??null,change.description??null]);
+        if (problemRow.rowCount !== 1) {
+          throw new CatalogPublicationError("catalog_shape_missing", "catalog problem row is missing");
+        }
+        if(envelope.schemaVersion>=3&&"characteristics" in change){
+          await this.replaceCharacteristics(client,entity.entityId,request.proposalId,change.characteristics);
         }
         await this.recordPublication(
           client,
@@ -417,9 +456,95 @@ export class CatalogPublicationService {
           authorizationDecisionId,
           request.reason,
           requestSha256,
-          { boulderEntityId: boulderId },
+          { boulderEntityId: boulderId }, originalV1,
         );
         published.set(change.localRef, entity);
+      }
+
+      const accessChanges=envelope.schemaVersion>=3?envelope.changes.filter(
+        (change):change is RockdevAccessChange=>change.entityKind==="ACCESS_FEATURE",
+      ):[];
+      for(const featureKind of ["PARKING","SECTOR_MARKER","APPROACH"] as const){
+        for(const change of accessChanges.filter(item=>item.featureKind===featureKind)){
+          const entity=published.get(change.localRef)!;
+          let placeEntityId:string|null=null,parkingEntityId:string|null=null,destinationEntityId:string|null=null;
+          const resolvedReferences:Record<string,string|undefined>={};
+          if(change.featureKind==="PARKING"){
+            if(entity.version>1)await this.assertRockdevFeatureKind(client,entity.entityId,"PARKING");
+          }else if(change.featureKind==="SECTOR_MARKER"){
+            if(entity.version>1)await this.assertRockdevFeatureKind(client,entity.entityId,"SECTOR_MARKER");
+            placeEntityId=(await this.resolveReference(client,change.place,published,"SECTOR"))!;
+            resolvedReferences.placeEntityId=placeEntityId;
+          }else{
+            if(entity.version>1)await this.assertRockdevFeatureKind(client,entity.entityId,"APPROACH");
+            parkingEntityId=await this.resolveRockdevAccessReference(client,change.parking,published,"PARKING");
+            destinationEntityId=change.destination.kind==="BOULDER"
+              ?(await this.resolveReference(client,change.destination.boulder,published,"BOULDER"))!
+              :await this.resolveRockdevAccessReference(client,change.destination.accessPoint,published,"SECTOR_MARKER");
+            resolvedReferences.parkingEntityId=parkingEntityId;
+            resolvedReferences.destinationEntityId=destinationEntityId;
+          }
+          const values=[entity.entityId,change.featureKind,change.name,JSON.stringify(change.geometry),
+            change.notes??null,change.featureKind==="PARKING"?change.capacity??null:null,JSON.stringify(change.provenance),
+            placeEntityId,parkingEntityId,destinationEntityId,change.featureKind==="APPROACH"?change.direction:null,
+            change.featureKind==="APPROACH"?change.distanceMetres:null,
+            change.featureKind==="APPROACH"?change.estimatedMinutes??null:null,canonicalJson(change)];
+          const saved=await client.query(entity.version===1
+            ?`INSERT INTO catalog.rockdev_access_features(entity_id,feature_kind,canonical_name,geometry,notes,capacity,
+              provenance,place_entity_id,parking_entity_id,destination_entity_id,direction,distance_metres,estimated_minutes,published_change)
+              VALUES($1,$2,$3,ST_SetSRID(ST_GeomFromGeoJSON($4::jsonb),4326),$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14::jsonb)`
+            :`UPDATE catalog.rockdev_access_features SET feature_kind=$2,canonical_name=$3,
+              geometry=ST_SetSRID(ST_GeomFromGeoJSON($4::jsonb),4326),notes=$5,capacity=$6,provenance=$7::jsonb,
+              place_entity_id=$8,parking_entity_id=$9,destination_entity_id=$10,direction=$11,distance_metres=$12,
+              estimated_minutes=$13,published_change=$14::jsonb WHERE entity_id=$1`,values);
+          if(saved.rowCount!==1)throw new CatalogPublicationError("catalog_shape_missing","Rockdev access feature is missing");
+          await client.query("DELETE FROM catalog.rockdev_parking_served_places WHERE parking_entity_id=$1",[entity.entityId]);
+          if(change.featureKind==="PARKING"){
+            for(const [sortOrder,reference] of change.servedPlaces.entries()){
+              const placeId=(await this.resolveReference(client,reference,published,"AREA_OR_SECTOR"))!;
+              resolvedReferences[`servedPlace:${sortOrder}`]=placeId;
+              await client.query(`INSERT INTO catalog.rockdev_parking_served_places
+                (parking_entity_id,place_entity_id,sort_order) VALUES($1,$2,$3)`,[entity.entityId,placeId,sortOrder]);
+            }
+          }
+          await this.replaceCharacteristics(client,entity.entityId,request.proposalId,change.characteristics);
+          await this.recordPublication(client,request.proposalId,envelope,change,decisions.get(change.localRef)!,entity,
+            curatorId,authorizationDecisionId,request.reason,requestSha256,resolvedReferences,originalV1);
+          published.set(change.localRef,entity);
+        }
+      }
+
+      for (const change of envelope.changes.filter((item): item is RouteChange => item.entityKind === "ROUTE")) {
+        const placeId = await this.resolveReference(client, change.place, published, "CLIMBING");
+        const entity = published.get(change.localRef)!;
+        const values = [entity.entityId, placeId, change.routeType, change.name, change.gradeSystem ?? null,
+          change.gradeValue ?? null, change.lengthMetres ?? null, change.description ?? null];
+        const saved = await client.query(entity.version === 1
+          ? `INSERT INTO catalog.routes(entity_id,place_entity_id,route_type,canonical_name,grade_system,grade_value,length_metres,description)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8)`
+          : `UPDATE catalog.routes SET place_entity_id=$2,route_type=$3,canonical_name=$4,grade_system=$5,grade_value=$6,
+             length_metres=$7,description=$8 WHERE entity_id=$1`, values);
+        if (saved.rowCount !== 1) throw new CatalogPublicationError("catalog_shape_missing", "catalog route row is missing");
+        await this.recordPublication(client, request.proposalId, envelope, change, decisions.get(change.localRef)!, entity,
+          curatorId, authorizationDecisionId, request.reason, requestSha256, { placeEntityId: placeId });
+      }
+      for (const change of envelope.changes.filter((item): item is PitchChange => item.entityKind === "PITCH")) {
+        const routeId = change.route.kind === "SOURCE" ? published.get(change.route.localRef)?.entityId : change.route.catalogEntityId;
+        const parent = await client.query(`SELECT route.entity_id FROM catalog.routes route
+          JOIN catalog.entities entity ON entity.id=route.entity_id
+          WHERE route.entity_id=$1 AND route.route_type='MULTIPITCH' AND entity.state='PUBLISHED'`, [routeId]);
+        if (!parent.rows[0]) throw new CatalogPublicationError("reference_kind_mismatch", "pitch must reference a published multipitch route");
+        const entity = published.get(change.localRef)!;
+        const values = [entity.entityId, routeId, change.pitchNumber, change.name ?? null, change.gradeSystem ?? null,
+          change.gradeValue ?? null, change.lengthMetres ?? null, change.description ?? null];
+        const saved = await client.query(entity.version === 1
+          ? `INSERT INTO catalog.pitches(entity_id,route_entity_id,pitch_number,canonical_name,grade_system,grade_value,length_metres,description)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8)`
+          : `UPDATE catalog.pitches SET route_entity_id=$2,pitch_number=$3,canonical_name=$4,grade_system=$5,grade_value=$6,
+             length_metres=$7,description=$8 WHERE entity_id=$1`, values);
+        if (saved.rowCount !== 1) throw new CatalogPublicationError("catalog_shape_missing", "catalog pitch row is missing");
+        await this.recordPublication(client, request.proposalId, envelope, change, decisions.get(change.localRef)!, entity,
+          curatorId, authorizationDecisionId, request.reason, requestSha256, { routeEntityId: routeId });
       }
 
       for (const change of topoChanges) {
@@ -473,6 +598,10 @@ export class CatalogPublicationService {
         const resolvedProblems: Record<string, string> = {};
         for (const [sortOrder, line] of change.lines.entries()) {
           const problemId = await this.resolveProblemReference(client, line.problem, published);
+          if (envelope.schemaVersion === 4 && await this.problemStableCode(client, problemId) !== line.label) {
+            throw new CatalogPublicationError("problem_stable_code_conflict",
+              "Drawpile layer titles must match the accepted immutable problem code");
+          }
           resolvedProblems[line.layerId] = problemId;
           await client.query(
             `
@@ -507,6 +636,24 @@ export class CatalogPublicationService {
           },
         );
         published.set(change.localRef, entity);
+      }
+
+      for (const change of sourceChanges) {
+        this.assertPreparedSource(preparedSource, request.proposalId, proposal.payload_sha256, change);
+        const entity = published.get(change.localRef)!;
+        const references = await this.writeSourcePresentation(client, change, entity, preparedSource!);
+        await this.recordPublication(client, request.proposalId, envelope, change, decisions.get(change.localRef)!, entity,
+          curatorId, authorizationDecisionId, request.reason, requestSha256, {
+            sourceEvidenceSha256: preparedSource!.evidence.evidenceSha256,
+            sourceEvidenceVerificationId: preparedSource!.verificationId,
+            ...("raster" in change ? { mediaCheckpointId: preparedSource!.checkpoint!.checkpointId } : {}),
+            ...Object.fromEntries(references.map(reference => [reference.key, reference.catalogEntityId])),
+          });
+        for (const reference of references) {
+          await client.query(`INSERT INTO catalog.source_presentation_references
+            (entity_id,entity_version,reference_key,target_entity_id,target_entity_version) VALUES($1,$2,$3,$4,$5)`,
+          [entity.entityId, entity.version, reference.key, reference.catalogEntityId, reference.catalogVersion]);
+        }
       }
 
       const resultEntities = [...published.entries()]
@@ -571,10 +718,79 @@ export class CatalogPublicationService {
     }
   }
 
+  private assertPreparedSource(prepared: PreparedSourceEvidence | undefined, proposalId: string, proposalSha256: string, change: SourceChange): void {
+    if (!prepared || prepared.proposalId !== proposalId || prepared.proposalPayloadSha256 !== proposalSha256 ||
+        prepared.evidence.localRef !== change.localRef ||
+        canonicalJson(prepared.evidence.review) !== canonicalJson(change.review) ||
+        Date.parse(prepared.evidence.expiresAt) <= Date.now() ||
+        (("raster" in change) && (!prepared.checkpoint || prepared.checkpoint.proposalId !== proposalId ||
+          prepared.checkpoint.localRef !== change.localRef))) {
+      throw new CatalogPublicationError("source_evidence_unavailable", "current source review and verified raster evidence are required before publication");
+    }
+  }
+
+  private async writeSourcePresentation(client: PoolClient, change: SourceChange, entity: PublishedEntity, evidence: PreparedSourceEvidence) {
+    const placeId = await this.resolveReference(client, change.place, new Map(), "PLACE");
+    const references = [{ key: "place", ...change.place }];
+    const requireTarget = async (reference: { catalogEntityId: string; catalogVersion: number }, kinds: string[], featureKinds?: string[]) => {
+      const row = (await client.query<{ kind: string; feature_kind: string | null }>(
+        `SELECT e.kind::text, f.feature_kind FROM catalog.entities e
+         LEFT JOIN catalog.access_features f ON f.entity_id=e.id WHERE e.id=$1 AND e.state='PUBLISHED'`, [reference.catalogEntityId])).rows[0];
+      if (!row || !kinds.includes(row.kind) || (featureKinds && !featureKinds.includes(row.feature_kind ?? ""))) {
+        throw new CatalogPublicationError("reference_kind_mismatch", "selected source presentation target has an incompatible Catalog kind");
+      }
+    };
+    const value = canonicalJson(change);
+    let saved;
+    if (change.entityKind === "TOPO") {
+      for (const line of change.lines) {
+        await requireTarget(line.target, ["PROBLEM", "ROUTE", "PITCH"]);
+        references.push({ key: `line:${line.featureId}`, ...line.target });
+      }
+      const values = [entity.entityId, placeId, change.name, evidence.checkpoint!.checkpointId, value];
+      saved = await client.query(entity.version === 1
+        ? `INSERT INTO catalog.source_topos(entity_id,place_entity_id,canonical_name,media_checkpoint_id,published_change) VALUES($1,$2,$3,$4,$5::jsonb)`
+        : `UPDATE catalog.source_topos SET place_entity_id=$2,canonical_name=$3,media_checkpoint_id=$4,published_change=$5::jsonb WHERE entity_id=$1`, values);
+    } else if (change.entityKind === "ACCESS_MAP") {
+      for (const item of change.items) if (item.target) {
+        await requireTarget(item.target, ["PLACE", "ACCESS_FEATURE"]);
+        references.push({ key: `feature:${item.featureId}`, ...item.target });
+      }
+      const values = [entity.entityId, placeId, change.name, evidence.checkpoint!.checkpointId, change.geography.state, value];
+      saved = await client.query(entity.version === 1
+        ? `INSERT INTO catalog.access_maps(entity_id,place_entity_id,canonical_name,media_checkpoint_id,geography_state,published_change) VALUES($1,$2,$3,$4,$5,$6::jsonb)`
+        : `UPDATE catalog.access_maps SET place_entity_id=$2,canonical_name=$3,media_checkpoint_id=$4,geography_state=$5,published_change=$6::jsonb WHERE entity_id=$1`, values);
+    } else if (change.entityKind === "ACCESS_FEATURE") {
+      const values = [entity.entityId, placeId, change.name, change.featureKind, canonicalJson(change.geometry), change.uncertaintyMeters, value];
+      saved = await client.query(entity.version === 1
+        ? `INSERT INTO catalog.access_features(entity_id,place_entity_id,canonical_name,feature_kind,geometry,uncertainty_metres,published_change)
+           VALUES($1,$2,$3,$4,ST_SetSRID(ST_GeomFromGeoJSON($5::jsonb),4326),$6,$7::jsonb)`
+        : `UPDATE catalog.access_features SET place_entity_id=$2,canonical_name=$3,feature_kind=$4,
+           geometry=ST_SetSRID(ST_GeomFromGeoJSON($5::jsonb),4326),uncertainty_metres=$6,published_change=$7::jsonb WHERE entity_id=$1`, values);
+    } else {
+      if (change.observation.kind === "ATTRIBUTE") {
+        if (change.observation.startingPoint) {
+          await requireTarget(change.observation.startingPoint, ["ACCESS_FEATURE"], ["PARKING", "TRAILHEAD"]);
+          references.push({ key: "startingPoint", ...change.observation.startingPoint });
+        }
+        if (change.observation.approach) {
+          await requireTarget(change.observation.approach, ["ACCESS_FEATURE"], ["APPROACH"]);
+          references.push({ key: "approach", ...change.observation.approach });
+        }
+      }
+      const values = [entity.entityId, placeId, change.name, change.observation.kind, value];
+      saved = await client.query(entity.version === 1
+        ? `INSERT INTO catalog.place_context(entity_id,place_entity_id,canonical_name,observation_kind,published_change) VALUES($1,$2,$3,$4,$5::jsonb)`
+        : `UPDATE catalog.place_context SET place_entity_id=$2,canonical_name=$3,observation_kind=$4,published_change=$5::jsonb WHERE entity_id=$1`, values);
+    }
+    if (saved.rowCount !== 1) throw new CatalogPublicationError("catalog_shape_missing", "source presentation is missing or its source origin differs");
+    return references;
+  }
+
   private async prepareEntity(
     client: PoolClient,
-    envelope: CatalogProposalEnvelopeV1,
-    change: PlaceChange | ProblemChange | TopoChange,
+    envelope: CurrentEnvelope,
+    change: ProposalChange,
     decision: PublicationDecision,
   ): Promise<PublishedEntity> {
     if (decision.action === "CREATE") {
@@ -651,7 +867,6 @@ export class CatalogPublicationService {
         SELECT entity_id
         FROM catalog.source_references
         WHERE source_system = $1 AND source_record_id = $2 AND source_entity_ref = $3
-        FOR UPDATE
       `,
       [envelope.sourceSystem, envelope.sourceRecordId, change.localRef],
     );
@@ -684,7 +899,7 @@ export class CatalogPublicationService {
     client: PoolClient,
     reference: PlaceChange["parent"] | ProblemChange["boulder"],
     published: Map<string, PublishedEntity>,
-    requiredPlaceKind: "PLACE" | "BOULDER",
+    requiredPlaceKind: "PLACE" | "BOULDER" | "CLIMBING" | "SECTOR" | "AREA_OR_SECTOR",
   ): Promise<string | undefined> {
     if (!reference) return undefined;
     const entityId =
@@ -710,7 +925,10 @@ export class CatalogPublicationService {
     if (
       !row ||
       row.kind !== "PLACE" ||
-      (requiredPlaceKind === "BOULDER" && row.place_kind !== "BOULDER")
+      (requiredPlaceKind === "BOULDER" && row.place_kind !== "BOULDER") ||
+      (requiredPlaceKind === "CLIMBING" && !["CRAG", "SECTOR", "WALL"].includes(row.place_kind ?? "")) ||
+      (requiredPlaceKind === "SECTOR"&&row.place_kind!=="SECTOR") ||
+      (requiredPlaceKind === "AREA_OR_SECTOR"&&!["AREA","SECTOR"].includes(row.place_kind??""))
     ) {
       throw new CatalogPublicationError(
         "reference_kind_mismatch",
@@ -718,6 +936,43 @@ export class CatalogPublicationService {
       );
     }
     return entityId;
+  }
+
+  private async resolveRockdevAccessReference(client:PoolClient,reference:CatalogEntityReferenceV2,
+    published:Map<string,PublishedEntity>,featureKind:"PARKING"|"SECTOR_MARKER"):Promise<string>{
+    const entityId=reference.kind==="SOURCE"?published.get(reference.localRef)?.entityId:reference.catalogEntityId;
+    if(!entityId)throw new CatalogPublicationError("source_reference_unresolved","access source reference has not been published");
+    const row=(await client.query<{feature_kind:string}>(`SELECT feature.feature_kind
+      FROM catalog.rockdev_access_features feature JOIN catalog.entities entity ON entity.id=feature.entity_id
+      WHERE feature.entity_id=$1 AND entity.state='PUBLISHED'`,[entityId])).rows[0];
+    if(row?.feature_kind!==featureKind)throw new CatalogPublicationError("reference_kind_mismatch",
+      `access reference must resolve to a ${featureKind.toLowerCase()}`);
+    return entityId;
+  }
+
+  private async assertRockdevFeatureKind(client:PoolClient,entityId:string,featureKind:RockdevAccessChange["featureKind"]){
+    const row=(await client.query<{feature_kind:string}>(
+      "SELECT feature_kind FROM catalog.rockdev_access_features WHERE entity_id=$1 FOR UPDATE",[entityId])).rows[0];
+    if(row?.feature_kind!==featureKind)throw new CatalogPublicationError("target_not_publishable",
+      "Rockdev access feature kind cannot change");
+  }
+
+  private async replaceCharacteristics(client:PoolClient,entityId:string,proposalId:string,
+    values:readonly unknown[]):Promise<void>{
+    const parsed=values.map(value=>CatalogCharacteristicV3Schema.parse(value));
+    await client.query("DELETE FROM catalog.entity_characteristics WHERE entity_id=$1",[entityId]);
+    for(const value of parsed)await client.query(`INSERT INTO catalog.entity_characteristics
+      (entity_id,key,value_schema_version,resolution,payload,updated_by_proposal_id)
+      VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[entityId,value.key,value.valueSchemaVersion,value.resolution,
+      JSON.stringify(value.value),proposalId]);
+  }
+
+  private async problemStableCode(client: PoolClient, entityId: string): Promise<string | undefined> {
+    // Version snapshots retain the original V4 code even when a later legacy proposal changes presentation.
+    const result = await client.query<{code:string}>(`SELECT snapshot->'change'->>'stableCode' AS code
+      FROM catalog.entity_versions WHERE entity_id=$1 AND snapshot->'change' ? 'stableCode'
+      ORDER BY version LIMIT 1`, [entityId]);
+    return result.rows[0]?.code;
   }
 
   private async resolveProblemReference(
@@ -756,7 +1011,7 @@ export class CatalogPublicationService {
 
   private assertProposalIntegrity(
     proposal: ProposalRow,
-    envelope: CatalogProposalEnvelopeV1,
+    envelope: CurrentEnvelope | CatalogProposalEnvelopeV1,
   ): void {
     if (sha256(canonicalJson(envelope)) !== proposal.payload_sha256) {
       throw new CatalogPublicationError(
@@ -872,8 +1127,8 @@ export class CatalogPublicationService {
   private async recordPublication(
     client: PoolClient,
     proposalId: string,
-    envelope: CatalogProposalEnvelopeV1,
-    change: PlaceChange | ProblemChange | TopoChange,
+    envelope: CurrentEnvelope,
+    change: ProposalChange,
     decision: PublicationDecision,
     entity: PublishedEntity,
     curatorUserId: string,
@@ -881,6 +1136,7 @@ export class CatalogPublicationService {
     reason: string,
     requestSha256: string,
     resolvedReferences: Record<string, string | undefined>,
+    originalV1?: CatalogProposalEnvelopeV1,
   ): Promise<void> {
     const decisionResult = await client.query<{ id: string }>(
       `
@@ -901,11 +1157,11 @@ export class CatalogPublicationService {
     );
     const decisionId = decisionResult.rows[0]!.id;
     const snapshot = {
-      schemaVersion: envelope.schemaVersion,
+      schemaVersion: originalV1?.schemaVersion ?? envelope.schemaVersion,
       sourceSystem: envelope.sourceSystem,
       sourceRecordId: envelope.sourceRecordId,
       sourceVersion: envelope.sourceVersion,
-      change,
+      change: originalV1?.changes.find(item => item.localRef === change.localRef) ?? change,
       resolvedReferences,
     };
     const snapshotJson = canonicalJson(snapshot);

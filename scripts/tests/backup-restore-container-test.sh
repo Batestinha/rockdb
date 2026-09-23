@@ -16,7 +16,7 @@ database_backup_volume="rockdb-backup-database-archive-${test_id}"
 media_backup_volume="rockdb-backup-media-archive-${test_id}"
 epoch=00000000-0000-4000-8000-000000000001
 private_root=$(mktemp -d)
-postgis_image=${ROCKDB_TEST_POSTGIS_IMAGE:-postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5}
+postgis_image=${ROCKDB_TEST_POSTGIS_IMAGE:-docker.io/library/postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94}
 
 cleanup() {
   docker rm -f -- "${source_container}" "${target_container}" >/dev/null 2>&1 || true
@@ -54,16 +54,24 @@ if [[ -n ${ROCKDB_TEST_NETWORK_SUBNET-} ]]; then
 fi
 "${network_create[@]}" "${network}" >/dev/null
 
-docker run --rm --user 0:0 --entrypoint /bin/sh \
+docker run --rm --user 0:0 --network none --read-only --cap-drop ALL \
+  --memory 128m --memory-swap 128m --cpus 0.5 --pids-limit 32 \
+  --cap-add CHOWN --cap-add FOWNER --security-opt no-new-privileges --entrypoint /bin/sh \
+  --mount "type=volume,src=${source_database_volume},dst=/source-database,volume-nocopy" \
+  --mount "type=volume,src=${target_database_volume},dst=/target-database,volume-nocopy" \
   --mount "type=volume,src=${source_media_volume},dst=/source-media,volume-nocopy" \
   --mount "type=volume,src=${target_media_volume},dst=/target-media,volume-nocopy" \
   --mount "type=volume,src=${database_backup_volume},dst=/database-backups,volume-nocopy" \
   --mount "type=volume,src=${media_backup_volume},dst=/media-backups,volume-nocopy" \
-  "${image}" -euc 'chown 10002:10002 /source-media /target-media /media-backups; chown 999:999 /database-backups'
+  "${image}" -euc 'chmod 0700 /source-database /target-database; chown 999:999 /source-database /target-database /database-backups; chown 62011:62011 /source-media /target-media /media-backups'
 
 start_database() {
   local container=$1 volume=$2
   docker run -d --name "${container}" --network "${network}" \
+    --memory 384m --memory-swap 512m --cpus 0.5 --pids-limit 96 --shm-size 64m \
+    --user 999:999 --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /var/run/postgresql:rw,nosuid,nodev,size=16m,uid=999,gid=999 \
+    --tmpfs /tmp:rw,nosuid,nodev,size=32m,uid=999,gid=999 \
     --publish 127.0.0.1::5432 \
     --mount "type=volume,src=${volume},dst=/var/lib/postgresql/data,volume-nocopy" \
     --volume "${private_root}/bootstrap:/run/secrets/bootstrap:ro,Z" \
@@ -124,7 +132,7 @@ docker exec -e PGPASSWORD="${passwords[bootstrap]}" "${source_container}" \
   --tuples-only --no-align --command \
   "SELECT expected_value FROM rockdb.restore_rehearsal_probe WHERE probe_id = 1" | \
   grep -Fx coordinated-epoch >/dev/null
-docker run --rm --user 10002:10002 --entrypoint /bin/sh \
+docker run --rm --user 62011:62011 --entrypoint /bin/sh \
   --mount "type=volume,src=${source_media_volume},dst=/media,volume-nocopy" \
   "${image}" -euc 'mkdir -p /media/objects; printf coordinated-media > /media/objects/probe.bin'
 
@@ -148,7 +156,7 @@ fi
 grep -F 'refusing to overwrite' "${private_root}/overwrite.err" >/dev/null
 
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --network none --user 10002:10002 --entrypoint /usr/local/bin/rockdb-backup-restore \
+  --network none --user 62011:62011 --entrypoint /usr/local/bin/rockdb-backup-restore \
   --env "ROCKDB_BACKUP_EPOCH_ID=${epoch}" \
   --mount "type=volume,src=${source_media_volume},dst=/var/lib/rockdb/catalog-media,readonly,volume-nocopy" \
   --mount "type=volume,src=${media_backup_volume},dst=/var/lib/rockdb/media-backups,volume-nocopy" \
@@ -177,7 +185,7 @@ fi
 grep -F 'already contains the RockDB migration ledger' "${private_root}/second-restore.err" >/dev/null
 
 restore_media=(docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --network none --user 10002:10002 --entrypoint /usr/local/bin/rockdb-backup-restore \
+  --network none --user 62011:62011 --entrypoint /usr/local/bin/rockdb-backup-restore \
   --env "ROCKDB_BACKUP_EPOCH_ID=${epoch}" \
   --mount "type=volume,src=${target_media_volume},dst=/var/lib/rockdb/catalog-media,volume-nocopy" \
   --mount "type=volume,src=${media_backup_volume},dst=/var/lib/rockdb/media-backups,readonly,volume-nocopy" \
@@ -210,7 +218,7 @@ docker exec -e PGPASSWORD="${passwords[bootstrap]}" "${target_container}" \
   --tuples-only --no-align --command \
   "SELECT expected_value FROM audit.restore_rehearsal_audit_probe WHERE probe_id = 1" | \
   grep -Fx immutable-audit >/dev/null
-docker run --rm --user 10002:10002 --entrypoint /bin/sh \
+docker run --rm --user 62011:62011 --entrypoint /bin/sh \
   --mount "type=volume,src=${target_media_volume},dst=/media,readonly,volume-nocopy" \
   "${image}" -euc 'test "$(cat /media/objects/probe.bin)" = coordinated-media'
 

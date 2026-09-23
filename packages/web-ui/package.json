@@ -16,7 +16,8 @@
   "dependencies": {
     "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
-    "react": "^19.2.0"
+    "react": "^19.2.0",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

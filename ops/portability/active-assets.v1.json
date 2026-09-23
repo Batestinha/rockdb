@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "topomare.portability-assets.v1",
+  "repository": "rockdb",
+  "activeAssets": [
+    "ops/images/Dockerfile.api",
+    "ops/images/Dockerfile.database",
+    "ops/images/Dockerfile.media",
+    "ops/images/Dockerfile.operator",
+    "ops/images/Dockerfile.web",
+    "ops/production/.env.example",
+    "ops/production/compose.backup.yaml",
+    "ops/production/compose.heavy.yaml",
+    "ops/production/compose.reconciliation.yaml",
+    "ops/production/compose.yaml",
+    "ops/production/systemd",
+    "ops/production/validate-backup-deployment.mjs",
+    "ops/production/validate-deployment.mjs",
+    "ops/portability/volume-bindings.v1.json",
+    "ops/portability/runtime-configuration.v1.json",
+    "scripts/build-production-release.mjs",
+    "scripts/publish-production-release.mjs",
+    "services/media-gateway/src"
+  ],
+  "allowedFindings": {}
+}

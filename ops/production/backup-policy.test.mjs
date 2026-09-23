@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { parseEnvironment } from "./validate-deployment.mjs";
 import {
@@ -8,8 +9,8 @@ import {
   validateBackupRenderedCompose,
 } from "./validate-backup-deployment.mjs";
 
-const releaseEnvironmentPath = new URL("./.env.example", import.meta.url).pathname;
-const backupEnvironmentPath = new URL("./.env.backup.example", import.meta.url).pathname;
+const releaseEnvironmentPath = fileURLToPath(new URL("./.env.example", import.meta.url));
+const backupEnvironmentPath = fileURLToPath(new URL("./.env.backup.example", import.meta.url));
 const releaseEnvironment = parseEnvironment(await readFile(releaseEnvironmentPath, "utf8"));
 const backupEnvironment = parseEnvironment(await readFile(backupEnvironmentPath, "utf8"));
 

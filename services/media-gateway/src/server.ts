@@ -4,13 +4,12 @@ import { registerCatalogMediaRoutes } from "./catalog-media-routes.js";
 import { CatalogMediaStore } from "./catalog-media-store.js";
 import type { MediaGatewayConfig } from "./config.js";
 import { GatewayHttpError } from "./http-error.js";
-import { HttpRockdevSourceClient, type RockdevSourceClient } from "./rockdev-source-client.js";
+import { registerSourceCopyRoutes } from "./source-copy-routes.js";
 
 export async function createMediaGatewayServer(
   config: MediaGatewayConfig,
   options: {
     logger?: boolean;
-    sourceClient?: RockdevSourceClient;
   } = {},
 ): Promise<FastifyInstance> {
   const server = Fastify({
@@ -18,18 +17,13 @@ export async function createMediaGatewayServer(
     trustProxy: false,
     bodyLimit: 2_097_152,
   });
+  server.addContentTypeParser("application/octet-stream",{parseAs:"buffer",bodyLimit:1_048_576},(_request,body,done)=>done(null,body));
   const catalogStore = new CatalogMediaStore(
     config.dataRoot,
     config.maxObjectBytes,
     config.maxPixels,
   );
   await catalogStore.initialize();
-  const sourceClient = options.sourceClient ?? new HttpRockdevSourceClient(
-    config.rockdevSourceOrigin,
-    config.rockdevSourceToken,
-    config.providerTimeoutMs,
-    config.maxObjectBytes,
-  );
 
   server.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) {
@@ -58,6 +52,7 @@ export async function createMediaGatewayServer(
     }
   });
 
-  await registerCatalogMediaRoutes({ server, config, catalogStore, sourceClient });
+  await registerCatalogMediaRoutes({ server, config, catalogStore });
+  await registerSourceCopyRoutes(server,config);
   return server;
 }

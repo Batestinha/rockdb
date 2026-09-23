@@ -1,8 +1,14 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
-  CatalogProposalEnvelopeV1Schema,
+  CatalogProposalEnvelopeV2Schema,
+  CatalogProposalEnvelopeV3Schema,
+  CatalogProposalEnvelopeV4Schema,
+  CatalogClimbingIngestIntakeV1Schema,
   UuidSchema,
+  type CatalogProposalEnvelopeV2,
+  type CatalogProposalEnvelopeV3,
+  type CatalogProposalEnvelopeV4,
   type CatalogProposalEnvelopeV1,
 } from "@topomare/rockdb-contracts";
 import type { PoolClient } from "pg";
@@ -20,8 +26,22 @@ export class ProposalConflictError extends Error {}
 export class CatalogProposalService {
   constructor(private readonly pool: DatabasePool) {}
 
+  async submitV1(input: CatalogProposalEnvelopeV1, authorizationDecisionId: string): Promise<StoredProposal> {
+    const envelope = CatalogClimbingIngestIntakeV1Schema.parse(input);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await this.storeInTransaction(client, envelope, UuidSchema.parse(authorizationDecisionId));
+      if (result.created) await client.query(`INSERT INTO catalog.active_v1_proposals(proposal_id,intake_contract)
+        VALUES($1,'topomare.rockdb.catalog-proposal-envelope.v1')`, [result.id]);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+  }
+
   async submit(
-    envelopeInput: CatalogProposalEnvelopeV1,
+    envelopeInput: CatalogProposalEnvelopeV2,
     authorizationDecisionIdInput: string,
   ): Promise<StoredProposal> {
     const authorizationDecisionId = UuidSchema.parse(authorizationDecisionIdInput);
@@ -44,13 +64,49 @@ export class CatalogProposalService {
     }
   }
 
+  async submitV3(
+    envelopeInput:CatalogProposalEnvelopeV3,
+    authorizationDecisionIdInput:string,
+  ):Promise<StoredProposal>{
+    const envelope=CatalogProposalEnvelopeV3Schema.parse(envelopeInput);
+    const authorizationDecisionId=UuidSchema.parse(authorizationDecisionIdInput);
+    const client=await this.pool.connect();
+    try{
+      await client.query("BEGIN");
+      const proposal=await this.storeInTransaction(client,envelope,authorizationDecisionId);
+      await client.query("COMMIT");
+      return proposal;
+    }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+  }
+
+  async submitV4(
+    envelopeInput:CatalogProposalEnvelopeV4,
+    authorizationDecisionIdInput:string,
+  ):Promise<StoredProposal>{
+    const envelope=CatalogProposalEnvelopeV4Schema.parse(envelopeInput);
+    const authorizationDecisionId=UuidSchema.parse(authorizationDecisionIdInput);
+    const client=await this.pool.connect();
+    try{
+      await client.query("BEGIN");
+      const proposal=await this.storeInTransaction(client,envelope,authorizationDecisionId);
+      await client.query("COMMIT");
+      return proposal;
+    }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+  }
+
   async submitInTransaction(
     client: PoolClient,
-    envelopeInput: CatalogProposalEnvelopeV1,
+    envelopeInput: CatalogProposalEnvelopeV2,
     authorizationDecisionIdInput: string,
   ): Promise<StoredProposal> {
-    const envelope = CatalogProposalEnvelopeV1Schema.parse(envelopeInput);
+    const envelope = CatalogProposalEnvelopeV2Schema.parse(envelopeInput);
     const authorizationDecisionId = UuidSchema.parse(authorizationDecisionIdInput);
+    return this.storeInTransaction(client, envelope, authorizationDecisionId);
+  }
+
+  private async storeInTransaction(client: PoolClient,
+    envelope: CatalogProposalEnvelopeV1 | CatalogProposalEnvelopeV2 | CatalogProposalEnvelopeV3 | CatalogProposalEnvelopeV4,
+    authorizationDecisionId: string): Promise<StoredProposal> {
     const payload = canonicalJson(envelope);
     const payloadSha256 = createHash("sha256").update(payload).digest("hex");
     const inserted = await client.query<{ id: string; state: string }>(

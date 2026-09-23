@@ -16,7 +16,7 @@ describe("shared canonical pixel decoder", () => {
   it("pins the executable opaque known answer and reviewed manifest", async () => {
     await expect(verifyPixelDecoderKnownAnswer()).resolves.toBeUndefined();
     expect(pixelDecoderSha256()).toBe(
-      "b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264",
+      "92e7108cdffa41c5a4e465a2f12088bc529a50aa58b2879b140cacf6022c1759",
     );
     expect(pixelDecoderManifestJson()).toContain('"alpha":"opaque-only"');
     await expect(decodeCanonicalImage(opaquePng, 100)).resolves.toMatchObject({

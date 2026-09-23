@@ -19,6 +19,8 @@ test("release build covers every self-contained RockDB runtime image", () => {
 });
 
 test("build inputs accept exact example digests only in example mode", async () => {
+  assert.deepEqual([...parseReleaseEnvironment("A=one\r\nB=two\r\n")],
+    [["A", "one"], ["B", "two"]]);
   const environment = parseReleaseEnvironment(await readFile(
     new URL("../ops/production/release-build.env.example", import.meta.url), "utf8"));
   assert.doesNotThrow(() => validateBuildEnvironment(environment, { allowExample: true }));

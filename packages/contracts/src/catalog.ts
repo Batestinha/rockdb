@@ -1,4 +1,15 @@
+import {CatalogProposalEnvelopeV4Schema} from "./catalog-v4.js";
 import { z } from "zod";
+import { CatalogRockingestRasterCopySourceSchema, CatalogSourceTopoChangeV2Schema,
+  CatalogPlaceContextChangeV2Schema } from "./source-evidence-v2.js";
+import { CatalogAccessFeatureChangeV2Schema, CatalogAccessMapChangeV2Schema } from "./source-geography-v2.js";
+import { CatalogProposalSourceSchema, CatalogProposalStateSchema, CatalogVisibilitySchema, CatalogProvenanceSchema,
+  MAX_CATALOG_PROPOSAL_CHANGES, MAX_CATALOG_PROPOSAL_PROVENANCE, MAX_CATALOG_TOPOS_PER_PROPOSAL,
+  MAX_CATALOG_TOPO_LINES } from "./catalog-shared.js";
+import { CatalogPlaceKindV2Schema, CatalogProblemSafetyV2Schema, CatalogProposalEnvelopeV2Schema, CatalogRouteTypeSchema } from "./catalog-v2.js";
+import {CatalogCharacteristicV3Schema,CatalogProposalEnvelopeV3Schema} from "./catalog-v3.js";
+import {RockdevApproachLineStringSchema} from "./rockdev-access.js";
+export * from "./catalog-shared.js";
 import {
   GeoJsonPointSchema,
   IsoDateTimeSchema,
@@ -7,17 +18,7 @@ import {
   UuidSchema,
 } from "./common.js";
 
-export const CatalogProposalSourceSchema = z.enum(["CLIMBING_INGEST", "ROCKDEV"]);
-export type CatalogProposalSource = z.infer<typeof CatalogProposalSourceSchema>;
-export const CatalogProposalStateSchema = z.enum([
-  "SUBMITTED",
-  "IN_REVIEW",
-  "CHANGES_REQUESTED",
-  "ACCEPTED",
-  "REJECTED",
-  "WITHDRAWN",
-]);
-export type CatalogProposalState = z.infer<typeof CatalogProposalStateSchema>;
+// This place-kind schema belongs to retained V1 proposal evidence.
 export const CatalogPlaceKindSchema = z.enum([
   "REGION",
   "AREA",
@@ -25,11 +26,7 @@ export const CatalogPlaceKindSchema = z.enum([
   "SECTOR",
   "BOULDER",
 ]);
-export const CatalogVisibilitySchema = z.enum(["PRIVATE", "MEMBERS", "PUBLIC"]);
-export const MAX_CATALOG_PROPOSAL_CHANGES = 80;
-export const MAX_CATALOG_PROPOSAL_PROVENANCE = 100;
-export const MAX_CATALOG_TOPOS_PER_PROPOSAL = 4;
-export const MAX_CATALOG_TOPO_LINES = 250;
+export const CatalogReadEntityKindSchema = z.enum(["PLACE", "PROBLEM", "ROUTE", "PITCH", "TOPO", "ACCESS_FEATURE", "ACCESS_MAP", "PLACE_CONTEXT"]);
 
 const CatalogEntityReferenceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("SOURCE"), localRef: NonEmptyIdentifierSchema }).strict(),
@@ -153,15 +150,6 @@ export const CatalogProposalChangeSchema = z.union([
   TopoChangeSchema,
 ]);
 
-export const CatalogProvenanceSchema = z
-  .object({
-    kind: z.enum(["SOURCE_DOCUMENT", "FIELD_OBSERVATION", "DRAWING_EXPORT"]),
-    reference: NonEmptyIdentifierSchema,
-    citation: z.string().trim().min(1).max(2_000).optional(),
-    observedAt: IsoDateTimeSchema.optional(),
-  })
-  .strict();
-
 export const CatalogProposalEnvelopeV1Schema = z
   .object({
     schemaVersion: z.literal(1),
@@ -248,6 +236,23 @@ export const CatalogProposalEnvelopeV1Schema = z
   });
 export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1Schema>;
 
+export const CatalogClimbingIngestIntakeV1Schema = CatalogProposalEnvelopeV1Schema.superRefine((value, context) => {
+  const change = value.changes[0];
+  if (value.sourceSystem !== "CLIMBING_INGEST" || value.changes.length !== 1 ||
+      !change || !["PLACE", "PROBLEM"].includes(change.entityKind) ||
+      (change.entityKind === "PLACE" && change.parent?.kind === "SOURCE") ||
+      (change.entityKind === "PROBLEM" && change.boulder.kind === "SOURCE")) {
+    context.addIssue({ code: "custom", message: "V1 intake supports one Rockingest place/problem with explicit Catalog references" });
+  }
+});
+
+// Only retained-history readers accept this union. Writers use an exact
+// endpoint-specific contract.
+export const CatalogStoredProposalEnvelopeSchema = z.union([
+  CatalogProposalEnvelopeV4Schema,CatalogProposalEnvelopeV3Schema,CatalogProposalEnvelopeV2Schema,CatalogProposalEnvelopeV1Schema,
+]);
+export type CatalogStoredProposalEnvelope = z.infer<typeof CatalogStoredProposalEnvelopeSchema>;
+
 const RightsStatementSchema = z.string().trim().min(1).max(2_000);
 const CatalogObjectKeySchema = z
   .string()
@@ -272,6 +277,7 @@ const SafeByteSizeSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEG
 export const CatalogMediaAssetKindSchema = z.enum([
   "ROCKDEV_PHOTO",
   "DRAWPILE_TOPO_PNG",
+  "ROCKINGEST_RASTER",
 ]);
 export type CatalogMediaAssetKind = z.infer<typeof CatalogMediaAssetKindSchema>;
 
@@ -340,6 +346,7 @@ export type CatalogDrawpileTopoCopySource = z.infer<
 export const CatalogMediaCopySourceSchema = z.discriminatedUnion("kind", [
       CatalogRockdevPhotoCopySourceSchema,
       CatalogDrawpileTopoCopySourceSchema,
+      CatalogRockingestRasterCopySourceSchema,
     ]);
 export type CatalogMediaCopySource = z.infer<typeof CatalogMediaCopySourceSchema>;
 
@@ -353,6 +360,12 @@ export const CatalogMediaCopyRequestV1Schema = z
   })
   .strict()
   .superRefine((request, context) => {
+    if (request.source.kind === "ROCKINGEST_RASTER" &&
+        (request.source.objectKey !== `source-assets/${request.source.assetId}/${request.source.sha256}` ||
+         request.source.width * request.source.height > 25_000_000 ||
+         request.topoLocalRef !== `subject:${request.source.subjectId}`)) {
+      context.addIssue({ code: "custom", path: ["source"], message: "Rockingest copy request must bind one exact source raster and subject" });
+    }
     if (
       request.source.kind === "DRAWPILE_TOPO_PNG" &&
       request.source.objectKey !==
@@ -553,11 +566,17 @@ export const CatalogProposalChangeCountsSchema = z
     total: z.number().int().positive().max(1_000),
     places: z.number().int().nonnegative().max(1_000),
     problems: z.number().int().nonnegative().max(1_000),
+    routes: z.number().int().nonnegative().max(1_000),
+    pitches: z.number().int().nonnegative().max(1_000),
     topos: z.number().int().nonnegative().max(1_000),
+    accessFeatures: z.number().int().nonnegative().max(1_000).optional(),
+    accessMaps: z.number().int().nonnegative().max(1_000).optional(),
+    placeContexts: z.number().int().nonnegative().max(1_000).optional(),
   })
   .strict()
   .superRefine((counts, context) => {
-    if (counts.places + counts.problems + counts.topos !== counts.total) {
+    if (counts.places + counts.problems + counts.routes + counts.pitches + counts.topos +
+        (counts.accessFeatures ?? 0) + (counts.accessMaps ?? 0) + (counts.placeContexts ?? 0) !== counts.total) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         message: "typed proposal change counts must equal the total",
@@ -627,8 +646,10 @@ export type CatalogProposalReviewDecision = z.infer<
 export const CatalogProposalReferencedEntitySchema = z
   .object({
     id: UuidSchema,
-    entityKind: z.enum(["PLACE", "PROBLEM", "TOPO"]),
-    placeKind: CatalogPlaceKindSchema.optional(),
+    entityKind: CatalogReadEntityKindSchema,
+    placeKind: CatalogPlaceKindV2Schema.optional(),
+    routeType: CatalogRouteTypeSchema.optional(),
+    pitchNumber: z.number().int().min(1).max(1_000).optional(),
     name: z.string().trim().min(1).max(240).optional(),
     visibility: CatalogVisibilitySchema,
     state: z.enum(["PUBLISHED", "RETIRED"]),
@@ -668,13 +689,23 @@ export type CatalogProposalPublicationResult = z.infer<
 export const CatalogProposalReviewDetailSchema = z
   .object({
     proposal: CatalogProposalReviewSummarySchema,
-    envelope: CatalogProposalEnvelopeV1Schema,
+    envelope: CatalogStoredProposalEnvelopeSchema,
+    archivedContract: z.boolean(),
+    activeIntake: z.literal("topomare.rockdb.catalog-proposal-envelope.v1").optional(),
     referencedCatalogEntities: z.array(CatalogProposalReferencedEntitySchema).max(3_000),
     decisions: z.array(CatalogProposalReviewDecisionSchema).max(2_000),
     mediaImport: CatalogRockdevMediaImportResultV1Schema.optional(),
+    sourceMedia: z.object({ checkpointId: UuidSchema, assetId: UuidSchema,
+      copiedByService: z.literal("rockdb-media"), copiedAt: IsoDateTimeSchema }).strict().optional(),
     publication: CatalogProposalPublicationResultSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((detail) => detail.envelope.schemaVersion === 1
+    ? detail.archivedContract ? detail.activeIntake === undefined : detail.activeIntake !== undefined
+    : !detail.archivedContract && detail.activeIntake === undefined, {
+    path: ["archivedContract"],
+    message: "historical proposal contracts are read-only",
+  });
 export type CatalogProposalReviewDetail = z.infer<typeof CatalogProposalReviewDetailSchema>;
 
 export const CatalogProposalDispositionRequestSchema = z
@@ -701,7 +732,6 @@ export type CatalogProposalDispositionResponse = z.infer<
   typeof CatalogProposalDispositionResponseSchema
 >;
 
-export const CatalogReadEntityKindSchema = z.enum(["PLACE", "PROBLEM", "TOPO"]);
 export const CatalogSearchSortSchema = z.enum(["RELEVANCE", "NAME", "KIND", "GRADE", "UPDATED"]);
 export const CatalogSortDirectionSchema = z.enum(["ASC", "DESC"]);
 export type CatalogReadEntityKind = z.infer<typeof CatalogReadEntityKindSchema>;
@@ -711,10 +741,14 @@ export type CatalogSortDirection = z.infer<typeof CatalogSortDirectionSchema>;
 export const CatalogBreadcrumbSchema = z
   .object({
     id: UuidSchema,
-    placeKind: CatalogPlaceKindSchema,
+    entityKind: z.enum(["PLACE", "ROUTE"]),
+    placeKind: CatalogPlaceKindV2Schema.optional(),
     name: z.string().min(1),
   })
-  .strict();
+  .strict()
+  .refine((item) => (item.entityKind === "PLACE") === (item.placeKind !== undefined), {
+    message: "breadcrumb fields must match the entity kind",
+  });
 export type CatalogBreadcrumb = z.infer<typeof CatalogBreadcrumbSchema>;
 
 export const CatalogMediaPresentationAssetSchema = z
@@ -739,18 +773,61 @@ export const CatalogTopoMediaPresentationSchema = z
   })
   .strict();
 
+export const CatalogSourcePresentationChangeV2Schema = z.union([CatalogSourceTopoChangeV2Schema,
+  CatalogAccessFeatureChangeV2Schema, CatalogAccessMapChangeV2Schema, CatalogPlaceContextChangeV2Schema]);
+export type CatalogSourcePresentationChangeV2 = z.infer<typeof CatalogSourcePresentationChangeV2Schema>;
+export const CatalogSourcePresentationV2Schema = z.object({
+  id: UuidSchema, version: z.number().int().positive(), publishedAt: IsoDateTimeSchema,
+  change: CatalogSourcePresentationChangeV2Schema,
+  media: CatalogMediaPresentationAssetSchema.optional(), checkpointId: UuidSchema.optional(),
+}).strict().superRefine((value, context) => {
+  const raster = "raster" in value.change ? value.change.raster : undefined;
+  if (!!raster !== !!value.media || !!raster !== !!value.checkpointId) {
+    context.addIssue({ code: "custom", message: "source raster presentations require verified Catalog-owned media" });
+  }
+  if (raster && value.media && ["sha256", "canonicalPixelSha256", "pixelDecoderSha256", "width", "height", "mimeType", "byteSize"]
+    .some(key => raster[key as keyof typeof raster] !== value.media![key as keyof typeof value.media])) {
+    context.addIssue({ code: "custom", message: "source presentation media must match stamped raster evidence" });
+  }
+});
+export type CatalogSourcePresentationV2 = z.infer<typeof CatalogSourcePresentationV2Schema>;
+export const CatalogSourcePresentationPageV2Schema = z.object({
+  items: z.array(CatalogSourcePresentationV2Schema).max(100),
+  total: z.number().int().nonnegative(), limit: z.number().int().min(1).max(100),
+  offset: z.number().int().min(0).max(100_000),
+}).strict();
+export type CatalogSourcePresentationPageV2 = z.infer<typeof CatalogSourcePresentationPageV2Schema>;
+
+export const CatalogRockdevAccessSummaryV3Schema=z.discriminatedUnion("featureKind",[
+  z.object({featureKind:z.literal("PARKING"),geometry:GeoJsonPointSchema,
+    capacity:z.number().int().positive().safe().optional(),servedPlaceIds:z.array(UuidSchema).min(1).max(100)}).strict(),
+  z.object({featureKind:z.literal("SECTOR_MARKER"),geometry:GeoJsonPointSchema,placeId:UuidSchema}).strict(),
+  z.object({featureKind:z.literal("APPROACH"),geometry:RockdevApproachLineStringSchema,parkingId:UuidSchema,
+    destinationId:UuidSchema,direction:z.enum(["BOTH","PARKING_TO_PLACE","PLACE_TO_PARKING"]),
+    distanceMetres:z.number().finite().positive().max(1_000_000),estimatedMinutes:z.number().int().positive().max(1_440).optional()}).strict(),
+]);
+export type CatalogRockdevAccessSummaryV3=z.infer<typeof CatalogRockdevAccessSummaryV3Schema>;
+
 export const CatalogSearchResultSchema = z
   .object({
     id: UuidSchema,
     entityKind: CatalogReadEntityKindSchema,
-    placeKind: CatalogPlaceKindSchema.optional(),
+    placeKind: CatalogPlaceKindV2Schema.optional(),
+    routeType: CatalogRouteTypeSchema.optional(),
+    pitchNumber: z.number().int().min(1).max(1_000).optional(),
+    lengthMetres: z.number().finite().positive().max(100_000).optional(),
     name: z.string().min(1),
     parentId: UuidSchema.optional(),
     ancestors: z.array(CatalogBreadcrumbSchema),
     gradeSystem: z.string().min(1).optional(),
     gradeValue: z.string().min(1).optional(),
+    characteristics:z.array(CatalogCharacteristicV3Schema).max(32).default([]),
     summary: z.string().min(1).optional(),
     topoMedia: CatalogTopoMediaPresentationSchema.optional(),
+    sourceOrigin:z.enum(["ROCKINGEST","ROCKDEV"]).optional(),
+    access:CatalogRockdevAccessSummaryV3Schema.optional(),
+    sourceMedia: CatalogMediaPresentationAssetSchema.optional(),
+    sourceUncertaintyMeters: z.number().finite().min(0).max(10).optional(),
     visibility: CatalogVisibilitySchema,
     version: z.number().int().positive(),
     updatedAt: IsoDateTimeSchema,
@@ -758,7 +835,23 @@ export const CatalogSearchResultSchema = z
   })
   .strict()
   .superRefine((result, context) => {
-    if ((result.entityKind === "TOPO") !== (result.topoMedia !== undefined)) {
+    if ((result.entityKind === "PLACE") !== (result.placeKind !== undefined) ||
+      (result.entityKind === "ROUTE") !== (result.routeType !== undefined) ||
+      (result.entityKind === "PITCH") !== (result.pitchNumber !== undefined) ||
+      (result.lengthMetres !== undefined && !["ROUTE", "PITCH"].includes(result.entityKind))) {
+      context.addIssue({ code: "custom", message: "search result fields must match the Catalog entity kind" });
+    }
+    const sourceKind = ["TOPO", "ACCESS_MAP", "ACCESS_FEATURE", "PLACE_CONTEXT"].includes(result.entityKind);
+    const sourceRaster = result.sourceOrigin === "ROCKINGEST" && ["TOPO", "ACCESS_MAP"].includes(result.entityKind);
+    if ((result.sourceOrigin !== undefined && (!sourceKind || result.visibility !== "MEMBERS")) ||
+      (["ACCESS_MAP", "ACCESS_FEATURE", "PLACE_CONTEXT"].includes(result.entityKind) && !result.sourceOrigin) ||
+      (result.sourceOrigin==="ROCKDEV")!==(result.access!==undefined) ||
+      (result.sourceOrigin==="ROCKDEV"&&result.entityKind!=="ACCESS_FEATURE") ||
+      sourceRaster !== (result.sourceMedia !== undefined) ||
+      (result.sourceUncertaintyMeters !== undefined && result.entityKind !== "ACCESS_FEATURE")) {
+      context.addIssue({ code: "custom", message: "source search fields must match member source presentations" });
+    }
+    if ((result.entityKind === "TOPO" && !sourceRaster) !== (result.topoMedia !== undefined)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["topoMedia"],
@@ -770,10 +863,10 @@ export type CatalogSearchResult = z.infer<typeof CatalogSearchResultSchema>;
 
 export const CatalogSearchPageSchema = z
   .object({
-    results: z.array(CatalogSearchResultSchema),
+    results: z.array(CatalogSearchResultSchema).max(100),
     total: z.number().int().nonnegative(),
-    limit: z.number().int().positive(),
-    offset: z.number().int().nonnegative(),
+    limit: z.number().int().min(1).max(100),
+    offset: z.number().int().min(0).max(100_000),
   })
   .strict();
 export type CatalogSearchPage = z.infer<typeof CatalogSearchPageSchema>;
@@ -782,15 +875,43 @@ export const CatalogTreeNodeSchema = z
   .object({
     id: UuidSchema,
     entityKind: CatalogReadEntityKindSchema,
-    placeKind: CatalogPlaceKindSchema.optional(),
+    placeKind: CatalogPlaceKindV2Schema.optional(),
+    routeType: CatalogRouteTypeSchema.optional(),
+    pitchNumber: z.number().int().min(1).max(1_000).optional(),
+    sourceOrigin:z.enum(["ROCKINGEST","ROCKDEV"]).optional(),
     name: z.string().min(1),
     parentId: UuidSchema.optional(),
     gradeSystem: z.string().min(1).optional(),
     gradeValue: z.string().min(1).optional(),
+    characteristics:z.array(CatalogCharacteristicV3Schema).max(32).default([]),
+    access:CatalogRockdevAccessSummaryV3Schema.optional(),
     visibility: CatalogVisibilitySchema,
     version: z.number().int().positive(),
     updatedAt: IsoDateTimeSchema,
     childCount: z.number().int().nonnegative(),
   })
-  .strict();
+  .strict()
+  .refine((node) =>
+    (node.entityKind === "PLACE") === (node.placeKind !== undefined) &&
+    (node.entityKind === "ROUTE") === (node.routeType !== undefined) &&
+    (node.entityKind === "PITCH") === (node.pitchNumber !== undefined) &&
+    (!node.sourceOrigin || (["TOPO", "ACCESS_MAP", "ACCESS_FEATURE", "PLACE_CONTEXT"].includes(node.entityKind) && node.visibility === "MEMBERS")) &&
+    (!["ACCESS_MAP", "ACCESS_FEATURE", "PLACE_CONTEXT"].includes(node.entityKind) || node.sourceOrigin!==undefined) &&
+    ((node.sourceOrigin==="ROCKDEV")===(node.access!==undefined)), {
+    message: "tree fields must match the entity kind",
+  });
 export type CatalogTreeNode = z.infer<typeof CatalogTreeNodeSchema>;
+
+export const CatalogTreePageSchema = z.object({
+  parentId: UuidSchema.nullable(),
+  nodes: z.array(CatalogTreeNodeSchema).max(100),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().min(1).max(100),
+  offset: z.number().int().min(0).max(100_000),
+}).strict().refine((page) =>
+  page.nodes.length <= page.limit &&
+  page.nodes.every((node) => (node.parentId ?? null) === page.parentId) &&
+  new Set(page.nodes.map((node) => node.id)).size === page.nodes.length, {
+  message: "tree page must contain distinct children of the requested parent within its limit",
+});
+export type CatalogTreePage = z.infer<typeof CatalogTreePageSchema>;

@@ -31,7 +31,10 @@ const ConfigSchema = z
     ROCKDB_MEDIA_DATA_ROOT: z.string().min(1),
     ROCKDB_MEDIA_ROCKDEV_SOURCE_ORIGIN: ServiceOriginSchema,
     ROCKDB_MEDIA_ROCKDEV_SOURCE_TOKEN_FILE: z.string().min(1),
+    ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN: ServiceOriginSchema.optional(),
+    ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDB_MEDIA_COPY_TOKEN_FILE: z.string().min(1),
+    ROCKDB_SOURCE_COPY_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDB_MEDIA_EXPECTED_PIXEL_DECODER_SHA256: z.string().regex(/^[a-f0-9]{64}$/u),
     ROCKDB_MEDIA_COPY_VERIFIER_ID: z
       .string()
@@ -72,7 +75,9 @@ export interface MediaGatewayConfig {
   dataRoot: string;
   rockdevSourceOrigin: string;
   rockdevSourceToken: string;
+  rockingestSource?: { origin: string; token: string };
   catalogCopyToken: string;
+  sourceCopyToken?: string;
   catalogCopyVerifierId: string;
   pixelDecoderSha256: string;
   maxObjectBytes: number;
@@ -86,6 +91,12 @@ export async function loadMediaGatewayConfig(
 ): Promise<MediaGatewayConfig> {
   const parsed = ConfigSchema.parse(environment);
   const production = parsed.NODE_ENV === "production";
+  if ((parsed.ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN === undefined) !== (parsed.ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE === undefined)) {
+    throw new Error("Rockingest media provider origin and token must be commissioned together");
+  }
+  if (production && parsed.ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN && new URL(parsed.ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN).protocol !== "https:") {
+    throw new Error("production Rockingest media source requires an HTTPS origin");
+  }
   if (production && !isAbsolute(parsed.ROCKDB_MEDIA_DATA_ROOT)) {
     throw new Error("production catalog media root must be absolute");
   }
@@ -118,7 +129,12 @@ export async function loadMediaGatewayConfig(
     readSecret(parsed.ROCKDB_MEDIA_ROCKDEV_SOURCE_TOKEN_FILE, production),
     readSecret(parsed.ROCKDB_MEDIA_COPY_TOKEN_FILE, production),
   ]);
-  if (rockdevSourceToken === catalogCopyToken) {
+  const rockingestSourceToken = parsed.ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE
+    ? await readSecret(parsed.ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE, production) : undefined;
+  const sourceCopyToken = parsed.ROCKDB_SOURCE_COPY_TOKEN_FILE
+    ? await readSecret(parsed.ROCKDB_SOURCE_COPY_TOKEN_FILE, production) : undefined;
+  const tokens=[rockdevSourceToken,catalogCopyToken,...(rockingestSourceToken?[rockingestSourceToken]:[]),...(sourceCopyToken?[sourceCopyToken]:[])];
+  if (new Set(tokens).size !== tokens.length) {
     throw new Error("Rockdev source and RockDB copy tokens must be distinct");
   }
   await verifyPixelDecoderKnownAnswer();
@@ -132,7 +148,11 @@ export async function loadMediaGatewayConfig(
     dataRoot: resolve(parsed.ROCKDB_MEDIA_DATA_ROOT),
     rockdevSourceOrigin: parsed.ROCKDB_MEDIA_ROCKDEV_SOURCE_ORIGIN,
     rockdevSourceToken,
+    ...(rockingestSourceToken && parsed.ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN ? {
+      rockingestSource: { origin: parsed.ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN, token: rockingestSourceToken },
+    } : {}),
     catalogCopyToken,
+    ...(sourceCopyToken?{sourceCopyToken}:{}),
     catalogCopyVerifierId: parsed.ROCKDB_MEDIA_COPY_VERIFIER_ID,
     pixelDecoderSha256: digest,
     maxObjectBytes: parsed.ROCKDB_MEDIA_MAX_OBJECT_BYTES,

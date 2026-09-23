@@ -1,0 +1,45 @@
+# Commission only after producer/provider qualification. Merge after compose.heavy.yaml.
+services:
+  api:
+    environment:
+      ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: "${ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN:?set exact Rockingest evidence origin}"
+      ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: /run/secrets/rockingest-evidence-token
+      NODE_EXTRA_CA_CERTS: /run/secrets/rockingest-provider-ca
+      ROCKDB_ENABLE_ROCKINGEST_TOPO: "${ROCKDB_ENABLE_ROCKINGEST_TOPO:-false}"
+      ROCKDB_ENABLE_ACCESS_FEATURE: "${ROCKDB_ENABLE_ACCESS_FEATURE:-false}"
+      ROCKDB_ENABLE_ACCESS_MAP: "${ROCKDB_ENABLE_ACCESS_MAP:-false}"
+      ROCKDB_ENABLE_PLACE_CONTEXT: "${ROCKDB_ENABLE_PLACE_CONTEXT:-false}"
+    secrets:
+      - source: rockingest_evidence_token
+        target: rockingest-evidence-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
+      - source: rockingest_provider_ca
+        target: rockingest-provider-ca
+        uid: "0"
+        gid: "0"
+        mode: 0444
+  media-copy:
+    environment:
+      ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN: "${ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN:?set exact Rockingest byte origin}"
+      ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE: /run/secrets/rockingest-source-token
+      NODE_EXTRA_CA_CERTS: /run/secrets/rockingest-provider-ca
+    secrets:
+      - source: rockingest_source_token
+        target: rockingest-source-token
+        uid: "62011"
+        gid: "62011"
+        mode: 0400
+      - source: rockingest_provider_ca
+        target: rockingest-provider-ca
+        uid: "0"
+        gid: "0"
+        mode: 0444
+secrets:
+  rockingest_evidence_token:
+    file: "${ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE:?set private Rockingest evidence credential path}"
+  rockingest_source_token:
+    file: "${ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE:?set private Rockingest byte credential path}"
+  rockingest_provider_ca:
+    file: "${ROCKDB_ROCKINGEST_PROVIDER_CA_FILE:?set exact public Rockingest provider CA path}"

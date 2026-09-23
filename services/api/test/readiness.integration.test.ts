@@ -4,6 +4,7 @@ import { createServer } from "../src/server.js";
 import type { PlatformAuthorizationProvider } from "../src/platform-authorization-provider.js";
 import type { RockdevEvidenceProvider } from "../src/rockdev-evidence-provider.js";
 import type { CatalogMediaObjectImporter } from "../src/catalog-media-import-service.js";
+import { verifyCatalogV2Publication } from "./fixtures/catalog-v2-publication.js";
 
 const databaseUrl = process.env.ROCKDB_TEST_DATABASE_URL;
 
@@ -73,5 +74,9 @@ describe.skipIf(!databaseUrl)("migrated RockDB API boundary", () => {
       actor_snapshots: "catalog.actor_snapshots",
       forbidden_schema_count: "0",
     });
+  });
+
+  test("publishes current wall, route and pitch proposals with exact human requests and atomic recovery", async () => {
+    await verifyCatalogV2Publication(readPool, writePool);
   });
 });

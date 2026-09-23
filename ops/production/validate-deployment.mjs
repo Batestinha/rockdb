@@ -1,15 +1,24 @@
 #!/usr/bin/env node
 
 import { lstat, readFile } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { isAbsolute as hostIsAbsolute, posix, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 export const schemaVersion = "topomare.deployment-validation.v1";
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
+const heavyComposePath = resolve(productionDirectory, "compose.heavy.yaml");
+const sourceComposePath = resolve(productionDirectory, "compose.source-evidence.yaml");
+const sourceFlags = ["ROCKDB_ENABLE_ROCKINGEST_TOPO", "ROCKDB_ENABLE_ACCESS_FEATURE", "ROCKDB_ENABLE_ACCESS_MAP", "ROCKDB_ENABLE_PLACE_CONTEXT"];
+const sourceSecrets = new Map([
+  ["ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE", 62006],
+  ["ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE", 62011],
+  ["ROCKDB_ROCKINGEST_PROVIDER_CA_FILE", 0],
+]);
 const steadyServices = ["database", "api", "media", "web"];
-const allServices = [...steadyServices, "migration"];
+const allServices = [...steadyServices, "migration", "media-copy"];
 const writableRootServices = new Set(["database"]);
 const imageKeys = [
   "ROCKDB_DATABASE_IMAGE",
@@ -24,14 +33,15 @@ const secretFileOwners = new Map([
   ["ROCKDB_API_PASSWORD_SECRET_FILE", 999],
   ["ROCKDB_PUBLISHER_PASSWORD_SECRET_FILE", 999],
   ["ROCKDB_RECONCILIATION_PASSWORD_SECRET_FILE", 999],
-  ["ROCKDB_API_DATABASE_URL_SECRET_FILE", 10001],
-  ["ROCKDB_PUBLISHER_DATABASE_URL_SECRET_FILE", 10001],
-  ["ROCKDB_MIGRATOR_DATABASE_URL_SECRET_FILE", 10003],
-  ["ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE", 10001],
-  ["ROCKDB_ROCKDEV_EVIDENCE_TOKEN_SECRET_FILE", 10001],
-  ["ROCKDB_ROCKDEV_SOURCE_TOKEN_SECRET_FILE", 10002],
-  ["ROCKDB_MEDIA_COPY_TOKEN_SECRET_FILE", 10002],
-  ["ROCKDB_API_MEDIA_COPY_TOKEN_SECRET_FILE", 10001],
+  ["ROCKDB_API_DATABASE_URL_SECRET_FILE", 62006],
+  ["ROCKDB_PUBLISHER_DATABASE_URL_SECRET_FILE", 62006],
+  ["ROCKDB_MIGRATOR_DATABASE_URL_SECRET_FILE", 62012],
+  ["ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE", 62006],
+  ["ROCKDB_ROCKDEV_EVIDENCE_TOKEN_SECRET_FILE", 62006],
+  ["ROCKDB_ROCKDEV_SOURCE_TOKEN_SECRET_FILE", 62011],
+  ["ROCKDB_MEDIA_COPY_TOKEN_SECRET_FILE", 62011],
+  ["ROCKDB_SOURCE_COPY_TOKEN_SECRET_FILE", 62011],
+  ["ROCKDB_API_MEDIA_COPY_TOKEN_SECRET_FILE", 62006],
 ]);
 
 function invariant(condition, code) {
@@ -40,7 +50,7 @@ function invariant(condition, code) {
 
 export function parseEnvironment(text) {
   const environment = new Map();
-  for (const [index, line] of text.split(/\n/u).entries()) {
+  for (const [index, line] of text.split(/\r?\n/u).entries()) {
     if (line === "" || line.startsWith("#")) continue;
     const separator = line.indexOf("=");
     invariant(separator > 0, `environment_line_invalid:${index + 1}`);
@@ -57,7 +67,9 @@ export function parseEnvironment(text) {
 export function validateImageReference(value, key, allowExample = false) {
   invariant(typeof value === "string", `image_missing:${key}`);
   const match = /^([^\s@]+)@sha256:([a-f0-9]{64})$/u.exec(value);
-  invariant(match !== null && !match[1].includes(":"), `image_not_digest_pinned:${key}`);
+  const localRepository = /^(?:127\.0\.0\.1|169\.254\.74\.1):5055\/topomare\/rockdb-(?:database|api|media|web|operator)$/u;
+  invariant(match !== null && (!match[1].includes(":") || localRepository.test(match[1])),
+    `image_not_digest_pinned:${key}`);
   invariant(allowExample || !match[1].includes(".invalid"), `image_documentation_only:${key}`);
   return value;
 }
@@ -81,8 +93,14 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   for (const key of imageKeys) validateImageReference(requireEnvironment(environment, key), key, allowExample);
   invariant(requireEnvironment(environment, "ROCKDB_PROVIDER_NETWORK") === "topomare-providers-v1",
     "provider_network_invalid");
-  invariant(/^rockdb-database-[a-z0-9][a-z0-9._-]*$/u
-    .test(requireEnvironment(environment, "ROCKDB_DATABASE_VOLUME")), "database_volume_invalid");
+  invariant(requireEnvironment(environment, "ROCKDB_DATABASE_VOLUME") ===
+    "topomare-rockdb-postgres-v1", "database_volume_invalid");
+  invariant(requireEnvironment(environment, "ROCKDB_CATALOG_MEDIA_VOLUME") ===
+    "topomare-rockdb-catalog-media-v1", "catalog_media_volume_invalid");
+  invariant(requireEnvironment(environment, "ROCKDB_APP_NETWORK") === "topomare-rockdb-app-v1" &&
+    requireEnvironment(environment, "ROCKDB_DATABASE_NETWORK") === "topomare-rockdb-database-v1" &&
+    requireEnvironment(environment, "ROCKDB_EDGE_NETWORK") === "topomare-rockdb-edge-v1",
+  "network_identity_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_API_LOOPBACK_PORT") === "3340",
     "api_loopback_port_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_WEB_LOOPBACK_PORT") === "3341",
@@ -93,6 +111,8 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "topomare-rockdb-api-service", "oidc_client_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_MEDIA_MAX_CONCURRENT_COPIES") === "1",
     "media_copy_concurrency_invalid");
+  invariant(["true","false"].includes(requireEnvironment(environment,"ROCKDB_REQUIRE_SOURCE_COPY")),
+    "source_copy_gate_invalid");
   validateHttpsOrigin(requireEnvironment(environment, "ROCKDB_PLATFORM_PROVIDER_ORIGIN"),
     "ROCKDB_PLATFORM_PROVIDER_ORIGIN");
   validateHttpsOrigin(requireEnvironment(environment, "ROCKDB_PLATFORM_OIDC_ISSUER"),
@@ -101,13 +121,72 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "ROCKDB_ROCKDEV_EVIDENCE_ORIGIN");
   validateHttpsOrigin(requireEnvironment(environment, "ROCKDB_MEDIA_ROCKDEV_SOURCE_ORIGIN"),
     "ROCKDB_MEDIA_ROCKDEV_SOURCE_ORIGIN");
+  const sourceEnabled = sourceEvidenceEnabled(environment);
+  if (sourceEnabled) {
+    validateHttpsOrigin(requireEnvironment(environment, "ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN"), "ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN");
+    validateHttpsOrigin(requireEnvironment(environment, "ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN"), "ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN");
+    for (const key of ["ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN", "ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN"]) {
+      invariant(requireEnvironment(environment, key) === "https://rockingest-provider:4103", `source_provider_origin_invalid:${key}`);
+    }
+    invariant(requireEnvironment(environment, "ROCKDB_ROCKINGEST_PROVIDER_CA_FILE") === "/etc/topomare/rockdb/secrets/rockingest-provider-ca", "source_provider_ca_path_invalid");
+  }
   const secretPaths = [];
-  for (const key of secretFileOwners.keys()) {
+  for (const key of [...secretFileOwners.keys(), ...(sourceEnabled ? sourceSecrets.keys() : [])]) {
     const path = requireEnvironment(environment, key);
-    invariant(isAbsolute(path) && !path.includes("/../"), `secret_path_invalid:${key}`);
+    invariant(posix.isAbsolute(path) && path.startsWith("/etc/topomare/rockdb/secrets/") &&
+      !path.includes("/../"), `secret_path_invalid:${key}`);
     secretPaths.push(path);
   }
   invariant(new Set(secretPaths).size === secretPaths.length, "secret_paths_not_distinct");
+}
+
+export function sourceEvidenceEnabled(environment) {
+  const value = environment.get("ROCKDB_SOURCE_EVIDENCE_ENABLED") ?? "false";
+  invariant(["true", "false"].includes(value), "source_evidence_enabled_invalid");
+  for (const flag of sourceFlags) {
+    const enabled = environment.get(flag) ?? "false";
+    invariant(["true", "false"].includes(enabled), `source_family_flag_invalid:${flag}`);
+    invariant(enabled !== "true" || value === "true", "source_family_without_provider_overlay");
+  }
+  return value === "true";
+}
+
+export function validateSourceEvidenceBoundary(model, environment) {
+  const enabled = sourceEvidenceEnabled(environment), api = model.services?.api, copy = model.services?.["media-copy"];
+  for (const flag of sourceFlags) invariant((api?.environment?.[flag] ?? "false") === (environment.get(flag) ?? "false"), `source_family_render_mismatch:${flag}`);
+  if (!enabled) {
+    invariant(!api?.environment?.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN && !copy?.environment?.ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN, "source_provider_overlay_unselected");
+    return;
+  }
+  invariant(api?.environment?.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN === requireEnvironment(environment, "ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN") &&
+    api?.environment?.ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE === "/run/secrets/rockingest-evidence-token", "source_evidence_api_binding_invalid");
+  invariant(copy?.environment?.ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN === requireEnvironment(environment, "ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN") &&
+    copy?.environment?.ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE === "/run/secrets/rockingest-source-token", "source_evidence_copy_binding_invalid");
+  for (const [name, key, service, uid, target] of [
+    ["rockingest_evidence_token", "ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE", "api", "62006", "rockingest-evidence-token"],
+    ["rockingest_source_token", "ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE", "media-copy", "62011", "rockingest-source-token"],
+  ]) {
+    invariant(model.secrets?.[name]?.file === requireEnvironment(environment, key), `source_secret_file_invalid:${name}`);
+    const bindings = (model.services?.[service]?.secrets ?? []).filter(secret => secret.source === name);
+    invariant(bindings.length === 1 && bindings[0].target === target && String(bindings[0].uid) === uid && String(bindings[0].gid) === uid &&
+      (bindings[0].mode === 256 || bindings[0].mode === "0400"), `source_secret_binding_invalid:${name}`);
+    for (const [other, definition] of Object.entries(model.services ?? {})) if (other !== service) {
+      invariant(!(definition.secrets ?? []).some(secret => secret.source === name), `source_secret_wrong_service:${name}`);
+    }
+  }
+  invariant(model.secrets?.rockingest_provider_ca?.file === requireEnvironment(environment, "ROCKDB_ROCKINGEST_PROVIDER_CA_FILE"), "source_provider_ca_file_invalid");
+  for (const [name, service] of Object.entries(model.services ?? {})) {
+    const receivesCa = ["api", "media-copy"].includes(name);
+    const bindings = (service.secrets ?? []).filter(secret => secret.source === "rockingest_provider_ca");
+    invariant(service.environment?.NODE_EXTRA_CA_CERTS === (receivesCa ? "/run/secrets/rockingest-provider-ca" : undefined), "source_provider_ca_environment_invalid");
+    invariant(service.environment?.NODE_TLS_REJECT_UNAUTHORIZED === undefined, "source_provider_tls_verification_disabled");
+    invariant(receivesCa ? bindings.length === 1 && bindings[0].target === "rockingest-provider-ca" && String(bindings[0].uid) === "0" && String(bindings[0].gid) === "0" &&
+      (bindings[0].mode === 292 || bindings[0].mode === "0444") : bindings.length === 0, "source_provider_ca_scope_invalid");
+  }
+}
+
+export function productionComposeFiles(environment) {
+  return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : [])];
 }
 
 function serviceNetworks(service) {
@@ -117,6 +196,20 @@ function serviceNetworks(service) {
 
 function publishedPorts(service) {
   return service.ports ?? [];
+}
+
+export function validateMediaCopyBoundary(services) {
+  invariant(JSON.stringify(services["media-copy"]?.profiles) === JSON.stringify(["heavy"]) &&
+    services["media-copy"].restart === "no" &&
+    services["media-copy"].environment?.ROCKDB_MEDIA_COPY_RUN_ONCE === "true" &&
+    JSON.stringify(services["media-copy"].command) ===
+      JSON.stringify(["/usr/bin/flock", "--shared", "--nonblock", "--no-fork",
+        "/var/lib/rockdb/catalog-media/.media-reconciliation.lock", "node", "dist/media-copy-once.js"]),
+    "media_copy_one_shot_invalid");
+  invariant(Number(services.media?.mem_limit) === 268435456 &&
+    Number(services.media.cpus) === 0.5 &&
+    Number(services["media-copy"].mem_limit) === 2147483648,
+  "media_copy_resource_boundary_invalid");
 }
 
 export function validateRenderedCompose(model, environment, { allowExample = false } = {}) {
@@ -143,6 +236,26 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
       }
     }
   }
+  for (const serviceName of steadyServices) {
+    invariant(model.services[serviceName].profiles === undefined,
+      `compose_profile_invalid:${serviceName}`);
+  }
+  invariant(JSON.stringify(model.services.migration.profiles) === JSON.stringify(["migration"]) &&
+    model.services.migration.restart === "no", "migration_profile_invalid");
+  validateMediaCopyBoundary(model.services);
+  validateSourceEvidenceBoundary(model, environment);
+  invariant(model.services.media.environment?.ROCKDB_SOURCE_COPY_TOKEN_FILE === "/run/secrets/source-copy-token" &&
+    (model.services.media.secrets ?? []).some(secret => secret.target === "source-copy-token"),
+  "source_copy_media_secret_missing");
+  for (const [serviceName, expectedUser] of [
+    ["api", "62006:62006"],
+    ["media", "62011:62011"],
+    ["migration", "62012:62012"],
+    ["media-copy", "62011:62011"],
+  ]) {
+    invariant(model.services[serviceName].user === expectedUser,
+      `compose_user_invalid:${serviceName}`);
+  }
   invariant(JSON.stringify(serviceNetworks(model.services.api).sort()) ===
     JSON.stringify(["app", "database", "providers"]), "api_networks_invalid");
   invariant(JSON.stringify(serviceNetworks(model.services.database)) === JSON.stringify(["database"]),
@@ -151,11 +264,16 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     JSON.stringify(["app", "providers"]), "media_networks_invalid");
   invariant(JSON.stringify(serviceNetworks(model.services.web)) === JSON.stringify(["edge"]),
     "web_networks_invalid");
+  invariant(JSON.stringify(serviceNetworks(model.services["media-copy"])) === JSON.stringify(["providers"]),
+    "media_copy_networks_invalid");
   invariant(model.networks?.database?.internal === true && model.networks?.database?.external !== true &&
     model.networks?.providers?.external === true, "network_boundary_invalid");
-  invariant(model.volumes?.database_data?.external === true,
-    "database_volume_not_external");
-  invariant(model.volumes?.catalog_media?.external === true, "catalog_media_volume_not_external");
+  invariant(model.volumes?.database_data?.external === true &&
+    model.volumes.database_data.name === "topomare-rockdb-postgres-v1",
+  "database_volume_not_external");
+  invariant(model.volumes?.catalog_media?.external === true &&
+    model.volumes.catalog_media.name === "topomare-rockdb-catalog-media-v1",
+  "catalog_media_volume_not_external");
   for (const [serviceName, expectedPort] of [["api", "3340"], ["web", "3341"]]) {
     const ports = publishedPorts(model.services[serviceName]);
     invariant(ports.length === 1, `published_port_count:${serviceName}`);
@@ -165,7 +283,8 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   }
   invariant(publishedPorts(model.services.database).length === 0 &&
     publishedPorts(model.services.media).length === 0 &&
-    publishedPorts(model.services.migration).length === 0, "private_service_published");
+    publishedPorts(model.services.migration).length === 0 &&
+    publishedPorts(model.services["media-copy"]).length === 0, "private_service_published");
   validateReleaseEnvironment(environment, { allowExample });
 }
 
@@ -176,18 +295,21 @@ function command(commandName, arguments_, options = {}) {
 }
 
 export function renderCompose(environmentPath) {
+  const environment = parseEnvironment(readFileSync(environmentPath, "utf8"));
   const output = command("docker", ["compose", "--env-file", environmentPath,
-    "--file", composePath, "--profile", "migration", "config", "--format", "json"]);
+    ...productionComposeFiles(environment).flatMap(file => ["--file", file]), "--profile", "core",
+    "--profile", "migration", "--profile", "heavy", "config", "--format", "json"]);
   return JSON.parse(output);
 }
 
 async function validateSecretFiles(environment) {
-  for (const [key, owner] of secretFileOwners) {
+  for (const [key, owner] of [...secretFileOwners, ...(sourceEvidenceEnabled(environment) ? sourceSecrets : [])]) {
     const path = requireEnvironment(environment, key);
     const metadata = await lstat(path);
     invariant(metadata.isFile() && !metadata.isSymbolicLink(), `secret_file_invalid:${key}`);
-    invariant((metadata.mode & 0o777) === 0o400, `secret_mode_invalid:${key}`);
+    invariant((metadata.mode & 0o777) === (key === "ROCKDB_ROCKINGEST_PROVIDER_CA_FILE" ? 0o444 : 0o400), `secret_mode_invalid:${key}`);
     invariant(metadata.uid === owner, `secret_owner_invalid:${key}`);
+    if (key === "ROCKDB_ROCKINGEST_PROVIDER_CA_FILE") invariant(metadata.gid === 0 && metadata.nlink === 1, "source_provider_ca_metadata_invalid");
     invariant(metadata.size > 0 && metadata.size <= 4096, `secret_size_invalid:${key}`);
   }
 }
@@ -209,7 +331,7 @@ function parseComposePs(output) {
 
 async function runLive(environmentPath, environment) {
   const output = command("docker", ["compose", "--env-file", environmentPath,
-    "--file", composePath, "ps", "--format", "json"]);
+    ...productionComposeFiles(environment).flatMap(file => ["--file", file]), "ps", "--format", "json"]);
   const containers = parseComposePs(output);
   for (const service of steadyServices) {
     const container = containers.find((entry) => entry.Service === service);
@@ -233,7 +355,7 @@ function parseArguments(arguments_) {
     else if (arguments_[index] === "--allow-example") allowExample = true;
     else throw new Error("usage");
   }
-  invariant(environmentPath !== undefined && isAbsolute(environmentPath), "environment_path_invalid");
+  invariant(environmentPath !== undefined && hostIsAbsolute(environmentPath), "environment_path_invalid");
   invariant(!allowExample || mode === "release", "example_live_forbidden");
   return { mode, environmentPath, allowExample };
 }

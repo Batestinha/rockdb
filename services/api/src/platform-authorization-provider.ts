@@ -106,6 +106,25 @@ export class HttpPlatformAuthorizationProvider implements PlatformAuthorizationP
   }
 
   async authorize(input: CatalogAuthorizationInput): Promise<CatalogAuthorization> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.authorizeBeforeDeadline(input, controller.signal),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(new PlatformAuthorizationError("provider_unavailable", "platform authorization timed out"));
+            controller.abort();
+          }, this.timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  }
+
+  private async authorizeBeforeDeadline(input: CatalogAuthorizationInput, signal: AbortSignal): Promise<CatalogAuthorization> {
     const request = PlatformAuthorizationRequestV1Schema.parse({
       schemaVersion: 1,
       contract: "topomare.platform.request-authorization.v1",
@@ -134,7 +153,7 @@ export class HttpPlatformAuthorizationProvider implements PlatformAuthorizationP
             accept: "application/json",
           },
           body: JSON.stringify(request),
-          signal: AbortSignal.timeout(this.timeoutMs),
+          signal,
         },
       );
     } catch {
@@ -144,8 +163,9 @@ export class HttpPlatformAuthorizationProvider implements PlatformAuthorizationP
       );
     }
     if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
       throw new PlatformAuthorizationError(
-        "provider_unavailable",
+        response.status >= 500 || [408, 429].includes(response.status) ? "provider_unavailable" : "provider_invalid",
         `platform authorization provider returned ${response.status}`,
       );
     }

@@ -9,7 +9,7 @@ volume="rockdb-database-contract-${test_id}"
 foreign_volume="rockdb-database-foreign-${test_id}"
 network="rockdb-database-contract-${test_id}"
 private_root=$(mktemp -d)
-postgis_image=${ROCKDB_TEST_POSTGIS_IMAGE:-postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5}
+postgis_image=${ROCKDB_TEST_POSTGIS_IMAGE:-docker.io/library/postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94}
 
 cleanup() {
   docker rm -f -- "${container}" >/dev/null 2>&1 || true
@@ -36,12 +36,24 @@ docker build --file "${repository_root}/ops/images/Dockerfile.database" \
   --build-arg "ROCKDB_POSTGIS_IMAGE=${postgis_image}" --tag "${image}" "${repository_root}"
 docker volume create "${volume}" >/dev/null
 docker volume create "${foreign_volume}" >/dev/null
+# Provision only these newly created disposable volumes; the database itself
+# starts as the same 999:999 identity used by the production host contract.
+docker run --rm --user 0:0 --network none --read-only --cap-drop ALL \
+  --memory 128m --memory-swap 128m --cpus 0.5 --pids-limit 32 \
+  --cap-add CHOWN --cap-add FOWNER --security-opt no-new-privileges --entrypoint /bin/sh \
+  --mount "type=volume,src=${volume},dst=/database,volume-nocopy" \
+  --mount "type=volume,src=${foreign_volume},dst=/foreign,volume-nocopy" \
+  "${image}" -euc 'chmod 0700 /database /foreign; chown 999:999 /database /foreign'
 # A regular disposable bridge is used only so the host-side migration tools can
 # reach a random loopback port. The production Compose database network remains
 # internal and PostgreSQL has no published port there.
 docker network create "${network}" >/dev/null
 
 docker run -d --name "${container}" --network "${network}" \
+  --memory 384m --memory-swap 512m --cpus 0.5 --pids-limit 96 --shm-size 64m \
+  --user 999:999 --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /var/run/postgresql:rw,nosuid,nodev,size=16m,uid=999,gid=999 \
+  --tmpfs /tmp:rw,nosuid,nodev,size=32m,uid=999,gid=999 \
   --publish 127.0.0.1::5432 \
   --mount "type=volume,src=${volume},dst=/var/lib/postgresql/data,volume-nocopy" \
   --volume "${private_root}/bootstrap:/run/secrets/bootstrap:ro,Z" \
@@ -64,6 +76,16 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 docker exec "${container}" pg_isready -h 127.0.0.1 -U rockdb_bootstrap -d rockdb >/dev/null
+[[ $(docker image inspect --format '{{.Config.User}}' "${image}") == 999:999 ]]
+docker exec "${container}" /bin/sh -ec 'test "$(id -u)" = 999; test "$(id -g)" = 999; test ! -e /usr/local/bin/gosu'
+if docker run --rm --user 0:0 --network none --read-only --cap-drop ALL \
+  --memory 64m --memory-swap 64m --cpus 0.5 --pids-limit 16 \
+  --security-opt no-new-privileges \
+  "${image}" postgres --version >"${private_root}/root.out" 2>"${private_root}/root.err"; then
+  printf 'root database execution was accepted\n' >&2
+  exit 1
+fi
+grep -F 'requires UID and GID 999' "${private_root}/root.err" >/dev/null
 
 published_port=$(docker port "${container}" 5432/tcp)
 published_port=${published_port##*:}

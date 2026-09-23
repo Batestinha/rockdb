@@ -1,16 +1,21 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
+  catalogMediaReferenceIdentity,
   CatalogMediaCopyReceiptV1Schema,
   CatalogMediaCopyRequestV1Schema,
-  CatalogProposalEnvelopeV1Schema,
+  CatalogProposalEnvelopeV2Schema,
+  CatalogProposalEnvelopeV3Schema,
+  CatalogProposalEnvelopeV4Schema,
   CatalogRockdevMediaImportRequestV1Schema,
   CatalogRockdevMediaImportResultV1Schema,
   RockdevCatalogEvidenceResponseV1Schema,
   UuidSchema,
   type CatalogMediaCopyReceiptV1,
   type CatalogMediaCopyRequestV1,
-  type CatalogProposalEnvelopeV1,
+  type CatalogProposalEnvelopeV2,
+  type CatalogProposalEnvelopeV3,
+  type CatalogProposalEnvelopeV4,
   type CatalogRockdevMediaImportRequestV1,
   type CatalogRockdevMediaImportResultV1,
   type RockdevCatalogEvidenceResponseV1,
@@ -28,6 +33,7 @@ export interface CatalogMediaObjectImporter {
 }
 
 export type CatalogMediaImportErrorCode =
+  | "archived_proposal"
   | "importer_unavailable"
   | "evidence_provider_unavailable"
   | "proposal_not_found"
@@ -45,9 +51,10 @@ export class CatalogMediaImportError extends Error {
   }
 }
 
+type RockdevProposalEnvelope = CatalogProposalEnvelopeV2 | CatalogProposalEnvelopeV3 | CatalogProposalEnvelopeV4;
 type TopoChange = Extract<
-  CatalogProposalEnvelopeV1["changes"][number],
-  { entityKind: "TOPO" }
+  RockdevProposalEnvelope["changes"][number],
+  { entityKind: "TOPO"; origin: "ROCKDEV_DRAWPILE" }
 >;
 
 interface ProposalRow {
@@ -516,8 +523,14 @@ export class CatalogMediaImportService {
     return proposal;
   }
 
-  private validateProposal(proposal: ProposalRow): CatalogProposalEnvelopeV1 {
-    const parsed = CatalogProposalEnvelopeV1Schema.safeParse(proposal.payload);
+  private validateProposal(proposal: ProposalRow): RockdevProposalEnvelope {
+    if (![2, 3, 4].includes(proposal.schema_version)) {
+      throw new CatalogMediaImportError("archived_proposal", "Historical proposals are read-only; submit current changes from the source review.");
+    }
+    const parsed = proposal.schema_version === 2
+      ? CatalogProposalEnvelopeV2Schema.safeParse(proposal.payload)
+      : proposal.schema_version === 4 ? CatalogProposalEnvelopeV4Schema.safeParse(proposal.payload)
+      : CatalogProposalEnvelopeV3Schema.safeParse(proposal.payload);
     if (!parsed.success || sha256(canonicalJson(parsed.data)) !== proposal.payload_sha256) {
       throw new CatalogMediaImportError("source_evidence_invalid", "proposal integrity validation failed");
     }
@@ -545,7 +558,7 @@ export class CatalogMediaImportService {
   }
 
   private validateRequestedTopos(
-    envelope: CatalogProposalEnvelopeV1,
+    envelope: RockdevProposalEnvelope,
     request: CatalogRockdevMediaImportRequestV1,
   ): Map<string, TopoChange> {
     const changes = envelope.changes.filter(
@@ -586,6 +599,7 @@ export class CatalogMediaImportService {
           throw new CatalogMediaImportError("source_evidence_invalid", "Rockdev evidence contains an unexpected topo");
         }
         if (
+          ("drawingRevision" in change && source.exportSource.sha256 !== change.drawingRevision.renderedPngSha256) ||
           source.photoSource.sha256 !== change.photoBlobSha256 ||
           source.photoSource.canonicalPixelSha256 !== change.backgroundPixelSha256 ||
           source.exportSource.drawingDocumentId !== change.drawingDocumentId ||
@@ -604,7 +618,7 @@ export class CatalogMediaImportService {
             !evidenceLine ||
             evidenceLine.sortOrder !== sortOrder ||
             evidenceLine.label !== line.label ||
-            canonicalJson(evidenceLine.problem) !== canonicalJson(line.problem)
+            canonicalJson(evidenceLine.problem) !== canonicalJson(catalogMediaReferenceIdentity(line.problem))
           ) {
             throw new CatalogMediaImportError("source_evidence_invalid", `Rockdev line evidence for ${source.localRef} does not match`);
           }

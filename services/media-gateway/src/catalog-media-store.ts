@@ -21,6 +21,7 @@ import {
 import { z } from "zod";
 import { decodeImageEvidence } from "./decoder.js";
 import { CatalogStoreError } from "./catalog-store-error.js";
+import { CatalogCopyAttemptSchema, type CatalogCopyAttempt } from "./catalog-copy-attempt.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const MAX_LEDGER_RECORD_BYTES = 65_536;
@@ -62,6 +63,7 @@ export class CatalogMediaStore {
   readonly #requests: string;
   readonly #receipts: string;
   readonly #objects: string;
+  readonly #attempts: string;
   readonly #operations = new Map<string, Promise<void>>();
 
   constructor(
@@ -73,11 +75,12 @@ export class CatalogMediaStore {
     this.#requests = join(this.#root, "copy-requests");
     this.#receipts = join(this.#root, "copy-receipts");
     this.#objects = join(this.#root, "sha256");
+    this.#attempts = join(this.#root, "copy-attempts");
   }
 
   async initialize(): Promise<void> {
     await this.assertCanonicalDataRoot();
-    for (const path of [this.#root, this.#requests, this.#receipts, this.#objects]) {
+    for (const path of [this.#root, this.#requests, this.#receipts, this.#objects, this.#attempts]) {
       await this.ensurePrivateDirectory(path);
     }
     await this.recoverAndValidateOwnedTree();
@@ -85,7 +88,7 @@ export class CatalogMediaStore {
 
   async assertReady(): Promise<void> {
     await this.assertCanonicalDataRoot();
-    for (const path of [this.#root, this.#requests, this.#receipts, this.#objects]) {
+    for (const path of [this.#root, this.#requests, this.#receipts, this.#objects, this.#attempts]) {
       await this.assertPrivateDirectory(path);
     }
   }
@@ -153,6 +156,71 @@ export class CatalogMediaStore {
       if (error instanceof CatalogStoreError) throw error;
       throw new CatalogStoreError("corrupt");
     }
+  }
+
+  async listPendingRequests(limit = 100, now: () => Date = () => new Date()): Promise<CatalogMediaCopyRequestV1[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error("pending media-copy limit must be between 1 and 100");
+    }
+    await this.assertReady();
+    const pending: CatalogMediaCopyRequestV1[] = [];
+    const entries = (await readdir(this.#requests, { withFileTypes: true }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      if (TEMPORARY_FILE_PATTERN.test(entry.name)) continue;
+      if (!entry.isFile() || entry.isSymbolicLink() || !REQUEST_FILE_PATTERN.test(entry.name)) {
+        throw new CatalogStoreError("corrupt");
+      }
+      const requestId = entry.name.slice(0, -5);
+      const request = await this.readRequest(requestId);
+      if (!request) throw new CatalogStoreError("corrupt");
+      if (!(await this.readReceipt(requestId))) {
+        const lastAttempt = await this.readLatestAttempt(request);
+        if (!lastAttempt || (lastAttempt.status === "retryable_failure" &&
+            Date.parse(lastAttempt.retryAfter!) <= now().getTime())) pending.push(request);
+      }
+      if (pending.length === limit) break;
+    }
+    return pending;
+  }
+
+  async readLatestAttempt(request: CatalogMediaCopyRequestV1): Promise<CatalogCopyAttempt | undefined> {
+    const directory = join(this.#attempts, CatalogMediaCopyRequestIdSchema.parse(request.requestId));
+    const metadata = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!metadata) return undefined;
+    await this.assertPrivateDirectory(directory);
+    const names: string[] = [];
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (TEMPORARY_FILE_PATTERN.test(entry.name)) continue;
+      if (!entry.isFile() || entry.isSymbolicLink() || !/^[0-9]{8}\.json$/u.test(entry.name)) {
+        throw new CatalogStoreError("corrupt");
+      }
+      names.push(entry.name);
+    }
+    const last = names.sort().at(-1);
+    if (!last) return undefined;
+    const parsed = CatalogCopyAttemptSchema.safeParse(await this.readJson(join(directory, last), 8_192));
+    if (!parsed.success || parsed.data.requestId !== request.requestId ||
+        parsed.data.requestSha256 !== catalogMediaCopyRequestSha256(request) ||
+        parsed.data.attempt !== Number(last.slice(0, 8))) throw new CatalogStoreError("corrupt");
+    return parsed.data;
+  }
+
+  async recordFailedAttempt(request: CatalogMediaCopyRequestV1, input: CatalogCopyAttempt): Promise<void> {
+    const attempt = CatalogCopyAttemptSchema.parse(input);
+    const retained = await this.readRequest(request.requestId);
+    const latest = await this.readLatestAttempt(request);
+    if (!retained || canonicalJson(retained) !== canonicalJson(request) ||
+        attempt.requestId !== request.requestId ||
+        attempt.requestSha256 !== catalogMediaCopyRequestSha256(request) ||
+        attempt.attempt !== (latest?.attempt ?? 0) + 1) throw new CatalogStoreError("conflict");
+    const directory = join(this.#attempts, request.requestId);
+    await this.ensurePrivateDirectory(directory);
+    const path = join(directory, `${String(attempt.attempt).padStart(8, "0")}.json`);
+    if (!(await this.writeAtomicExclusive(path, this.jsonBytes(attempt)))) throw new CatalogStoreError("conflict");
   }
 
   async copyPrepared(
@@ -229,9 +297,42 @@ export class CatalogMediaStore {
       const receipt = await this.readReceipt(request.requestId);
       if (!receipt) return undefined;
       this.assertReceiptMatchesRequest(receipt, request, verifierId);
-      await this.assertRetainedDestinationMatchesReceipt(receipt);
+      if (!(await this.inspectObjectPresence(receipt.sha256, receipt.byteSize))) throw new CatalogStoreError("corrupt");
       return receipt;
     });
+  }
+
+  async inspectObjectPresence(sha256Input: string, expectedBytes?: number): Promise<boolean> {
+    const digestInput = Sha256Schema.parse(sha256Input);
+    const handle = await open(this.objectPath(digestInput), constants.O_RDONLY | constants.O_NOFOLLOW)
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+    if (!handle) return false;
+    try {
+      const before = await handle.stat({ bigint: true });
+      if (!before.isFile() || before.size < 1n ||
+          (expectedBytes !== undefined && before.size !== BigInt(expectedBytes)) ||
+          before.size > BigInt(this.maximumObjectBytes) || (before.mode & 0o077n) !== 0n ||
+          (process.getuid && before.uid !== BigInt(process.getuid()))) throw new CatalogStoreError("corrupt");
+      const byteSize = Number(before.size);
+      const digest = createHash("sha256");
+      const buffer = Buffer.alloc(65_536);
+      let position = 0;
+      while (position < byteSize) {
+        const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, byteSize - position), position);
+        if (bytesRead === 0) throw new CatalogStoreError("corrupt");
+        digest.update(buffer.subarray(0, bytesRead));
+        position += bytesRead;
+      }
+      const after = await handle.stat({ bigint: true });
+      if (before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs ||
+          digest.digest("hex") !== digestInput) throw new CatalogStoreError("corrupt");
+      return true;
+    } finally {
+      await handle.close();
+    }
   }
 
   async inspectObject(sha256Input: string): Promise<CatalogPhysicalObjectState> {
@@ -259,7 +360,7 @@ export class CatalogMediaStore {
       receipt.mimeType !== request.source.mimeType ||
       (verifierId !== undefined && receipt.verifierId !== verifierId) ||
       receipt.receiptSha256 !== catalogMediaCopyReceiptSha256(receipt) ||
-      (request.source.kind === "ROCKDEV_PHOTO" &&
+      (request.source.kind !== "DRAWPILE_TOPO_PNG" &&
         (receipt.width !== request.source.width ||
           receipt.height !== request.source.height ||
           receipt.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
@@ -279,7 +380,7 @@ export class CatalogMediaStore {
       source.bytes.length !== request.source.byteSize ||
       sha256(source.bytes) !== request.source.sha256 ||
       source.mimeType !== request.source.mimeType ||
-      (request.source.kind === "ROCKDEV_PHOTO" &&
+      (request.source.kind !== "DRAWPILE_TOPO_PNG" &&
         (source.width !== request.source.width ||
           source.height !== request.source.height ||
           source.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
@@ -483,10 +584,18 @@ export class CatalogMediaStore {
       "copy-requests",
       "copy-receipts",
       "sha256",
+      "copy-attempts",
     ]);
     await this.validateLeafDirectory(this.#requests, REQUEST_FILE_PATTERN);
     await this.validateLeafDirectory(this.#receipts, REQUEST_FILE_PATTERN);
     await this.validatePrefixTree(this.#objects);
+    for (const entry of await readdir(this.#attempts, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() ||
+          !CatalogMediaCopyRequestIdSchema.safeParse(entry.name).success) throw new CatalogStoreError("corrupt");
+      const directory = join(this.#attempts, entry.name);
+      await this.assertPrivateDirectory(directory);
+      await this.validateLeafDirectory(directory, /^[0-9]{8}\.json$/u);
+    }
   }
 
   private async validateContainerDirectory(path: string, expectedNames: readonly string[]) {
@@ -508,8 +617,8 @@ export class CatalogMediaStore {
   }
 
   private async validatePrefixTree(base: string): Promise<void> {
-    await this.removeTemporaryFiles(base);
     for (const entry of await readdir(base, { withFileTypes: true })) {
+      if (TEMPORARY_FILE_PATTERN.test(entry.name)) continue;
       if (!/^[a-f0-9]{2}$/u.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) {
         throw new CatalogStoreError("corrupt");
       }
@@ -524,8 +633,10 @@ export class CatalogMediaStore {
     pattern: RegExp,
     expectedPrefix?: string,
   ): Promise<void> {
-    await this.removeTemporaryFiles(path);
     for (const entry of await readdir(path, { withFileTypes: true })) {
+      // A second process may be committing this file. Only offline reconciliation
+      // may collect abandoned temporaries; concurrent startup never unlinks them.
+      if (TEMPORARY_FILE_PATTERN.test(entry.name)) continue;
       const name = entry.name.endsWith(".json") ? entry.name.slice(0, -5) : entry.name;
       if (
         !pattern.test(entry.name) ||
@@ -537,18 +648,6 @@ export class CatalogMediaStore {
       }
       await this.assertPrivateFile(join(path, entry.name));
     }
-  }
-
-  private async removeTemporaryFiles(path: string): Promise<void> {
-    let changed = false;
-    for (const entry of await readdir(path, { withFileTypes: true })) {
-      if (!TEMPORARY_FILE_PATTERN.test(entry.name)) continue;
-      const temporaryPath = join(path, entry.name);
-      await this.assertPrivateFile(temporaryPath, true);
-      await unlink(temporaryPath);
-      changed = true;
-    }
-    if (changed) await this.syncDirectory(path);
   }
 
   private async assertPrivateFile(path: string, exactMode = false): Promise<void> {

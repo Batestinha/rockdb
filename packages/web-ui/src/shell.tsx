@@ -1,6 +1,6 @@
 import { Layout, Space, Typography } from "antd";
 import type { ReactNode } from "react";
-import { SignOutButton } from "./auth.js";
+import { HubButton, SignOutButton } from "./auth.js";
 
 export function AppShell({
   title,
@@ -22,18 +22,21 @@ export function AppShell({
           padding: "14px clamp(20px, 5vw, 72px)",
           background: "#17382d",
           display: "flex",
+          flexWrap: "wrap",
+          lineHeight: 1.4,
           alignItems: "center",
           justifyContent: "space-between",
           gap: 20,
         }}
       >
-        <div>
+        <div style={{ flexShrink: 0 }}>
           <Typography.Title level={3} style={{ color: "white", margin: 0 }}>
             {title}
           </Typography.Title>
           <Typography.Text style={{ color: "#c5d9d0" }}>{subtitle}</Typography.Text>
         </div>
         <Space wrap>
+          <HubButton />
           <Typography.Text style={{ color: "white" }}>{userName}</Typography.Text>
           <SignOutButton />
         </Space>

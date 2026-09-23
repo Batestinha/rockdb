@@ -1,13 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdtemp } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CatalogMediaCopyRequestV1 } from "@topomare/rockdb-contracts";
-import { describe, expect, it } from "vitest";
-import { CatalogMediaStore } from "../src/catalog-media-store.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CatalogMediaStore, catalogMediaCopyRequestSha256 } from "../src/catalog-media-store.js";
+import * as decoder from "../src/decoder.js";
 import { CatalogStoreError } from "../src/catalog-store-error.js";
 import { decodeImageEvidence } from "../src/decoder.js";
 import { KNOWN_ANSWER_PNG_BASE64 } from "./fixtures/decoder-fixtures.js";
+
+const temporaryRoots: string[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const root of temporaryRoots.splice(0)) await rm(root, { recursive: true, force: true });
+});
 
 describe("RockDB catalog media store", () => {
   it("records request-before-copy and returns an immutable exact replay", async () => {
@@ -49,10 +56,67 @@ describe("RockDB catalog media store", () => {
       }),
     ).rejects.toMatchObject<Partial<CatalogStoreError>>({ code: "conflict" });
   });
+
+  it("lists only prepared requests that still need an immutable receipt", async () => {
+    const fixture = await fixtureStore();
+    await fixture.store.prepareRequest(fixture.request);
+    expect(await fixture.store.listPendingRequests()).toEqual([fixture.request]);
+    await fixture.store.copyPrepared(
+      fixture.request,
+      { bytes: fixture.bytes, ...fixture.decoded },
+      "rockdb-media/test-v1",
+    );
+    expect(await fixture.store.listPendingRequests()).toEqual([]);
+    await expect(fixture.store.listPendingRequests(101)).rejects.toThrow(
+      "pending media-copy limit must be between 1 and 100",
+    );
+  });
+
+  it("replays with bounded object hashing without decoding, rejecting changed retained bytes", async () => {
+    const fixture = await fixtureStore();
+    await fixture.store.prepareRequest(fixture.request);
+    const receipt = await fixture.store.copyPrepared(fixture.request,
+      { bytes: fixture.bytes, ...fixture.decoded }, "test");
+    const decode = vi.spyOn(decoder, "decodeImageEvidence");
+    expect(await fixture.store.replayPrepared(fixture.request, "test")).toEqual(receipt);
+    expect(decode).not.toHaveBeenCalled();
+    const object = join(fixture.root, receipt.catalogObjectKey);
+    await writeFile(object, Buffer.alloc(fixture.bytes.length), { mode: 0o600 });
+    await expect(fixture.store.replayPrepared(fixture.request, "test")).rejects.toMatchObject({ code: "corrupt" });
+  });
+
+  it("preserves another process's in-flight temporary and observes retry/terminal boundaries", async () => {
+    const fixture = await fixtureStore();
+    const temporary = join(fixture.root, "catalog", "copy-requests", `.tmp-${randomUUID()}`);
+    await writeFile(temporary, "still-being-written", { mode: 0o600 });
+    await fixture.store.initialize();
+    expect(await readFile(temporary, "utf8")).toBe("still-being-written");
+    await fixture.store.prepareRequest(fixture.request);
+    const attemptedAt = "2026-09-08T12:00:00.000Z";
+    await fixture.store.recordFailedAttempt(fixture.request, {
+      schemaVersion: "topomare.rockdb.media-copy-attempt.v1",
+      requestId: fixture.request.requestId,
+      requestSha256: catalogMediaCopyRequestSha256(fixture.request),
+      attempt: 1, attemptedAt, status: "retryable_failure",
+      retryAfter: "2026-09-08T12:00:30.000Z", errorCode: "source_unavailable",
+    });
+    expect(await fixture.store.listPendingRequests(100, () => new Date(attemptedAt))).toEqual([]);
+    expect(await fixture.store.listPendingRequests(100, () => new Date("2026-09-08T12:00:30.000Z")))
+      .toEqual([fixture.request]);
+    await fixture.store.recordFailedAttempt(fixture.request, {
+      schemaVersion: "topomare.rockdb.media-copy-attempt.v1",
+      requestId: fixture.request.requestId,
+      requestSha256: catalogMediaCopyRequestSha256(fixture.request),
+      attempt: 2, attemptedAt: "2026-09-08T12:00:30.000Z", status: "terminal_failure",
+      retryAfter: null, errorCode: "source_conflict",
+    });
+    expect(await fixture.store.listPendingRequests(100, () => new Date("2026-09-09T12:00:00.000Z"))).toEqual([]);
+  });
 });
 
 async function fixtureStore() {
   const root = await mkdtemp(join(tmpdir(), "rockdb-media-store-"));
+  temporaryRoots.push(root);
   await chmod(root, 0o700);
   const store = new CatalogMediaStore(root, 1_048_576, 100);
   await store.initialize();
@@ -79,5 +143,5 @@ async function fixtureStore() {
       pixelDecoderSha256: decoded.pixelDecoderSha256,
     },
   };
-  return { store, bytes, decoded, request };
+  return { root, store, bytes, decoded, request };
 }

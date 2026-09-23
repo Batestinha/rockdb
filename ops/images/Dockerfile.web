@@ -20,6 +20,14 @@ RUN npm --workspace @topomare/rockdb-contracts run build \
  && npm --workspace @topomare/rockdb-web run build
 
 FROM ${ROCKDB_NGINX_RUNTIME_IMAGE} AS runtime
+USER 0:0
+RUN set -eux; \
+    nginx -v 2>&1 | grep -Fx 'nginx version: nginx/1.30.4'; \
+    apt-get update; \
+    apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+      upgrade -y --no-install-recommends; \
+    dpkg-query -W -f='${binary:Package}\t${Version}\n' > /usr/local/share/rockdb-runtime-packages.tsv; \
+    rm -rf /var/lib/apt/lists/*
 COPY --chown=0:0 ops/images/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=0:0 /workspace/apps/catalog-web/dist /usr/share/nginx/html
 USER 101:101

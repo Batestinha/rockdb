@@ -11,6 +11,17 @@ describe("migration transaction ownership", () => {
       "003_catalog_media.sql",
       "004_catalog_media_reconciliation.sql",
       "005_database_roles.sql",
+      "006_runtime_extension_schema_usage.sql",
+      "007_catalog_routes_and_pitches.sql",
+      "008_catalog_media_checkpoint_validation.sql",
+      "009_rockingest_source_media.sql",
+      "010_catalog_source_presentations.sql",
+      "011_source_reads_and_explicit_v1_intake.sql",
+      "012_restore_safe_digest_resolution.sql",
+      "013_problem_safety.sql",
+      "014_problem_safety_complete.sql",
+      "015_characteristics_and_rockdev_access.sql",
+      "016_retire_current_problem_safety.sql",
     ]);
     for (const migration of migrations) {
       expect(sqlForRunnerTransaction(migration.version, migration.sql)).toBe(migration.sql);

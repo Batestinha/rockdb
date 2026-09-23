@@ -697,7 +697,7 @@ function assertCompleteCopyLedger(
     receipt.byteSize !== request.source.byteSize ||
     receipt.mimeType !== request.source.mimeType ||
     receipt.catalogObjectKey !== catalogObjectKey(receipt.sha256) ||
-    (request.source.kind === "ROCKDEV_PHOTO" && (
+    (request.source.kind !== "DRAWPILE_TOPO_PNG" && (
       receipt.width !== request.source.width ||
       receipt.height !== request.source.height ||
       receipt.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
