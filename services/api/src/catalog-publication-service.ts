@@ -219,6 +219,10 @@ export class CatalogPublicationService {
         await client.query("COMMIT");
         return replay;
       }
+      if(proposal.source_system==="ROCKDEV"&&proposal.schema_version<4){
+        throw new CatalogPublicationError("proposal_contract_upgrade_required",
+          "Older Rockdev proposals remain readable evidence; submit a Catalog v4 proposal for publication");
+      }
       if (!(["SUBMITTED", "IN_REVIEW"] as string[]).includes(proposal.state)) {
         throw new CatalogPublicationError(
           "proposal_not_publishable",
@@ -434,11 +438,12 @@ export class CatalogPublicationService {
             "problem_stable_code_conflict", "an accepted problem's immutable code cannot change");
         }
         const problemRow = await client.query(entity.version===1
-          ?`INSERT INTO catalog.problems(entity_id,boulder_entity_id,canonical_name,grade_system,grade_value,description)
-            VALUES($1,$2,$3,$4,$5,$6)`
-          :`UPDATE catalog.problems SET boulder_entity_id=$2,canonical_name=$3,grade_system=$4,
-            grade_value=$5,description=$6 WHERE entity_id=$1`,
-          [entity.entityId,boulderId,change.name ?? ("stableCode" in change ? change.stableCode : null),change.gradeSystem??null,change.gradeValue??null,change.description??null]);
+          ?`INSERT INTO catalog.problems(entity_id,boulder_entity_id,canonical_name,stable_code,grade_system,grade_value,description)
+            VALUES($1,$2,$3,$4,$5,$6,$7)`
+          :`UPDATE catalog.problems SET boulder_entity_id=$2,canonical_name=$3,stable_code=$4,grade_system=$5,
+            grade_value=$6,description=$7 WHERE entity_id=$1`,
+          [entity.entityId,boulderId,change.name,"stableCode" in change?change.stableCode:null,
+            change.gradeSystem??null,change.gradeValue??null,change.description??null]);
         if (problemRow.rowCount !== 1) {
           throw new CatalogPublicationError("catalog_shape_missing", "catalog problem row is missing");
         }
@@ -550,13 +555,15 @@ export class CatalogPublicationService {
       for (const change of topoChanges) {
         const checkpoint = topoCheckpoints.get(change.localRef)!;
         const entity = published.get(change.localRef)!;
+        const drawingRevision="drawingRevision" in change?change.drawingRevision:undefined;
         if (entity.version === 1) {
           await client.query(
             `
               INSERT INTO catalog.topos (
                 entity_id, photo_asset_id, export_asset_id,
-                background_sha256, drawing_document_id, media_checkpoint_id
-              ) VALUES ($1, $2, $3, $4, $5, $6)
+                background_sha256, drawing_document_id, media_checkpoint_id,
+                managed_drawing_revision_id,managed_revision_number,managed_rendered_png_sha256,managed_render_verified_at
+              ) VALUES ($1, $2, $3, $4, $5, $6,$7,$8,$9,$10)
             `,
             [
               entity.entityId,
@@ -565,6 +572,10 @@ export class CatalogPublicationService {
               checkpoint.background_pixel_sha256,
               checkpoint.drawing_document_id,
               checkpoint.id,
+              drawingRevision?.drawingRevisionId??null,
+              drawingRevision?.revisionNumber??null,
+              drawingRevision?.renderedPngSha256??null,
+              drawingRevision?.verifiedAt??null,
             ],
           );
         } else {
@@ -575,7 +586,11 @@ export class CatalogPublicationService {
                   export_asset_id = $3,
                   background_sha256 = $4,
                   drawing_document_id = $5,
-                  media_checkpoint_id = $6
+                  media_checkpoint_id = $6,
+                  managed_drawing_revision_id=$7,
+                  managed_revision_number=$8,
+                  managed_rendered_png_sha256=$9,
+                  managed_render_verified_at=$10
               WHERE entity_id = $1
             `,
             [
@@ -585,6 +600,10 @@ export class CatalogPublicationService {
               checkpoint.background_pixel_sha256,
               checkpoint.drawing_document_id,
               checkpoint.id,
+              drawingRevision?.drawingRevisionId??null,
+              drawingRevision?.revisionNumber??null,
+              drawingRevision?.renderedPngSha256??null,
+              drawingRevision?.verifiedAt??null,
             ],
           );
           if (updated.rowCount !== 1) {
@@ -627,6 +646,8 @@ export class CatalogPublicationService {
             mediaCheckpointId: checkpoint.id,
             photoAssetId: checkpoint.photo_asset_id,
             exportAssetId: checkpoint.export_asset_id,
+            ...(drawingRevision?{drawingRevisionId:drawingRevision.drawingRevisionId,
+              drawingRevisionNumber:drawingRevision.revisionNumber,renderedPngSha256:drawingRevision.renderedPngSha256}:{}),
             ...Object.fromEntries(
               Object.entries(resolvedProblems).map(([layerId, problemId]) => [
                 `problem:${layerId}`,
@@ -1135,7 +1156,7 @@ export class CatalogPublicationService {
     authorizationDecisionId: string,
     reason: string,
     requestSha256: string,
-    resolvedReferences: Record<string, string | undefined>,
+    resolvedReferences: Record<string, string | number | undefined>,
     originalV1?: CatalogProposalEnvelopeV1,
   ): Promise<void> {
     const decisionResult = await client.query<{ id: string }>(

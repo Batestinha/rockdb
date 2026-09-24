@@ -360,7 +360,7 @@ export class CatalogMediaStore {
       receipt.mimeType !== request.source.mimeType ||
       (verifierId !== undefined && receipt.verifierId !== verifierId) ||
       receipt.receiptSha256 !== catalogMediaCopyReceiptSha256(receipt) ||
-      (request.source.kind !== "DRAWPILE_TOPO_PNG" &&
+      (request.source.kind !== "DRAWPILE_TOPO_PNG" && request.source.kind !== "DRAWPILE_REVISION_PNG" &&
         (receipt.width !== request.source.width ||
           receipt.height !== request.source.height ||
           receipt.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||
@@ -380,7 +380,7 @@ export class CatalogMediaStore {
       source.bytes.length !== request.source.byteSize ||
       sha256(source.bytes) !== request.source.sha256 ||
       source.mimeType !== request.source.mimeType ||
-      (request.source.kind !== "DRAWPILE_TOPO_PNG" &&
+      (request.source.kind !== "DRAWPILE_TOPO_PNG" && request.source.kind !== "DRAWPILE_REVISION_PNG" &&
         (source.width !== request.source.width ||
           source.height !== request.source.height ||
           source.canonicalPixelSha256 !== request.source.canonicalPixelSha256 ||

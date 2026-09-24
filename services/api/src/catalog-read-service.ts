@@ -157,7 +157,7 @@ export class CatalogReadService {
           SELECT problem_entity.id,
                  'PROBLEM'::text,
                  NULL::text,
-                 problems.canonical_name,
+                 problems.presentation_name,
                  problems.boulder_entity_id,
                  boulder.ancestor_ids || boulder.id,
                  boulder.ancestors || jsonb_build_array(jsonb_build_object(
@@ -176,12 +176,12 @@ export class CatalogReadService {
                  problem_entity.updated_at,
                  CASE WHEN $1 = '' THEN 0::float8 ELSE GREATEST(
                    similarity(
-                     unaccent(lower(problems.canonical_name)),
+                     unaccent(lower(problems.presentation_name)),
                      unaccent(lower($1))
                    ),
                    word_similarity(
                      unaccent(lower($1)),
-                     unaccent(lower(problems.canonical_name))
+                     unaccent(lower(problems.presentation_name))
                    ),
                    ts_rank(problems.search_document, websearch_to_tsquery('simple', $1)),
                    CASE
@@ -196,12 +196,12 @@ export class CatalogReadService {
             AND problem_entity.visibility = ANY($10::catalog.visibility[])
             AND (
               $1 = ''
-              OR unaccent(problems.canonical_name) ILIKE '%' || unaccent($1) || '%'
+              OR unaccent(problems.presentation_name) ILIKE '%' || unaccent($1) || '%'
               OR problems.search_document @@ websearch_to_tsquery('simple', $1)
               OR concat_ws(' ', problems.grade_system, problems.grade_value) ILIKE '%' || $1 || '%'
               OR word_similarity(
                 unaccent(lower($1)),
-                unaccent(lower(problems.canonical_name))
+                unaccent(lower(problems.presentation_name))
               ) >= 0.3
             )
 
@@ -361,7 +361,7 @@ export class CatalogReadService {
           JOIN catalog.media_assets AS export ON export.id = topos.export_asset_id
           JOIN LATERAL (
             SELECT count(*)::integer AS line_count,
-                   string_agg(problems.canonical_name, ' ' ORDER BY lines.sort_order) AS problem_names,
+                   string_agg(problems.presentation_name, ' ' ORDER BY lines.sort_order) AS problem_names,
                    CASE WHEN count(DISTINCT problems.boulder_entity_id) = 1
                      THEN min(problems.boulder_entity_id::text)::uuid
                      ELSE NULL::uuid
@@ -621,7 +621,7 @@ export class CatalogReadService {
                  visibility, current_version, updated_at
           FROM visible_place_paths
           UNION ALL
-          SELECT entity.id, 'PROBLEM'::text, NULL::text, problem.canonical_name,
+          SELECT entity.id, 'PROBLEM'::text, NULL::text, problem.presentation_name,
                  problem.boulder_entity_id, problem.grade_system, problem.grade_value,
                  NULL::text, NULL::integer, entity.visibility::text,
                  entity.current_version, entity.updated_at

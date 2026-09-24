@@ -22,6 +22,10 @@ describe("migration transaction ownership", () => {
       "014_problem_safety_complete.sql",
       "015_characteristics_and_rockdev_access.sql",
       "016_retire_current_problem_safety.sql",
+      "017_characteristic_star_filter_index.sql",
+      "018_characteristic_numeric_filter_indexes.sql",
+      "019_managed_rockdev_publication.sql",
+      "020_managed_topo_media_evidence.sql",
     ]);
     for (const migration of migrations) {
       expect(sqlForRunnerTransaction(migration.version, migration.sql)).toBe(migration.sql);

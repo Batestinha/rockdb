@@ -1,4 +1,3 @@
-import {CatalogCapabilitiesV4Schema,CatalogProposalEnvelopeV4Schema,requireCatalogCapabilitiesV4,CATALOG_PROPOSAL_V4_CONTRACT,CATALOG_V4_FAMILY_CONTRACTS} from "@topomare/rockdb-contracts";
 import {
   CatalogPlaceKindV2Schema,
   CatalogCapabilitiesV2Schema,
@@ -17,6 +16,11 @@ import {
   CHARACTERISTIC_REGISTRY_SHA256,
   CHARACTERISTIC_REGISTRY_VERSION,
   requireCatalogCapabilitiesV3,
+  CatalogCapabilitiesV4Schema,
+  CatalogProposalEnvelopeV4Schema,
+  CATALOG_PROPOSAL_V4_CONTRACT,
+  CATALOG_V4_FAMILY_CONTRACTS,
+  requireCatalogCapabilitiesV4,
   CatalogProposalReviewSortSchema,
   CatalogProposalSourceSchema,
   CatalogProposalStateSchema,
@@ -27,6 +31,9 @@ import {
   CatalogSortDirectionSchema,
   UuidSchema,
   CharacteristicFilterSchema,
+  CatalogManagedLinkCreateRequestSchema,
+  CatalogManagedRevisionRequestSchema,
+  CatalogManagedDisconnectRequestSchema,
 } from "@topomare/rockdb-contracts";
 import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
 import { z, ZodError } from "zod";
@@ -59,6 +66,7 @@ import { CatalogSourceMediaError, CatalogSourceMediaService } from "./catalog-so
 import { CatalogSourceReadService } from "./catalog-source-read-service.js";
 import { CatalogMediaReadError, type CatalogMediaReader, type CatalogReadableAsset } from "./catalog-media-reader.js";
 import { SourceCopyError, type SourceCopyVerifier } from "./source-copy-verifier.js";
+import {CatalogManagedPublicationError,CatalogManagedPublicationService} from "./managed-publication-service.js";
 
 import { CatalogSearchQuerySchema, CatalogTreeQuerySchema } from "@topomare/rockdb-contracts";
 
@@ -123,6 +131,7 @@ export function createServer(input: {
   const sourceMedia = input.rockingestEvidence ? new CatalogSourceMediaService(input.writePool,
     input.rockingestEvidence, input.catalogMediaObjectImporter, () => new Date(), input.enabledSourceFamilies ?? []) : undefined;
   const publications = new CatalogPublicationService(input.writePool, sourceMedia);
+  const managedPublications=new CatalogManagedPublicationService(input.writePool,input.catalogMediaObjectImporter);
   const catalogRead = new CatalogReadService(input.readPool);
   const sourceRead = new CatalogSourceReadService(input.readPool);
   let activeRasterReads = 0;
@@ -362,7 +371,6 @@ export function createServer(input: {
     await authorize(request,"catalog.propose");
     return capabilitiesV3();
   });
-
   server.get("/v4/catalog/capabilities",async(request,reply)=>{
     reply.header("cache-control","no-store");
     await authorize(request,"catalog.propose");
@@ -422,6 +430,9 @@ export function createServer(input: {
     if(envelope.changes.some(change=>change.entityKind==="PROBLEM"&&change.safety!==undefined)){
       return reply.code(409).send({error:"problem_safety_retired"});
     }
+    if(envelope.changes.some(change=>change.entityKind==="PROBLEM")){
+      return reply.code(426).send({error:"catalog_problem_contract_upgrade_required",minimumProposalVersion:3});
+    }
     if (envelope.changes.some(change => "review" in change) &&
         (authorization.actor.credentialKind !== "BROWSER_SESSION" || !authorization.catalogVisibilities.includes("MEMBERS"))) {
       return reply.code(403).send({ error: "human_member_session_required" });
@@ -448,6 +459,8 @@ export function createServer(input: {
     const envelope=CatalogProposalEnvelopeV3Schema.parse(request.body);
     const authorization=await authorize(request,"catalog.propose");
     if(authorization.actor.topomareUserId!==envelope.submittedByUserId)return reply.code(403).send({error:"submitter_mismatch"});
+    if(envelope.changes.some(change=>change.entityKind==="PROBLEM"))
+      return reply.code(426).send({error:"catalog_problem_contract_upgrade_required",minimumProposalVersion:4});
     if(envelope.changes.some(change=>change.entityKind==="ACCESS_FEATURE")&&
       !authorization.catalogVisibilities.includes("MEMBERS"))return reply.code(403).send({error:"members_required"});
     try{requireCatalogCapabilitiesV3(envelope,capabilitiesV3());}
@@ -606,6 +619,42 @@ export function createServer(input: {
       if (!(error instanceof CatalogPublicationError)) throw error;
       return reply.code(error.code === "proposal_not_found" ? 404 : 409).send({ error: error.code, message: error.message });
     }
+  });
+
+  server.post("/v1/catalog/managed-links",async(request,reply)=>{
+    reply.header("cache-control","no-store");
+    const body=CatalogManagedLinkCreateRequestSchema.parse(request.body);
+    const authorization=await authorize(request,"catalog.publish",{resourceId:body.proposalId});
+    await recordActorSnapshot(input.writePool,authorization.actor);
+    try{const result=await managedPublications.admit(body,authorization.actor.topomareUserId,
+      authorization.actor.providerDecisionId);return reply.code(result.replayed?200:201).send(result);}
+    catch(error){if(!(error instanceof CatalogManagedPublicationError))throw error;
+      return reply.code(error.code==="proposal_not_found"?404:409).send({error:error.code,message:error.message});}
+  });
+
+  server.post("/v1/catalog/managed-links/:linkId/revisions",async(request,reply)=>{
+    reply.header("cache-control","no-store");
+    const {linkId}=z.object({linkId:UuidSchema}).strict().parse(request.params);
+    const body=CatalogManagedRevisionRequestSchema.parse(request.body);
+    if(body.linkId!==linkId)return reply.code(409).send({error:"link_mismatch"});
+    await authorize(request,"catalog.propose");
+    try{const result=await managedPublications.apply(body);
+      return reply.code(result.state==="PAUSED_CONFLICT"?409:result.replayed?200:201).send(result);}
+    catch(error){if(!(error instanceof CatalogManagedPublicationError))throw error;
+      return reply.code(error.code==="link_not_found"?404:error.code==="link_disconnected"?410:409)
+        .send({error:error.code,message:error.message});}
+  });
+
+  server.post("/v1/catalog/managed-links/:linkId/disconnect",async(request,reply)=>{
+    reply.header("cache-control","no-store");
+    const {linkId}=z.object({linkId:UuidSchema}).strict().parse(request.params);
+    const body=CatalogManagedDisconnectRequestSchema.parse(request.body);
+    const authorization=await authorize(request,"catalog.publish",{resourceId:linkId});
+    await recordActorSnapshot(input.writePool,authorization.actor);
+    try{return await managedPublications.disconnect(linkId,body,authorization.actor.topomareUserId,
+      authorization.actor.providerDecisionId);}
+    catch(error){if(!(error instanceof CatalogManagedPublicationError))throw error;
+      return reply.code(error.code==="link_not_found"?404:409).send({error:error.code,message:error.message});}
   });
 
   return server;

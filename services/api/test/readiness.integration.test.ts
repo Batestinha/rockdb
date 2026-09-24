@@ -78,5 +78,5 @@ describe.skipIf(!databaseUrl)("migrated RockDB API boundary", () => {
 
   test("publishes current wall, route and pitch proposals with exact human requests and atomic recovery", async () => {
     await verifyCatalogV2Publication(readPool, writePool);
-  });
+  }, 30_000);
 });

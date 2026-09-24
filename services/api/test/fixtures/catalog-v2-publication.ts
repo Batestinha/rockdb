@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson, CatalogCapabilitiesV2Schema, CatalogCapabilitiesV3Schema,
-  requireCatalogCapabilitiesV3, CatalogSearchPageSchema, CatalogTreePageSchema, CatalogProposalReviewDetailSchema,
+  requireCatalogCapabilitiesV3, requireCatalogCapabilitiesV4, CatalogSearchPageSchema, CatalogTreePageSchema, CatalogProposalReviewDetailSchema,
   CatalogProposalReviewPageSchema, CATALOG_PROPOSAL_V2_CONTRACT, CATALOG_PROPOSAL_V3_CONTRACT,
+  CATALOG_PROPOSAL_V4_CONTRACT, CATALOG_MANAGED_LINK_V1_CONTRACT, CATALOG_MANAGED_REVISION_V1_CONTRACT,
+  CatalogManagedPublicationResponseSchema,
   CHARACTERISTIC_REGISTRY_CONTRACT, CHARACTERISTIC_REGISTRY_SHA256, CHARACTERISTIC_REGISTRY_VERSION,
-  type CatalogProposalChangeV2, type CatalogProposalChangeV3, type CatalogProposalEnvelopeV2,
-  type CatalogProposalEnvelopeV3,
+  type CatalogProposalChangeV2, type CatalogProposalChangeV3, type CatalogProposalChangeV4, type CatalogProposalEnvelopeV2,
+  type CatalogProposalEnvelopeV3, type CatalogProposalEnvelopeV4,
   CatalogCapabilitiesV4Schema, CatalogProposalEnvelopeV4Schema,
   type CatalogPublicationBody } from "@topomare/rockdb-contracts";
 import { rockdevEvidenceBody } from "./rockdev-evidence.js";
@@ -59,8 +61,8 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
     sourceRecordId: change.localRef, sourceVersion: version, idempotencyKey: randomUUID(), submittedByUserId: actorId,
     changes: [change], provenance: [{ kind: "SOURCE_DOCUMENT", reference: `source:${actorId}` }],
   });
-  const envelopeV3 = (change: CatalogProposalChangeV3, version: string): CatalogProposalEnvelopeV3 => ({
-    schemaVersion: 3, contract: CATALOG_PROPOSAL_V3_CONTRACT,
+  const envelopeV4 = (change: CatalogProposalChangeV4, version: string): CatalogProposalEnvelopeV4 => ({
+    schemaVersion: 4, contract: CATALOG_PROPOSAL_V4_CONTRACT,
     characteristicRegistry: { contract: CHARACTERISTIC_REGISTRY_CONTRACT, version: CHARACTERISTIC_REGISTRY_VERSION,
       sha256: CHARACTERISTIC_REGISTRY_SHA256 },
     sourceSystem: "ROCKDEV", sourceRecordId: change.localRef, sourceVersion: version,
@@ -108,10 +110,11 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
       name: "Retired safety fixture problem", visibility: "MEMBERS",
       safety: { fallZone: 2, crashpadCount: 3, sitpadCount: 1 } };
     assert.equal((await post("/v2/catalog/proposals", envelope(retiredSafetyProblem), 409)).error, "problem_safety_retired");
-    const problem: CatalogProposalChangeV2 = { entityKind: "PROBLEM", localRef: ref(),
+    const problem: CatalogProposalChangeV4 = { entityKind: "PROBLEM", localRef: ref(),
       boulder: { kind: "CATALOG", catalogEntityId: boulderId, catalogVersion: 1 },
-      name: "Characteristic fixture problem", visibility: "MEMBERS" };
-    const problemProposal = await submit({ ...envelope(problem), sourceSystem: "ROCKDEV" });
+      name: "Characteristic fixture problem",stableCode:"R000501",description:"Current contract fixture problem.",
+      characteristics:[],visibility: "MEMBERS" };
+    const problemProposal = await post("/v4/catalog/proposals",envelopeV4(problem,"problem:1"),201);
     const problemResult = await publish(problemProposal.id, createDecision(problem.localRef));
     const problemId = problemResult.entities[0].entityId as string;
     assert.deepEqual(CatalogProposalReviewDetailSchema.parse(await get(`/v2/catalog/review/proposals/${problemProposal.id}`))
@@ -122,12 +125,12 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
       { key: "TIDE_DEPENDENT", valueSchemaVersion: 1, resolution: "DIRECT",
         value: { maximumUsableHeightMetres: 1.2, referenceStation: "Cascais", datum: "CHART_DATUM" } },
     ] as const;
-    const characteristicChange: CatalogProposalChangeV3 = { ...problem, targetCatalogEntityId: problemId,
+    const characteristicChange: CatalogProposalChangeV4 = { ...problem, targetCatalogEntityId: problemId,
       baseCatalogVersion: 1, characteristics: [...characteristics] };
-    const v3Capabilities = CatalogCapabilitiesV3Schema.parse(await get("/v3/catalog/capabilities"));
-    const characteristicInput = envelopeV3(characteristicChange, "characteristics:2");
-    requireCatalogCapabilitiesV3(characteristicInput, v3Capabilities);
-    const characteristicProposal = await post("/v3/catalog/proposals", characteristicInput, 201);
+    const v4Capabilities = CatalogCapabilitiesV4Schema.parse(await get("/v4/catalog/capabilities"));
+    const characteristicInput = envelopeV4(characteristicChange, "characteristics:2");
+    requireCatalogCapabilitiesV4(characteristicInput, v4Capabilities);
+    const characteristicProposal = await post("/v4/catalog/proposals", characteristicInput, 201);
     await publish(characteristicProposal.id, { reason: "Publish complete observed characteristics", decisions: [
       { localRef: problem.localRef, action: "UPDATE", targetEntityId: problemId, expectedVersion: 1 }] });
     assert.deepEqual((await readPool.query(`SELECT key,value_schema_version,resolution,payload
@@ -146,9 +149,9 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
     assert.equal(CatalogSearchPageSchema.parse(await get(`/v3/catalog/search?entityKind=PROBLEM&characteristics=${matchingFilters}`)).total, 1);
     const unknownNumeric = encodeURIComponent(JSON.stringify([{ key: "HIGHBALL", minimumKnownHeightMetres: 7 }]));
     assert.equal(CatalogSearchPageSchema.parse(await get(`/v3/catalog/search?entityKind=PROBLEM&characteristics=${unknownNumeric}`)).total, 0);
-    const removal: CatalogProposalChangeV3 = { ...problem, targetCatalogEntityId: problemId, baseCatalogVersion: 2,
+    const removal: CatalogProposalChangeV4 = { ...problem, targetCatalogEntityId: problemId, baseCatalogVersion: 2,
       characteristics: [] };
-    const removalProposal = await post("/v3/catalog/proposals", envelopeV3(removal, "characteristics:3"), 201);
+    const removalProposal = await post("/v4/catalog/proposals", envelopeV4(removal, "characteristics:3"), 201);
     await publish(removalProposal.id, { reason: "Publish explicit complete-set characteristic removal", decisions: [
       { localRef: problem.localRef, action: "UPDATE", targetEntityId: problemId, expectedVersion: 2 }] });
     assert.equal((await readPool.query("SELECT count(*)::int AS n FROM catalog.entity_characteristics WHERE entity_id=$1", [problemId])).rows[0].n, 0);
@@ -176,15 +179,15 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
           { key: "APPROACH_STEEPNESS", valueSchemaVersion: 1, resolution: "DIRECT", value: { stars: 1 } },
         ] },
     ];
-    const accessInput: CatalogProposalEnvelopeV3 = {
-      schemaVersion: 3, contract: CATALOG_PROPOSAL_V3_CONTRACT,
+    const accessInput: CatalogProposalEnvelopeV4 = {
+      schemaVersion: 4, contract: CATALOG_PROPOSAL_V4_CONTRACT,
       characteristicRegistry: { contract: CHARACTERISTIC_REGISTRY_CONTRACT, version: CHARACTERISTIC_REGISTRY_VERSION,
         sha256: CHARACTERISTIC_REGISTRY_SHA256 }, sourceSystem: "ROCKDEV", sourceRecordId: `access:${actorId}`,
       sourceVersion: "access:1", idempotencyKey: randomUUID(), submittedByUserId: actorId, changes: accessChanges,
       provenance: [{ kind: "FIELD_OBSERVATION", reference: `rockdev-access:${actorId}` }],
     };
-    requireCatalogCapabilitiesV3(accessInput, v3Capabilities);
-    const accessProposal = await post("/v3/catalog/proposals", accessInput, 201);
+    requireCatalogCapabilitiesV4(accessInput, v4Capabilities);
+    const accessProposal = await post("/v4/catalog/proposals", accessInput, 201);
     const accessResult = await publish(accessProposal.id, { reason: "Publish shared parking and its observed approach", decisions:
       accessChanges.map(change => ({ localRef: change.localRef, action: "CREATE" as const })) });
     const accessIds = new Map(accessResult.entities.map((entity: { localRef: string; entityId: string }) => [entity.localRef, entity.entityId]));
@@ -306,9 +309,10 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
     const capabilities = CatalogCapabilitiesV2Schema.parse(await get("/v2/catalog/capabilities"));
     assert.deepEqual(capabilities.families.map(item => item.family), ["PLACE","PROBLEM","ROUTE","PITCH","ROCKDEV_TOPO"]);
     await get("/v2/catalog/capabilities", false, 401);
+    const v3Capabilities = CatalogCapabilitiesV3Schema.parse(await get("/v3/catalog/capabilities"));
     // Reuse the provider fixture through the real HTTP adapter and restricted
     // Catalog SQL workflow. The media gateway remains a simulated external service.
-    for (const rockdevVersion of [3, 4] as const) {
+    for (const rockdevVersion of [4] as const) {
     copies = 0;
     source = rockdevEvidenceBody({ schemaVersion: 1, contract: "topomare.rockdev.catalog-evidence.v1", requestId: randomUUID(),
       proposalId: randomUUID(), proposalPayloadSha256: "a".repeat(64), importRequest: { schemaVersion: 1, idempotencyKey: randomUUID(),
@@ -391,7 +395,7 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
     if (selectedInput.schemaVersion === 4) {
       const retained = await readPool.query("SELECT snapshot FROM catalog.entity_versions WHERE proposal_id=$1 ORDER BY entity_id",[rockdevProposal.id]);
       for (const change of selectedInput.changes) assert.deepEqual(retained.rows.find(row=>row.snapshot.change.localRef===change.localRef)?.snapshot.change,change);
-      assert.equal(unassessedRead.results.find(item=>item.id===unassessedProblem.entityId)?.name,"R000123");
+      assert.equal(unassessedRead.results.find(item=>item.id===unassessedProblem.entityId)?.name,"Problem R000123");
       const problem = selectedInput.changes.find(change=>change.entityKind==="PROBLEM")!;
       const changedCode = {...selectedInput,idempotencyKey:randomUUID(),sourceVersion:"fixture:2",changes:[{
         ...problem,stableCode:"R000124",boulder:{kind:"CATALOG",catalogEntityId:publishedBoulder.entityId,catalogVersion:1},
@@ -410,6 +414,77 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
       assert.equal(copies,copyCount);
     }
     }
+    // A V4 acceptance is the sole admission boundary for subsequent managed
+    // source revisions. Exercise it through the real proposal, media and
+    // Catalog transaction before testing the managed relationship rebuild.
+    source = rockdevEvidenceBody({ schemaVersion: 1, contract: "topomare.rockdev.catalog-evidence.v1", requestId: randomUUID(),
+      proposalId: randomUUID(), proposalPayloadSha256: "a".repeat(64), importRequest: { schemaVersion: 1, idempotencyKey: randomUUID(),
+        topos: [{ localRef: "managed-topo", photoRightsStatement: "Managed fixture source photo rights",
+          exportRightsStatement: "Managed fixture drawing rights" }] } }, new Date());
+    const managedSource=source.topos[0]!,managedProblemId=managedSource.lines[0]!.rockdevLineId;
+    const managedProblemRef=`line:${managedProblemId}:problem`;
+    managedSource.localRef="managed-topo";managedSource.lines[0]!.problem={kind:"SOURCE",localRef:managedProblemRef};
+    managedSource.lines[0]!.label="R000777";
+    const managedMapping=managedSource.lines.map(line=>[String(line.sortOrder),line.rockdevLineId,line.semanticLayerId,
+      String(line.drawpileLayerId),line.problem.kind,line.problem.kind==="SOURCE"?line.problem.localRef:line.problem.catalogEntityId,line.label]
+      .map(value=>`${Buffer.byteLength(value,"utf8")}:${value}`).join("|")).join("\n");
+    managedSource.lineMappingSha256=createHash("sha256").update(`TOPOMARE_CATALOG_TOPO_LINE_MAPPING_V1\n${managedMapping}`).digest("hex");
+    managedSource.exportSource.lineMappingSha256=managedSource.lineMappingSha256;
+    const managedInput:CatalogProposalEnvelopeV4={schemaVersion:4,contract:CATALOG_PROPOSAL_V4_CONTRACT,
+      characteristicRegistry:{contract:CHARACTERISTIC_REGISTRY_CONTRACT,version:CHARACTERISTIC_REGISTRY_VERSION,
+        sha256:CHARACTERISTIC_REGISTRY_SHA256},sourceSystem:"ROCKDEV",sourceRecordId:`place:${randomUUID()}`,
+      sourceVersion:"fixture:managed:1",idempotencyKey:randomUUID(),submittedByUserId:actorId,changes:[
+        {entityKind:"PLACE",localRef:"managed-boulder",placeKind:"BOULDER",name:"Managed fixture boulder",aliases:[],
+          visibility:"MEMBERS",characteristics:[]},
+        {entityKind:"PROBLEM",localRef:managedProblemRef,boulder:{kind:"SOURCE",localRef:"managed-boulder"},name:null,
+          stableCode:"R000777",description:"Accepted managed fixture problem description.",visibility:"MEMBERS",characteristics:[]},
+        {entityKind:"TOPO",origin:"ROCKDEV_DRAWPILE",localRef:"managed-topo",photoBlobSha256:managedSource.photoSource.sha256,
+          backgroundPixelSha256:managedSource.photoSource.canonicalPixelSha256,exportBundleSha256:managedSource.exportSource.exportBundleSha256,
+          drawingDocumentId:managedSource.exportSource.drawingDocumentId,drawingExportBundleId:managedSource.exportSource.drawingExportBundleId,
+          visibility:"MEMBERS",lines:managedSource.lines.map(line=>({problem:line.problem,layerId:line.semanticLayerId,label:line.label})),
+          drawingRevision:{drawingRevisionId:randomUUID(),revisionNumber:1,recordingPrefixSha256:"9".repeat(64),
+            snapshotSha256:"8".repeat(64),renderedPngSha256:managedSource.exportSource.sha256,verifiedAt:new Date().toISOString()}},
+      ],provenance:[{kind:"DRAWING_EXPORT",reference:`rockdev-export:${managedSource.exportSource.drawingExportBundleId}`}]};
+    const managedProposal=await post("/v4/catalog/proposals",managedInput,201);
+    const managedMediaRequest={schemaVersion:1,idempotencyKey:randomUUID(),topos:[{localRef:"managed-topo",
+      photoRightsStatement:"Managed fixture source photo rights",exportRightsStatement:"Managed fixture drawing rights"}]};
+    await post(`/v2/catalog/review/proposals/${managedProposal.id}/media-import`,managedMediaRequest,201);
+    const managedPublished=await publish(managedProposal.id,{reason:"Curator accepted exact V4 managed drawing evidence",
+      decisions:managedInput.changes.map(change=>({localRef:change.localRef,action:"CREATE" as const}))});
+    const managedBoulder=managedPublished.entities.find((entity:{localRef:string})=>entity.localRef==="managed-boulder")!;
+    const managedProblem=managedPublished.entities.find((entity:{localRef:string})=>entity.localRef===managedProblemRef)!;
+    const managedTopo=managedPublished.entities.find((entity:{localRef:string})=>entity.localRef==="managed-topo")!;
+    const admitted=CatalogManagedPublicationResponseSchema.parse(await post("/v1/catalog/managed-links",{schemaVersion:1,
+      contract:CATALOG_MANAGED_LINK_V1_CONTRACT,proposalId:managedProposal.id,idempotencyKey:`managed-admit:${randomUUID()}`,
+      drawingDocumentId:managedSource.exportSource.drawingDocumentId,boulderEntityId:managedBoulder.entityId,
+      topoEntityId:managedTopo.entityId,topoVersion:managedTopo.version,visibility:"MEMBERS",
+      problems:[{rockdevProblemId:managedProblemId,stableCode:"R000777",entityId:managedProblem.entityId,version:managedProblem.version}]},201));
+    const createdProblemId=randomUUID();
+    const managedRender=(sha256:string,revisionNumber:number)=>{const drawingRevisionId=randomUUID();return {drawingRevisionId,revisionNumber,
+      source:{kind:"DRAWPILE_REVISION_PNG" as const,drawingDocumentId:managedSource.exportSource.drawingDocumentId,drawingRevisionId,
+        revisionNumber,objectKey:`sha256/${sha256.slice(0,2)}/${sha256}`,sha256,byteSize:managedSource.exportSource.byteSize,
+        mimeType:"image/png" as const,recordingPrefixSha256:"5".repeat(64),snapshotSha256:"4".repeat(64),
+        lineMappingSha256:managedSource.lineMappingSha256}};};
+    const managedRevision={schemaVersion:1,contract:CATALOG_MANAGED_REVISION_V1_CONTRACT,linkId:admitted.linkId,
+      idempotencyKey:`managed-revision:${randomUUID()}`,sourceRevision:"drawing:2:metadata:1",operations:[
+        // Intentionally topo-first: the service must canonicalize relationship
+        // changes before rebuilding the normal Catalog topo relationship.
+        {operation:"TOPO_UPDATE",expectedCatalogVersion:1,render:managedRender("7".repeat(64),2)},
+        {operation:"PROBLEM_CREATE",rockdevProblemId:createdProblemId,boulderEntityId:managedBoulder.entityId,
+          layerId:"managed-layer-2",visibility:"MEMBERS",problemName:null,stableCode:"R000778",grade:null,
+          description:"A newly accepted managed problem.",characteristics:[]},
+      ]};
+    const revised=CatalogManagedPublicationResponseSchema.parse(await post(`/v1/catalog/managed-links/${admitted.linkId}/revisions`,managedRevision,201));
+    assert.equal(revised.topo.version,2);assert.equal(revised.mappings.length,2);
+    assert.equal((await writePool.query("SELECT count(*)::integer count FROM catalog.topo_lines WHERE topo_entity_id=$1",[managedTopo.entityId])).rows[0].count,2);
+    assert.equal((await writePool.query(`SELECT count(*)::integer count FROM catalog.entity_versions
+      WHERE managed_link_id=$1 AND managed_source_revision=$2`,[admitted.linkId,managedRevision.sourceRevision])).rows[0].count,2);
+    assert.equal(CatalogManagedPublicationResponseSchema.parse(await post(`/v1/catalog/managed-links/${admitted.linkId}/revisions`,managedRevision,200)).replayed,true);
+    const managedConflictRequest={...managedRevision,idempotencyKey:`managed-conflict:${randomUUID()}`,sourceRevision:"drawing:3:metadata:1",
+      operations:[{operation:"TOPO_UPDATE",expectedCatalogVersion:1,render:managedRender("6".repeat(64),3)}]};
+    const paused=CatalogManagedPublicationResponseSchema.parse(await post(`/v1/catalog/managed-links/${admitted.linkId}/revisions`,managedConflictRequest,409));
+    assert.equal(paused.state,"PAUSED_CONFLICT");assert.equal(paused.conflict?.actualVersion,2);
+    await post(`/v1/catalog/managed-links/${admitted.linkId}/disconnect`,{mutationId:randomUUID(),reason:"Fixture curator disconnect after conflict"},200);
     denied = true;
     assert.equal((await publish(pitchProposal.id, pitchDecision, 403)).error, "permission_denied");
   } finally { await server.close(); }

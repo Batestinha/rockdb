@@ -58,7 +58,8 @@ describe("RockDB catalog proposal contracts", () => {
       place: { kind: "CATALOG", catalogEntityId: PROPOSAL_ID, catalogVersion: 4 }, name: "Long ridge", visibility: "MEMBERS" };
     const input = { ...base, sourceSystem: "CLIMBING_INGEST", changes: [route] };
     expect(CatalogProposalEnvelopeV2Schema.parse(input)).toEqual(input);
-    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [route, { ...route, localRef: `cluster:${REQUEST_ID}` }] }).success).toBe(false);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [route, { ...route, localRef: `cluster:${REQUEST_ID}` }] }).success).toBe(true);
+    expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [route, route] }).success).toBe(false);
     expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [{ ...route, place: { kind: "CATALOG", catalogEntityId: PROPOSAL_ID } }] }).success).toBe(false);
     expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [{ ...route, gradeValue: "6b" }] }).success).toBe(false);
     expect(CatalogProposalEnvelopeV2Schema.safeParse({ ...input, changes: [{ ...route, localRef: "cluster:------------------------------------" }] }).success).toBe(false);

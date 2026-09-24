@@ -117,7 +117,7 @@ export class HttpCatalogMediaObjectImporter implements CatalogMediaObjectImporte
       receipt.sha256 !== source.sha256 ||
       receipt.byteSize !== source.byteSize ||
       receipt.mimeType !== source.mimeType ||
-      (source.kind !== "DRAWPILE_TOPO_PNG" &&
+      (source.kind !== "DRAWPILE_TOPO_PNG" && source.kind !== "DRAWPILE_REVISION_PNG" &&
         (receipt.width !== source.width ||
           receipt.height !== source.height ||
           receipt.canonicalPixelSha256 !== source.canonicalPixelSha256 ||

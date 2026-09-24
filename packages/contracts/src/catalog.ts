@@ -1,4 +1,3 @@
-import {CatalogProposalEnvelopeV4Schema} from "./catalog-v4.js";
 import { z } from "zod";
 import { CatalogRockingestRasterCopySourceSchema, CatalogSourceTopoChangeV2Schema,
   CatalogPlaceContextChangeV2Schema } from "./source-evidence-v2.js";
@@ -8,6 +7,7 @@ import { CatalogProposalSourceSchema, CatalogProposalStateSchema, CatalogVisibil
   MAX_CATALOG_TOPO_LINES } from "./catalog-shared.js";
 import { CatalogPlaceKindV2Schema, CatalogProblemSafetyV2Schema, CatalogProposalEnvelopeV2Schema, CatalogRouteTypeSchema } from "./catalog-v2.js";
 import {CatalogCharacteristicV3Schema,CatalogProposalEnvelopeV3Schema} from "./catalog-v3.js";
+import {CatalogProposalEnvelopeV4Schema} from "./catalog-v4.js";
 import {RockdevApproachLineStringSchema} from "./rockdev-access.js";
 export * from "./catalog-shared.js";
 import {
@@ -277,6 +277,7 @@ const SafeByteSizeSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEG
 export const CatalogMediaAssetKindSchema = z.enum([
   "ROCKDEV_PHOTO",
   "DRAWPILE_TOPO_PNG",
+  "DRAWPILE_REVISION_PNG",
   "ROCKINGEST_RASTER",
 ]);
 export type CatalogMediaAssetKind = z.infer<typeof CatalogMediaAssetKindSchema>;
@@ -343,9 +344,25 @@ export type CatalogDrawpileTopoCopySource = z.infer<
   typeof CatalogDrawpileTopoCopySourceSchema
 >;
 
+export const CatalogDrawpileRevisionCopySourceSchema = z.object({
+  kind: z.literal("DRAWPILE_REVISION_PNG"),
+  drawingDocumentId: UuidSchema,
+  drawingRevisionId: UuidSchema,
+  revisionNumber: z.number().int().positive().safe(),
+  objectKey: SourceCasObjectKeySchema,
+  sha256: Sha256Schema,
+  byteSize: SafeByteSizeSchema,
+  mimeType: z.literal("image/png"),
+  recordingPrefixSha256: Sha256Schema,
+  snapshotSha256: Sha256Schema,
+  lineMappingSha256: Sha256Schema,
+}).strict();
+export type CatalogDrawpileRevisionCopySource = z.infer<typeof CatalogDrawpileRevisionCopySourceSchema>;
+
 export const CatalogMediaCopySourceSchema = z.discriminatedUnion("kind", [
       CatalogRockdevPhotoCopySourceSchema,
       CatalogDrawpileTopoCopySourceSchema,
+      CatalogDrawpileRevisionCopySourceSchema,
       CatalogRockingestRasterCopySourceSchema,
     ]);
 export type CatalogMediaCopySource = z.infer<typeof CatalogMediaCopySourceSchema>;
@@ -367,7 +384,7 @@ export const CatalogMediaCopyRequestV1Schema = z
       context.addIssue({ code: "custom", path: ["source"], message: "Rockingest copy request must bind one exact source raster and subject" });
     }
     if (
-      request.source.kind === "DRAWPILE_TOPO_PNG" &&
+      ["DRAWPILE_TOPO_PNG", "DRAWPILE_REVISION_PNG"].includes(request.source.kind) &&
       request.source.objectKey !==
         `sha256/${request.source.sha256.slice(0, 2)}/${request.source.sha256}`
     ) {

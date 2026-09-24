@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   canonicalJson,
+  CatalogMediaCopyRequestV1Schema,
   type CatalogMediaCopyReceiptV1,
   type CatalogMediaCopyRequestV1,
 } from "@topomare/rockdb-contracts";
@@ -166,6 +167,26 @@ describe("RockDB catalog media reconciliation", () => {
     )).rejects.toThrow("unplanned copy ledger evidence after PLAN");
   });
 
+  it("recognizes verified managed Drawpile revision ledgers without raster source fields", async () => {
+    const fixture = await createFixture();
+    process.env.ROCKDB_RECONCILIATION_IMAGE_ID = IMAGE_ID;
+    const ledger = await writeCompleteCopyLedger(
+      fixture.root,
+      fixture.orphanSha256,
+      6,
+      "DRAWPILE_REVISION_PNG",
+    );
+    const plan = await createReconciliationPlan(
+      fixture.config,
+      new FakeDatabase(new Set([fixture.referencedSha256])),
+      RUN_ID,
+    );
+    expect(plan.quarantineCandidates[0]).toMatchObject({
+      provenanceStatus: "COMPLETE_UNCHECKPOINTED_COPY_LEDGER",
+      copyLedger: [{ requestId: ledger.request.requestId }],
+    });
+  });
+
   it("resumes a physical move after database rollback without changing sealed evidence", async () => {
     const fixture = await createFixture();
     process.env.ROCKDB_RECONCILIATION_IMAGE_ID = IMAGE_ID;
@@ -301,30 +322,48 @@ function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-async function writeCompleteCopyLedger(root: string, digest: string, byteSize: number) {
-  const request: CatalogMediaCopyRequestV1 = {
-    schemaVersion: 1,
-    requestId: "00000000-0000-4000-8000-000000000101",
-    proposalId: "00000000-0000-4000-8000-000000000102",
-    topoLocalRef: "topo-ledger-test",
-    source: {
-      kind: "ROCKDEV_PHOTO",
+async function writeCompleteCopyLedger(
+  root: string,
+  digest: string,
+  byteSize: number,
+  kind: "ROCKDEV_PHOTO" | "DRAWPILE_REVISION_PNG" = "ROCKDEV_PHOTO",
+) {
+  const source = kind === "ROCKDEV_PHOTO" ? {
+      kind,
       protectedPhotoId: "00000000-0000-4000-8000-000000000103",
       blobId: "00000000-0000-4000-8000-000000000104",
       sourceLocator: {
-        kind: "DIRECT_PROTECTED_UPLOAD",
+        kind: "DIRECT_PROTECTED_UPLOAD" as const,
         uploadId: "00000000-0000-4000-8000-000000000105",
       },
       objectKey: `protected/sha256/${digest.slice(0, 2)}/${digest}`,
       sha256: digest,
       byteSize,
-      mimeType: "image/png",
+      mimeType: "image/png" as const,
       width: 1,
       height: 1,
       canonicalPixelSha256: "b".repeat(64),
       pixelDecoderSha256: "c".repeat(64),
-    },
-  };
+    } : {
+      kind,
+      drawingDocumentId: "00000000-0000-4000-8000-000000000103",
+      drawingRevisionId: "00000000-0000-4000-8000-000000000104",
+      revisionNumber: 1,
+      objectKey: `sha256/${digest.slice(0, 2)}/${digest}`,
+      sha256: digest,
+      byteSize,
+      mimeType: "image/png" as const,
+      recordingPrefixSha256: "d".repeat(64),
+      snapshotSha256: "e".repeat(64),
+      lineMappingSha256: "f".repeat(64),
+    };
+  const request: CatalogMediaCopyRequestV1 = CatalogMediaCopyRequestV1Schema.parse({
+    schemaVersion: 1,
+    requestId: "00000000-0000-4000-8000-000000000101",
+    proposalId: "00000000-0000-4000-8000-000000000102",
+    topoLocalRef: "topo-ledger-test",
+    source,
+  });
   const receiptBody = {
     schemaVersion: 1 as const,
     requestId: request.requestId,

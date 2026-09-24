@@ -425,7 +425,7 @@ export class CatalogProposalReviewService {
               SELECT entities.id,
                      entities.kind::text AS entity_kind,
                      places.place_kind::text AS place_kind,
-                     coalesce(places.canonical_name, problems.canonical_name, routes.canonical_name,
+                     coalesce(places.canonical_name, problems.presentation_name, routes.canonical_name,
                        pitches.canonical_name, source.canonical_name, 'Pitch ' || pitches.pitch_number::text) AS name,
                      routes.route_type, pitches.pitch_number,
                      entities.visibility::text AS visibility,
