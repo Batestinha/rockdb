@@ -3,9 +3,11 @@ import {
   canonicalJson,
   RockdevCatalogEvidenceRequestV1Schema,
   RockdevCatalogEvidenceResponseV1Schema,
+  RockdevPhotoReplacementEvidenceSchema,
   RockdbServiceOriginSchema,
   type CatalogRockdevMediaImportRequestV1,
   type RockdevCatalogEvidenceResponseV1,
+  type RockdevPhotoReplacementEvidence,
 } from "@topomare/rockdb-contracts";
 import { z } from "zod";
 import { readBoundedResponseText } from "./bounded-response.js";
@@ -20,6 +22,7 @@ export interface RockdevEvidenceInput {
 
 export interface RockdevEvidenceProvider {
   load(input: RockdevEvidenceInput): Promise<RockdevCatalogEvidenceResponseV1>;
+  loadReplacement?(replacementId: string, requestSha256: string): Promise<RockdevPhotoReplacementEvidence>;
 }
 
 export class RockdevEvidenceProviderError extends Error {
@@ -130,6 +133,33 @@ export class HttpRockdevEvidenceProvider implements RockdevEvidenceProvider {
     ) {
       throw new RockdevEvidenceProviderError("stale", "Rockdev evidence is stale");
     }
+    return parsed;
+  }
+
+  async loadReplacement(replacementId: string, requestSha256: string): Promise<RockdevPhotoReplacementEvidence> {
+    const requestId=randomUUID();
+    let response:Response;
+    try { response=await this.fetchImplementation(
+      `${this.#origin}/internal/v1/photo-replacements/${encodeURIComponent(replacementId)}/evidence`,{
+        method:"POST",redirect:"error",headers:{authorization:this.#authorization,
+          "content-type":"application/json",accept:"application/json"},
+        body:JSON.stringify({requestId,requestSha256}),signal:AbortSignal.timeout(this.timeoutMs),
+      }); } catch { throw new RockdevEvidenceProviderError("unavailable","Rockdev replacement evidence provider failed"); }
+    if (!response.ok) throw new RockdevEvidenceProviderError("unavailable",
+      `Rockdev replacement evidence provider returned ${response.status}`);
+    let parsed:RockdevPhotoReplacementEvidence;
+    try {const value=await readBoundedResponseText(response,2_097_152);
+      if(response.headers.get("content-type")?.split(";",1)[0]?.trim()!=="application/json")throw new Error("type");
+      parsed=RockdevPhotoReplacementEvidenceSchema.parse(JSON.parse(value));
+    } catch {throw new RockdevEvidenceProviderError("invalid","Rockdev replacement evidence is invalid");}
+    const {evidenceSha256,...body}=parsed;
+    if(parsed.requestId!==requestId||parsed.replacementId!==replacementId||
+      parsed.requestSha256!==requestSha256||evidenceSha256!==createHash("sha256").update(canonicalJson(body)).digest("hex"))
+      throw new RockdevEvidenceProviderError("invalid","Rockdev replacement evidence is not request-bound");
+    const now=this.now().getTime();
+    if(Date.parse(parsed.generatedAt)>now+30_000||Date.parse(parsed.expiresAt)<=now||
+      Date.parse(parsed.expiresAt)-Date.parse(parsed.generatedAt)>this.maximumEvidenceTtlMs)
+      throw new RockdevEvidenceProviderError("stale","Rockdev replacement evidence expired");
     return parsed;
   }
 }

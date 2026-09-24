@@ -5,6 +5,7 @@ import { canonicalJson, CatalogCapabilitiesV2Schema, CatalogCapabilitiesV3Schema
   CatalogProposalReviewPageSchema, CATALOG_PROPOSAL_V2_CONTRACT, CATALOG_PROPOSAL_V3_CONTRACT,
   CATALOG_PROPOSAL_V4_CONTRACT, CATALOG_MANAGED_LINK_V1_CONTRACT, CATALOG_MANAGED_REVISION_V1_CONTRACT,
   CatalogManagedPublicationResponseSchema,
+  CatalogPhotoReplacementReceiptSchema,
   CHARACTERISTIC_REGISTRY_CONTRACT, CHARACTERISTIC_REGISTRY_SHA256, CHARACTERISTIC_REGISTRY_VERSION,
   type CatalogProposalChangeV2, type CatalogProposalChangeV3, type CatalogProposalChangeV4, type CatalogProposalEnvelopeV2,
   type CatalogProposalEnvelopeV3, type CatalogProposalEnvelopeV4,
@@ -26,9 +27,15 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
   const deniedIds: string[] = [];
   const digest = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
   let source: ReturnType<typeof rockdevEvidenceBody> | undefined;
+  let replacementEvidence: ((request: {requestId:string;requestSha256:string}) => object) | undefined;
   let tamperProvider = false, tamperCopy = false, copies = 0;
   const mediaProvider = new HttpRockdevEvidenceProvider("http://rockdev:3100", "isolated-rockdev-evidence-provider-token", 1000, 300000,
-    async (_url, init) => {
+    async (url, init) => {
+      if (String(url).includes("/photo-replacements/")) {
+        assert.ok(replacementEvidence);
+        const body=replacementEvidence(JSON.parse(String(init?.body)));
+        return Response.json({...body,evidenceSha256:digest(body)});
+      }
       assert.ok(source, "core publication must not request media evidence");
       const request = JSON.parse(String(init?.body));
       const body = { ...source, requestId: request.requestId, proposalId: request.proposalId, proposalPayloadSha256: request.proposalPayloadSha256,
@@ -480,10 +487,78 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
     assert.equal((await writePool.query(`SELECT count(*)::integer count FROM catalog.entity_versions
       WHERE managed_link_id=$1 AND managed_source_revision=$2`,[admitted.linkId,managedRevision.sourceRevision])).rows[0].count,2);
     assert.equal(CatalogManagedPublicationResponseSchema.parse(await post(`/v1/catalog/managed-links/${admitted.linkId}/revisions`,managedRevision,200)).replayed,true);
+    const replacementId=randomUUID(),candidatePhotoId=randomUUID(),candidateDrawingId=randomUUID(),
+      replacementRevisionId=randomUUID(),sourcePhotoId=managedSource.photoSource.protectedPhotoId;
+    const replacementRequest={schemaVersion:1,contract:"topomare.rockdb.photo-replacement.v1",
+      replacementId,linkId:admitted.linkId,idempotencyKey:replacementId,sourcePhotoId,candidatePhotoId,
+      sourceDrawingDocumentId:managedSource.exportSource.drawingDocumentId,
+      candidateDrawingDocumentId:candidateDrawingId,sourceSnapshotSha256:"e".repeat(64),
+      expectedTopoVersion:2,drawingRevisionId:replacementRevisionId};
+    let activeReplacementRequest=replacementRequest;
+    const mapped=(await readPool.query<{rockdev_problem_id:string;stable_code:string;
+      problem_entity_id:string;current_version:number;canonical_name:string|null;
+      grade_system:string|null;grade_value:string|null;description:string}>(`
+      SELECT mapping.rockdev_problem_id,mapping.stable_code,mapping.problem_entity_id,
+        entity.current_version,problem.canonical_name,problem.grade_system,
+        problem.grade_value,problem.description
+      FROM catalog.managed_problem_mappings mapping
+      JOIN catalog.entities entity ON entity.id=mapping.problem_entity_id
+      JOIN catalog.problems problem ON problem.entity_id=entity.id
+      WHERE mapping.link_id=$1 ORDER BY mapping.stable_code`,[admitted.linkId])).rows;
+    assert.equal(mapped.length,2);
+    replacementEvidence=({requestId,requestSha256})=>{
+      const now=new Date();
+      const photoSha="b".repeat(64),renderSha="c".repeat(64);
+      return {schemaVersion:1,contract:"topomare.rockdev.photo-replacement-evidence.v1",
+        requestId,replacementId:activeReplacementRequest.replacementId,requestSha256,
+        sourceSnapshotSha256:activeReplacementRequest.sourceSnapshotSha256,
+        sourcePhotoId,candidatePhotoId:activeReplacementRequest.candidatePhotoId,
+        sourceDrawingDocumentId:activeReplacementRequest.sourceDrawingDocumentId,
+        candidateDrawingDocumentId:activeReplacementRequest.candidateDrawingDocumentId,
+        photo:{...managedSource.photoSource,protectedPhotoId:activeReplacementRequest.candidatePhotoId,blobId:randomUUID(),
+          sourceLocator:{kind:"DIRECT_PROTECTED_UPLOAD",uploadId:randomUUID()},
+          objectKey:`protected/sha256/bb/${photoSha}`,sha256:photoSha},
+        render:{drawingRevisionId:replacementRevisionId,revisionNumber:3,
+          verifiedAt:now.toISOString(),source:{kind:"DRAWPILE_REVISION_PNG",
+            drawingDocumentId:candidateDrawingId,drawingRevisionId:replacementRevisionId,
+            revisionNumber:3,objectKey:`sha256/cc/${renderSha}`,sha256:renderSha,byteSize:2048,
+            mimeType:"image/png",recordingPrefixSha256:"5".repeat(64),
+            snapshotSha256:"6".repeat(64),lineMappingSha256:"7".repeat(64)}},
+        problems:mapped.map((item,index)=>({sourceProblemId:item.rockdev_problem_id,
+          candidateProblemId: index===0 ? candidateProblemIdOne : candidateProblemIdTwo,
+          stableCode:item.stable_code,semanticLayerId: index===0 ? semanticLayerIdOne : semanticLayerIdTwo,
+          drawpileLayerId:String(index+1),catalogEntityId:item.problem_entity_id,
+          expectedCatalogVersion:item.current_version,problemName:item.canonical_name,
+          grade:item.grade_system&&item.grade_value ? {system:item.grade_system,value:item.grade_value}:null,
+          description:item.description,characteristics:[],verifiedPixelCount:100+index})),
+        generatedAt:now.toISOString(),expiresAt:new Date(now.getTime()+60_000).toISOString()};
+    };
+    const candidateProblemIdOne=randomUUID(),candidateProblemIdTwo=randomUUID(),
+      semanticLayerIdOne=randomUUID(),semanticLayerIdTwo=randomUUID();
+    tamperCopy=true;
+    assert.equal((await post(`/v4/catalog/managed-links/${admitted.linkId}/photo-replacements`,
+      replacementRequest,409)).error,"media_copy_conflict");
+    assert.equal((await readPool.query<{current_version:number}>(
+      "SELECT current_version FROM catalog.entities WHERE id=$1",[managedTopo.entityId])).rows[0]!.current_version,2);
+    tamperCopy=false;
+    const replacement=CatalogPhotoReplacementReceiptSchema.parse(await post(
+      `/v4/catalog/managed-links/${admitted.linkId}/photo-replacements`,replacementRequest,201));
+    assert.equal(replacement.topoVersion,3);
+    assert.equal(replacement.problems.length,2);
+    assert.equal((await readPool.query<{photo_asset_id:string;drawing_document_id:string}>(`
+      SELECT photo_asset_id,drawing_document_id FROM catalog.topos WHERE entity_id=$1`,
+    [managedTopo.entityId])).rows[0]?.drawing_document_id,candidateDrawingId);
+    assert.equal(CatalogPhotoReplacementReceiptSchema.parse(await post(
+      `/v4/catalog/managed-links/${admitted.linkId}/photo-replacements`,replacementRequest,200)).replayed,true);
+    const staleReplacement={...replacementRequest,replacementId:randomUUID(),idempotencyKey:randomUUID(),
+      candidatePhotoId:randomUUID(),expectedTopoVersion:2};
+    activeReplacementRequest=staleReplacement;
+    assert.equal((await post(`/v4/catalog/managed-links/${admitted.linkId}/photo-replacements`,
+      staleReplacement,409)).error,"link_changed");
     const managedConflictRequest={...managedRevision,idempotencyKey:`managed-conflict:${randomUUID()}`,sourceRevision:"drawing:3:metadata:1",
       operations:[{operation:"TOPO_UPDATE",expectedCatalogVersion:1,render:managedRender("6".repeat(64),3)}]};
-    const paused=CatalogManagedPublicationResponseSchema.parse(await post(`/v1/catalog/managed-links/${admitted.linkId}/revisions`,managedConflictRequest,409));
-    assert.equal(paused.state,"PAUSED_CONFLICT");assert.equal(paused.conflict?.actualVersion,2);
+    assert.equal((await post(`/v1/catalog/managed-links/${admitted.linkId}/revisions`,
+      managedConflictRequest,409)).error,"media_evidence_mismatch");
     await post(`/v1/catalog/managed-links/${admitted.linkId}/disconnect`,{mutationId:randomUUID(),reason:"Fixture curator disconnect after conflict"},200);
     denied = true;
     assert.equal((await publish(pitchProposal.id, pitchDecision, 403)).error, "permission_denied");

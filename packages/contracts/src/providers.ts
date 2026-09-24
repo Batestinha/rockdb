@@ -51,7 +51,7 @@ export const PlatformAuthorizationRequestV1Schema = z
     credential: PlatformRequestCredentialV1Schema,
     permissionKey: z
       .string()
-      .regex(/^(?:catalog(?:[.][a-z][a-z0-9_-]*)+|climbing_ingest[.]review)$/u)
+      .regex(/^(?:catalog(?:[.][a-z][a-z0-9_-]*)+|climbing_ingest[.]review|rockdev[.]topo[.]draw)$/u)
       .max(120),
     resourceType: z.literal("catalog.proposal").optional(),
     resourceId: UuidSchema.optional(),
