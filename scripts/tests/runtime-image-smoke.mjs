@@ -37,8 +37,8 @@ if (role === "api") {
 } else {
   const { readMigrationFiles } = await import("/app/operator/migration-files.js");
   const migrations = await readMigrationFiles();
-  assert.equal(migrations.length, 20);
-  assert.equal(migrations.at(-1).version, "020_managed_topo_media_evidence.sql");
+  assert.equal(migrations.length, 21);
+  assert.equal(migrations.at(-1).version, "021_unnamed_source_climbs.sql");
   const wrapper = await readFile("/app/operator/migrate-and-verify.mjs", "utf8");
   assert.match(wrapper, /await import\("\/app\/operator\/migrate\.js"\)/u);
   assert.match(wrapper, /await import\("\/app\/operator\/verify-migrations\.js"\)/u);
