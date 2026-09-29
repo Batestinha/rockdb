@@ -560,6 +560,24 @@ export async function verifyCatalogV2Publication(readPool: DatabasePool, writePo
     assert.equal((await post(`/v1/catalog/managed-links/${admitted.linkId}/revisions`,
       managedConflictRequest,409)).error,"media_evidence_mismatch");
     await post(`/v1/catalog/managed-links/${admitted.linkId}/disconnect`,{mutationId:randomUUID(),reason:"Fixture curator disconnect after conflict"},200);
+    const unnamedRoute: CatalogProposalChangeV2 = { entityKind: "ROUTE", localRef: ref(), routeType: "SPORT",
+      name: "", place: { kind: "CATALOG", catalogEntityId: wallId, catalogVersion: 1 }, visibility: "PUBLIC" };
+    const unnamedRouteProposal = await submit(envelope(unnamedRoute));
+    const unnamedRoutePublished = await publish(unnamedRouteProposal.id, createDecision(unnamedRoute.localRef));
+    const unnamedRouteId = unnamedRoutePublished.entities[0].entityId as string;
+    assert.equal((await readPool.query("SELECT canonical_name FROM catalog.routes WHERE entity_id=$1", [unnamedRouteId])).rows[0].canonical_name, "");
+    const unnamedRouteSearch = CatalogSearchPageSchema.parse(await get(`/v2/catalog/search?entityKind=ROUTE&ancestorId=${wallId}&q=Unnamed`));
+    assert.equal(unnamedRouteSearch.results.find(item => item.id === unnamedRouteId)?.name, "Unnamed route");
+
+    const unnamedProblem: CatalogProposalChangeV2 = { entityKind: "PROBLEM", localRef: ref(), name: "",
+      boulder: { kind: "CATALOG", catalogEntityId: managedBoulder.entityId, catalogVersion: 1 }, visibility: "MEMBERS" };
+    const unnamedProblemProposal = await submit(envelope(unnamedProblem));
+    const unnamedProblemPublished = await publish(unnamedProblemProposal.id, createDecision(unnamedProblem.localRef));
+    const unnamedProblemId = unnamedProblemPublished.entities[0].entityId as string;
+    assert.deepEqual((await readPool.query("SELECT canonical_name,presentation_name FROM catalog.problems WHERE entity_id=$1", [unnamedProblemId])).rows[0],
+      { canonical_name: "", presentation_name: "Unnamed problem" });
+    const unnamedProblemSearch = CatalogSearchPageSchema.parse(await get(`/v2/catalog/search?entityKind=PROBLEM&ancestorId=${managedBoulder.entityId}&q=Unnamed`));
+    assert.equal(unnamedProblemSearch.results.find(item => item.id === unnamedProblemId)?.name, "Unnamed problem");
     denied = true;
     assert.equal((await publish(pitchProposal.id, pitchDecision, 403)).error, "permission_denied");
   } finally { await server.close(); }

@@ -103,6 +103,8 @@ export const CatalogProposalEnvelopeV3Schema=z.object({schemaVersion:z.literal(3
     if(envelope.changes.filter(change=>change.entityKind==="TOPO").length>MAX_CATALOG_TOPOS_PER_PROPOSAL)
       issue("proposal exceeds the topo batch bound",["changes"]);
     envelope.changes.forEach((change,index)=>{
+      if(change.entityKind==="ROUTE"&&change.name==="")
+        issue("unnamed climbs require Rockingest source evidence",["changes",index,"name"]);
       if((change.targetCatalogEntityId===undefined)!==(change.baseCatalogVersion===undefined))
         issue("catalog target and base version must be supplied together",["changes",index]);
       for(const reference of catalogChangeReferencesV3(change)){

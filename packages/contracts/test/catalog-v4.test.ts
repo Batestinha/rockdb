@@ -22,4 +22,9 @@ describe("Catalog proposal v4",()=>{it("requires immutable problem identity and 
   expect(CatalogProposalEnvelopeV4Schema.parse(envelope()).changes).toHaveLength(3);
   const missing=envelope();delete (missing.changes[2] as {drawingRevision?:unknown}).drawingRevision;
   expect(CatalogProposalEnvelopeV4Schema.safeParse(missing).success).toBe(false);
+});it("keeps Rockdev routes named",()=>{
+  const route={entityKind:"ROUTE",localRef:"route:fixture",routeType:"SPORT",name:"Named route",
+    place:{kind:"CATALOG",catalogEntityId:id("7"),catalogVersion:1},visibility:"MEMBERS"};
+  expect(CatalogProposalEnvelopeV4Schema.safeParse({...envelope(),changes:[route]}).success).toBe(true);
+  expect(CatalogProposalEnvelopeV4Schema.safeParse({...envelope(),changes:[{...route,name:""}]}).success).toBe(false);
 });});
