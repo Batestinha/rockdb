@@ -42,6 +42,12 @@ function envelope(changes: unknown[]) {
 }
 
 describe("Catalog proposal v3 characteristics", () => {
+  it("keeps Rockdev routes named when V2 admits unnamed source climbs", () => {
+    const route={entityKind:"ROUTE",localRef:"route:fixture",routeType:"SPORT",name:"Named route",
+      place:{kind:"CATALOG",catalogEntityId:BOULDER_ID,catalogVersion:1},visibility:"MEMBERS"};
+    expect(CatalogProposalEnvelopeV3Schema.safeParse(envelope([route])).success).toBe(true);
+    expect(CatalogProposalEnvelopeV3Schema.safeParse(envelope([{...route,name:""}])).success).toBe(false);
+  });
   it("binds the advertised registry digest to the exact shared definitions", () => {
     expect(createHash("sha256").update(canonicalJson(CHARACTERISTIC_REGISTRY_DOCUMENT)).digest("hex"))
       .toBe(CHARACTERISTIC_REGISTRY_SHA256);

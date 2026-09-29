@@ -211,7 +211,7 @@ export class CatalogReadService {
           SELECT entity.id,
                  'ROUTE'::text,
                  NULL::text,
-                 route.canonical_name,
+                 coalesce(nullif(route.canonical_name, ''), 'Unnamed route'),
                  route.place_entity_id,
                  place.ancestor_ids || place.id,
                  place.ancestors || jsonb_build_array(jsonb_build_object(
@@ -227,8 +227,8 @@ export class CatalogReadService {
                  entity.current_version,
                  entity.updated_at,
                  CASE WHEN $1 = '' THEN 0::float8 ELSE GREATEST(
-                   similarity(unaccent(lower(route.canonical_name)), unaccent(lower($1))),
-                   word_similarity(unaccent(lower($1)), unaccent(lower(route.canonical_name))),
+                   similarity(unaccent(lower(coalesce(nullif(route.canonical_name, ''), 'Unnamed route'))), unaccent(lower($1))),
+                   word_similarity(unaccent(lower($1)), unaccent(lower(coalesce(nullif(route.canonical_name, ''), 'Unnamed route')))),
                    ts_rank(route.search_document, websearch_to_tsquery('simple', $1)),
                    CASE WHEN concat_ws(' ', route.grade_system, route.grade_value) ILIKE '%' || $1 || '%'
                      THEN 0.8 ELSE 0 END
@@ -239,10 +239,10 @@ export class CatalogReadService {
           WHERE entity.state = 'PUBLISHED'
             AND entity.visibility = ANY($10::catalog.visibility[])
             AND ($1 = ''
-              OR unaccent(route.canonical_name) ILIKE '%' || unaccent($1) || '%'
+              OR unaccent(coalesce(nullif(route.canonical_name, ''), 'Unnamed route')) ILIKE '%' || unaccent($1) || '%'
               OR route.search_document @@ websearch_to_tsquery('simple', $1)
               OR concat_ws(' ', route.grade_system, route.grade_value) ILIKE '%' || $1 || '%'
-              OR word_similarity(unaccent(lower($1)), unaccent(lower(route.canonical_name))) >= 0.3)
+              OR word_similarity(unaccent(lower($1)), unaccent(lower(coalesce(nullif(route.canonical_name, ''), 'Unnamed route')))) >= 0.3)
 
           UNION ALL
 
@@ -254,7 +254,7 @@ export class CatalogReadService {
                  place.ancestor_ids || place.id || route.entity_id,
                  place.ancestors || jsonb_build_array(jsonb_build_object(
                    'id', place.id, 'entityKind', 'PLACE', 'placeKind', place.place_kind, 'name', place.name)) || jsonb_build_array(jsonb_build_object(
-                   'id', route.entity_id, 'entityKind', 'ROUTE', 'name', route.canonical_name)),
+                   'id', route.entity_id, 'entityKind', 'ROUTE', 'name', coalesce(nullif(route.canonical_name, ''), 'Unnamed route'))),
                  pitch.grade_system,
                  pitch.grade_value,
                  nullif(left(btrim(pitch.description), 320), ''),
@@ -630,7 +630,7 @@ export class CatalogReadService {
           JOIN visible_place_paths AS boulder ON boulder.id = problem.boulder_entity_id
           WHERE entity.state = 'PUBLISHED' AND entity.visibility = ANY($4::catalog.visibility[])
           UNION ALL
-          SELECT entity_id, 'ROUTE'::text, NULL::text, canonical_name, place_entity_id,
+          SELECT entity_id, 'ROUTE'::text, NULL::text, coalesce(nullif(canonical_name, ''), 'Unnamed route'), place_entity_id,
                  grade_system, grade_value, route_type, NULL::integer,
                  visibility, current_version, updated_at
           FROM visible_routes

@@ -430,7 +430,10 @@ export function createServer(input: {
     if(envelope.changes.some(change=>change.entityKind==="PROBLEM"&&change.safety!==undefined)){
       return reply.code(409).send({error:"problem_safety_retired"});
     }
-    if(envelope.changes.some(change=>change.entityKind==="PROBLEM")){
+    // Rockdev problem changes use its newer managed contract. Reviewed
+    // Rockingest source facts remain valid V2 evidence, including unnamed
+    // problems whose printed source has no canonical name.
+    if(envelope.sourceSystem!=="CLIMBING_INGEST"&&envelope.changes.some(change=>change.entityKind==="PROBLEM")){
       return reply.code(426).send({error:"catalog_problem_contract_upgrade_required",minimumProposalVersion:3});
     }
     if (envelope.changes.some(change => "review" in change) &&

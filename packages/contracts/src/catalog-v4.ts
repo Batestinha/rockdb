@@ -51,6 +51,8 @@ export const CatalogProposalEnvelopeV4Schema=z.object({schemaVersion:z.literal(4
     if(new Set(targets).size!==targets.length)issue("one proposal cannot target an entity twice",["changes"]);
     if(envelope.changes.filter(change=>change.entityKind==="TOPO").length>MAX_CATALOG_TOPOS_PER_PROPOSAL)issue("proposal exceeds the topo batch bound",["changes"]);
     envelope.changes.forEach((change,index)=>{
+      if(change.entityKind==="ROUTE"&&change.name==="")
+        issue("unnamed climbs require Rockingest source evidence",["changes",index,"name"]);
       if((change.targetCatalogEntityId===undefined)!==(change.baseCatalogVersion===undefined))issue("catalog target and base version must be supplied together",["changes",index]);
       if(change.entityKind==="TOPO"&&(new Set(change.lines.map(line=>line.layerId)).size!==change.lines.length||
         new Set(change.lines.map(line=>line.problem.kind==="SOURCE"?`S:${line.problem.localRef}`:`C:${line.problem.catalogEntityId}`)).size!==change.lines.length))
