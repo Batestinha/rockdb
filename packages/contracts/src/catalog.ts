@@ -8,6 +8,7 @@ import { CatalogProposalSourceSchema, CatalogProposalStateSchema, CatalogVisibil
 import { CatalogPlaceKindV2Schema, CatalogProblemSafetyV2Schema, CatalogProposalEnvelopeV2Schema, CatalogRouteTypeSchema } from "./catalog-v2.js";
 import {CatalogCharacteristicV3Schema,CatalogProposalEnvelopeV3Schema} from "./catalog-v3.js";
 import {CatalogProposalEnvelopeV4Schema} from "./catalog-v4.js";
+import {CatalogProposalEnvelopeV5Schema} from "./catalog-v5.js";
 import {RockdevApproachLineStringSchema} from "./rockdev-access.js";
 export * from "./catalog-shared.js";
 import {
@@ -249,7 +250,7 @@ export const CatalogClimbingIngestIntakeV1Schema = CatalogProposalEnvelopeV1Sche
 // Only retained-history readers accept this union. Writers use an exact
 // endpoint-specific contract.
 export const CatalogStoredProposalEnvelopeSchema = z.union([
-  CatalogProposalEnvelopeV4Schema,CatalogProposalEnvelopeV3Schema,CatalogProposalEnvelopeV2Schema,CatalogProposalEnvelopeV1Schema,
+  CatalogProposalEnvelopeV5Schema,CatalogProposalEnvelopeV4Schema,CatalogProposalEnvelopeV3Schema,CatalogProposalEnvelopeV2Schema,CatalogProposalEnvelopeV1Schema,
 ]);
 export type CatalogStoredProposalEnvelope = z.infer<typeof CatalogStoredProposalEnvelopeSchema>;
 

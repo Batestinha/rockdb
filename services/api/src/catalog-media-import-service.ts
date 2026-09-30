@@ -7,6 +7,7 @@ import {
   CatalogProposalEnvelopeV2Schema,
   CatalogProposalEnvelopeV3Schema,
   CatalogProposalEnvelopeV4Schema,
+  CatalogProposalEnvelopeV5Schema,
   CatalogRockdevMediaImportRequestV1Schema,
   CatalogRockdevMediaImportResultV1Schema,
   RockdevCatalogEvidenceResponseV1Schema,
@@ -16,6 +17,7 @@ import {
   type CatalogProposalEnvelopeV2,
   type CatalogProposalEnvelopeV3,
   type CatalogProposalEnvelopeV4,
+  type CatalogProposalEnvelopeV5,
   type CatalogRockdevMediaImportRequestV1,
   type CatalogRockdevMediaImportResultV1,
   type RockdevCatalogEvidenceResponseV1,
@@ -51,7 +53,7 @@ export class CatalogMediaImportError extends Error {
   }
 }
 
-type RockdevProposalEnvelope = CatalogProposalEnvelopeV2 | CatalogProposalEnvelopeV3 | CatalogProposalEnvelopeV4;
+type RockdevProposalEnvelope = CatalogProposalEnvelopeV2 | CatalogProposalEnvelopeV3 | CatalogProposalEnvelopeV4 | CatalogProposalEnvelopeV5;
 type TopoChange = Extract<
   RockdevProposalEnvelope["changes"][number],
   { entityKind: "TOPO"; origin: "ROCKDEV_DRAWPILE" }
@@ -524,11 +526,12 @@ export class CatalogMediaImportService {
   }
 
   private validateProposal(proposal: ProposalRow): RockdevProposalEnvelope {
-    if (![2, 3, 4].includes(proposal.schema_version)) {
+    if (![2, 3, 4, 5].includes(proposal.schema_version)) {
       throw new CatalogMediaImportError("archived_proposal", "Historical proposals are read-only; submit current changes from the source review.");
     }
     const parsed = proposal.schema_version === 2
       ? CatalogProposalEnvelopeV2Schema.safeParse(proposal.payload)
+      : proposal.schema_version === 5 ? CatalogProposalEnvelopeV5Schema.safeParse(proposal.payload)
       : proposal.schema_version === 4 ? CatalogProposalEnvelopeV4Schema.safeParse(proposal.payload)
       : CatalogProposalEnvelopeV3Schema.safeParse(proposal.payload);
     if (!parsed.success || sha256(canonicalJson(parsed.data)) !== proposal.payload_sha256) {

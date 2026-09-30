@@ -4,11 +4,13 @@ import {
   CatalogProposalEnvelopeV2Schema,
   CatalogProposalEnvelopeV3Schema,
   CatalogProposalEnvelopeV4Schema,
+  CatalogProposalEnvelopeV5Schema,
   CatalogClimbingIngestIntakeV1Schema,
   UuidSchema,
   type CatalogProposalEnvelopeV2,
   type CatalogProposalEnvelopeV3,
   type CatalogProposalEnvelopeV4,
+  type CatalogProposalEnvelopeV5,
   type CatalogProposalEnvelopeV1,
 } from "@topomare/rockdb-contracts";
 import type { PoolClient } from "pg";
@@ -94,6 +96,21 @@ export class CatalogProposalService {
     }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
   }
 
+  async submitV5(
+    envelopeInput:CatalogProposalEnvelopeV5,
+    authorizationDecisionIdInput:string,
+  ):Promise<StoredProposal>{
+    const envelope=CatalogProposalEnvelopeV5Schema.parse(envelopeInput);
+    const authorizationDecisionId=UuidSchema.parse(authorizationDecisionIdInput);
+    const client=await this.pool.connect();
+    try{
+      await client.query("BEGIN");
+      const proposal=await this.storeInTransaction(client,envelope,authorizationDecisionId);
+      await client.query("COMMIT");
+      return proposal;
+    }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+  }
+
   async submitInTransaction(
     client: PoolClient,
     envelopeInput: CatalogProposalEnvelopeV2,
@@ -105,7 +122,7 @@ export class CatalogProposalService {
   }
 
   private async storeInTransaction(client: PoolClient,
-    envelope: CatalogProposalEnvelopeV1 | CatalogProposalEnvelopeV2 | CatalogProposalEnvelopeV3 | CatalogProposalEnvelopeV4,
+    envelope: CatalogProposalEnvelopeV1 | CatalogProposalEnvelopeV2 | CatalogProposalEnvelopeV3 | CatalogProposalEnvelopeV4 | CatalogProposalEnvelopeV5,
     authorizationDecisionId: string): Promise<StoredProposal> {
     const payload = canonicalJson(envelope);
     const payloadSha256 = createHash("sha256").update(payload).digest("hex");

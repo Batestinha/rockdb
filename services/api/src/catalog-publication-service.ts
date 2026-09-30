@@ -7,10 +7,12 @@ import {
   CatalogProposalEnvelopeV2Schema,
   CatalogProposalEnvelopeV3Schema,
   CatalogProposalEnvelopeV4Schema,
+  CatalogProposalEnvelopeV5Schema,
   CatalogProposalEnvelopeV1Schema,
   catalogChangeReferencesV2,
   catalogChangeReferencesV3,
   catalogChangeReferencesV4,
+  catalogChangeReferencesV5,
   CatalogCharacteristicV3Schema,
   UuidSchema,
   type CatalogPublicationRequest,
@@ -18,9 +20,11 @@ import {
   type CatalogProposalEnvelopeV2,
   type CatalogProposalEnvelopeV3,
   type CatalogProposalEnvelopeV4,
+  type CatalogProposalEnvelopeV5,
   type CatalogEntityReferenceV2,
   type CatalogProposalEnvelopeV1,
 } from "@topomare/rockdb-contracts";
+import {publishSharedApproach,SharedApproachPublicationError} from "./catalog-shared-approach-publication.js";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "./database.js";
 import type { CatalogSourceMediaService, PreparedSourceEvidence } from "./catalog-source-media-service.js";
@@ -38,7 +42,7 @@ export class CatalogPublicationError extends Error {
   }
 }
 
-type CurrentEnvelope=CatalogProposalEnvelopeV2|CatalogProposalEnvelopeV3|CatalogProposalEnvelopeV4;
+type CurrentEnvelope=CatalogProposalEnvelopeV2|CatalogProposalEnvelopeV3|CatalogProposalEnvelopeV4|CatalogProposalEnvelopeV5;
 type ProposalChange = CurrentEnvelope["changes"][number];
 type PlaceChange = Extract<ProposalChange, { entityKind: "PLACE" }>;
 type ProblemChange = Extract<ProposalChange, { entityKind: "PROBLEM" }>;
@@ -203,6 +207,9 @@ export class CatalogPublicationService {
       }else if(proposal.schema_version===4){
         const parsed=CatalogProposalEnvelopeV4Schema.safeParse(proposal.payload);
         if(parsed.success)currentEnvelope=parsed.data;
+      }else if(proposal.schema_version===5){
+        const parsed=CatalogProposalEnvelopeV5Schema.safeParse(proposal.payload);
+        if(parsed.success)currentEnvelope=parsed.data;
       }else{
         throw new CatalogPublicationError("archived_proposal", "Historical proposals are read-only; submit current changes from the source review.");
       }
@@ -291,7 +298,9 @@ export class CatalogPublicationService {
         )
         .map((decision) => decision.targetEntityId)
         .sort();
-      const acceptedReferences = envelope.changes.flatMap(change=>envelope.schemaVersion===4
+      const acceptedReferences = envelope.changes.flatMap(change=>envelope.schemaVersion===5
+        ? catalogChangeReferencesV5(change as CatalogProposalEnvelopeV5["changes"][number])
+        : envelope.schemaVersion===4
         ? catalogChangeReferencesV4(change as CatalogProposalEnvelopeV4["changes"][number])
         : envelope.schemaVersion===3
         ? catalogChangeReferencesV3(change as CatalogProposalEnvelopeV3["changes"][number])
@@ -467,7 +476,7 @@ export class CatalogPublicationService {
       }
 
       const accessChanges=envelope.schemaVersion>=3?envelope.changes.filter(
-        (change):change is RockdevAccessChange=>change.entityKind==="ACCESS_FEATURE",
+        (change):change is RockdevAccessChange=>change.entityKind==="ACCESS_FEATURE" && !("paths" in change),
       ):[];
       for(const featureKind of ["PARKING","SECTOR_MARKER","APPROACH"] as const){
         for(const change of accessChanges.filter(item=>item.featureKind===featureKind)){
@@ -517,6 +526,19 @@ export class CatalogPublicationService {
             curatorId,authorizationDecisionId,request.reason,requestSha256,resolvedReferences,originalV1);
           published.set(change.localRef,entity);
         }
+      }
+
+      if(envelope.schemaVersion===5)for(const change of envelope.changes){
+        if(!('paths' in change))continue;
+        const entity=published.get(change.localRef)!;
+        let references:Record<string,string>;
+        try{references=await publishSharedApproach(client,request.proposalId,entity.entityId,entity.version,change,
+            async(reference,kind)=>kind==='SECTOR'
+              ?(await this.resolveReference(client,reference,published,'SECTOR'))!
+              :this.resolveRockdevAccessReference(client,reference,published,kind));}
+        catch(e){if(e instanceof SharedApproachPublicationError)throw new CatalogPublicationError(e.code,e.message);throw e;}
+        await this.recordPublication(client,request.proposalId,envelope,change,decisions.get(change.localRef)!,entity,
+          curatorId,authorizationDecisionId,request.reason,requestSha256,references,originalV1);
       }
 
       for (const change of envelope.changes.filter((item): item is RouteChange => item.entityKind === "ROUTE")) {
@@ -617,7 +639,7 @@ export class CatalogPublicationService {
         const resolvedProblems: Record<string, string> = {};
         for (const [sortOrder, line] of change.lines.entries()) {
           const problemId = await this.resolveProblemReference(client, line.problem, published);
-          if (envelope.schemaVersion === 4 && await this.problemStableCode(client, problemId) !== line.label) {
+          if (envelope.schemaVersion >= 4 && await this.problemStableCode(client, problemId) !== line.label) {
             throw new CatalogPublicationError("problem_stable_code_conflict",
               "Drawpile layer titles must match the accepted immutable problem code");
           }
