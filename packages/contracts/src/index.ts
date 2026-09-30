@@ -13,3 +13,4 @@ export * from "./rockdev-access.js";
 export * from "./catalog-v4.js";
 export * from "./integration-wire.js";
 export * from "./managed-publication.js";
+export * from "./photo-replacement.js";

@@ -33,6 +33,7 @@ import {
   CharacteristicFilterSchema,
   CatalogManagedLinkCreateRequestSchema,
   CatalogManagedRevisionRequestSchema,
+  CatalogPhotoReplacementRequestSchema,
   CatalogManagedDisconnectRequestSchema,
 } from "@topomare/rockdb-contracts";
 import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
@@ -67,6 +68,7 @@ import { CatalogSourceReadService } from "./catalog-source-read-service.js";
 import { CatalogMediaReadError, type CatalogMediaReader, type CatalogReadableAsset } from "./catalog-media-reader.js";
 import { SourceCopyError, type SourceCopyVerifier } from "./source-copy-verifier.js";
 import {CatalogManagedPublicationError,CatalogManagedPublicationService} from "./managed-publication-service.js";
+import {CatalogPhotoReplacementError,CatalogPhotoReplacementService} from "./photo-replacement-service.js";
 
 import { CatalogSearchQuerySchema, CatalogTreeQuerySchema } from "@topomare/rockdb-contracts";
 
@@ -132,6 +134,8 @@ export function createServer(input: {
     input.rockingestEvidence, input.catalogMediaObjectImporter, () => new Date(), input.enabledSourceFamilies ?? []) : undefined;
   const publications = new CatalogPublicationService(input.writePool, sourceMedia);
   const managedPublications=new CatalogManagedPublicationService(input.writePool,input.catalogMediaObjectImporter);
+  const photoReplacements=new CatalogPhotoReplacementService(input.writePool,
+    input.catalogMediaObjectImporter,input.rockdevEvidence);
   const catalogRead = new CatalogReadService(input.readPool);
   const sourceRead = new CatalogSourceReadService(input.readPool);
   let activeRasterReads = 0;
@@ -643,6 +647,20 @@ export function createServer(input: {
     catch(error){if(!(error instanceof CatalogManagedPublicationError))throw error;
       return reply.code(error.code==="link_not_found"?404:error.code==="link_disconnected"?410:409)
         .send({error:error.code,message:error.message});}
+  });
+
+  server.post("/v4/catalog/managed-links/:linkId/photo-replacements",async(request,reply)=>{
+    reply.header("cache-control","no-store");
+    const {linkId}=z.object({linkId:UuidSchema}).strict().parse(request.params);
+    const body=CatalogPhotoReplacementRequestSchema.parse(request.body);
+    if(body.linkId!==linkId)return reply.code(409).send({error:"link_mismatch"});
+    const authorization=await authorize(request,"rockdev.topo.draw");
+    await recordActorSnapshot(input.writePool,authorization.actor);
+    try{const receipt=await photoReplacements.replace(body,authorization.actor.topomareUserId,
+      authorization.actor.providerDecisionId);
+      return reply.code(receipt.replayed?200:201).send(receipt);}
+    catch(error){if(!(error instanceof CatalogPhotoReplacementError))throw error;
+      return reply.code(error.code==="link_not_found"?404:409).send({error:error.code,message:error.message});}
   });
 
   server.post("/v1/catalog/managed-links/:linkId/disconnect",async(request,reply)=>{
