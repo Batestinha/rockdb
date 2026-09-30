@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg,{type PoolClient} from 'pg';
 import {describe,expect,it} from 'vitest';
-import {CatalogProposalEnvelopeV5Schema,CatalogCapabilitiesV5Schema,CatalogSectorAccessV4Schema,CHARACTERISTIC_REGISTRY_CONTRACT,
+import {CatalogProposalEnvelopeV5Schema,CatalogCapabilitiesV5Schema,CatalogSectorAccessV4Schema,CatalogPublicationReceiptV1Schema,canonicalJson,CHARACTERISTIC_REGISTRY_CONTRACT,
   CHARACTERISTIC_REGISTRY_VERSION,CHARACTERISTIC_REGISTRY_SHA256,approachLength,type CatalogProposalEnvelopeV5} from '@topomare/rockdb-contracts';
 import {createServer} from '../src/server.js';
 import type {DatabasePool} from '../src/database.js';
@@ -21,8 +21,9 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
     };
     const scoped={query,release:()=>undefined} as unknown as PoolClient;
     const pool={query:client.query.bind(client),connect:async()=>scoped} as unknown as DatabasePool;
-    const actor=randomUUID(),headers={cookie:'topomare-session=synthetic-shared-test',host:'catalog.example.invalid',origin:'https://catalog.example.invalid','x-topomare-csrf':'synthetic-csrf'};
-    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:async()=>({actor:{topomareUserId:actor,
+    const actor=randomUUID();let credentialActor=actor;
+    const headers={cookie:'topomare-session=synthetic-shared-test',host:'catalog.example.invalid',origin:'https://catalog.example.invalid','x-topomare-csrf':'synthetic-csrf'};
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:async()=>({actor:{topomareUserId:credentialActor,
       displayName:'Synthetic curator',credentialKind:'BROWSER_SESSION',providerDecisionId:randomUUID(),providerDecisionSha256:createHash('sha256').update(randomUUID()).digest('hex')},catalogVisibilities:['MEMBERS','PUBLIC'],
       scope:{resourceType:'catalog.proposal',allowAll:true,allowedResourceIds:[],deniedResourceIds:[]}})},
       rockdevEvidence:{load:async()=>{throw Error('Approach-only proposals need no unrelated topo draft');}},
@@ -53,8 +54,19 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
       const input=envelope(),proposal=await post('/v5/catalog/proposals',input,201);
       expect((await client.query('SELECT count(*)::int n FROM catalog.shared_approaches')).rows[0]!.n).toBe(0);
       expect((await post('/v5/catalog/proposals',input,200)).id).toBe(proposal.id);
+      const pending=await server.inject({method:'GET',url:`/v5/catalog/proposals/${proposal.id}/publication`,headers});
+      expect(pending.statusCode,pending.body).toBe(409);expect(pending.json().error).toBe('publication_pending');
       const decisions=input.changes.map(c=>({localRef:c.localRef,action:'CREATE'}));
       const result=await post(`/v2/catalog/proposals/${proposal.id}/publish`,{reason:'Synthetic human review of all owners',decisions},201);
+      const receiptRead=await server.inject({method:'GET',url:`/v5/catalog/proposals/${proposal.id}/publication`,headers});
+      expect(receiptRead.statusCode,receiptRead.body).toBe(200);expect(receiptRead.headers['cache-control']).toBe('no-store');
+      const receipt=CatalogPublicationReceiptV1Schema.parse(receiptRead.json());
+      expect(receipt.payloadSha256).toBe(createHash('sha256').update(canonicalJson(input)).digest('hex'));
+      expect(receipt.result).toEqual({proposalId:proposal.id,entities:result.entities});
+      expect(receipt.resultSha256).toBe(createHash('sha256').update(canonicalJson(receipt.result)).digest('hex'));
+      credentialActor=randomUUID();
+      expect((await server.inject({method:'GET',url:`/v5/catalog/proposals/${proposal.id}/publication`,headers})).statusCode).toBe(404);
+      credentialActor=actor;
       const ids=new Map<string,string>(result.entities.map((e:{localRef:string;entityId:string})=>[e.localRef,e.entityId]));
       expect((await post(`/v2/catalog/proposals/${proposal.id}/publish`,{reason:'Synthetic human review of all owners',decisions},200)).entities).toEqual(result.entities);
       expect((await client.query('SELECT count(*)::int n FROM catalog.shared_approaches')).rows[0]!.n).toBe(1);

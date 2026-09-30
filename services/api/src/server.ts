@@ -58,6 +58,7 @@ import {
   CatalogPublicationService,
 } from "./catalog-publication-service.js";
 import {readSectorApproaches} from "./catalog-shared-approach-read.js";
+import {readPublicationReceipt,PublicationReceiptReadError} from './catalog-publication-receipt.js';
 import { CatalogReadService } from "./catalog-read-service.js";
 import type { DatabasePool } from "./database.js";
 import {
@@ -537,6 +538,19 @@ export function createServer(input: {
       return reply.code(stored.created?201:200).send(stored);
     }catch(error){
       if(error instanceof ProposalConflictError)return reply.code(409).send({error:"idempotency_conflict"});
+      throw error;
+    }
+  });
+
+  server.get('/v5/catalog/proposals/:proposalId/publication',async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    const {proposalId}=CatalogProposalParamsSchema.parse(request.params);
+    const authorization=await authorize(request,'catalog.propose',{resourceId:proposalId});
+    try {
+      const receipt=await readPublicationReceipt(input.readPool,proposalId,authorization.actor.topomareUserId);
+      return receipt??reply.code(404).send({error:'proposal_not_found'});
+    }catch(error){
+      if(error instanceof PublicationReceiptReadError)return reply.code(409).send({error:error.code});
       throw error;
     }
   });
