@@ -14,6 +14,7 @@ import {
   type CharacteristicFilter,
 } from "@topomare/rockdb-contracts";
 import type { DatabasePool } from "./database.js";
+import {sharedApproachPathFilterSql} from "./catalog-shared-approach-read.js";
 import { visibleSourcePresentationsSql } from "./catalog-source-visibility.js";
 
 export interface CatalogSearchInput {
@@ -459,7 +460,7 @@ export class CatalogReadService {
             AND ($5::uuid IS NULL OR $5 = ANY(ancestor_ids))
             AND NOT EXISTS (
               SELECT 1 FROM jsonb_array_elements($11::jsonb) filter(value)
-              WHERE NOT EXISTS (
+              WHERE filter.value->>'key' NOT IN('APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY') AND NOT EXISTS (
                 SELECT 1 FROM catalog.entity_characteristics characteristic
                 WHERE characteristic.entity_id=searchable.id AND characteristic.key=filter.value->>'key'
                   AND (NOT (filter.value ? 'acceptedStars') OR characteristic.payload->>'stars' IN
@@ -473,6 +474,7 @@ export class CatalogReadService {
                         (filter.value->>'usableAtHeightMetres')::float8))
               )
             )
+            AND ${sharedApproachPathFilterSql("$11","$10")}
         ), page AS (
           SELECT *
           FROM filtered

@@ -6,6 +6,7 @@ export * from "./catalog-v3.js";
 export * from "./catalog-v4.js";
 export * from "./catalog-v5.js";
 export * from "./catalog-access-v4.js";
+export * from "./catalog-sector-access-v4.js";
 export * from "./approach-network.js";
 export * from "./common.js";
 export * from "./providers.js";

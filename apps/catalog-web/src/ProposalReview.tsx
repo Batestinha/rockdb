@@ -221,6 +221,24 @@ function ChangeMetadata({
       </Descriptions>
     );
   }
+  if(change.entityKind==='ACCESS_FEATURE'&&'paths' in change){
+    return <Space direction="vertical" style={{width:'100%'}}>
+      <Descriptions size="small" column={{xs:1,md:2}}>
+        <Descriptions.Item label="Feature">Shared Sector approach</Descriptions.Item>
+        <Descriptions.Item label="Parking">{sourceReference(change.parking)}</Descriptions.Item>
+        <Descriptions.Item label="Owning Sectors">{change.owners.length}</Descriptions.Item>
+        <Descriptions.Item label="Reusable segments">{change.segments.length}</Descriptions.Item>
+      </Descriptions>
+      {change.owners.map(owner=>{const path=change.paths.find(p=>p.pathId===owner.pathId)!;
+        return <Card size="small" key={owner.pathId} title={sourceReference(owner.sector)}>
+          <Space wrap><Tag>{owner.preferenceTier===null?'Unranked':`Preference tier ${owner.preferenceTier}`}</Tag>
+            <Tag>{Math.round(path.distanceMetres)} m</Tag><Typography.Text>Arrival: {sourceReference(path.entryPoint)}</Typography.Text></Space>
+          <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{path.notes}</Typography.Paragraph>
+          <Space wrap>{path.characteristics.map(c=><Tag key={c.key} {...(c.status==='NEEDS_REVIEW'?{color:'orange'}:{})}>
+            {c.key==='APPROACH_STEEPNESS'?'Steepness':'Safety'}: {c.value.stars}{c.status==='NEEDS_REVIEW'?' · Geometry needs review':''}</Tag>)}</Space>
+        </Card>;})}
+    </Space>;
+  }
   if(change.entityKind==="ACCESS_FEATURE"){
     return <Descriptions size="small" column={{xs:1,md:2}}>
       <Descriptions.Item label="Feature">{change.featureKind}</Descriptions.Item>

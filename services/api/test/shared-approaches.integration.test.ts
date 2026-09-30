@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg,{type PoolClient} from 'pg';
 import {describe,expect,it} from 'vitest';
-import {CatalogProposalEnvelopeV5Schema,CatalogCapabilitiesV5Schema,CHARACTERISTIC_REGISTRY_CONTRACT,
+import {CatalogProposalEnvelopeV5Schema,CatalogCapabilitiesV5Schema,CatalogSectorAccessV4Schema,CHARACTERISTIC_REGISTRY_CONTRACT,
   CHARACTERISTIC_REGISTRY_VERSION,CHARACTERISTIC_REGISTRY_SHA256,approachLength,type CatalogProposalEnvelopeV5} from '@topomare/rockdb-contracts';
 import {createServer} from '../src/server.js';
 import type {DatabasePool} from '../src/database.js';
@@ -42,8 +42,8 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
         {entityKind:'ACCESS_FEATURE',featureKind:'APPROACH',localRef:'approach',name:'Shared approach',visibility:'MEMBERS',approachId,parking:ref('parking'),identityRevision:1,membershipRevision:1,
           segments:[{segmentId:trunk,revision:1,sections:[{mode:'FREE',coordinates:[start,fork]}]},
             {segmentId:branchA,revision:1,sections:[{mode:'FREE',coordinates:[fork,a]}]},{segmentId:branchB,revision:1,sections:[{mode:'FREE',coordinates:[fork,b]}]}],
-          paths:[{pathId:pathA,entryPoint:ref('entry-a'),segmentIds:[trunk,branchA],geometryRevision:1,notesRevision:1,characteristicsRevision:1,coordinates:[start,fork,a],distanceMetres:approachLength([start,fork,a]),notes:'First branch',characteristics:[]},
-            {pathId:pathB,entryPoint:ref('entry-b'),segmentIds:[trunk,branchB],geometryRevision:1,notesRevision:1,characteristicsRevision:1,coordinates:[start,fork,b],distanceMetres:approachLength([start,fork,b]),notes:'Second branch',characteristics:[]}],
+          paths:[{pathId:pathA,entryPoint:ref('entry-a'),segmentIds:[trunk,branchA],geometryRevision:1,notesRevision:1,characteristicsRevision:1,coordinates:[start,fork,a],distanceMetres:approachLength([start,fork,a]),notes:'First branch',characteristics:[{key:'APPROACH_SAFETY',valueSchemaVersion:1,value:{stars:2},geometryRevision:1,status:'ACTIVE',observedAt:'2026-09-30T00:00:00Z',actorUserId:actor},{key:'APPROACH_STEEPNESS',valueSchemaVersion:1,value:{stars:1},geometryRevision:1,status:'ACTIVE',observedAt:'2026-09-30T00:00:00Z',actorUserId:actor}]},
+            {pathId:pathB,entryPoint:ref('entry-b'),segmentIds:[trunk,branchB],geometryRevision:1,notesRevision:1,characteristicsRevision:1,coordinates:[start,fork,b],distanceMetres:approachLength([start,fork,b]),notes:'Second branch',characteristics:[{key:'APPROACH_STEEPNESS',valueSchemaVersion:1,value:{stars:3},geometryRevision:1,status:'ACTIVE',observedAt:'2026-09-30T00:00:00Z',actorUserId:actor}]}],
           owners:[{sector:ref('sector-a'),pathId:pathA,membershipRevision:1,preferenceTier:2,preferenceRevision:3},
             {sector:ref('sector-b'),pathId:pathB,membershipRevision:1,preferenceTier:null,preferenceRevision:1}],provenance:{source:'MANUAL'}}],
       provenance:[{kind:'FIELD_OBSERVATION',reference:'synthetic-walking-path'}]});
@@ -64,6 +64,18 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
       expect(owners.find(o=>o.sector_entity_id===ids.get('sector-b'))!.preference_tier).toBeNull();
       const accepted=(await client.query<{published_change:unknown}>(`SELECT published_change FROM catalog.shared_approaches WHERE entity_id=$1`,[ids.get('approach')])).rows[0]!;
       expect(accepted.published_change).toEqual(input.changes.find(c=>'paths' in c));
+      const read=await server.inject({method:'GET',url:`/v5/catalog/sectors/${ids.get('sector-a')}/access`,headers});
+      expect(read.statusCode,read.body).toBe(200);const access=CatalogSectorAccessV4Schema.parse(read.json());
+      expect(access.approaches).toHaveLength(1);const roundTrip=access.approaches[0]!;
+      expect(roundTrip.approach.approachId).toBe(approachId);expect(roundTrip.parking.geometry.coordinates).toEqual(start);
+      expect(roundTrip.approach.paths.map(p=>p.segmentIds[0])).toEqual([trunk,trunk]);
+      expect(roundTrip.preferredSectorIds).toEqual([ids.get('sector-a')]);
+      expect(roundTrip.approach.owners.find(o=>o.pathId===pathB)!.preferenceTier).toBeNull();
+      const search=async(filters:unknown)=>{const response=await server.inject({method:'GET',headers,
+        url:`/v3/catalog/search?characteristics=${encodeURIComponent(JSON.stringify(filters))}`});
+        expect(response.statusCode,response.body).toBe(200);return response.json().results as Array<{id:string}>;};
+      expect(await search([{key:'APPROACH_SAFETY',acceptedStars:[2]},{key:'APPROACH_STEEPNESS',acceptedStars:[3]}])).toEqual([]);
+      expect((await search([{key:'APPROACH_SAFETY',acceptedStars:[2]},{key:'APPROACH_STEEPNESS',acceptedStars:[1]}])).map(p=>p.id)).toEqual([ids.get('sector-a')]);
       const original=input.changes.find(c=>'paths' in c)!;if(!('paths' in original))throw Error('Shared fixture missing');
       const update=structuredClone(original);update.targetCatalogEntityId=ids.get('approach')!;update.baseCatalogVersion=1;update.parking=canonical(ids.get('parking')!);
       update.paths.forEach(p=>{p.entryPoint=canonical(ids.get(p.pathId===pathA?'entry-a':'entry-b')!);});
@@ -79,6 +91,16 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
       const denied=await post(`/v2/catalog/proposals/${conflicting.id}/publish`,{reason:'Synthetic conflicting note',decisions:[{localRef:'approach',action:'UPDATE',targetEntityId:ids.get('approach'),expectedVersion:2}]},409);
       expect(denied.error).toBe('component_revision_conflict');
       expect((await client.query('SELECT current_version FROM catalog.entities WHERE id=$1',[ids.get('approach')])).rows[0]!.current_version).toBe(2);
+      const legacy={entityKind:'ACCESS_FEATURE',featureKind:'APPROACH',localRef:'approach',name:'Legacy replacement',visibility:'MEMBERS',
+        targetCatalogEntityId:ids.get('approach'),baseCatalogVersion:2,parking:canonical(ids.get('parking')!),
+        destination:{kind:'SECTOR_ACCESS_POINT',accessPoint:canonical(ids.get('entry-a')!)},geometry:{type:'LineString',coordinates:[start,fork,a]},
+        direction:'BOTH',distanceMetres:approachLength([start,fork,a]),provenance:{source:'MANUAL'},
+        characteristics:[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:{stars:3,distanceMetres:approachLength([start,fork,a])}}]};
+      const old=await post('/v4/catalog/proposals',{...input,schemaVersion:4,contract:'topomare.rockdb.catalog-proposal.v4',
+        idempotencyKey:randomUUID(),sourceVersion:'legacy-fenced',changes:[legacy]},201);
+      expect((await post(`/v2/catalog/proposals/${old.id}/publish`,{reason:'Synthetic legacy replacement rejection',
+        decisions:[{localRef:'approach',action:'UPDATE',targetEntityId:ids.get('approach'),expectedVersion:2}]},409)).error).toBe('shared_approach_contract_required');
+
     }finally{await server.close();await client.query('ROLLBACK');client.release();await raw.end();}
   },30_000);
 });

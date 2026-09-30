@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { catalogRequest } from "./catalog-request.js";
+import {SectorApproaches} from './SectorApproaches.js';
 import { ProposalReview } from "./ProposalReview.js";
 import {CharacteristicTags} from "./Characteristics.js";
 import { SourceEvidenceView } from "./SourceEvidence.js";
@@ -227,6 +228,7 @@ function BrowseView({ onSearchWithin }: { onSearchWithin: (scope: SearchScope) =
         <Typography.Title level={3}>{selected.name}</Typography.Title>
         <CharacteristicTags values={selected.characteristics}/>
       </section> : null}
+      {selected?.entityKind==='PLACE'&&selected.placeKind==='SECTOR'?<SectorApproaches key={selected.id} sectorId={selected.id}/>:null}
     </>
   );
 }

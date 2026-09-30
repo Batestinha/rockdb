@@ -57,6 +57,7 @@ import {
   CatalogPublicationError,
   CatalogPublicationService,
 } from "./catalog-publication-service.js";
+import {readSectorApproaches} from "./catalog-shared-approach-read.js";
 import { CatalogReadService } from "./catalog-read-service.js";
 import type { DatabasePool } from "./database.js";
 import {
@@ -359,6 +360,13 @@ export function createServer(input: {
   };
   server.get("/v2/catalog/search",catalogSearchHandler);
   server.get("/v3/catalog/search",catalogSearchHandler);
+  server.get('/v5/catalog/sectors/:sectorId/access',async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    const {sectorId}=z.object({sectorId:UuidSchema}).strict().parse(request.params);
+    const visible=await optionalReadVisibilities(request);
+    const result=await readSectorApproaches(input.readPool,sectorId,visible);
+    return result??reply.code(404).send({error:'sector_not_found'});
+  });
 
   const catalogTreeHandler=async(request:FastifyRequest,reply:FastifyReply)=>{
     reply.header("cache-control", "no-store");

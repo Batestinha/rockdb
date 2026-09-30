@@ -994,8 +994,9 @@ export class CatalogPublicationService {
   }
 
   private async assertRockdevFeatureKind(client:PoolClient,entityId:string,featureKind:RockdevAccessChange["featureKind"]){
-    const row=(await client.query<{feature_kind:string}>(
-      "SELECT feature_kind FROM catalog.rockdev_access_features WHERE entity_id=$1 FOR UPDATE",[entityId])).rows[0];
+    const row=(await client.query<{feature_kind:string;shared_schema_version:number|null}>(
+      "SELECT feature_kind,shared_schema_version FROM catalog.rockdev_access_features WHERE entity_id=$1 FOR UPDATE",[entityId])).rows[0];
+    if(featureKind==="APPROACH"&&row?.shared_schema_version===4)throw new CatalogPublicationError("shared_approach_contract_required","Shared approaches require Catalog v5 and all Sector paths; a legacy route cannot replace them.");
     if(row?.feature_kind!==featureKind)throw new CatalogPublicationError("target_not_publishable",
       "Rockdev access feature kind cannot change");
   }
