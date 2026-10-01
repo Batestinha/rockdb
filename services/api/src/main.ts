@@ -8,6 +8,7 @@ import { createServer } from "./server.js";
 import { HttpRockingestEvidenceProvider } from "./rockingest-evidence-provider.js";
 import { HttpCatalogMediaReader } from "./catalog-media-reader.js";
 import { HttpSourceCopyVerifier } from "./source-copy-verifier.js";
+import {HttpApprovedDeliveryVerifier,HttpApprovedSourceProofVerifier} from './approved-fact-delivery.js';
 
 const config = await loadConfig();
 const readPool = createDatabasePool(config.databaseUrl);
@@ -38,6 +39,10 @@ const server = createServer({
   readPool,
   writePool,
   platformAuthorization,
+  ...(config.approvedDeliveryToken?{approvedDelivery:{token:config.approvedDeliveryToken,
+    verifier:new HttpApprovedDeliveryVerifier(config.platformProvider.origin,platformAccessToken,config.providerTimeoutMs),
+    sourceProof:new HttpApprovedSourceProofVerifier(config.rockingestEvidenceProvider!.origin,config.rockingestEvidenceProvider!.token,config.providerTimeoutMs),
+    sourceCopy:new HttpSourceCopyVerifier(config.media.origin,config.media.token)}}:{}),
   rockdevEvidence,
   catalogMediaObjectImporter,
   catalogMediaReader: new HttpCatalogMediaReader(config.media.origin, config.media.token),

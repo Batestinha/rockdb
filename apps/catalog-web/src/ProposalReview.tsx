@@ -54,6 +54,7 @@ import {
   publishProposal,
   searchCatalogMergeTargets,
 } from "./proposal-review-api.js";
+import {ApprovedSources} from './ApprovedSources.js';
 import { problemSafetyItems } from "./ProblemSafety.js";
 import {CharacteristicTags} from "./Characteristics.js";
 import { catalogRequest } from "./catalog-request.js";
@@ -1073,7 +1074,10 @@ export function ProposalReview({
   onSelect: (proposalId: string) => void;
   onBack: () => void;
 }) {
+  const [sourceFacts,setSourceFacts]=useState(false);
   return proposalId
     ? <ProposalDetail proposalId={proposalId} onBack={onBack} />
-    : <ReviewQueue onSelect={onSelect} />;
+    : <><Space style={{marginBottom:16}}><Button type={!sourceFacts?'primary':'default'} onClick={()=>setSourceFacts(false)}>Publication proposals</Button>
+      <Button type={sourceFacts?'primary':'default'} onClick={()=>setSourceFacts(true)}>Approved source facts</Button></Space>
+      {sourceFacts?<ApprovedSources onProposal={onSelect}/>:<ReviewQueue onSelect={onSelect}/>}</>;
 }

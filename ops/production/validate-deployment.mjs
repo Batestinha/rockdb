@@ -13,6 +13,7 @@ const heavyComposePath = resolve(productionDirectory, "compose.heavy.yaml");
 const sourceComposePath = resolve(productionDirectory, "compose.source-evidence.yaml");
 const sourceFlags = ["ROCKDB_ENABLE_ROCKINGEST_TOPO", "ROCKDB_ENABLE_ACCESS_FEATURE", "ROCKDB_ENABLE_ACCESS_MAP", "ROCKDB_ENABLE_PLACE_CONTEXT"];
 const sourceSecrets = new Map([
+  ["ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE", 62006],
   ["ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE", 62006],
   ["ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE", 62011],
   ["ROCKDB_ROCKINGEST_PROVIDER_CA_FILE", 0],
@@ -160,11 +161,13 @@ export function validateSourceEvidenceBoundary(model, environment) {
   }
   invariant(api?.environment?.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN === requireEnvironment(environment, "ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN") &&
     api?.environment?.ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE === "/run/secrets/rockingest-evidence-token", "source_evidence_api_binding_invalid");
+  invariant(api?.environment?.ROCKDB_APPROVED_DELIVERY_TOKEN_FILE === "/run/secrets/approved-delivery-token", "approved_delivery_api_binding_invalid");
   invariant(copy?.environment?.ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN === requireEnvironment(environment, "ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN") &&
     copy?.environment?.ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE === "/run/secrets/rockingest-source-token", "source_evidence_copy_binding_invalid");
   for (const [name, key, service, uid, target] of [
     ["rockingest_evidence_token", "ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE", "api", "62006", "rockingest-evidence-token"],
     ["rockingest_source_token", "ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE", "media-copy", "62011", "rockingest-source-token"],
+    ["approved_delivery_token", "ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE", "api", "62006", "approved-delivery-token"],
   ]) {
     invariant(model.secrets?.[name]?.file === requireEnvironment(environment, key), `source_secret_file_invalid:${name}`);
     const bindings = (model.services?.[service]?.secrets ?? []).filter(secret => secret.source === name);

@@ -1,6 +1,7 @@
 export * from "./canonical-json.js";
 export * from "./characteristics.js";
 export * from "./catalog.js";
+export * from './approved-facts.js';
 export * from "./catalog-v2.js";
 export * from "./catalog-v3.js";
 export * from "./catalog-v4.js";

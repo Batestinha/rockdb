@@ -26,18 +26,22 @@ function fixture() {
   env.set("ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE", "/etc/topomare/rockdb/secrets/rockingest-evidence-token");
   env.set("ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE", "/etc/topomare/rockdb/secrets/rockingest-source-token");
   env.set("ROCKDB_ROCKINGEST_PROVIDER_CA_FILE", "/etc/topomare/rockdb/secrets/rockingest-provider-ca");
+  env.set("ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE", "/etc/topomare/rockdb/secrets/approved-delivery-token");
   const ca = { source: "rockingest_provider_ca", target: "rockingest-provider-ca", uid: "0", gid: "0", mode: "0444" };
   const model = { services: {
     api: { environment: { ...Object.fromEntries(flags.map(flag => [flag, "true"])),
       NODE_EXTRA_CA_CERTS: "/run/secrets/rockingest-provider-ca",
+      ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: "/run/secrets/approved-delivery-token",
       ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: env.get("ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN"), ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: "/run/secrets/rockingest-evidence-token" },
-      secrets: [{ source: "rockingest_evidence_token", target: "rockingest-evidence-token", uid: "62006", gid: "62006", mode: "0400" }, ca] },
+      secrets: [{ source: "rockingest_evidence_token", target: "rockingest-evidence-token", uid: "62006", gid: "62006", mode: "0400" }, ca,
+        { source:"approved_delivery_token",target:"approved-delivery-token",uid:"62006",gid:"62006",mode:"0400" }] },
     "media-copy": { environment: { ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN: env.get("ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN"),
       NODE_EXTRA_CA_CERTS: "/run/secrets/rockingest-provider-ca", ROCKDB_MEDIA_ROCKINGEST_SOURCE_TOKEN_FILE: "/run/secrets/rockingest-source-token" },
       secrets: [{ source: "rockingest_source_token", target: "rockingest-source-token", uid: "62011", gid: "62011", mode: "0400" }, ca] },
     media: { secrets: [] },
   }, secrets: { rockingest_evidence_token: { file: env.get("ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE") },
     rockingest_source_token: { file: env.get("ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE") },
+    approved_delivery_token: { file: env.get("ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE") },
     rockingest_provider_ca: { file: env.get("ROCKDB_ROCKINGEST_PROVIDER_CA_FILE") } } };
   return { env, model };
 }
@@ -91,4 +95,15 @@ test("source evidence validation rejects omitted overlays, false capability clai
   assert.throws(() => validateSourceEvidenceBoundary(extraCa, env), /ca_scope_invalid/);
   const disabledVerification = structuredClone(model); disabledVerification.services.api.environment.NODE_TLS_REJECT_UNAUTHORIZED = "0";
   assert.throws(() => validateSourceEvidenceBoundary(disabledVerification, env), /tls_verification_disabled/);
+});
+test('approved delivery transport is private, distinct and bound only to the API',()=>{
+  const {env,model}=fixture();
+  const missing=structuredClone(model);delete missing.services.api.environment.ROCKDB_APPROVED_DELIVERY_TOKEN_FILE;
+  assert.throws(()=>validateSourceEvidenceBoundary(missing,env),/approved_delivery_api_binding_invalid/);
+  const leaked=structuredClone(model);leaked.services.media.secrets.push(model.services.api.secrets.find(secret=>secret.source==='approved_delivery_token'));
+  assert.throws(()=>validateSourceEvidenceBoundary(leaked,env),/wrong_service:approved_delivery_token/);
+  const readable=structuredClone(model);readable.services.api.secrets.find(secret=>secret.source==='approved_delivery_token').mode='0444';
+  assert.throws(()=>validateSourceEvidenceBoundary(readable,env),/secret_binding_invalid:approved_delivery_token/);
+  const shared=new Map(env);shared.set('ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE',env.get('ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE'));
+  assert.throws(()=>validateReleaseEnvironment(shared,{allowExample:true}),/not_distinct/);
 });

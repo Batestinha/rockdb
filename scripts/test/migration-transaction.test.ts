@@ -26,7 +26,12 @@ describe("migration transaction ownership", () => {
       "018_characteristic_numeric_filter_indexes.sql",
       "019_managed_rockdev_publication.sql",
       "020_managed_topo_media_evidence.sql",
-      "021_unnamed_source_climbs.sql",
+      "021_managed_photo_replacements.sql",
+      "022_shared_sector_approaches.sql",
+      "023_shared_approach_retirement_and_endpoint_integrity.sql",
+      "024_convert_historical_sector_approaches.sql",
+      "025_unnamed_source_climbs.sql",
+      "026_approved_source_fact_intake.sql",
     ]);
     for (const migration of migrations) {
       expect(sqlForRunnerTransaction(migration.version, migration.sql)).toBe(migration.sql);

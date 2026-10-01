@@ -22,6 +22,7 @@ ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN=https://rockingest-provider:4103
 ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE=/etc/topomare/rockdb/secrets/rockingest-evidence-token
 ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE=/etc/topomare/rockdb/secrets/rockingest-source-token
 ROCKDB_ROCKINGEST_PROVIDER_CA_FILE=/etc/topomare/rockdb/secrets/rockingest-provider-ca
+ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE=/etc/topomare/rockdb/secrets/approved-delivery-token
 ```
 
 The evidence token file is mode 0400, UID 62006, mounted only into the API.
@@ -36,6 +37,17 @@ and media-copy as `/run/secrets/rockingest-provider-ca`. Their `NODE_EXTRA_CA_CE
 uses that file with normal certificate and hostname verification. Rockingest's
 separate private TLS listener is reachable as `rockingest-provider:4103` on the
 provider network. Its leaf private key and CA signing key never enter RockDB.
+
+Approved-source intake additionally requires migration 026 and Platform migration
+075 with the paired exact-delivery routes. Its distinct transport token is mode
+0400, UID 62006, mounted only into the API, and privately matches Rockingest's
+approved-delivery token. Every attempt freshly verifies the actual human approval,
+immutable payload hash, current Platform grants, Rockingest's native seal and
+RockDB source-copy receipts. Logout does not invalidate an exact approval;
+revocation and grant loss stop delivery. The machine token cannot approve facts
+or publish canonical data. Approved source facts appear in Catalog review for
+an authorized curator to link or decline, while canonical publication retains
+the existing curator/proposal boundaries.
 
 The authorized heavy-job launcher must use the same four effective Compose files,
 followed by `/etc/topomare/rockdb/compose.heavy.security.yaml`, with both environment

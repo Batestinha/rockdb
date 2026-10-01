@@ -75,6 +75,9 @@ import { CatalogMediaReadError, type CatalogMediaReader, type CatalogReadableAss
 import { SourceCopyError, type SourceCopyVerifier } from "./source-copy-verifier.js";
 import {CatalogManagedPublicationError,CatalogManagedPublicationService} from "./managed-publication-service.js";
 import {CatalogPhotoReplacementError,CatalogPhotoReplacementService} from "./photo-replacement-service.js";
+import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAuthenticated,type ApprovedDeliveryVerifier} from './approved-fact-delivery.js';
+import {ApprovedSourceReviewService} from './approved-source-review.js';
+import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
 
 import { CatalogSearchQuerySchema, CatalogTreeQuerySchema } from "@topomare/rockdb-contracts";
 
@@ -131,10 +134,22 @@ export function createServer(input: {
   rockingestEvidence?: RockingestEvidenceProvider;
   catalogMediaReader?: CatalogMediaReader;
   sourceCopyVerifier?: SourceCopyVerifier;
+  approvedDelivery?:{token:string;verifier:ApprovedDeliveryVerifier;sourceProof:import('./approved-fact-delivery.js').ApprovedSourceProofVerifier;sourceCopy:SourceCopyVerifier};
   enabledSourceFamilies?: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
   const proposals = new CatalogProposalService(input.writePool);
+  const sourceReviews=new ApprovedSourceReviewService(input.writePool);
+  if(input.approvedDelivery){
+    const delivery=new ApprovedFactDeliveryService(input.writePool,input.approvedDelivery.verifier,input.approvedDelivery.sourceProof,input.approvedDelivery.sourceCopy);
+    server.post('/v1/catalog/approved-deliveries',async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDelivery!.token))
+        return reply.code(401).send({error:'delivery_service_required'});
+      try{return await delivery.receive(request.body);}catch(error){
+        if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
+    });
+  }
   const proposalReviews = new CatalogProposalReviewService(input.writePool);
   const sourceMedia = input.rockingestEvidence ? new CatalogSourceMediaService(input.writePool,
     input.rockingestEvidence, input.catalogMediaObjectImporter, () => new Date(), input.enabledSourceFamilies ?? []) : undefined;
@@ -242,6 +257,7 @@ export function createServer(input: {
   };
 
   server.setErrorHandler((error, _request, reply) => {
+    if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});
     if (error instanceof ZodError) {
       return reply.code(400).send({ error: "invalid_request", issues: error.issues });
     }
@@ -577,6 +593,30 @@ export function createServer(input: {
       },
       authorization.scope!,
     );
+  });
+
+  server.get('/v1/catalog/review/approved-sources',async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    const query=z.object({q:z.string().trim().max(240).default(''),limit:z.coerce.number().int().min(1).max(100).default(25),
+      offset:z.coerce.number().int().min(0).max(100000).default(0)}).strict().parse(request.query);
+    const authorization=await authorize(request,'catalog.review',{requestResourceScope:true});
+    return sourceReviews.list(query.q,query.limit,query.offset,authorization.scope!);
+  });
+  server.get('/v1/catalog/review/approved-sources/:deliveryId',async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    const {deliveryId}=z.object({deliveryId:UuidSchema}).strict().parse(request.params);
+    await authorize(request,'catalog.review',{resourceId:deliveryId});
+    return sourceReviews.detail(deliveryId);
+  });
+  server.post('/v1/catalog/review/approved-sources/:deliveryId/decision',async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    const {deliveryId}=z.object({deliveryId:UuidSchema}).strict().parse(request.params);
+    const body=ApprovedSourceFactDispositionSchema.parse(request.body);
+    const authorization=await authorize(request,'catalog.review',{resourceId:deliveryId});
+    if(body.proposalId)await input.platformAuthorization.authorize({credential:credentialFromRequest(request)!,method:'GET',
+      path:`/v2/catalog/review/proposals/${body.proposalId}`,permissionKey:'catalog.review',resourceType:'catalog.proposal',resourceId:body.proposalId});
+    await recordActorSnapshot(input.writePool,authorization.actor);
+    return sourceReviews.decide(deliveryId,body,authorization.actor.topomareUserId,authorization.actor.providerDecisionId);
   });
 
   server.get("/v2/catalog/review/proposals/:proposalId", async (request, reply) => {

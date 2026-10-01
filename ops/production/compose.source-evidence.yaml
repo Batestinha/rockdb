@@ -4,12 +4,18 @@ services:
     environment:
       ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: "${ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN:?set exact Rockingest evidence origin}"
       ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: /run/secrets/rockingest-evidence-token
+      ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
       NODE_EXTRA_CA_CERTS: /run/secrets/rockingest-provider-ca
       ROCKDB_ENABLE_ROCKINGEST_TOPO: "${ROCKDB_ENABLE_ROCKINGEST_TOPO:-false}"
       ROCKDB_ENABLE_ACCESS_FEATURE: "${ROCKDB_ENABLE_ACCESS_FEATURE:-false}"
       ROCKDB_ENABLE_ACCESS_MAP: "${ROCKDB_ENABLE_ACCESS_MAP:-false}"
       ROCKDB_ENABLE_PLACE_CONTEXT: "${ROCKDB_ENABLE_PLACE_CONTEXT:-false}"
     secrets:
+      - source: approved_delivery_token
+        target: approved-delivery-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
       - source: rockingest_evidence_token
         target: rockingest-evidence-token
         uid: "62006"
@@ -37,6 +43,8 @@ services:
         gid: "0"
         mode: 0444
 secrets:
+  approved_delivery_token:
+    file: "${ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE:?set distinct Rockingest approved delivery transport token}"
   rockingest_evidence_token:
     file: "${ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE:?set private Rockingest evidence credential path}"
   rockingest_source_token:
