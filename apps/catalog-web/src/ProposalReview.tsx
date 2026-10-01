@@ -223,6 +223,8 @@ function ChangeMetadata({
   }
   if(change.entityKind==='ACCESS_FEATURE'&&'paths' in change){
     return <Space direction="vertical" style={{width:'100%'}}>
+      {change.retirement?<Alert type="warning" showIcon message="Retire this approach for every owning Sector"
+        description={change.retirement.reason}/>:null}
       <Descriptions size="small" column={{xs:1,md:2}}>
         <Descriptions.Item label="Feature">Shared Sector approach</Descriptions.Item>
         <Descriptions.Item label="Parking">{sourceReference(change.parking)}</Descriptions.Item>

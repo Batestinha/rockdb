@@ -19,7 +19,7 @@ export function SectorApproaches({sectorId}:{sectorId:string}){
       return <Card key={record.entityId} size="small" title={record.approach.name}>
         <Space wrap>{record.preferredSectorIds.includes(sectorId)?<Tag color="green">Preferred</Tag>:null}
           <Tag>{owner.preferenceTier===null?'Unranked':`Tier ${owner.preferenceTier}`}</Tag><Tag>{Math.round(path.distanceMetres)} m</Tag>
-          {path.characteristics.map(c=><Tag key={c.key}>{c.key==='APPROACH_STEEPNESS'?'Steepness':'Safety'}: {c.value.stars}/3{c.status==='NEEDS_REVIEW'?' · Review needed':''}</Tag>)}
+          {path.characteristics.map(c=><Tag key={c.key}>{c.key==='APPROACH_STEEPNESS'?'Steepness':'Safety'}: {c.value.stars}/3{c.status==='NEEDS_REVIEW'?' · Review needed':''}{'legacyPublication' in c?' · Historical rating; observer and observation time unavailable':''}</Tag>)}
         </Space><Typography.Paragraph>{record.parking.name} → {arrival.name}</Typography.Paragraph>
         {path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{path.notes}</Typography.Paragraph>:null}
         <Typography.Text type="secondary">Shared with {record.approach.owners.length} Sector{record.approach.owners.length===1?'':'s'}</Typography.Text>

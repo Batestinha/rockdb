@@ -16,7 +16,7 @@ export const CatalogApproachPathV4Schema=z.object({pathId:UuidSchema,entryPoint:
   segmentIds:z.array(UuidSchema).min(1).max(128),geometryRevision:Revision,notesRevision:Revision,characteristicsRevision:Revision,
   coordinates:z.array(ApproachCoordinateSchema).min(2).max(65_536),distanceMetres:z.number().finite().positive().max(100_000),
   notes:z.string().max(10_000),characteristics:z.array(Characteristic).max(2)}).strict();
-export const CatalogSharedApproachChangeV4Schema=z.object({entityKind:z.literal('ACCESS_FEATURE'),featureKind:z.literal('APPROACH'),
+const SharedApproachBaseSchema=z.object({entityKind:z.literal('ACCESS_FEATURE'),featureKind:z.literal('APPROACH'),
   localRef:NonEmptyIdentifierSchema,targetCatalogEntityId:UuidSchema.optional(),baseCatalogVersion:Revision.optional(),
   visibility:z.literal('MEMBERS'),approachId:UuidSchema,name:z.string().trim().min(1).max(240),parking:CatalogEntityReferenceV2Schema,
   identityRevision:Revision,membershipRevision:Revision,segments:z.array(CatalogApproachSegmentV4Schema).min(1).max(2048),
@@ -24,8 +24,14 @@ export const CatalogSharedApproachChangeV4Schema=z.object({entityKind:z.literal(
   owners:z.array(z.object({sector:CatalogEntityReferenceV2Schema,pathId:UuidSchema,membershipRevision:Revision,
     preferenceTier:z.number().int().positive().safe().nullable(),preferenceRevision:Revision}).strict()).min(1).max(128),
   provenance:RockdevAccessProvenanceSchema,
-}).strict().superRefine((a,ctx)=>{
+  retirement:z.object({retiredAt:z.string().datetime({offset:true}),reason:z.string().trim().min(1).max(2000)}).strict().optional(),
+}).strict();
+type ValidationApproach=Omit<z.infer<typeof SharedApproachBaseSchema>,'paths'>&{paths:Array<
+  Omit<z.infer<typeof CatalogApproachPathV4Schema>,'characteristics'>&{characteristics:Array<
+    Pick<z.infer<typeof Characteristic>,'key'|'geometryRevision'|'status'>>}>};
+function validateApproach(a:ValidationApproach,ctx:z.RefinementCtx){
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
+  if(a.retirement&&(!a.targetCatalogEntityId||!a.baseCatalogVersion))issue('Retirement requires the existing canonical approach and its observed version');
   const ref=(r:z.infer<typeof CatalogEntityReferenceV2Schema>)=>r.kind==='SOURCE'?`S:${r.localRef}`:`C:${r.catalogEntityId.toLowerCase()}`;
   const segments=new Map(a.segments.map(s=>[s.segmentId,s])),paths=new Map(a.paths.map(p=>[p.pathId,p]));
   if(segments.size!==a.segments.length||paths.size!==a.paths.length||new Set(a.owners.map(o=>ref(o.sector))).size!==a.owners.length||
@@ -41,7 +47,18 @@ export const CatalogSharedApproachChangeV4Schema=z.object({entityKind:z.literal(
     if(path.characteristics.some(c=>c.status!==(c.geometryRevision===path.geometryRevision?'ACTIVE':'NEEDS_REVIEW')))
       throw Error('Characteristic review status must match its authored geometry revision');
   }catch(e){issue(e instanceof Error?e.message:String(e));}
-});
+}
+export const CatalogSharedApproachChangeV4Schema=SharedApproachBaseSchema.superRefine(validateApproach);
+/** Old accepted contracts preserved ratings but carried no observer or
+ * observation time. Reads expose that missing evidence explicitly; new
+ * proposals still require exact authored evidence. */
+const RetainedCharacteristic=z.union([Characteristic,Characteristic.extend({
+  observedAt:z.null(),actorUserId:z.null(),legacyPublication:z.object({proposalId:UuidSchema,
+    publishedAt:z.string().datetime({offset:true})}).strict(),
+}).strict()]);
+export const CatalogRetainedApproachV4Schema=SharedApproachBaseSchema.extend({
+  paths:z.array(CatalogApproachPathV4Schema.extend({characteristics:z.array(RetainedCharacteristic).max(2)}).strict()).min(1).max(128),
+}).strict().superRefine(validateApproach);
 export type CatalogSharedApproachChangeV4=z.infer<typeof CatalogSharedApproachChangeV4Schema>;
 // Parking and named sector entries retain their existing semantics. Legacy
 // boulder-target routes remain readable through the older access contract.

@@ -21,8 +21,8 @@ export async function publishSharedApproach(client:PoolClient,proposalId:string,
       `SELECT place_entity_id,(ST_AsGeoJSON(geometry,15)::jsonb)->'coordinates' coordinates
         FROM catalog.rockdev_access_features WHERE entity_id=$1`,[entryId])).rows[0]!;
     const first=path.coordinates[0]!,last=path.coordinates.at(-1)!;
-    if(entry.place_entity_id!==sectorId||first[0]!==parking.coordinates[0]||first[1]!==parking.coordinates[1]||
-      last[0]!==entry.coordinates[0]||last[1]!==entry.coordinates[1])
+    if(entry.place_entity_id!==sectorId||!change.retirement&&(first[0]!==parking.coordinates[0]||first[1]!==parking.coordinates[1]||
+      last[0]!==entry.coordinates[0]||last[1]!==entry.coordinates[1]))
       throw new SharedApproachPublicationError('invalid_endpoint','Every complete path must retain exact parking and owning Sector entry coordinates');
     owners.push({owner,path,sectorId,entryId});resolved[`sector:${owner.pathId}`]=sectorId;resolved[`entry:${owner.pathId}`]=entryId;
   }
@@ -81,6 +81,16 @@ export async function publishSharedApproach(client:PoolClient,proposalId:string,
     await client.query(`INSERT INTO catalog.sector_shared_approaches(approach_entity_id,sector_entity_id,path_id,membership_revision,preference_tier,preference_revision)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(approach_entity_id,sector_entity_id) DO UPDATE SET path_id=$3,membership_revision=$4,
         preference_tier=$5,preference_revision=$6,retired_at=NULL`,[entityId,sectorId,path.pathId,owner.membershipRevision,owner.preferenceTier,owner.preferenceRevision]);
+  }
+  if(change.retirement){
+    await client.query(`INSERT INTO catalog.shared_approach_retirements
+      (approach_entity_id,proposal_id,catalog_version,retired_at,reason) VALUES($1,$2,$3,$4,$5)`,
+      [entityId,proposalId,version,change.retirement.retiredAt,change.retirement.reason]);
+    await client.query(`UPDATE catalog.entities SET state='RETIRED' WHERE id=$1`,[entityId]);
+    await client.query(`UPDATE catalog.sector_shared_approaches SET retired_at=$2
+      WHERE approach_entity_id=$1 AND retired_at IS NULL`,[entityId,change.retirement.retiredAt]);
+    await client.query(`UPDATE catalog.shared_approach_paths SET retired_at=$2
+      WHERE approach_entity_id=$1 AND retired_at IS NULL`,[entityId,change.retirement.retiredAt]);
   }
   return resolved;
 }

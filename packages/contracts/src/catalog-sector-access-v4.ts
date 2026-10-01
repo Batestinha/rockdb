@@ -1,11 +1,11 @@
 import {z} from 'zod';
 import {GeoJsonPointSchema,UuidSchema} from './common.js';
-import {CatalogSharedApproachChangeV4Schema} from './catalog-access-v4.js';
+import {CatalogRetainedApproachV4Schema} from './catalog-access-v4.js';
 const Version=z.number().int().positive().safe();
 const Endpoint=z.object({entityId:UuidSchema,version:Version,name:z.string().min(1).max(240),geometry:GeoJsonPointSchema,
   notes:z.string().max(10_000).nullable()}).strict();
 export const CatalogSharedApproachReadV4Schema=z.object({entityId:UuidSchema,version:Version,
-  approach:CatalogSharedApproachChangeV4Schema,parking:Endpoint,
+  approach:CatalogRetainedApproachV4Schema,parking:Endpoint,
   entries:z.array(Endpoint.extend({sectorId:UuidSchema}).strict()).min(1).max(128),
   preferredSectorIds:z.array(UuidSchema).max(128)}).strict().superRefine((r,ctx)=>{
     const a=r.approach;

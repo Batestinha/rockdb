@@ -1,4 +1,4 @@
-import {CatalogSectorAccessV4Schema,CatalogSharedApproachChangeV4Schema,type CatalogEntityReferenceV2} from '@topomare/rockdb-contracts';
+import {CatalogSectorAccessV4Schema,CatalogRetainedApproachV4Schema,type CatalogEntityReferenceV2} from '@topomare/rockdb-contracts';
 import type {DatabasePool} from './database.js';
 
 /** Authoritative canonical paths; source references in immutable proposals are
@@ -33,7 +33,7 @@ export async function readSectorApproaches(pool:DatabasePool,sectorId:string,vis
       [metadata.map(r=>r.entity_id)])).rows.map(r=>({...r,current_version:metadata.find(m=>m.entity_id===r.entity_id)!.current_version})):[];
     const output=[];
     for(const row of rows){
-      const change=CatalogSharedApproachChangeV4Schema.parse(row.published_change);
+      const change=CatalogRetainedApproachV4Schema.parse(row.published_change);
       const owners=(await client.query<{sector_entity_id:string;path_id:string;membership_revision:string;
         preference_tier:string|null;preference_revision:string;preferred:boolean}>(`
         SELECT own.sector_entity_id,own.path_id,own.membership_revision::text,own.preference_tier::text,own.preference_revision::text,

@@ -307,6 +307,8 @@ export class CatalogPublicationService {
         : catalogChangeReferencesV2(change as CatalogProposalEnvelopeV2["changes"][number]))
         .filter(reference => reference.kind === "CATALOG");
       const lockedIds = [...new Set([...existingTargets, ...acceptedReferences.map(reference => reference.catalogEntityId)])].sort();
+      if(envelope.changes.some(c=>c.entityKind==='ACCESS_FEATURE'||c.entityKind==='PLACE'))
+        await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('catalog-shared-approach-write.v4',0))`);
       if (lockedIds.length > 0) {
         const locked = await client.query<{ id: string; state: string; current_version: number }>(
           `
@@ -753,6 +755,8 @@ export class CatalogPublicationService {
       return { proposalId: request.proposalId, created: true, entities: resultEntities };
     } catch (error) {
       await client.query("ROLLBACK");
+      if(error&&typeof error==='object'&&'constraint' in error&&error.constraint==='catalog_shared_approach_endpoint_integrity')
+        throw new CatalogPublicationError('invalid_endpoint','Update every affected approach path with this endpoint, or retire the approach in the same proposal.');
       const constraintError = publicationConstraintError(error);
       if (constraintError) throw constraintError;
       throw error;
