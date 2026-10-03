@@ -1,3 +1,7 @@
+import { WorkspacePreferences } from "./WorkspacePreferences.js";
+import { t } from "./i18n.js";
+import { getPreferences } from "./workspace-preferences.js";
+import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import { CatalogSearchPageSchema, CatalogTreePageSchema } from "@topomare/rockdb-contracts";
 import type {
   CatalogReadEntityKind,
@@ -72,14 +76,14 @@ const placeLabels: Record<NonNullable<CatalogTreeNode["placeKind"]>, string> = {
 };
 
 function entityLabel(entity: Pick<CatalogTreeNode, "entityKind" | "placeKind">): string {
-  if (entity.entityKind === "PROBLEM") return "Problem";
-  if (entity.entityKind === "ROUTE") return "Route";
-  if (entity.entityKind === "PITCH") return "Pitch";
-  if (entity.entityKind === "TOPO") return "Topo";
-  if (entity.entityKind === "ACCESS_FEATURE") return "Access feature";
-  if (entity.entityKind === "ACCESS_MAP") return "Access map";
-  if (entity.entityKind === "PLACE_CONTEXT") return "Place context";
-  return placeLabels[entity.placeKind ?? "AREA"];
+  if (entity.entityKind === "PROBLEM") return t("Problem");
+  if (entity.entityKind === "ROUTE") return t("Route");
+  if (entity.entityKind === "PITCH") return t("Pitch");
+  if (entity.entityKind === "TOPO") return t("Topo");
+  if (entity.entityKind === "ACCESS_FEATURE") return t("Access feature");
+  if (entity.entityKind === "ACCESS_MAP") return t("Access map");
+  if (entity.entityKind === "PLACE_CONTEXT") return t("Place context");
+  return t(placeLabels[entity.placeKind ?? "AREA"]);
 }
 
 async function fetchTree(input: {
@@ -118,6 +122,7 @@ function toTreeNode(node: CatalogTreeNode): CatalogTreeDataNode {
 }
 
 function BrowseView({ onSearchWithin }: { onSearchWithin: (scope: SearchScope) => void }) {
+  useWorkspacePreferences();
   const [nodes, setNodes] = useState<CatalogTreeDataNode[]>();
   const [selected, setSelected] = useState<CatalogTreeNode>();
   const [sort, setSort] = useState<TreeSort>("NAME");
@@ -152,7 +157,7 @@ function BrowseView({ onSearchWithin }: { onSearchWithin: (scope: SearchScope) =
             title: <Button type="link" onClick={(event) => {
               event.stopPropagation();
               void loadPage(parent, nextOffset).catch(() => undefined);
-            }}>Load more under {parent.name}</Button> });
+            }}>{t("Load more under")}{" "}{parent.name}</Button> });
         }
         return items;
       };
@@ -191,38 +196,38 @@ function BrowseView({ onSearchWithin }: { onSearchWithin: (scope: SearchScope) =
     return () => controller.abort();
   }, [direction, sort, refresh]);
 
-  if (!nodes) return error ? <Alert type="error" showIcon message="Could not load the catalog" description={error}
-    action={<Button onClick={() => setRefresh(value => value + 1)}>Retry</Button>} /> : <Skeleton active />;
+  if (!nodes) return error ? <Alert type="error" showIcon message={t("Could not load the catalog")} description={error}
+    action={<Button onClick={() => setRefresh(value => value + 1)}>{t("Retry")}</Button>} /> : <Skeleton active />;
   const nextRootOffset = rootPage ? rootPage.offset + rootPage.nodes.length : 0;
   return (
     <>
       <div className="catalog-toolbar">
         <Space wrap>
-          <Typography.Text type="secondary">Sort hierarchy</Typography.Text>
-          <Select<TreeSort> aria-label="Sort hierarchy" value={sort} onChange={setSort} options={[
-            { value: "NAME", label: "Name" }, { value: "KIND", label: "Content type" }, { value: "UPDATED", label: "Recently updated" },
+          <Typography.Text type="secondary">{t("Sort hierarchy")}</Typography.Text>
+          <Select<TreeSort> aria-label={t("Sort hierarchy")} value={sort} onChange={setSort} options={[
+            { value: "NAME", label: t("Name") }, { value: "KIND", label: t("Content type") }, { value: "UPDATED", label: t("Recently updated") },
           ]} />
-          <Button aria-label={direction === "ASC" ? "Sort descending" : "Sort ascending"}
+          <Button aria-label={direction === "ASC" ? t("Sort descending") : t("Sort ascending")}
             icon={direction === "ASC" ? <ArrowDownAZ size={17} /> : <ArrowUpAZ size={17} />}
             onClick={() => setDirection(current => current === "ASC" ? "DESC" : "ASC")}>
-            {direction === "ASC" ? "Ascending" : "Descending"}
+            {direction === "ASC" ? t("Ascending") : t("Descending")}
           </Button>
-          <Button onClick={() => setRefresh(value => value + 1)}>Refresh</Button>
+          <Button onClick={() => setRefresh(value => value + 1)}>{t("Refresh")}</Button>
         </Space>
         {selected && ["PLACE", "ROUTE"].includes(selected.entityKind) ? (
-          <Button type="primary" ghost onClick={() => onSearchWithin(selected)}>Search within {selected.name}</Button>
+          <Button type="primary" ghost onClick={() => onSearchWithin(selected)}>{t("Search within")}{" "}{selected.name}</Button>
         ) : null}
       </div>
-      {error ? <Alert type="error" showIcon message="Could not load this page" description={error} /> : null}
-      {nodes.length === 0 ? <Empty description="No climbing areas have been published yet." /> : (
+      {error ? <Alert type="error" showIcon message={t("Could not load this page")} description={error} /> : null}
+      {nodes.length === 0 ? <Empty description={t("No climbing areas have been published yet.")} /> : (
         <Tree<CatalogTreeDataNode> key={`${sort}:${direction}:${refresh}`} showLine blockNode
           loadData={node => loadPage(node.catalogNode, 0)} treeData={nodes}
           onSelect={(_keys, info) => { if (info.node.pageOffset === undefined) setSelected(info.node.catalogNode); }} />
       )}
       {rootPage && rootPage.nodes.length > 0 && nextRootOffset < rootPage.total ? (
-        <Button loading={loadingRoot} onClick={() => { void loadPage(undefined, nextRootOffset).catch(() => undefined); }}>Load more places</Button>
+        <Button loading={loadingRoot} onClick={() => { void loadPage(undefined, nextRootOffset).catch(() => undefined); }}>{t("Load more places")}</Button>
       ) : null}
-      {selected?.entityKind === "PLACE" ? <section><Typography.Title level={3}>Source evidence around {selected.name}</Typography.Title>
+      {selected?.entityKind === "PLACE" ? <section><Typography.Title level={3}>{t("Source evidence around")}{" "}{selected.name}</Typography.Title>
         <SourceEvidenceView key={selected.id} placeId={selected.id} /></section> : null}
       {selected?.entityKind === "PROBLEM" ? <section>
         <Typography.Title level={3}>{selected.name}</Typography.Title>
@@ -241,6 +246,7 @@ function SearchView({ scope, onClearScope }: {
   scope?: SearchScope;
   onClearScope: () => void;
 }) {
+  useWorkspacePreferences();
   const [query, setQuery] = useState("");
   const [entityKind, setEntityKind] = useState<CatalogReadEntityKind>();
   const [placeKind, setPlaceKind] = useState<CatalogSearchResult["placeKind"]>();
@@ -260,7 +266,7 @@ function SearchView({ scope, onClearScope }: {
     if(key==="HIGHBALL")return {key,...(minimumHighballHeight?{minimumKnownHeightMetres:minimumHighballHeight}:{})};
     if(key==="TIDE_DEPENDENT")return {key,...(usableTideHeight!==undefined?{usableAtHeightMetres:usableTideHeight}:{})};
     return {key,...(acceptedStars.length?{acceptedStars}:{})};
-  }),[acceptedStars,characteristicKeys,minimumHighballHeight,usableTideHeight]);
+  }),[acceptedStars,characteristicKeys,minimumHighballHeight,usableTideHeight, getPreferences().language]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -313,7 +319,7 @@ function SearchView({ scope, onClearScope }: {
         allowClear
         prefix={<Search size={18} />}
         value={query}
-        placeholder="Search names, aliases, descriptions and grades"
+        placeholder={t("Search names, aliases, descriptions and grades")}
         onChange={(event) => {
           const nextQuery = event.target.value;
           if (query.trim() === "" && nextQuery.trim() !== "" && sort === "NAME") {
@@ -330,37 +336,37 @@ function SearchView({ scope, onClearScope }: {
       <div className="catalog-filter-grid">
         <Select<CatalogReadEntityKind>
           allowClear
-          aria-label="Content type"
-          placeholder="All content"
+          aria-label={t("Content type")}
+          placeholder={t("All content")}
           value={entityKind ?? null}
           onChange={updateEntityKind}
           options={[
-            { value: "PLACE", label: "Places" },
-            { value: "PROBLEM", label: "Problems" },
-            { value: "ROUTE", label: "Routes" },
-            { value: "PITCH", label: "Pitches" },
+            { value: "PLACE", label: t("Places") },
+            { value: "PROBLEM", label: t("Problems") },
+            { value: "ROUTE", label: t("Routes") },
+            { value: "PITCH", label: t("Pitches") },
             { value: "TOPO", label: "Topos" },
-            { value: "ACCESS_FEATURE", label: "Access features" },
-            { value: "ACCESS_MAP", label: "Access maps" },
-            { value: "PLACE_CONTEXT", label: "Place context" },
+            { value: "ACCESS_FEATURE", label: t("Access features") },
+            { value: "ACCESS_MAP", label: t("Access maps") },
+            { value: "PLACE_CONTEXT", label: t("Place context") },
           ]}
         />
         <Select
           allowClear
           disabled={entityKind !== undefined && entityKind !== "PLACE"}
-          aria-label="Place type"
-          placeholder="All place types"
+          aria-label={t("Place type")}
+          placeholder={t("All place types")}
           value={placeKind}
           onChange={(value) => {
             setPlaceKind(value);
             setOffset(0);
           }}
-          options={Object.entries(placeLabels).map(([value, label]) => ({ value, label }))}
+          options={Object.entries(placeLabels).map(([value, label]) => ({ value, label: t(label) }))}
         />
         <Input
           allowClear
-          aria-label="Grade system"
-          placeholder="Grade system"
+          aria-label={t("Grade system")}
+          placeholder={t("Grade system")}
           value={gradeSystem}
           onChange={(event) => {
             setGradeSystem(event.target.value);
@@ -370,81 +376,81 @@ function SearchView({ scope, onClearScope }: {
         <Select<CharacteristicKey[]>
           mode="multiple"
           allowClear
-          aria-label="Required characteristics"
-          placeholder="Characteristic presence"
+          aria-label={t("Required characteristics")}
+          placeholder={t("Characteristic presence")}
           value={characteristicKeys}
           onChange={value=>{setCharacteristicKeys(value);setOffset(0);}}
           options={[
-            {value:"LANDING",label:"Landing"},{value:"HIGHBALL",label:"Highball"},
-            {value:"TIDE_DEPENDENT",label:"Tide dependent"},{value:"APPROACH_DISTANCE",label:"Approach distance"},
-            {value:"APPROACH_STEEPNESS",label:"Approach steepness"},{value:"APPROACH_SAFETY",label:"Approach safety"},
+            {value:"LANDING",label:t("Landing")},{value:"HIGHBALL",label:"Highball"},
+            {value:"TIDE_DEPENDENT",label:t("Tide dependent")},{value:"APPROACH_DISTANCE",label:t("Approach distance")},
+            {value:"APPROACH_STEEPNESS",label:t("Approach steepness")},{value:"APPROACH_SAFETY",label:t("Approach safety")},
           ]}
         />
         <Select<CharacteristicStars[]>
           mode="multiple"
           allowClear
-          aria-label="Accepted characteristic stars"
-          placeholder="Any stars"
+          aria-label={t("Accepted characteristic stars")}
+          placeholder={t("Any stars")}
           value={acceptedStars}
           onChange={value=>{setAcceptedStars(value);setOffset(0);}}
-          options={[{value:3,label:"★★★ · 3 of 3"},{value:2,label:"★★ · 2 of 3"},
-            {value:1,label:"★ · 1 of 3"}]}
+          options={[{value:3,label:t("★★★ · 3 of 3")},{value:2,label:t("★★ · 2 of 3")},
+            {value:1,label:t("★ · 1 of 3")}]}
         />
         <InputNumber<number>
-          aria-label="Minimum known highball height in metres"
-          placeholder="Min highball m"
+          aria-label={t("Minimum known highball height in metres")}
+          placeholder={t("Min highball m")}
           min={0.01} max={100} step={0.1}
           value={minimumHighballHeight??null}
           onChange={value=>{setMinimumHighballHeight(value??undefined);setOffset(0);}}
           disabled={!characteristicKeys.includes("HIGHBALL")}
         />
         <InputNumber<number>
-          aria-label="Usable tide height in metres"
-          placeholder="Usable tide m"
+          aria-label={t("Usable tide height in metres")}
+          placeholder={t("Usable tide m")}
           min={0} max={20} step={0.1}
           value={usableTideHeight??null}
           onChange={value=>{setUsableTideHeight(value??undefined);setOffset(0);}}
           disabled={!characteristicKeys.includes("TIDE_DEPENDENT")}
         />
         <Select<CatalogSearchSort>
-          aria-label="Sort results"
+          aria-label={t("Sort results")}
           value={sort}
           onChange={(value) => {
             setSort(value);
             setOffset(0);
           }}
           options={[
-            { value: "RELEVANCE", label: "Relevance" },
-            { value: "NAME", label: "Name" },
-            { value: "KIND", label: "Content type" },
-            { value: "GRADE", label: "Grade" },
-            { value: "UPDATED", label: "Last updated" },
+            { value: "RELEVANCE", label: t("Relevance") },
+            { value: "NAME", label: t("Name") },
+            { value: "KIND", label: t("Content type") },
+            { value: "GRADE", label: t("Grade") },
+            { value: "UPDATED", label: t("Last updated") },
           ]}
         />
         <Select<CatalogSortDirection>
-          aria-label="Sort direction"
+          aria-label={t("Sort direction")}
           value={direction}
           onChange={(value) => {
             setDirection(value);
             setOffset(0);
           }}
           options={[
-            { value: "DESC", label: "Descending" },
-            { value: "ASC", label: "Ascending" },
+            { value: "DESC", label: t("Descending") },
+            { value: "ASC", label: t("Ascending") },
           ]}
         />
       </div>
       <div className="catalog-result-summary">
         <Typography.Text type="secondary">
-          {page ? `${page.total.toLocaleString()} matching records` : "Searching…"}
+          {page ? t("{0} matching records", page.total.toLocaleString()) : t("Searching…")}
         </Typography.Text>
         {scope ? (
           <Tag closable onClose={onClearScope} color="geekblue">
-            Within {scope.name}
+            {t("Within")}{" "}{scope.name}
           </Tag>
         ) : null}
       </div>
-      {error ? <Alert type="error" showIcon message="Search failed" description={error} /> : null}
+      {error ? <Alert type="error" showIcon message={t("Search failed")} description={error} /> : null}
       <List
         loading={loading}
         dataSource={page?.results ?? []}
@@ -473,15 +479,14 @@ function SearchView({ scope, onClearScope }: {
               />
               <Space wrap>
                 <Tag>{entityLabel(result)}</Tag>
-                {result.routeType ? <Tag>{result.routeType === "MULTIPITCH" ? "Multipitch" : "Sport"}</Tag> : null}
+                {result.routeType ? <Tag>{result.routeType === "MULTIPITCH" ? t("Multipitch") : t("Sport")}</Tag> : null}
                 {result.lengthMetres ? <Tag>{result.lengthMetres} m</Tag> : null}
                 {grade ? <Tag color="blue">{grade}</Tag> : null}
-                {result.sourceMedia ? <Tag color="purple">{result.sourceMedia.width}×{result.sourceMedia.height} source raster</Tag> : null}
+                {result.sourceMedia ? <Tag color="purple">{result.sourceMedia.width}×{result.sourceMedia.height} {t("source raster")}</Tag> : null}
                 {result.sourceUncertaintyMeters !== undefined ? <Tag>±{result.sourceUncertaintyMeters} m</Tag> : null}
                 {result.topoMedia ? (
                   <Tag color="purple">
-                    {result.topoMedia.export.width}×{result.topoMedia.export.height} catalog media
-                  </Tag>
+                    {result.topoMedia.export.width}×{result.topoMedia.export.height} {t("catalog media")}{" "}</Tag>
                 ) : null}
               </Space>
             </List.Item>
@@ -508,6 +513,7 @@ function SearchView({ scope, onClearScope }: {
 }
 
 function Catalog({ userName }: { userName: string }) {
+  useWorkspacePreferences();
   const proposalIdFromLocation = () => {
     const match = window.location.pathname.match(
       /^\/review\/proposals\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/?$/iu,
@@ -520,11 +526,11 @@ function Catalog({ userName }: { userName: string }) {
   const [reviewProposalId, setReviewProposalId] = useState<string | undefined>(proposalIdFromLocation);
   const [scope, setScope] = useState<SearchScope>();
   const viewOptions = useMemo(() => [
-    { value: "Browse" as const, label: "Browse", icon: <ListTree size={16} /> },
-    { value: "Search" as const, label: "Search", icon: <Search size={16} /> },
-    { value: "Sources" as const, label: "Source evidence", icon: <ImageIcon size={16} /> },
-    { value: "Review" as const, label: "Review proposals", icon: <FileCheck2 size={16} /> },
-  ], []);
+    { value: "Browse" as const, label: t("Browse"), icon: <ListTree size={16} /> },
+    { value: "Search" as const, label: t("Search"), icon: <Search size={16} /> },
+    { value: "Sources" as const, label: t("Source evidence"), icon: <ImageIcon size={16} /> },
+    { value: "Review" as const, label: t("Review proposals"), icon: <FileCheck2 size={16} /> },
+  ], [getPreferences().language]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -551,13 +557,12 @@ function Catalog({ userName }: { userName: string }) {
     }
   };
   return (
-    <AppShell title="Climbing Catalog" subtitle="Canonical Topo Maré climbing information" userName={userName}>
+    <AppShell title={t("Climbing Catalog")} subtitle={t("Canonical Topo Maré climbing information")} userName={userName} headerActions={<WorkspacePreferences />}>
       <div className="catalog-heading">
         <div>
-          <Typography.Title level={2}><Mountain size={24} /> Explore</Typography.Title>
+          <Typography.Title level={2}><Mountain size={24} /> {t("Explore")}</Typography.Title>
           <Typography.Paragraph type="secondary">
-            Browse the hierarchy or search published areas, boulders and problems.
-          </Typography.Paragraph>
+            {t("Browse the hierarchy or search published areas, boulders and problems.")}{" "}</Typography.Paragraph>
         </div>
         <Segmented<View> value={view} onChange={selectView} options={viewOptions} />
       </div>
@@ -591,5 +596,6 @@ function Catalog({ userName }: { userName: string }) {
 }
 
 export function App() {
+  useWorkspacePreferences();
   return <AuthGate>{(session) => <Catalog userName={session.user.displayName} />}</AuthGate>;
 }

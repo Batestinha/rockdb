@@ -42,3 +42,15 @@ See [the architecture](docs/architecture.md) for domain boundaries and deploymen
 completion is determined by automated build, strict typecheck, tests, migration verification, and
 production-policy validation. Runtime cutover still uses immutable images and verifies the Platform
 and Rockdev provider boundaries without turning operator ceremonies into source blockers.
+
+## Shared display preferences
+
+Theme and interface language are shared with the Hub and its other child apps
+in the same browser. Each app can change either setting. The default is dark
+mode and Portuguese, independent of the operating system or browser language.
+The presentation-only `topomare-ui-preferences-v1` cookie is scoped to the Hub
+hostname; children are deployed directly under that hostname. It contains no
+identity or authorization data. Visible tabs refresh within 1.5 seconds and
+background tabs refresh on focus. React pages keep their forms and drafts.
+Interface translations preserve user-entered names, messages, and evidence.
+Unknown extension metadata falls back to English.

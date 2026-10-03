@@ -1,8 +1,11 @@
-import { expect, test } from "vitest";
+import { publishPreferences } from "../src/workspace-preferences.js";
+import { beforeEach, expect, test } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Descriptions } from "antd";
 import { problemSafetyItems } from "../src/ProblemSafety.js";
+
+beforeEach(() => publishPreferences({ language: "en" }));
 
 test("renders assessed problem safety inside catalog descriptions", () => {
   const html = renderToStaticMarkup(createElement(Descriptions, {},
@@ -35,4 +38,14 @@ test("shows omitted update safety as retained and an unchecked sitpad as No", ()
     ...problemSafetyItems({fallZone:3,crashpadCount:null,sitpadCount:null})));
   expect(noSitpad).toContain(">No<");
   expect(noSitpad).not.toContain("Number of sitpads needed");
+});
+
+test("translates safety descriptions while preserving assessment values", () => {
+  publishPreferences({ language: "pt" });
+  const html = renderToStaticMarkup(createElement(Descriptions, {},
+    ...problemSafetyItems({fallZone: 2, crashpadCount: 3, sitpadCount: null})));
+  expect(html).toContain("Zona de queda");
+  expect(html).toContain("2 - alguns obstáculos e/ou parcialmente plana");
+  expect(html).toContain(">3<");
+  expect(html).toContain(">Não<");
 });

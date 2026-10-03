@@ -1,3 +1,6 @@
+import { t } from "./i18n.js";
+import { getPreferences } from "./workspace-preferences.js";
+import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {CHARACTERISTIC_DEFINITIONS} from "@topomare/rockdb-contracts";
 import type {CatalogCharacteristicV3} from "@topomare/rockdb-contracts";
 import {Space,Tag,Typography} from "antd";
@@ -13,6 +16,7 @@ export function characteristicLabel(value:CatalogCharacteristicV3):string{
   return `${stars(value.value.stars)} · ${label.toLowerCase()} · ${value.value.stars} of 3 stars`;
 }
 export function CharacteristicTags({values}:{values:readonly CatalogCharacteristicV3[]}){
-  if(values.length===0)return <Typography.Text type="secondary">No characteristics recorded</Typography.Text>;
+  useWorkspacePreferences();
+  if(values.length===0)return <Typography.Text type="secondary">{t("No characteristics recorded")}</Typography.Text>;
   return <Space wrap>{values.map(value=><Tag key={value.key} aria-label={characteristicLabel(value)}>{characteristicLabel(value)}</Tag>)}</Space>;
 }

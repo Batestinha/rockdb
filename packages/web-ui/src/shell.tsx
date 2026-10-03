@@ -6,15 +6,17 @@ export function AppShell({
   title,
   subtitle,
   userName,
+  headerActions,
   children,
 }: {
   title: string;
   subtitle: string;
   userName: string;
+  headerActions?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <Layout style={{ minHeight: "100vh", background: "#f5f5f0" }}>
+    <Layout style={{ minHeight: "100vh", background: "var(--topomare-app-background, #f5f5f0)" }}>
       <Layout.Header
         style={{
           minHeight: 72,
@@ -36,6 +38,7 @@ export function AppShell({
           <Typography.Text style={{ color: "#c5d9d0" }}>{subtitle}</Typography.Text>
         </div>
         <Space wrap>
+          {headerActions}
           <HubButton />
           <Typography.Text style={{ color: "white" }}>{userName}</Typography.Text>
           <SignOutButton />
