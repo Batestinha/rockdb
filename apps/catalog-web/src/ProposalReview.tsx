@@ -14,6 +14,7 @@ import type {
   CatalogSearchResult,
   CatalogSortDirection,
   CatalogSourcePresentationChangeV2,
+  CatalogEntityReferenceV2,
 } from "@topomare/rockdb-contracts";
 import {
   Alert,
@@ -237,9 +238,11 @@ function ChangeMetadata({
         <Descriptions.Item label={t("Reusable segments")}>{change.segments.length}</Descriptions.Item>
       </Descriptions>
       {change.owners.map(owner=>{const path=change.paths.find(p=>p.pathId===owner.pathId)!;
-        return <Card size="small" key={owner.pathId} title={sourceReference(owner.sector)}>
+        const arrival='entryPoint' in path?sourceReference(path.entryPoint as CatalogEntityReferenceV2):(()=>{const point=path.coordinates.at(-1)!;
+          return `${point[1].toFixed(6)}, ${point[0].toFixed(6)}`;})();
+        return <Card size="small" key={`${sourceReference(owner.sector)}:${owner.pathId}`} title={sourceReference(owner.sector)}>
           <Space wrap><Tag>{owner.preferenceTier===null?t("Unranked"):t("Preference tier {0}", owner.preferenceTier)}</Tag>
-            <Tag>{Math.round(path.distanceMetres)} m</Tag><Typography.Text>{t("Arrival:")}{" "}{sourceReference(path.entryPoint)}</Typography.Text></Space>
+            <Tag>{Math.round(path.distanceMetres)} m</Tag><Typography.Text>{t("Arrival:")}{" "}{arrival}</Typography.Text></Space>
           <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{path.notes}</Typography.Paragraph>
           <Space wrap>{path.characteristics.map(c=><Tag key={c.key} {...(c.status==='NEEDS_REVIEW'?{color:'orange'}:{})}>
             {c.key==='APPROACH_STEEPNESS'?t("Steepness"):t("Safety")}: {c.value.stars}{c.status==='NEEDS_REVIEW'?t(" · Geometry needs review"):''}</Tag>)}</Space>

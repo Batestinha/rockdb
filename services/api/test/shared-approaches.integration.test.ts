@@ -2,15 +2,16 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg,{type PoolClient} from 'pg';
 import {describe,expect,it} from 'vitest';
-import {CatalogProposalEnvelopeV5Schema,CatalogCapabilitiesV5Schema,CatalogSectorAccessV4Schema,CatalogPublicationReceiptV1Schema,canonicalJson,CHARACTERISTIC_REGISTRY_CONTRACT,
+import {CatalogProposalEnvelopeV5Schema,CatalogProposalEnvelopeV6Schema,CatalogCapabilitiesV5Schema,CatalogSectorAccessV4Schema,CatalogSectorAccessV5Schema,CatalogPublicationReceiptV1Schema,canonicalJson,CHARACTERISTIC_REGISTRY_CONTRACT,
   CHARACTERISTIC_REGISTRY_VERSION,CHARACTERISTIC_REGISTRY_SHA256,approachLength,type CatalogProposalEnvelopeV5} from '@topomare/rockdb-contracts';
 import {createServer} from '../src/server.js';
 import type {DatabasePool} from '../src/database.js';
 const file=process.env.ROCKDB_SHARED_TEST_DATABASE_FILE;
-describe.skipIf(!file)('Catalog v5 shared approach publication against isolated PostGIS',()=>{
+const directUrl=process.env.ROCKDB_TEST_DATABASE_URL;
+describe.skipIf(!file&&!directUrl)('Catalog v5 shared approach publication against isolated PostGIS',()=>{
   it('requires human review and preserves one approach, shared branches, component history and independent ranks',async()=>{
-    const url=new URL((await readFile(file!,'utf8')).trim());
-    const dedicatedLocal=url.hostname==='127.0.0.1'&&url.port==='55507';
+    const url=new URL(file?(await readFile(file,'utf8')).trim():directUrl!);
+    const dedicatedLocal=url.hostname==='127.0.0.1'&&!!process.env.ROCKDB_TEST_COMPOSE_PROJECT?.startsWith('rockdb-');
     const dedicatedContainer=process.env.ROCKDB_SHARED_TEST_CONTAINER==='1'&&url.hostname==='database-test'&&url.port==='5432';
     if((!dedicatedLocal&&!dedicatedContainer)||url.pathname!=='/rockdb_test')throw Error('Dedicated disposable RockDB database required');
     const raw=new pg.Pool({connectionString:url.toString(),max:1}),client=await raw.connect();let serial=0;
@@ -82,13 +83,15 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
       expect(owners.find(o=>o.sector_entity_id===ids.get('sector-b'))!.preference_tier).toBeNull();
       const accepted=(await client.query<{published_change:unknown}>(`SELECT published_change FROM catalog.shared_approaches WHERE entity_id=$1`,[ids.get('approach')])).rows[0]!;
       expect(accepted.published_change).toEqual(input.changes.find(c=>'paths' in c));
-      const read=await server.inject({method:'GET',url:`/v5/catalog/sectors/${ids.get('sector-a')}/access`,headers});
-      expect(read.statusCode,read.body).toBe(200);const access=CatalogSectorAccessV4Schema.parse(read.json());
+      const read=await server.inject({method:'GET',url:`/v6/catalog/sectors/${ids.get('sector-a')}/access`,headers});
+      expect(read.statusCode,read.body).toBe(200);const access=CatalogSectorAccessV5Schema.parse(read.json());
       expect(access.approaches).toHaveLength(1);const roundTrip=access.approaches[0]!;
       expect(roundTrip.approach.approachId).toBe(approachId);expect(roundTrip.parking.geometry.coordinates).toEqual(start);
       expect(roundTrip.approach.paths.map(p=>p.segmentIds[0])).toEqual([trunk,trunk]);
-      expect(roundTrip.preferredSectorIds).toEqual([ids.get('sector-a')]);
+      expect(roundTrip.preferredPaths).toEqual([{approachId,sectorId:ids.get('sector-a'),pathId:pathA}]);
       expect(roundTrip.approach.owners.find(o=>o.pathId===pathB)!.preferenceTier).toBeNull();
+      const legacyRead=await server.inject({method:'GET',url:`/v5/catalog/sectors/${ids.get('sector-a')}/access`,headers});
+      expect(CatalogSectorAccessV4Schema.parse(legacyRead.json()).approaches[0]!.entries).toHaveLength(2);
       const search=async(filters:unknown)=>{const response=await server.inject({method:'GET',headers,
         url:`/v3/catalog/search?characteristics=${encodeURIComponent(JSON.stringify(filters))}`});
         expect(response.statusCode,response.body).toBe(200);return response.json().results as Array<{id:string}>;};
@@ -109,15 +112,38 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
       const denied=await post(`/v2/catalog/proposals/${conflicting.id}/publish`,{reason:'Synthetic conflicting note',decisions:[{localRef:'approach',action:'UPDATE',targetEntityId:ids.get('approach'),expectedVersion:2}]},409);
       expect(denied.error).toBe('component_revision_conflict');
       expect((await client.query('SELECT current_version FROM catalog.entities WHERE id=$1',[ids.get('approach')])).rows[0]!.current_version).toBe(2);
+      const entryFree=structuredClone(update) as Omit<typeof update,'paths'>&{paths:Array<Omit<typeof update.paths[number],'entryPoint'>>};
+      entryFree.baseCatalogVersion=2;entryFree.membershipRevision=2;
+      entryFree.paths=update.paths.map(({entryPoint:_,...path})=>path);
+      entryFree.owners=update.owners.map(owner=>({...owner,membershipRevision:2}));
+      entryFree.owners.push({...entryFree.owners.find(owner=>owner.pathId===pathB)!,sector:canonical(ids.get('sector-a')!),
+        membershipRevision:2,preferenceTier:1,preferenceRevision:2});
+      entryFree.owners.push({...entryFree.owners.find(owner=>owner.pathId===pathA)!,sector:canonical(ids.get('sector-b')!),
+        membershipRevision:2,preferenceTier:1,preferenceRevision:2});
+      const v6Input=CatalogProposalEnvelopeV6Schema.parse({...input,schemaVersion:6,contract:'topomare.rockdb.catalog-proposal.v6',
+        idempotencyKey:randomUUID(),sourceVersion:'many-to-many',changes:[entryFree]});
+      const v6Proposal=await post('/v6/catalog/proposals',v6Input,201);
+      await post(`/v2/catalog/proposals/${v6Proposal.id}/publish`,{reason:'Review entry-free alternatives for both Sectors',
+        decisions:[{localRef:'approach',action:'UPDATE',targetEntityId:ids.get('approach'),expectedVersion:2}]},201);
+      const manyOwners=(await client.query<{sector_entity_id:string;path_id:string;preference_tier:string|null}>(
+        `SELECT sector_entity_id,path_id,preference_tier::text FROM catalog.sector_shared_approaches
+          WHERE approach_entity_id=$1 AND retired_at IS NULL ORDER BY sector_entity_id,path_id`,[ids.get('approach')])).rows;
+      expect(manyOwners).toHaveLength(4);
+      expect((await client.query(`SELECT count(*)::int n FROM catalog.shared_approach_paths
+        WHERE approach_entity_id=$1 AND entry_entity_id IS NULL AND retired_at IS NULL`,[ids.get('approach')])).rows[0]!.n).toBe(2);
+      const alternatives=CatalogSectorAccessV5Schema.parse((await server.inject({method:'GET',
+        url:`/v6/catalog/sectors/${ids.get('sector-a')}/access`,headers})).json()).approaches[0]!;
+      expect(alternatives.approach.owners.filter(owner=>owner.sector.kind==='CATALOG'&&owner.sector.catalogEntityId===ids.get('sector-a'))).toHaveLength(2);
+      expect(alternatives.preferredPaths).toContainEqual({approachId,sectorId:ids.get('sector-a'),pathId:pathB});
       const legacy={entityKind:'ACCESS_FEATURE',featureKind:'APPROACH',localRef:'approach',name:'Legacy replacement',visibility:'MEMBERS',
-        targetCatalogEntityId:ids.get('approach'),baseCatalogVersion:2,parking:canonical(ids.get('parking')!),
+        targetCatalogEntityId:ids.get('approach'),baseCatalogVersion:3,parking:canonical(ids.get('parking')!),
         destination:{kind:'SECTOR_ACCESS_POINT',accessPoint:canonical(ids.get('entry-a')!)},geometry:{type:'LineString',coordinates:[start,fork,a]},
         direction:'BOTH',distanceMetres:approachLength([start,fork,a]),provenance:{source:'MANUAL'},
         characteristics:[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:{stars:3,distanceMetres:approachLength([start,fork,a])}}]};
       const old=await post('/v4/catalog/proposals',{...input,schemaVersion:4,contract:'topomare.rockdb.catalog-proposal.v4',
         idempotencyKey:randomUUID(),sourceVersion:'legacy-fenced',changes:[legacy]},201);
       expect((await post(`/v2/catalog/proposals/${old.id}/publish`,{reason:'Synthetic legacy replacement rejection',
-        decisions:[{localRef:'approach',action:'UPDATE',targetEntityId:ids.get('approach'),expectedVersion:2}]},409)).error).toBe('shared_approach_contract_required');
+        decisions:[{localRef:'approach',action:'UPDATE',targetEntityId:ids.get('approach'),expectedVersion:3}]},409)).error).toBe('shared_approach_contract_required');
 
       const parkingChange=structuredClone(input.changes.find(c=>'featureKind' in c&&c.featureKind==='PARKING')!);
       if(!('featureKind' in parkingChange)||parkingChange.featureKind!=='PARKING')throw Error('Parking fixture missing');
@@ -129,18 +155,20 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
         decisions:[{localRef:'parking',action:'UPDATE',targetEntityId:ids.get('parking'),expectedVersion:1}]},409)).error).toBe('invalid_endpoint');
       expect((await client.query('SELECT current_version FROM catalog.entities WHERE id=$1',[ids.get('parking')])).rows[0]!.current_version).toBe(1);
 
-      const retiring=structuredClone(update);retiring.baseCatalogVersion=2;
+      const retiring=structuredClone(entryFree);retiring.baseCatalogVersion=3;
       retiring.retirement={retiredAt:'2026-10-01T00:00:00Z',reason:'Walking access has closed'};
-      const retirement=await post('/v5/catalog/proposals',{...input,idempotencyKey:randomUUID(),sourceVersion:'retirement',changes:[retiring]},201);
-      const retireDecision={reason:'Curator confirms retirement for every owner',decisions:[{localRef:'approach',action:'UPDATE',targetEntityId:ids.get('approach'),expectedVersion:2}]};
+      const retirementInput=CatalogProposalEnvelopeV6Schema.parse({...input,schemaVersion:6,contract:'topomare.rockdb.catalog-proposal.v6',
+        idempotencyKey:randomUUID(),sourceVersion:'retirement',changes:[retiring]});
+      const retirement=await post('/v6/catalog/proposals',retirementInput,201);
+      const retireDecision={reason:'Curator confirms retirement for every owner',decisions:[{localRef:'approach',action:'UPDATE',targetEntityId:ids.get('approach'),expectedVersion:3}]};
       await post(`/v2/catalog/proposals/${retirement.id}/publish`,retireDecision,201);
       await post(`/v2/catalog/proposals/${retirement.id}/publish`,retireDecision,200);
       expect((await client.query('SELECT state,current_version FROM catalog.entities WHERE id=$1',[ids.get('approach')])).rows[0])
-        .toMatchObject({state:'RETIRED',current_version:3});
+        .toMatchObject({state:'RETIRED',current_version:4});
       expect((await client.query('SELECT count(*)::int n FROM catalog.shared_approach_retirements WHERE approach_entity_id=$1',[ids.get('approach')])).rows[0]!.n).toBe(1);
       expect((await client.query(`SELECT count(*)::int n FROM catalog.shared_approach_component_versions
-        WHERE approach_entity_id=$1 AND component_kind='GEOMETRY'`,[ids.get('approach')])).rows[0]!.n).toBe(count);
-      const afterRetirement=await server.inject({method:'GET',url:`/v5/catalog/sectors/${ids.get('sector-a')}/access`,headers});
+        WHERE approach_entity_id=$1 AND component_kind='GEOMETRY'`,[ids.get('approach')])).rows[0]!.n).toBe(count+2);
+      const afterRetirement=await server.inject({method:'GET',url:`/v6/catalog/sectors/${ids.get('sector-a')}/access`,headers});
       expect(afterRetirement.statusCode,afterRetirement.body).toBe(200);expect(afterRetirement.json().approaches).toEqual([]);
 
       const legacyNative=randomUUID(),legacyRef=`access:approach:${legacyNative}`;
@@ -160,11 +188,11 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
       await client.query('SET LOCAL ROLE rockdb_api_write');
       expect((await client.query('SELECT snapshot,snapshot_sha256 FROM catalog.entity_versions WHERE entity_id=$1',[historicalId])).rows).toEqual(retainedVersions);
       expect((await client.query('SELECT result,result_sha256 FROM catalog.publication_receipts WHERE proposal_id=$1',[historicalProposal.id])).rows).toEqual(retainedReceipt);
-      const convertedRead=await server.inject({method:'GET',url:`/v5/catalog/sectors/${ids.get('sector-a')}/access`,headers});
+      const convertedRead=await server.inject({method:'GET',url:`/v6/catalog/sectors/${ids.get('sector-a')}/access`,headers});
       expect(convertedRead.statusCode,convertedRead.body).toBe(200);
-      const converted=CatalogSectorAccessV4Schema.parse(convertedRead.json()).approaches.find(a=>a.entityId===historicalId)!;
+      const converted=CatalogSectorAccessV5Schema.parse(convertedRead.json()).approaches.find(a=>a.entityId===historicalId)!;
       expect(converted.approach.approachId).toBe(legacyNative);expect(converted.approach.owners).toHaveLength(1);
-      expect(converted.approach.owners[0]!.preferenceTier).toBeNull();expect(converted.preferredSectorIds).toEqual([]);
+      expect(converted.approach.owners[0]!.preferenceTier).toBeNull();expect(converted.preferredPaths).toEqual([]);
       expect(converted.approach.paths[0]!.coordinates).toEqual([start,fork,a]);
       expect(converted.approach.paths[0]!.characteristics[0]).toMatchObject({value:{stars:2},observedAt:null,actorUserId:null,
         legacyPublication:{proposalId:historicalProposal.id}});
@@ -172,8 +200,9 @@ describe.skipIf(!file)('Catalog v5 shared approach publication against isolated 
       const convertedUpdate=structuredClone(converted.approach);convertedUpdate.paths[0]!.notes='New independent note';convertedUpdate.paths[0]!.notesRevision=2;
       convertedUpdate.paths[0]!.characteristics=convertedUpdate.paths[0]!.characteristics.map(c=>({key:c.key,valueSchemaVersion:c.valueSchemaVersion,
         value:c.value,geometryRevision:c.geometryRevision,status:c.status,observedAt:'2026-10-01T00:00:00Z',actorUserId:actor}));
-      const convertedProposal=await post('/v5/catalog/proposals',{...input,idempotencyKey:randomUUID(),sourceRecordId:historicalInput.sourceRecordId,
-        sourceVersion:'upgraded-shared',changes:[convertedUpdate]},201);
+      const convertedEnvelope=CatalogProposalEnvelopeV6Schema.parse({...input,schemaVersion:6,contract:'topomare.rockdb.catalog-proposal.v6',
+        idempotencyKey:randomUUID(),sourceRecordId:historicalInput.sourceRecordId,sourceVersion:'upgraded-shared',changes:[convertedUpdate]});
+      const convertedProposal=await post('/v6/catalog/proposals',convertedEnvelope,201);
       await post(`/v2/catalog/proposals/${convertedProposal.id}/publish`,{reason:'Review converted Sector approach',
         decisions:[{localRef:legacyRef,action:'UPDATE',targetEntityId:historicalId,expectedVersion:1}]},201);
       expect((await client.query('SELECT current_version FROM catalog.entities WHERE id=$1',[historicalId])).rows[0]!.current_version).toBe(2);

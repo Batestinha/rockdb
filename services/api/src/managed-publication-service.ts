@@ -5,6 +5,7 @@ import {
   CatalogManagedPublicationResponseSchema,CatalogManagedRevisionRequestSchema,
   CatalogProposalEnvelopeV4Schema,
   CatalogProposalEnvelopeV5Schema,
+  CatalogProposalEnvelopeV6Schema,
   type CatalogManagedLinkCreateRequest,type CatalogManagedRevisionRequest,
   type CatalogMediaCopyReceiptV1,type CatalogMediaCopyRequestV1,
 } from "@topomare/rockdb-contracts";
@@ -46,8 +47,9 @@ export class CatalogManagedPublicationService{
       if(!proposal)throw new CatalogManagedPublicationError("proposal_not_found","Accepted proposal was not found");
       if(proposal.source_system!=="ROCKDEV"||proposal.state!=="ACCEPTED")
         throw new CatalogManagedPublicationError("proposal_not_accepted","Only an accepted Rockdev proposal can become managed");
-      const envelope=(proposal.payload as {schemaVersion?:unknown})?.schemaVersion===5
-        ? CatalogProposalEnvelopeV5Schema.safeParse(proposal.payload):CatalogProposalEnvelopeV4Schema.safeParse(proposal.payload);
+      const schemaVersion=(proposal.payload as {schemaVersion?:unknown})?.schemaVersion;
+      const envelope=schemaVersion===6?CatalogProposalEnvelopeV6Schema.safeParse(proposal.payload)
+        :schemaVersion===5?CatalogProposalEnvelopeV5Schema.safeParse(proposal.payload):CatalogProposalEnvelopeV4Schema.safeParse(proposal.payload);
       if(!envelope.success||digest(envelope.data)!==proposal.payload_sha256)
         throw new CatalogManagedPublicationError("proposal_evidence_invalid","Accepted proposal evidence failed integrity validation");
       const accepted=(await client.query<AcceptedEntityRow>(`SELECT link.source_entity_ref,link.entity_id,

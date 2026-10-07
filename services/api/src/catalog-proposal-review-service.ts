@@ -9,10 +9,12 @@ import {
   CatalogProposalEnvelopeV3Schema,
   CatalogProposalEnvelopeV4Schema,
   CatalogProposalEnvelopeV5Schema,
+  CatalogProposalEnvelopeV6Schema,
   catalogChangeReferencesV2,
   catalogChangeReferencesV3,
   catalogChangeReferencesV4,
   catalogChangeReferencesV5,
+  catalogChangeReferencesV6,
   CatalogProposalPublicationResultSchema,
   CatalogProposalReferencedEntitySchema,
   CatalogProposalReviewDecisionSchema,
@@ -773,6 +775,7 @@ export class CatalogProposalReviewService {
       ? CatalogProposalEnvelopeV1Schema.safeParse(row.payload)
       : row.schema_version === 2
         ? CatalogProposalEnvelopeV2Schema.safeParse(row.payload)
+        : row.schema_version === 6 ? CatalogProposalEnvelopeV6Schema.safeParse(row.payload)
         : row.schema_version === 5 ? CatalogProposalEnvelopeV5Schema.safeParse(row.payload)
         : row.schema_version === 4 ? CatalogProposalEnvelopeV4Schema.safeParse(row.payload)
         : CatalogProposalEnvelopeV3Schema.safeParse(row.payload);
@@ -822,10 +825,18 @@ export class CatalogProposalReviewService {
         for (const reference of catalogChangeReferencesV4(change)) if (reference.kind === "CATALOG") ids.add(reference.catalogEntityId);
       }
       return [...ids].sort();
-    }    if (envelope.schemaVersion === 5) {
+    }
+    if (envelope.schemaVersion === 5) {
       for (const change of envelope.changes) {
         if (change.targetCatalogEntityId) ids.add(change.targetCatalogEntityId);
         for (const reference of catalogChangeReferencesV5(change)) if (reference.kind === "CATALOG") ids.add(reference.catalogEntityId);
+      }
+      return [...ids].sort();
+    }
+    if (envelope.schemaVersion === 6) {
+      for (const change of envelope.changes) {
+        if (change.targetCatalogEntityId) ids.add(change.targetCatalogEntityId);
+        for (const reference of catalogChangeReferencesV6(change)) if (reference.kind === "CATALOG") ids.add(reference.catalogEntityId);
       }
       return [...ids].sort();
     }

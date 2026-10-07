@@ -8,11 +8,13 @@ import {
   CatalogProposalEnvelopeV3Schema,
   CatalogProposalEnvelopeV4Schema,
   CatalogProposalEnvelopeV5Schema,
+  CatalogProposalEnvelopeV6Schema,
   CatalogProposalEnvelopeV1Schema,
   catalogChangeReferencesV2,
   catalogChangeReferencesV3,
   catalogChangeReferencesV4,
   catalogChangeReferencesV5,
+  catalogChangeReferencesV6,
   CatalogCharacteristicV3Schema,
   UuidSchema,
   type CatalogPublicationRequest,
@@ -21,6 +23,7 @@ import {
   type CatalogProposalEnvelopeV3,
   type CatalogProposalEnvelopeV4,
   type CatalogProposalEnvelopeV5,
+  type CatalogProposalEnvelopeV6,
   type CatalogEntityReferenceV2,
   type CatalogProposalEnvelopeV1,
 } from "@topomare/rockdb-contracts";
@@ -42,7 +45,7 @@ export class CatalogPublicationError extends Error {
   }
 }
 
-type CurrentEnvelope=CatalogProposalEnvelopeV2|CatalogProposalEnvelopeV3|CatalogProposalEnvelopeV4|CatalogProposalEnvelopeV5;
+type CurrentEnvelope=CatalogProposalEnvelopeV2|CatalogProposalEnvelopeV3|CatalogProposalEnvelopeV4|CatalogProposalEnvelopeV5|CatalogProposalEnvelopeV6;
 type ProposalChange = CurrentEnvelope["changes"][number];
 type PlaceChange = Extract<ProposalChange, { entityKind: "PLACE" }>;
 type ProblemChange = Extract<ProposalChange, { entityKind: "PROBLEM" }>;
@@ -210,6 +213,9 @@ export class CatalogPublicationService {
       }else if(proposal.schema_version===5){
         const parsed=CatalogProposalEnvelopeV5Schema.safeParse(proposal.payload);
         if(parsed.success)currentEnvelope=parsed.data;
+      }else if(proposal.schema_version===6){
+        const parsed=CatalogProposalEnvelopeV6Schema.safeParse(proposal.payload);
+        if(parsed.success)currentEnvelope=parsed.data;
       }else{
         throw new CatalogPublicationError("archived_proposal", "Historical proposals are read-only; submit current changes from the source review.");
       }
@@ -298,7 +304,9 @@ export class CatalogPublicationService {
         )
         .map((decision) => decision.targetEntityId)
         .sort();
-      const acceptedReferences = envelope.changes.flatMap(change=>envelope.schemaVersion===5
+      const acceptedReferences = envelope.changes.flatMap(change=>envelope.schemaVersion===6
+        ? catalogChangeReferencesV6(change as CatalogProposalEnvelopeV6["changes"][number])
+        : envelope.schemaVersion===5
         ? catalogChangeReferencesV5(change as CatalogProposalEnvelopeV5["changes"][number])
         : envelope.schemaVersion===4
         ? catalogChangeReferencesV4(change as CatalogProposalEnvelopeV4["changes"][number])
@@ -530,7 +538,7 @@ export class CatalogPublicationService {
         }
       }
 
-      if(envelope.schemaVersion===5)for(const change of envelope.changes){
+      if(envelope.schemaVersion>=5)for(const change of envelope.changes){
         if(!('paths' in change))continue;
         const entity=published.get(change.localRef)!;
         let references:Record<string,string>;
@@ -1000,7 +1008,8 @@ export class CatalogPublicationService {
   private async assertRockdevFeatureKind(client:PoolClient,entityId:string,featureKind:RockdevAccessChange["featureKind"]){
     const row=(await client.query<{feature_kind:string;shared_schema_version:number|null}>(
       "SELECT feature_kind,shared_schema_version FROM catalog.rockdev_access_features WHERE entity_id=$1 FOR UPDATE",[entityId])).rows[0];
-    if(featureKind==="APPROACH"&&row?.shared_schema_version===4)throw new CatalogPublicationError("shared_approach_contract_required","Shared approaches require Catalog v5 and all Sector paths; a legacy route cannot replace them.");
+    if(featureKind==="APPROACH"&&row?.shared_schema_version!=null)throw new CatalogPublicationError("shared_approach_contract_required",
+      "Shared approaches require the current versioned shared-access contract and every Sector/path association; a legacy route cannot replace them.");
     if(row?.feature_kind!==featureKind)throw new CatalogPublicationError("target_not_publishable",
       "Rockdev access feature kind cannot change");
   }
