@@ -22,6 +22,7 @@ COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY ops/operator/package.json ops/operator/package.json
 RUN npm ci
 COPY packages/contracts packages/contracts
+COPY packages/pixel-decoder packages/pixel-decoder
 COPY packages/web-ui packages/web-ui
 COPY services/api services/api
 COPY apps/catalog-web apps/catalog-web
@@ -30,6 +31,7 @@ COPY db db
 COPY ops/operator ops/operator
 COPY ops/images/migrate-and-verify.mjs ops/images/migrate-and-verify.mjs
 RUN npm --workspace @topomare/rockdb-contracts run build \
+ && npm --workspace @topomare/rockdb-pixel-decoder run build \
  && npm --workspace @topomare/rockdb-api run build \
  && npm --workspace @topomare/rockdb-web-ui run build \
  && npm --workspace @topomare/rockdb-web run build \
