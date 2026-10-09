@@ -1,0 +1,11 @@
+# Package verified activity code on the retained digest-pinned media runtime.
+# The release receipt must prove unchanged dependency manifests and record the
+# compiler, payload hashes, source identity, and retained base digest.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS retained
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE}
+
+FROM retained AS media
+COPY --from=payload --chown=0:0 / /app/services/media-gateway/dist/

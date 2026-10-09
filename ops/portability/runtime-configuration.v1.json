@@ -6,9 +6,12 @@
   "composeFiles": [
     "ops/production/compose.yaml",
     "ops/production/compose.heavy.yaml",
-    "ops/production/compose.source-evidence.yaml"
+    "ops/production/compose.source-evidence.yaml",
+    "ops/production/compose.activity.yaml"
   ],
-  "composeProfiles": ["core"],
+  "composeProfiles": [
+    "core"
+  ],
   "dataPolicy": "clean-start",
   "volumeBindingsFile": "ops/portability/volume-bindings.v1.json"
 }
