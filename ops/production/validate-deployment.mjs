@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { activityEnabled, validateActivityBoundary } from "./activity-policy.mjs";
 import { lstat, readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { isAbsolute as hostIsAbsolute, posix, resolve } from "node:path";
@@ -189,7 +190,7 @@ export function validateSourceEvidenceBoundary(model, environment) {
 }
 
 export function productionComposeFiles(environment) {
-  return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : [])];
+  return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : []), ...(activityEnabled(environment) ? [resolve(productionDirectory,"compose.activity.yaml")] : [])];
 }
 
 function serviceNetworks(service) {
@@ -216,6 +217,7 @@ export function validateMediaCopyBoundary(services) {
 }
 
 export function validateRenderedCompose(model, environment, { allowExample = false } = {}) {
+  validateActivityBoundary(model, environment, "media", "activity-catalog");
   invariant(model?.name === "rockdb", "compose_project_invalid");
   invariant(model?.services && typeof model.services === "object", "compose_services_missing");
   for (const serviceName of allServices) {
@@ -264,7 +266,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   invariant(JSON.stringify(serviceNetworks(model.services.database)) === JSON.stringify(["database"]),
     "database_networks_invalid");
   invariant(JSON.stringify(serviceNetworks(model.services.media).sort()) ===
-    JSON.stringify(["app", "providers"]), "media_networks_invalid");
+    JSON.stringify(activityEnabled(environment) ? ["activity", "app", "providers"] : ["app", "providers"]), "media_networks_invalid");
   invariant(JSON.stringify(serviceNetworks(model.services.web)) === JSON.stringify(["edge"]),
     "web_networks_invalid");
   invariant(JSON.stringify(serviceNetworks(model.services["media-copy"])) === JSON.stringify(["providers"]),

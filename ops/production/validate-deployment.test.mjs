@@ -143,3 +143,23 @@ test("release environment pins the self-contained database and low-concurrency i
     /secret_paths_not_distinct/u);
   assert.equal(candidate.has("ROCKDB_SOURCE_COMMIT"), false);
 });
+
+
+test("activity overlay remains opt-in, private and confined to its owning service", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "rockdb-activity-policy-"));
+  const file = join(directory, "release.env");
+  try {
+    await writeFile(file, (await readFile(environmentPath,"utf8"))+"\nTOPOMARE_ACTIVITY_PROVIDER_DIRECTORY=/run/activity-test\nTOPOMARE_ACTIVITY_NETWORK=activity-test-network\n");
+    const settings = parseEnvironment(await readFile(file,"utf8"));
+    const model = renderCompose(file);
+    validateRenderedCompose(model,settings,{allowExample:true});
+    const exposed = structuredClone(model);
+    exposed.services.media.ports ??= [];
+    exposed.services.media.ports.push({target:4115,published:"4115",host_ip:"127.0.0.1"});
+    assert.throws(()=>validateRenderedCompose(exposed,settings,{allowExample:true}),/activity_public_port_forbidden/u);
+    const writable = structuredClone(model);
+    writable.services.media.volumes.find(v=>v.target==='/run/topomare-activity').read_only=false;
+    assert.throws(()=>validateRenderedCompose(writable,settings,{allowExample:true}),/activity_provider_boundary_invalid/u);
+    assert.throws(()=>validateRenderedCompose(model,environment,{allowExample:true}),/activity_network_invalid/u);
+  } finally { await rm(directory,{recursive:true,force:true}); }
+});

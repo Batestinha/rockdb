@@ -1,3 +1,4 @@
+import { activityPage, type ActivityTask, type ActivityQuery } from "./activity-contract.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -156,6 +157,32 @@ export class CatalogMediaStore {
       if (error instanceof CatalogStoreError) throw error;
       throw new CatalogStoreError("corrupt");
     }
+  }
+
+  async activity(query: ActivityQuery) {
+    await this.assertReady();
+    const entries = await readdir(this.#requests, { withFileTypes: true });
+    if (entries.length > 20000) throw new CatalogStoreError("corrupt");
+    const tasks: ActivityTask[] = [];
+    for (const entry of entries) {
+      if (TEMPORARY_FILE_PATTERN.test(entry.name)) continue;
+      if (!entry.isFile() || entry.isSymbolicLink() || !REQUEST_FILE_PATTERN.test(entry.name)) throw new CatalogStoreError("corrupt");
+      const id = entry.name.slice(0, -5);
+      if (query.id && query.id !== `catalog:copy:${id}`) continue;
+      const request = await this.readRequest(id);
+      if (!request) throw new CatalogStoreError("corrupt");
+      const receipt = await this.readReceipt(id);
+      const attempt = await this.readLatestAttempt(request);
+      const createdAt = (await lstat(join(this.#requests, entry.name))).mtime.toISOString();
+      tasks.push({ id: `catalog:copy:${id}`, source: "catalog", activity: "catalog-media", executor: "rockdb-media-copy",
+        title: `Catalog media · ${request.topoLocalRef}`.slice(0,240), kind: "member",
+        state: receipt ? "succeeded" : attempt?.status === "terminal_failure" ? "failed" : attempt?.retryAfter && Date.parse(attempt.retryAfter)>Date.now() ? "retrying" : "waiting",
+        createdAt, updatedAt: receipt?.verifiedAt ?? attempt?.attemptedAt ?? createdAt,
+        startedAt: null, completedAt: receipt?.verifiedAt ?? (attempt?.status === "terminal_failure" ? attempt.attemptedAt : null),
+        heartbeatAt: null, stage: null, progress: null, reason: receipt ? null : attempt?.errorCode ?? null,
+        retryAt: receipt ? null : attempt?.retryAfter ?? null, attempts: attempt?.attempt ?? 0, path: "/" });
+    }
+    return activityPage("catalog", tasks, query);
   }
 
   async listPendingRequests(limit = 100, now: () => Date = () => new Date()): Promise<CatalogMediaCopyRequestV1[]> {

@@ -6,6 +6,7 @@ import type { CatalogMediaCopyRequestV1 } from "@topomare/rockdb-contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CatalogMediaStore, catalogMediaCopyRequestSha256 } from "../src/catalog-media-store.js";
 import * as decoder from "../src/decoder.js";
+import { ActivityQuerySchema } from "../src/activity-contract.js";
 import { CatalogStoreError } from "../src/catalog-store-error.js";
 import { decodeImageEvidence } from "../src/decoder.js";
 import { KNOWN_ANSWER_PNG_BASE64 } from "./fixtures/decoder-fixtures.js";
@@ -44,6 +45,27 @@ describe("RockDB catalog media store", () => {
     expect(await fixture.store.inspectObject(fixture.request.source.sha256)).toMatchObject({
       state: "PRESENT",
     });
+  });
+
+  it("reports individual copy state without inventing a running job or retaining a cleared failure", async () => {
+    const {store,request,bytes,decoded} = await fixtureStore();
+    await store.prepareRequest(request);
+    const query = ActivityQuerySchema.parse({view:"all"});
+    let page = await store.activity(query);
+    expect(page.tasks[0]).toMatchObject({state:"waiting",progress:null,startedAt:null});
+    const attemptedAt = new Date().toISOString();
+    await store.recordFailedAttempt(request, {
+      schemaVersion:"topomare.rockdb.media-copy-attempt.v1",requestId:request.requestId,
+      requestSha256:catalogMediaCopyRequestSha256(request),attempt:1,attemptedAt,
+      status:"retryable_failure",retryAfter:new Date(Date.now()+60000).toISOString(),errorCode:"source_unavailable",
+    });
+    page = await store.activity(query);
+    expect(page.tasks[0]).toMatchObject({state:"retrying",attempts:1,reason:"source_unavailable"});
+    await store.copyPrepared(request,{bytes,...decoded},"activity-test");
+    page = await store.activity(query);
+    expect(page.tasks[0]).toMatchObject({state:"succeeded",reason:null,retryAt:null});
+    expect(JSON.stringify(page)).not.toContain(request.source.objectKey);
+    expect(page.tasks[0]?.id).toBe(`catalog:copy:${request.requestId}`);
   });
 
   it("rejects request UUID reuse with changed evidence", async () => {

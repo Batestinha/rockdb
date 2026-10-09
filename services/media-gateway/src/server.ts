@@ -1,3 +1,4 @@
+import { startActivityProvider } from "./activity-provider-runtime.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { registerCatalogMediaRoutes } from "./catalog-media-routes.js";
@@ -54,5 +55,7 @@ export async function createMediaGatewayServer(
 
   await registerCatalogMediaRoutes({ server, config, catalogStore });
   await registerSourceCopyRoutes(server,config);
+  const activityProvider = await startActivityProvider(query => catalogStore.activity(query));
+  server.addHook("onClose", async () => { await activityProvider?.close(); });
   return server;
 }
