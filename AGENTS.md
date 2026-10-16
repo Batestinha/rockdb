@@ -27,8 +27,10 @@ reads or writes another domain's database or object-storage namespace.
 
 ## Catalog and media safety
 
-- Proposals are immutable, versioned inputs. Only an explicit curator decision
-  may match, merge, publish, or retire canonical entities.
+- Legacy proposals remain immutable, versioned inputs. Reviewed fact producers
+  own extraction, normalization and human approval. RockDB validates, stores and
+  exposes their accepted facts without another source-curation gate. Preserve
+  source-scoped identities and conflicting claims; do not silently merge them.
 - Preserve source provenance, proposal payload hashes, publication receipts,
   and catalog version history.
 - Rockdev and Rockingest submit through the RockDB API; they never write
