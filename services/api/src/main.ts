@@ -1,3 +1,4 @@
+import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
 import { loadConfig } from "./config.js";
 import { createDatabasePool } from "./database.js";
@@ -9,6 +10,7 @@ import { HttpRockingestEvidenceProvider } from "./rockingest-evidence-provider.j
 import { HttpCatalogMediaReader } from "./catalog-media-reader.js";
 import { HttpSourceCopyVerifier } from "./source-copy-verifier.js";
 import {HttpApprovedDeliveryVerifier,HttpApprovedSourceProofVerifier} from './approved-fact-delivery.js';
+import {HttpApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
 
 const config = await loadConfig();
 const readPool = createDatabasePool(config.databaseUrl);
@@ -43,6 +45,12 @@ const server = createServer({
     verifier:new HttpApprovedDeliveryVerifier(config.platformProvider.origin,platformAccessToken,config.providerTimeoutMs),
     sourceProof:new HttpApprovedSourceProofVerifier(config.rockingestEvidenceProvider!.origin,config.rockingestEvidenceProvider!.token,config.providerTimeoutMs),
     sourceCopy:new HttpSourceCopyVerifier(config.media.origin,config.media.token)}}:{}),
+  ...(config.approvedDeliveryToken?{approvedDeliveryV2:{token:config.approvedDeliveryToken,
+    verifier:new HttpApprovedDeliveryVerifier(config.platformProvider.origin,platformAccessToken,config.providerTimeoutMs),
+    sourceProof:new HttpApprovedSourceV2Verifier(config.rockingestEvidenceProvider!.origin,config.rockingestEvidenceProvider!.token,config.providerTimeoutMs),
+    sourceCopy:new HttpSourceCopyVerifier(config.media.origin,config.media.token)}}:{}),
+  ...(config.reviewedDeliveryToken?{reviewedDelivery:{token:config.reviewedDeliveryToken,
+    verifier:new HttpReviewedDeliveryVerifier(config.platformProvider.origin,platformAccessToken,config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.providerTimeoutMs)}}:{}),
   rockdevEvidence,
   catalogMediaObjectImporter,
   catalogMediaReader: new HttpCatalogMediaReader(config.media.origin, config.media.token),

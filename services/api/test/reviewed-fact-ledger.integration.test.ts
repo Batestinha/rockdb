@@ -1,0 +1,101 @@
+import {readFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {afterAll,beforeAll,describe,it,expect,vi} from 'vitest';
+import {ApprovedFactsEnvelopeV2Schema,reviewedFactHashInput,type ApprovedFactsEnvelopeV2,type ReviewedFactRevisionV1} from '@topomare/rockdb-contracts';
+import {createDatabasePool,type DatabasePool} from '../src/database.js';
+import {ReviewedFactLedger,factDigest} from '../src/reviewed-fact-ledger.js';
+import {ApprovedFactDeliveryV2Service,HttpApprovedSourceV2Verifier} from '../src/approved-fact-delivery-v2.js';
+import {createHash} from 'node:crypto';
+const example=JSON.parse(readFileSync(new URL('../../../packages/contracts/schemas/spatial-facts.fixtures.v1.json',import.meta.url),'utf8')).wire.payload;
+const url=process.env.ROCKDB_TEST_DATABASE_URL;
+function seal(fact:ReviewedFactRevisionV1){fact.factSha256=factDigest(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;return fact;}
+function fixture(){const p=structuredClone(example);p.sourceId=randomUUID();p.idempotencyKey=randomUUID();p.facts[0].revisionId=randomUUID();
+  p.facts[0].visibility='PUBLIC';seal(p.facts[0]);return ApprovedFactsEnvelopeV2Schema.parse(p);}
+function next(payload:ApprovedFactsEnvelopeV2,update:(fact:ReviewedFactRevisionV1)=>void){const p=structuredClone(payload);p.idempotencyKey=randomUUID();
+  for(const fact of p.facts){fact.previousRevisionId=fact.revisionId;fact.revisionId=randomUUID();fact.revision++;update(fact);seal(fact);}return p;}
+describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
+  let pool:DatabasePool,ledger:ReviewedFactLedger;
+  beforeAll(()=>{if(!new URL(url!).pathname.includes('unattended'))throw new Error('Use an isolated unattended test database');pool=createDatabasePool(url!);ledger=new ReviewedFactLedger(pool);});
+  afterAll(async()=>{if(pool)await pool.end();});
+  it('accepts the actual synthetic Rockingest approval output and keeps sector evidence private',async()=>{
+    const producer=JSON.parse(readFileSync(new URL('./fixtures/rockingest-reviewed-sector.json',import.meta.url),'utf8'));
+    const payload=ApprovedFactsEnvelopeV2Schema.parse(producer.payload);
+    expect(factDigest(payload)).toBe(producer.authorization.payloadSha256);
+    expect(createHash('sha256').update(producer.sourceText).digest('hex')).toBe(payload.sourceSha256);
+    const {evidenceSha256,...original}=producer.seal;
+    expect(factDigest(original)).toBe(evidenceSha256);
+    const fresh={...original,generatedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+120000).toISOString()};
+    const fetcher=vi.fn(async()=>new Response(JSON.stringify({...fresh,evidenceSha256:factDigest(fresh)})));
+    vi.stubGlobal('fetch',fetcher);
+    try{
+      const service=new ApprovedFactDeliveryV2Service(pool,{verify:async(id,p,hash)=>{
+        expect(id).toBe(producer.authorization.id);expect(hash).toBe(producer.authorization.payloadSha256);
+        expect(p.submittedByUserId).toBe(producer.authorization.approvingUserId);
+      }},new HttpApprovedSourceV2Verifier('https://synthetic-rockingest.test','synthetic-proof',1000),{
+        verify:async refs=>{expect(refs).toEqual([{kind:'SOURCE_DOCUMENT',reference:`sha256:${payload.sourceSha256}`,
+          citation:JSON.stringify({sourceDocumentId:payload.sourceDocumentId})}]);},
+      });
+      const receipt=await service.receive({schemaVersion:2,contract:'catalog.approved-delivery.v2',authorizationId:producer.authorization.id,payload});
+      expect(receipt.revisionIds).toEqual(payload.facts.map(f=>f.revisionId));expect(fetcher).toHaveBeenCalledTimes(2);
+      const privateFeed=await ledger.feed({bbox:'-9.2,38.4,-9,38.5'},['PUBLIC','MEMBERS','PRIVATE']);
+      const fact=privateFeed.items.find(i=>i.sourceId===payload.sourceId)?.fact;
+      expect(fact?.value).toMatchObject({subject:{kind:'sector'},role:'area_reference',extent:null,positionalUncertainty:null});
+      expect((await ledger.feed({},['PUBLIC'])).items.some(i=>i.sourceId===payload.sourceId)).toBe(false);
+    }finally{vi.unstubAllGlobals();}
+  });
+  it('accepts sector-only geography and exposes it immediately without source curation',async()=>{
+    const p=fixture(),authorization=randomUUID(),receipt=await ledger.receive(p,authorization);
+    expect(await ledger.receive(p,authorization)).toEqual(receipt);
+    const page=await ledger.feed({bbox:'-10,38,-9,39'},['PUBLIC']);
+    expect(page.items.find(i=>i.sourceId===p.sourceId)?.fact?.subjectKind).toBe('sector');
+    expect((await pool.query('SELECT count(*)::int AS n FROM catalog.reviewed_fact_revisions WHERE source_id=$1',[p.sourceId])).rows[0].n).toBe(1);
+    await expect(pool.query('UPDATE catalog.reviewed_fact_revisions SET field=$1 WHERE source_id=$2',['grade',p.sourceId])).rejects.toThrow('immutable');
+    await expect(pool.query('DELETE FROM catalog.reviewed_fact_deliveries WHERE id=$1',[receipt.id])).rejects.toThrow('immutable');
+  });
+  it('rejects missing predecessors and divergent revisions, then accepts ordered correction and retraction',async()=>{
+    const p=fixture(),corrected=next(p,f=>{(f.value as any).normalized.geometry.coordinates=[-8,40];});
+    await expect(ledger.receive(corrected,randomUUID())).rejects.toMatchObject({code:'fact_predecessor_missing'});
+    const first=await ledger.receive(p,randomUUID());await ledger.receive(corrected,randomUUID());
+    const moved=await ledger.feed({after:first.through,bbox:'-10,38,-9,39'},['PUBLIC']);
+    expect(moved.items.some(i=>i.sourceId===p.sourceId&&i.fact?.revision===2)).toBe(true);
+    const withdrawal=next(corrected,f=>{f.operation='retract';f.value=null;f.retractionReason='Corrected source withdrew the claim';});
+    await ledger.receive(withdrawal,randomUUID());
+    const replay={...p,idempotencyKey:randomUUID()};await ledger.receive(replay,randomUUID());
+    expect((await pool.query('SELECT operation,revision FROM catalog.current_reviewed_facts WHERE source_id=$1',[p.sourceId])).rows[0]).toMatchObject({operation:'retract',revision:3});
+    const conflict=structuredClone(p);conflict.idempotencyKey=randomUUID();conflict.facts[0]!.verificationNote='Changed under same revision';seal(conflict.facts[0]!);
+    await expect(ledger.receive(conflict,randomUUID())).rejects.toMatchObject({code:'fact_revision_conflict'});
+  });
+  it('withdraws public cache entries when visibility becomes private without leaking new values',async()=>{
+    const p=fixture(),first=await ledger.receive(p,randomUUID());
+    const hidden=next(p,f=>{f.visibility='PRIVATE';f.verificationNote='Private corrected observation';});
+    await ledger.receive(hidden,randomUUID());
+    const publicPage=await ledger.feed({after:first.through},['PUBLIC']);
+    expect(publicPage.items.find(i=>i.sourceId===p.sourceId)).toMatchObject({unavailable:true,fact:null});
+    expect(JSON.stringify(publicPage)).not.toContain('Private corrected observation');
+    const privatePage=await ledger.feed({after:first.through},['PUBLIC','PRIVATE']);
+    expect(privatePage.items.find(i=>i.sourceId===p.sourceId)?.fact?.verificationNote).toBe('Private corrected observation');
+    const all=await ledger.feed({},['PUBLIC']);expect(all.items.filter(i=>i.sourceId===p.sourceId).every(i=>i.fact===null)).toBe(true);
+  });
+  it('retains conflicting claims from different sources and never launders scanner ancestry',async()=>{
+    const p=fixture(),other=fixture();(other.facts[0]!.value as any).normalized.geometry.coordinates=[-9.5,38.5];seal(other.facts[0]!);
+    p.facts[0]!.derivation={origin:'SCANNER',recipe:'test',inputs:[],scannerDerived:true};seal(p.facts[0]!);
+    await ledger.receive(p,randomUUID());await ledger.receive(other,randomUUID());
+    const changed=next(p,f=>{f.derivation={origin:'FIELD',recipe:'test',inputs:[],scannerDerived:false};});
+    await expect(ledger.receive(changed,randomUUID())).rejects.toMatchObject({code:'fact_lineage_conflict'});
+    const derived=fixture();derived.facts[0]!.derivation.inputs=[{sourceSystem:p.sourceSystem,sourceId:p.sourceId,observationId:p.facts[0]!.observationId,revisionId:p.facts[0]!.revisionId}];seal(derived.facts[0]!);
+    await expect(ledger.receive(derived,randomUUID())).rejects.toMatchObject({code:'fact_lineage_conflict'});
+    expect((await pool.query('SELECT count(*)::int AS n FROM catalog.current_reviewed_facts WHERE source_id=ANY($1::uuid[])',[[p.sourceId,other.sourceId]])).rows[0].n).toBe(2);
+  });
+  it('paginates a fixed snapshot and includes an unlocated child linked to a located sector',async()=>{
+    const p=fixture(),base=p.facts[0]!,relation=structuredClone(base);
+    Object.assign(relation,{sourceSubjectId:'boulder:no-gps',subjectKind:'boulder',observationId:'boulder:no-gps:parent',revisionId:randomUUID(),field:'subject_relation',
+      value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:base.sourceSubjectId}});
+    seal(relation);p.facts.push(relation);await ledger.receive(p,randomUUID());
+    const one=await ledger.feed({limit:1,bbox:'-10,38,-9,39'},['PUBLIC']);const seen=[...one.items];let page=one;
+    const later=fixture();await ledger.receive(later,randomUUID());
+    for(let attempts=0;page.hasMore&&attempts<100;attempts++){page=await ledger.feed({after:page.nextAfter,through:one.through,limit:1,bbox:'-10,38,-9,39'},['PUBLIC']);seen.push(...page.items);}
+    expect(page.hasMore).toBe(false);expect(new Set(seen.map(i=>i.sequence)).size).toBe(seen.length);
+    expect(seen.some(i=>i.sourceId===later.sourceId)).toBe(false);
+    expect(seen.find(i=>i.sourceId===p.sourceId&&i.fact?.subjectKind==='boulder')?.fact?.value).toMatchObject({relation:'parent'});
+  });
+});

@@ -1,0 +1,77 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "authorizationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payloadSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "contract": {
+      "type": "string",
+      "const": "rockdev.review-seal.v1"
+    },
+    "sourceId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceDocumentId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "approvingUserId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "factCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "evidenceSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "authorizationId",
+    "payloadSha256",
+    "idempotencyKey",
+    "contract",
+    "sourceId",
+    "sourceDocumentId",
+    "sourceSha256",
+    "approvingUserId",
+    "factCount",
+    "generatedAt",
+    "expiresAt",
+    "evidenceSha256"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockdev.review-seal.v1.schema.json",
+  "$comment": "Generated from RockDB Zod schemas. Consumers must also validate revision lineage, subject binding, explicit unknowns, approval hashes and canonical RFC 8785 bytes."
+}

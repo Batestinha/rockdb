@@ -93,7 +93,8 @@ const ConfigSchema = z
     ROCKDB_PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(5_000),
     ROCKDB_MEDIA_COPY_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(60_000),
     ROCKDB_REQUIRE_SOURCE_COPY: z.enum(["true","false"]).default("false"),
-    ROCKDB_APPROVED_DELIVERY_TOKEN_FILE:z.string().min(1).optional(),
+    ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE:z.string().min(1).optional(),
+  ROCKDB_APPROVED_DELIVERY_TOKEN_FILE:z.string().min(1).optional(),
   })
   .passthrough();
 
@@ -144,6 +145,7 @@ export interface RockdbConfig {
   providerTimeoutMs: number;
   requireSourceCopy: boolean;
   approvedDeliveryToken?:string;
+  reviewedDeliveryToken?:string;
   platformProvider: {
     origin: string;
     oidcIssuer: string;
@@ -219,7 +221,10 @@ export async function loadConfig(
   ]);
   const rockingestToken = parsed.ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE
     ? await readSecret(parsed.ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE, production) : undefined;
+  const reviewedDeliveryToken=parsed.ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE?await readSecret(parsed.ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE,production):undefined;
   const approvedDeliveryToken=parsed.ROCKDB_APPROVED_DELIVERY_TOKEN_FILE?await readSecret(parsed.ROCKDB_APPROVED_DELIVERY_TOKEN_FILE,production):undefined;
+  if(reviewedDeliveryToken&&[platformClientSecret,rockdevToken,mediaToken,rockingestToken,approvedDeliveryToken].includes(reviewedDeliveryToken))
+    throw new Error('Reviewed Rockdev delivery requires its own machine credential');
   if(approvedDeliveryToken&&(!rockingestToken||!parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN))
     throw new Error('Approved delivery requires the private Rockingest source evidence provider');
   if(approvedDeliveryToken&&[platformClientSecret,rockdevToken,mediaToken,rockingestToken].includes(approvedDeliveryToken))
@@ -238,6 +243,7 @@ export async function loadConfig(
     httpPort: parsed.ROCKDB_HTTP_PORT,
     providerTimeoutMs: parsed.ROCKDB_PROVIDER_TIMEOUT_MS,
     requireSourceCopy: parsed.ROCKDB_REQUIRE_SOURCE_COPY === "true",
+    ...(reviewedDeliveryToken?{reviewedDeliveryToken}:{}),
     ...(approvedDeliveryToken?{approvedDeliveryToken}:{}),
     platformProvider: {
       origin: parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,

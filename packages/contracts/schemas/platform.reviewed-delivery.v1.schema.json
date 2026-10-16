@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "contract": {
+      "type": "string",
+      "const": "platform.reviewed-delivery.v1"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "applicationKey": {
+      "type": "string",
+      "const": "rockdev"
+    },
+    "destination": {
+      "type": "string",
+      "const": "rockdb"
+    },
+    "approvingUserId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payloadSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "contract",
+    "id",
+    "applicationKey",
+    "destination",
+    "approvingUserId",
+    "payloadSha256",
+    "idempotencyKey"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/platform.reviewed-delivery.v1.schema.json",
+  "$comment": "Generated from RockDB Zod schemas. Consumers must also validate revision lineage, subject binding, explicit unknowns, approval hashes and canonical RFC 8785 bytes."
+}

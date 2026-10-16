@@ -1,3 +1,4 @@
+import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import {
   CatalogPlaceKindV2Schema,
   CatalogCapabilitiesV2Schema,
@@ -83,6 +84,8 @@ import {CatalogPhotoReplacementError,CatalogPhotoReplacementService} from "./pho
 import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAuthenticated,type ApprovedDeliveryVerifier} from './approved-fact-delivery.js';
 import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
+import {ApprovedFactDeliveryV2Service,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
+import {ReviewedFactLedger} from './reviewed-fact-ledger.js';
 
 import { CatalogSearchQuerySchema, CatalogTreeQuerySchema } from "@topomare/rockdb-contracts";
 
@@ -140,11 +143,32 @@ export function createServer(input: {
   catalogMediaReader?: CatalogMediaReader;
   sourceCopyVerifier?: SourceCopyVerifier;
   approvedDelivery?:{token:string;verifier:ApprovedDeliveryVerifier;sourceProof:import('./approved-fact-delivery.js').ApprovedSourceProofVerifier;sourceCopy:SourceCopyVerifier};
+  reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
+  approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
   enabledSourceFamilies?: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
   const proposals = new CatalogProposalService(input.writePool);
   const sourceReviews=new ApprovedSourceReviewService(input.writePool);
+  const reviewedFacts=new ReviewedFactLedger(input.readPool);
+  if(input.reviewedDelivery){
+    const service=new ReviewedFactDeliveryService(input.writePool,input.reviewedDelivery.verifier);
+    server.post('/v1/catalog/reviewed-deliveries',{bodyLimit:2_097_152},async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.reviewedDelivery!.token))
+        return reply.code(401).send({error:'service_authentication_required'});
+      return service.receive(request.body);
+    });
+  }
+  if(input.approvedDeliveryV2){
+    const delivery=new ApprovedFactDeliveryV2Service(input.writePool,input.approvedDeliveryV2.verifier,input.approvedDeliveryV2.sourceProof,input.approvedDeliveryV2.sourceCopy);
+    server.post('/v2/catalog/approved-deliveries',async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
+        return reply.code(401).send({error:'delivery_service_required'});
+      return delivery.receive(request.body);
+    });
+  }
   if(input.approvedDelivery){
     const delivery=new ApprovedFactDeliveryService(input.writePool,input.approvedDelivery.verifier,input.approvedDelivery.sourceProof,input.approvedDelivery.sourceCopy);
     server.post('/v1/catalog/approved-deliveries',async(request,reply)=>{
@@ -267,6 +291,12 @@ export function createServer(input: {
     const authorization = await authorize(request, "catalog.view");
     return authorization.catalogVisibilities;
   };
+
+  server.get('/v1/catalog/spatial-facts',async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    const visible=await optionalReadVisibilities(request);
+    return reviewedFacts.feed(request.query,visible);
+  });
 
   server.setErrorHandler((error, _request, reply) => {
     if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});

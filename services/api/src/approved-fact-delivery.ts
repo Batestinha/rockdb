@@ -47,7 +47,7 @@ export class HttpApprovedDeliveryVerifier implements ApprovedDeliveryVerifier {
   constructor(origin:string,private readonly tokenProvider:BearerTokenProvider,private readonly timeoutMs:number){
     this.origin=RockdbServiceOriginSchema.parse(origin);
   }
-  async verify(authorizationId:string,payload:ApprovedFactsEnvelope,payloadSha256:string){
+  async verify(authorizationId:string,payload:Pick<ApprovedFactsEnvelope,'idempotencyKey'|'submittedByUserId'>,payloadSha256:string){
     let response:Response;
     try{response=await fetch(`${this.origin}/internal/v1/approved-delivery-authorization`,{method:'POST',redirect:'error',
       headers:{authorization:`Bearer ${await this.tokenProvider.getToken()}`,'content-type':'application/json'},

@@ -105,6 +105,15 @@ export type ApprovedFactsEnvelopeV2=z.infer<typeof ApprovedFactsEnvelopeV2Schema
 export type RockdevReviewedFactsV1=z.infer<typeof RockdevReviewedFactsV1Schema>;
 export type ReviewedFactsEnvelope=ApprovedFactsEnvelopeV2|RockdevReviewedFactsV1;
 export const RockingestApprovalSealV2Schema=RockingestApprovalSealSchema.extend({schemaVersion:z.literal(2),contract:z.literal('rockingest.approval-seal.v2')});
+export const RockdevDeliveryAuthorizationV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('platform.reviewed-delivery.v1'),
+  id:UuidSchema,applicationKey:z.literal('rockdev'),destination:z.literal('rockdb'),approvingUserId:UuidSchema,
+  payloadSha256:Sha256Schema,idempotencyKey:UuidSchema}).strict();
+export const RockdevReviewSealRequestV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdev.review-seal.request.v1'),
+  authorizationId:UuidSchema,payloadSha256:Sha256Schema,idempotencyKey:UuidSchema}).strict();
+export const RockdevReviewSealV1Schema=RockdevReviewSealRequestV1Schema.omit({contract:true}).extend({
+  contract:z.literal('rockdev.review-seal.v1'),sourceId:UuidSchema,sourceDocumentId:UuidSchema,sourceSha256:Sha256Schema,
+  approvingUserId:UuidSchema,factCount:z.number().int().min(1).max(500),generatedAt:IsoDateTimeSchema,
+  expiresAt:IsoDateTimeSchema,evidenceSha256:Sha256Schema}).strict();
 export const ApprovedDeliveryReceiptV2Schema=z.object({schemaVersion:z.literal(2),contract:z.literal('catalog.approved-delivery.receipt.v2'),
   id:UuidSchema,payloadSha256:Sha256Schema,idempotencyKey:UuidSchema,receivedAt:IsoDateTimeSchema,
   revisionIds:z.array(UuidSchema).min(1).max(500),through:z.number().int().nonnegative().safe()}).strict();
