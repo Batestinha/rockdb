@@ -7,6 +7,7 @@ ARG ROCKDB_BUILD_IMAGE
 ARG ROCKDB_API_BASE_IMAGE
 ARG ROCKDB_WEB_BASE_IMAGE
 ARG ROCKDB_OPERATOR_BASE_IMAGE
+ARG ROCKDB_MEDIA_BASE_IMAGE
 
 FROM ${ROCKDB_BUILD_IMAGE} AS build
 USER 0:0
@@ -25,6 +26,7 @@ COPY packages/contracts packages/contracts
 COPY packages/pixel-decoder packages/pixel-decoder
 COPY packages/web-ui packages/web-ui
 COPY services/api services/api
+COPY services/media-gateway services/media-gateway
 COPY apps/catalog-web apps/catalog-web
 COPY scripts scripts
 COPY db db
@@ -33,6 +35,7 @@ COPY ops/images/migrate-and-verify.mjs ops/images/migrate-and-verify.mjs
 RUN npm --workspace @topomare/rockdb-contracts run build \
  && npm --workspace @topomare/rockdb-pixel-decoder run build \
  && npm --workspace @topomare/rockdb-api run build \
+ && npm --workspace @topomare/rockdb-media run build \
  && npm --workspace @topomare/rockdb-web-ui run build \
  && npm --workspace @topomare/rockdb-web run build \
  && npx tsc -p scripts/tsconfig.operator.json
@@ -71,3 +74,14 @@ ARG ROCKDB_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
       de.topomare.source.tree=${ROCKDB_SOURCE_TREE}
 USER 62012:62012
+
+FROM ${ROCKDB_MEDIA_BASE_IMAGE} AS media
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/media-gateway/dist
+COPY --from=build --chown=0:0 /workspace/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /workspace/services/media-gateway/dist /app/services/media-gateway/dist
+ARG ROCKDB_SOURCE_COMMIT
+ARG ROCKDB_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDB_SOURCE_TREE}
+USER 62007:62007
