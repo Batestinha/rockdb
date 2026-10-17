@@ -8,17 +8,29 @@ export async function poll(fn,message,{timeout=45000,interval=200}={}){
   throw Error(message+(last?': '+last.message:''));
 }
 export async function login(page,directory,role){
+  let stage='credential-validation';try{
   let c=await credential(directory,role);await page.goto(ORIGIN,{waitUntil:'domcontentloaded'});
+  stage='password-form';
   await poll(async()=>{
     if(await page.locator('#username').isVisible())return true;
     const link=page.locator('a[href*="/platform-api/v1/auth/login"]').first();if(await link.isVisible())await link.click();return false;
   },'Login form unavailable');
   await page.locator('#username').fill(c.username);await page.locator('#password').fill(c.password);await page.locator('#kc-login').click();
+  stage='mfa-selection';
   await page.locator('#topomare-mfa-select-form').waitFor();await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();
-  await page.locator('#topomare-mfa-code').waitFor();const phase=Date.now()%30000;if(phase>18000)await new Promise(r=>setTimeout(r,30300-phase));
+  stage='mfa-code';await page.locator('#topomare-mfa-code').waitFor();const phase=Date.now()%30000;if(phase>18000)await new Promise(r=>setTimeout(r,30300-phase));
   await page.locator('#topomare-mfa-code').fill(totp(c.totpSeed));await page.locator('#topomare-mfa-verify').click();c=undefined;
-  await page.waitForURL(u=>u.origin===ORIGIN);await page.locator('.explorer-map canvas').waitFor();
+  stage='application-return';await page.waitForURL(u=>u.origin===ORIGIN);await page.locator('.explorer-map canvas').waitFor();
   return api(page,'/platform-api/v1/auth/session');
+  }catch{const error=new Error('Machine login failed during '+stage);error.authStage=stage;throw error;}
+}
+export async function signOut(page){
+  const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/platform-api/v1/auth/logout/workspace'&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'Sign out of Topo & Maré',exact:true}).click();const result=await response;assert.equal(result.status(),200);
+  const url=new URL((await result.json()).logoutUrl),target=new URL(url.searchParams.get('post_logout_redirect_uri'));
+  assert.equal(url.origin,'https://auth.topomare.de');assert(target.protocol==='https:'&&target.hostname.endsWith('.topomare.de')&&target.pathname==='/signed-out');
+  await poll(async()=>{if(page.url()===target.href)return true;const confirm=page.locator('#kc-logout');if(await confirm.isVisible())await confirm.click();return false;},'Workspace logout did not complete through the issuer');
+  await page.waitForLoadState('domcontentloaded');
 }
 export async function api(page,path,method='GET'){
   assert(path.startsWith('/api/v1/explorer/')||path.startsWith('/platform-api/v1/'));
@@ -69,7 +81,7 @@ export async function photos(page,item){
 }
 export async function records(page,prefix){return page.evaluate(prefix=>new Promise((resolve,reject)=>{
   const r=indexedDB.open('topomare-rockdb-offline-v1',1);r.onerror=()=>reject(Error('Offline storage unavailable'));r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains('records')){db.close();resolve([]);return;}
-    const q=db.transaction('records').objectStore('records').openCursor();const values=[];q.onerror=()=>reject(Error('Offline storage read failed'));q.onsuccess=()=>{const c=q.result;if(c){if(String(c.key).startsWith(prefix))values.push({key:c.key,value:c.value});c.continue();}else{db.close();resolve(values);}};};
+    const q=db.transaction('records').objectStore('records').openCursor();const values=[];q.onerror=()=>reject(Error('Offline storage read failed'));q.onsuccess=()=>{const c=q.result;if(c){if(String(c.key).startsWith(prefix))values.push({key:c.key,value:c.value,cipher:c.value?.iv instanceof Uint8Array&&c.value.iv.length===12&&c.value?.data instanceof ArrayBuffer&&c.value.data.byteLength>=16});c.continue();}else{db.close();resolve(values);}};};
 }),prefix);}
 export async function revoke(page,device){
   const user=await api(page,'/platform-api/v1/auth/session');assert.equal(user.user.id,device.userId,'Cleanup subject differs from device owner');

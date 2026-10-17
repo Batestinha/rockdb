@@ -54,7 +54,7 @@ if(args.mode==='cleanup'){
       page.on('pageerror',error=>{if(ctx.authenticated)report.errors.push({case:ctx.caseName,type:'pageerror',message:scrub(error.message)});});
       page.on('response',response=>{
         const url=new URL(response.url());if(!ctx.authenticated||url.origin!==ORIGIN||!url.pathname.startsWith('/api/'))return;
-        const item={case:ctx.caseName,path:url.pathname,status:response.status(),expected:Boolean(ctx.expectedFault&&(ctx.expectedFault==='offline'||url.pathname.startsWith(ctx.expectedFault)))};
+        const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:Boolean(ctx.expectedFault&&(ctx.expectedFault==='offline'||url.pathname.startsWith(ctx.expectedFault)))};
         if(ctx.network.length<5000)ctx.network.push(item);
         if(item.status>=400&&!item.expected)report.errors.push({...item,type:'response'});
       });
@@ -74,12 +74,12 @@ if(args.mode==='cleanup'){
       await verifyBuild(page,proof);await preflight(ctx);report.cases.push({name:'login-build-preflight',passed:true});
       const names=project.full?(args.case?[args.case]:Object.keys(JOURNEYS)):['role-smoke'];
       for(const name of names){
-        ctx.caseName=name;ctx.expectedFault=null;const start=Date.now();const before=report.errors.length;
+        ctx.caseName=name;ctx.phase=name;ctx.expectedFault=null;const start=Date.now();const before=report.errors.length;
         try{
           if(name==='role-smoke'){await navigate(page,'q='+encodeURIComponent(ctx.baseline.name));await select(page,ctx.baseline);await photos(page,ctx.baseline);assert.equal(await page.title(),'RockDB');assert.equal(await page.getByRole('button',{name:/accept|publish|final stamp/iu}).count(),0);await screenshot(ctx,'role-explorer');}
           else await JOURNEYS[name](ctx);
           assert.equal(report.errors.length,before,'Unexpected browser/network errors');report.cases.push({name,passed:true,durationMs:Date.now()-start});
-        }catch(error){report.cases.push({name,passed:false,durationMs:Date.now()-start,message:ctx.authenticated?scrub(error.message):'Machine authentication failed'});
+        }catch(error){report.cases.push({name,phase:ctx.phase,passed:false,durationMs:Date.now()-start,message:ctx.authenticated||error.authStage?scrub(error.message):'Authentication transition failed'});
           if(ctx.authenticated)await screenshot(ctx,'failure-'+name).catch(()=>{});
         }finally{await flush();await save(join(output,'report.json'),report);}
         console.log(JSON.stringify({project:project.id,case:name,passed:report.cases.at(-1).passed}));
@@ -87,7 +87,7 @@ if(args.mode==='cleanup'){
       ctx.caseName='release-dataset-readback';await verifyBuild(page,proof);
       const current=await api(page,'/api/v1/explorer/items?limit=1');assert.equal(current.revision,ctx.fixture.revision,'Live dataset changed during project; rerun against a fresh snapshot');
       report.passed=report.cases.every(c=>c.passed)&&report.errors.length===0;
-    }catch(error){report.cases.push({name:ctx.caseName,passed:false,message:ctx.authenticated?scrub(error.message):'Browser startup or machine authentication failed'});}
+    }catch(error){report.cases.push({name:ctx.caseName,passed:false,message:ctx.authenticated||error.authStage?scrub(error.message):'Browser startup or machine authentication failed'});}
     finally{
       clearTimeout(hardTimer);await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
       try{report.cleanup=await cleanupDevices(project.id);}catch{report.cleanup={passed:false,error:'Device cleanup failed'};}

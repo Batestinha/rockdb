@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomInt} from 'node:crypto';
 import {ORIGIN,BASELINE,sha256} from './core.mjs';
-import {api,poll,navigate,search,pick,select,closeDrawer,settled,mobileView,screenshot,photos,records,login} from './browser.mjs';
+import {api,poll,navigate,search,pick,select,closeDrawer,settled,mobileView,screenshot,photos,records,login,signOut} from './browser.mjs';
 
 async function queryChange(ctx,action,key,value){
   const done=ctx.page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/v1/explorer/items'&&u.searchParams.get(key)===value&&u.searchParams.has('limit');});
@@ -67,9 +67,12 @@ export async function geography(ctx){
   await page.getByRole('button',{name:'Show all places',exact:true}).click();await mobileView(page,'List');
   await page.getByRole('checkbox',{name:'In map view',exact:true}).check();await page.getByRole('button',{name:'Search this map',exact:true}).waitFor();
   await page.getByRole('button',{name:'Search this map',exact:true}).click();await settled(page);assert.equal(new URL(page.url()).searchParams.get('bounds')?.split(',').length,4);
-  await page.getByRole('checkbox',{name:'In map view',exact:true}).uncheck();await mobileView(page,'Map');
-  await ctx.context.grantPermissions(['geolocation'],{origin:ORIGIN});await ctx.context.setGeolocation({longitude:lng,latitude:lat});
-  await page.getByRole('button',{name:'My location',exact:true}).click();await poll(()=>Math.abs(Number(new URL(page.url()).searchParams.get('lng'))-lng)<.00002,'Geolocation did not centre map');
+  await page.getByRole('checkbox',{name:'In map view',exact:true}).uncheck();await settled(page);await mobileView(page,'Map');
+  const position={longitude:lng+.002,latitude:lat+.002};
+  await ctx.context.grantPermissions(['geolocation'],{origin:ORIGIN});await ctx.context.setGeolocation(position);
+  await page.getByRole('button',{name:'My location',exact:true}).click();await page.locator('.maplibregl-marker').waitFor();
+  await poll(()=>{const q=new URL(page.url()).searchParams;return Math.abs(Number(q.get('lng'))-position.longitude)<.00002&&Math.abs(Number(q.get('lat'))-position.latitude)<.00002&&Number(q.get('zoom'))>=15.9;},'Geolocation did not centre map on the supplied position');
+  assert.equal(await page.getByText('Location is unavailable. Allow location access and try again.',{exact:true}).count(),0);
   await ctx.context.clearPermissions();await screenshot(ctx,'geographic-map');
 }
 export async function layers(ctx){
@@ -117,41 +120,48 @@ export async function recovery(ctx){
   await page.getByRole('button',{name:'Retry',exact:true}).click();await photos(page,baseline);ctx.expectedFault=null;await closeDrawer(page);
 }
 export async function offline(ctx){
-  const {page,context,baseline}=ctx;await navigate(page,'q='+encodeURIComponent(baseline.name));await select(page,baseline);
+  const {page,context,baseline}=ctx;ctx.phase='enrollment';await navigate(page,'q='+encodeURIComponent(baseline.name));await select(page,baseline);
   await page.getByRole('button',{name:'Downloads',exact:true}).click();const pin=String(randomInt(10000000,100000000));
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Enable offline access',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();await ctx.flush();
   const device=(await records(page,'device:')).map(r=>r.value).find(d=>d.userId===ctx.userId&&!d.revoked);assert(device&&ctx.devices.some(d=>d.id===device.id),'Device missing from durable ledger');
   await pick(page,'Download area',baseline.name);await pick(page,'Map detail','Map detail 12');await page.getByRole('button',{name:'Estimate size',exact:true}).click();
   await page.getByText(/\d+ files · ~/u).waitFor();
-  let assetCount=0;const abort='**/api/v1/explorer/tiles/**';ctx.expectedFault='/api/v1/explorer/tiles/';
+  ctx.phase='interrupted-download';let assetCount=0;const abort='**/api/v1/explorer/tiles/**';ctx.expectedFault='/api/v1/explorer/tiles/';
   await context.route(abort,route=>{assetCount++;return assetCount>=8?route.abort('internetdisconnected'):route.continue();});
   try{await page.getByRole('button',{name:'Download / resume',exact:true}).click();await page.getByText('Incomplete · resume download',{exact:false}).waitFor({timeout:90000});}
   finally{await context.unroute(abort);}
   const partial=await records(page,'pack:');assert.equal(partial.length,1);assert.equal(partial[0].value.complete,false);
-  await page.getByRole('button',{name:'Download / resume',exact:true}).click();await page.getByText('Ready offline',{exact:false}).waitFor({timeout:300000});ctx.expectedFault=null;
+  assert(partial[0].value.done>0,'Interrupted download did not save partial progress');
+  const partialAssets=await records(page,ctx.userId+':'+device.id+':asset:');assert(partialAssets.length>0,'No downloaded assets to resume');
+  ctx.phase='resume-download';await page.getByRole('button',{name:'Download / resume',exact:true}).click();await page.getByText('Ready offline',{exact:false}).waitFor({timeout:300000});ctx.expectedFault=null;
   const packs=await records(page,'pack:');assert.equal(packs.length,1);assert.equal(packs[0].value.id,partial[0].value.id);assert(packs[0].value.bytes<=250*1024**2,'Live download exceeded 250 MiB budget');
+  assert(packs[0].value.done>partial[0].value.done);ctx.report.offlineDownload={partialFiles:partialAssets.length,completedFiles:packs[0].value.done,bytes:packs[0].value.bytes,resumedSamePack:true};
   const protectedRecords=await records(page,ctx.userId+':'+device.id+':');
-  assert(protectedRecords.length>8&&protectedRecords.every(r=>r.value?.iv&&r.value?.data),'Offline content is not stored as ciphertext');
+  assert(protectedRecords.length>8&&protectedRecords.every(r=>r.cipher),'Offline content is not stored as ciphertext');
   assert(!JSON.stringify(protectedRecords).includes(baseline.name));
-  await page.getByRole('button',{name:'Lock downloads',exact:true}).click();await page.getByLabel('Device PIN',{exact:true}).fill('00000000');await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.getByText('Incorrect device PIN',{exact:true}).waitFor();
+  ctx.phase='pin-lock';await page.getByRole('button',{name:'Lock downloads',exact:true}).click();await page.getByLabel('Device PIN',{exact:true}).fill('00000000');await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.getByText('Incorrect device PIN',{exact:true}).waitFor();
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();await closeDrawer(page,'RockDB downloads');
-  ctx.expectedFault='offline';await context.setOffline(true);await page.reload();await page.getByText('Unlock a saved area to explore offline.',{exact:true}).waitFor();
+  ctx.phase='offline-reload';ctx.expectedFault='offline';const offlineStart=ctx.network.length;await context.setOffline(true);await page.reload();await page.getByText('Unlock a saved area to explore offline.',{exact:true}).waitFor();
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.locator('.explorer-map canvas').waitFor();
   await select(page,baseline);await photos(page,baseline);await screenshot(ctx,'offline-place');await closeDrawer(page);await mobileView(page,'Map');
-  await poll(()=>page.evaluate(()=>document.querySelector('.explorer-map canvas')?.width>0),'Offline map not rendered');await screenshot(ctx,'offline-map');
-  await context.setOffline(false);await page.reload();await page.locator('.explorer-map canvas').waitFor();ctx.expectedFault=null;
-  ctx.authenticated=false;await page.getByRole('button',{name:'Sign out of Topo & Maré',exact:true}).click();
-  await poll(()=>!page.url().startsWith(ORIGIN)||page.locator('.rockdb-app').count().then(n=>n===0),'Logout did not close explorer');
+  const box=await page.locator('.explorer-map').boundingBox();assert(box);
+  await poll(async()=>{await page.mouse.click(box.x+box.width/2,box.y+box.height/2);return await page.locator('.ant-drawer-title').filter({hasText:baseline.name}).isVisible();},'Saved place marker could not be selected offline');
+  assert.equal(new URL(page.url()).searchParams.get('selected'),baseline.id);await closeDrawer(page);await screenshot(ctx,'offline-map');
+  const offlineTiles=ctx.network.slice(offlineStart).filter(n=>n.path.startsWith('/api/v1/explorer/tiles/'));
+  assert(offlineTiles.some(n=>n.status===200&&n.serviceWorker),'No offline tile was served by the saved-data worker');
+  assert(!offlineTiles.some(n=>[401,403,500,503].includes(n.status)),'Saved map access failed');
+  ctx.phase='reconnect';await context.setOffline(false);await page.reload();await page.locator('.explorer-map canvas').waitFor();ctx.expectedFault=null;
+  ctx.phase='viewer-sign-out';ctx.authenticated=false;await signOut(page);
+  ctx.phase='contributor-sign-in';
   const second=await login(page,ctx.credentials,'contributor_a');ctx.authenticated=true;assert.notEqual(second.user.id,ctx.userId);
   await page.getByRole('button',{name:'Downloads',exact:true}).click();await page.getByText('No saved areas yet.',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Unlock downloads',exact:true}).count(),0);
   assert.equal((await records(page,'pack:')).length,1,'Account isolation must be tested while the first account pack exists');await screenshot(ctx,'account-isolation');await closeDrawer(page,'RockDB downloads');
-  ctx.authenticated=false;await page.getByRole('button',{name:'Sign out of Topo & Maré',exact:true}).click();
-  await poll(()=>!page.url().startsWith(ORIGIN)||page.locator('.rockdb-app').count().then(n=>n===0),'Second logout did not close explorer');
+  ctx.phase='contributor-sign-out';ctx.authenticated=false;await signOut(page);ctx.phase='viewer-sign-in';
   assert.equal((await login(page,ctx.credentials,'viewer')).user.id,ctx.userId);ctx.authenticated=true;
   await page.getByRole('button',{name:'Downloads',exact:true}).click();await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();
-  await page.getByRole('button',{name:/^Delete download /u}).click();await poll(async()=>(await records(page,'pack:')).length===0,'Download deletion failed');
+  ctx.phase='delete-pack';await page.getByRole('button',{name:/^Delete download /u}).click();await poll(async()=>(await records(page,'pack:')).length===0,'Download deletion failed');
   assert.equal((await records(page,ctx.userId+':'+device.id+':asset:')).length,0);
-  await page.getByRole('button',{name:'Revoke this device',exact:true}).click();await poll(async()=>(await records(page,'device:')).some(r=>r.value.id===device.id&&r.value.revoked),'Device was not revoked');
+  ctx.phase='revoke-device';await page.getByRole('button',{name:'Revoke this device',exact:true}).click();await poll(async()=>(await records(page,'device:')).some(r=>r.value.id===device.id&&r.value.revoked),'Device was not revoked');
   const status=await api(page,`/platform-api/v1/rockdb/offline/devices/${device.id}/status`);assert.equal(status.revoked,true);await ctx.markRevoked(device.id);await closeDrawer(page,'RockDB downloads');
 }
 export const JOURNEYS={explorer,geography,layers,preferences,recovery,offline};
