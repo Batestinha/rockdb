@@ -51,19 +51,21 @@ if(args.mode==='cleanup'){
       try{for(const path of ['/api/v1/explorer/items','/api/v1/explorer/maps']){
         const r=await anonymous.request.get(ORIGIN+path,{maxRedirects:0});assert([401,403].includes(r.status()),'Anonymous explorer request was not denied');
       }}finally{await anonymous.close();}
+      const requestFaults=new WeakMap();
+      page.on('request',request=>requestFaults.set(request,ctx.expectedFault));
       page.on('pageerror',error=>{if(ctx.authenticated)report.errors.push({case:ctx.caseName,type:'pageerror',message:scrub(error.message)});});
       page.on('response',response=>{
         const url=new URL(response.url());if(!ctx.authenticated||url.origin!==ORIGIN||!url.pathname.startsWith('/api/'))return;
         // Injected route aborts never create HTTP error responses. Exempt only
         // responses produced while the browser is deliberately fully offline.
-        const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:ctx.expectedFault==='offline'};
+        const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:requestFaults.get(response.request())==='offline'};
         if(ctx.network.length<5000)ctx.network.push(item);
         if(item.status>=400&&!item.expected)report.errors.push({...item,type:'response'});
       });
       page.on('requestfailed',request=>{
         if(!ctx.authenticated)return;const url=new URL(request.url()),error=request.failure()?.errorText??'';
         if(url.origin!==ORIGIN||!url.pathname.startsWith('/api/')||/abort|cancel/iu.test(error))return;
-        if(ctx.expectedFault&&(ctx.expectedFault==='offline'||url.pathname.startsWith(ctx.expectedFault)))return;
+        const fault=requestFaults.get(request);if(fault&&(fault==='offline'||url.pathname.startsWith(fault)))return;
         report.errors.push({case:ctx.caseName,type:'requestfailed',path:url.pathname,message:scrub(error)});
       });
       const enrollmentPattern='**/platform-api/v1/rockdb/offline/devices/enroll',enrollmentRoute=async route=>{
