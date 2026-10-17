@@ -424,7 +424,7 @@ export class CatalogReadService {
           WHERE $1='' OR unaccent(source.canonical_name) ILIKE '%'||unaccent($1)||'%'
             OR word_similarity(unaccent(lower($1)),unaccent(lower(source.canonical_name)))>=0.3
           UNION ALL
-          SELECT access.entity_id,'ACCESS_FEATURE'::text,NULL::text,access.canonical_name,parent.id,
+          SELECT access.entity_id,'ACCESS_FEATURE'::text,NULL::text,coalesce(access.canonical_name,'Unnamed approach'),parent.id,
             parent.ancestor_ids||parent.id,
             parent.ancestors||jsonb_build_array(jsonb_build_object(
               'id',parent.id,'entityKind','PLACE','placeKind',parent.place_kind,'name',parent.name)),
@@ -653,7 +653,7 @@ export class CatalogReadService {
             NULL::text,NULL::text,NULL::text,NULL::integer,visibility,current_version,updated_at,'ROCKINGEST'::text
           FROM visible_source_presentations
           UNION ALL
-          SELECT access.entity_id,'ACCESS_FEATURE'::text,NULL::text,access.canonical_name,binding.parent_id,
+          SELECT access.entity_id,'ACCESS_FEATURE'::text,NULL::text,coalesce(access.canonical_name,'Unnamed approach'),binding.parent_id,
             NULL::text,NULL::text,NULL::text,NULL::integer,entity.visibility::text,entity.current_version,entity.updated_at,
             'ROCKDEV'::text
           FROM catalog.rockdev_access_features access

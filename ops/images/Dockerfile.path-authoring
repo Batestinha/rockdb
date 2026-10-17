@@ -1,0 +1,16 @@
+# Runtime dependencies are unchanged. The release inventory attests the
+# compiled contracts, API, browser and operator to this source commit.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS retained
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE}
+FROM retained AS api
+COPY --from=payload --chown=0:0 /contracts/ /app/packages/contracts/dist/
+COPY --from=payload --chown=0:0 /api/ /app/services/api/dist/
+FROM retained AS operator
+COPY --from=payload --chown=0:0 /contracts/ /app/packages/contracts/dist/
+COPY --from=payload --chown=0:0 /operator/ /app/operator/
+COPY db/migrations/ /app/db/migrations/
+FROM retained AS web
+COPY --from=web-payload --chown=0:0 / /usr/share/nginx/html/

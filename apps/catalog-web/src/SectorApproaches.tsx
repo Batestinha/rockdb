@@ -24,7 +24,7 @@ export function SectorApproaches({sectorId}:{sectorId:string}){
       const preferred=record.preferredPaths.some(item=>item.sectorId===sectorId&&item.pathId===path.pathId);
       const sharedSectors=new Set(record.approach.owners.filter(item=>item.pathId===path.pathId&&item.sector.kind==='CATALOG')
         .map(item=>item.sector.kind==='CATALOG'?item.sector.catalogEntityId:'')).size;
-      return <Card key={`${record.entityId}:${path.pathId}`} size="small" title={record.approach.name}>
+      return <Card key={`${record.entityId}:${path.pathId}`} size="small" title={record.approach.name??t('Unnamed approach')}>
         <Space wrap>{preferred?<Tag color="green">{t("Preferred")}</Tag>:null}
           <Tag>{owner.preferenceTier===null?t("Unranked"):t("Tier {0}", owner.preferenceTier)}</Tag><Tag>{Math.round(path.distanceMetres)} m</Tag>
           {path.characteristics.map(c=><Tag key={c.key}>{c.key==='APPROACH_STEEPNESS'?t("Steepness"):t("Safety")}: {c.value.stars}/3{c.status==='NEEDS_REVIEW'?t(" · Review needed"):''}{'legacyPublication' in c?t(" · Historical rating; observer and observation time unavailable"):''}</Tag>)}

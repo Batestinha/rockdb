@@ -25,3 +25,5 @@ export * from "./integration-wire.js";
 export * from "./managed-publication.js";
 export * from "./photo-replacement.js";
 export * from './catalog-publication-receipt.js';
+
+export * from './path-evidence.js';

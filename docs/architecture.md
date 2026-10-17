@@ -2,6 +2,13 @@
 
 ## Authority
 
+Approach names in Catalog access v5 may be null. Migration 029 preserves all
+existing names and still requires names for other access feature kinds.
+Read projections display “Unnamed approach”; this is never written as a name.
+Free sections retain strict path evidence, source ancestry and pinned traversal
+metadata supplied in reviewed proposals. RockDB publication remains independent
+of RockDev's OpenStreetMap review and upload lifecycle.
+
 RockDB is the only writer of canonical catalog records. Its database contains
 only RockDB migration metadata, immutable audit evidence, and the `catalog`
 domain. Other repositories submit proposals through the API and consume
