@@ -51,7 +51,10 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
       }
       const snapshot:OfflineSnapshot={items:p.items,maps:p.maps,appearance,coverage:p.coverage,savedMediaSha256:p.assets.flatMap(a=>a.sha?[a.sha]:[]),revision:p.revision,savedAt:new Date().toISOString()};await vaultPut(vault,'snapshot:'+pack.id,encoder.encode(JSON.stringify(snapshot)));
       pack.complete=true;pack.savedAt=snapshot.savedAt;await saveRecord('pack:'+pack.id,pack);
-    });await reload();await navigator.storage.persist();
+    });await reload();
+    // A browser permission prompt may remain unanswered after the pack is saved.
+    // Keep completed downloads usable while persistence is decided separately.
+    void navigator.storage.persist().catch(()=>undefined);
   }catch(e){setError(e instanceof Error?e.message:String(e));await reload();}finally{setBusy(false);}};
   return <Drawer title={t('RockDB downloads')} open={open} onClose={onClose} width={440}><Space direction="vertical" size="large" style={{width:'100%'}}>
     <Typography.Paragraph>{t('Save places, their access information and selected map layers for this device. Unlock saved data with your device PIN. Offline access lasts up to 30 days.')}</Typography.Paragraph>
