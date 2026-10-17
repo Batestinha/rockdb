@@ -87,7 +87,7 @@ export function ExplorerMap({items,manifest,selected,onSelect,onBounds,appearanc
   const locate=()=>navigator.geolocation.getCurrentPosition(p=>{const m=map.current;if(!m)return;positionMarker.current??=new maplibregl.Marker({color:'#2878cc'});positionMarker.current.setLngLat([p.coords.longitude,p.coords.latitude]).addTo(m);
     m.flyTo({center:[p.coords.longitude,p.coords.latitude],zoom:16});},()=>setError(t('Location is unavailable. Allow location access and try again.')),{enableHighAccuracy:true,timeout:15000});
   return <div className="explorer-map-shell"><div ref={container} className="explorer-map" role="region" aria-label={t('Climbing places map')}/>
-    <div className="map-tools"><Popover trigger="click" placement="bottomRight" content={<Space direction="vertical">
+    <div className="map-tools"><Popover trigger="click" placement="bottom" content={<Space className="explorer-layer-panel" direction="vertical">
       <Radio.Group value={appearance.basemap} onChange={e=>onAppearance({...appearance,basemap:e.target.value})} options={[{value:'TOPOGRAPHIC',label:t('Topographic')},{value:'PLAIN',label:t('Plain')}]}/>
       {(['imagery','geology','roads','trails','pois','access'] as const).map(key=><Checkbox key={key} checked={appearance[key]} onChange={e=>onAppearance({...appearance,[key]:e.target.checked})}>{t(({imagery:'Imagery',geology:'Geology',roads:'Roads',trails:'Trails',pois:'Points of interest',access:'Parking and approaches'})[key])}</Checkbox>)}
       {manifest?.sources.filter(s=>selectedMapSources(manifest,appearance).includes(s)).map(s=><small key={s.id}>{s.attribution}</small>)}

@@ -26,7 +26,7 @@ export async function login(page,directory,role){
   stage='application-return';await page.waitForURL(u=>u.origin===ORIGIN);
   stage='session-readback';
   return api(page,'/platform-api/v1/auth/session');
-  }catch{const where=new URL(page.url());const error=new Error('Machine login failed during '+stage+'; host='+where.hostname+'; path='+where.pathname);error.authStage=stage;throw error;}
+  }catch{const where=new URL(page.url()),state=await page.evaluate(()=>({title:document.title,forms:Array.from(document.forms,f=>f.id),fields:Array.from(document.querySelectorAll('input'),e=>({id:e.id,name:e.name,type:e.type})),buttons:Array.from(document.querySelectorAll('button,input[type="submit"]'),e=>({id:e.id,text:e.tagName==='BUTTON'?e.textContent?.slice(0,120):undefined})),message:Array.from(document.querySelectorAll('.alert-error,.alert-warning,.kc-feedback-text,#input-error,#kc-error-message'),e=>e.textContent?.slice(0,200)).join(' ')})).catch(()=>({}));const error=new Error('Machine login failed during '+stage+'; host='+where.hostname+'; path='+where.pathname+'; state='+scrub(JSON.stringify(state)));error.authStage=stage;throw error;}
 }
 export async function signOut(page){
   let stage='button';try{
