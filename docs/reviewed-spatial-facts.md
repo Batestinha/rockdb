@@ -52,3 +52,9 @@ source-byte hash verification, immediate private sector reads, immutable
 history, correction, withdrawal, visibility downgrade, bounded pagination and
 scanner ancestry checks. These fixtures are not production approvals or field
 ground truth.
+
+The production reviewed-facts overlay commissions Rockdev delivery with its own
+`reviewed-delivery-token`, separate from Rockingest transport, evidence, media
+and Platform credentials. Mount the same new credential only into the Rockdev
+producer and RockDB receiver. Source approval remains in the producer. No
+production facts or approval claims are created during commissioning.

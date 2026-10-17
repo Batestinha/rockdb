@@ -1,0 +1,15 @@
+# Human-reviewed Rockdev facts use a distinct transport credential. Current
+# Platform authority and the retained Rockdev review seal remain mandatory.
+services:
+  api:
+    environment:
+      ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE: /run/secrets/reviewed-delivery-token
+    secrets:
+      - source: reviewed_delivery_token
+        target: reviewed-delivery-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
+secrets:
+  reviewed_delivery_token:
+    file: "${ROCKDB_REVIEWED_DELIVERY_TOKEN_SECRET_FILE:-/etc/topomare/rockdb/secrets/reviewed-delivery-token}"
