@@ -73,13 +73,22 @@ export async function geography(ctx){
   await ctx.context.clearPermissions();await screenshot(ctx,'geographic-map');
 }
 export async function layers(ctx){
-  const {page,baseline}=ctx;await navigate(page,new URLSearchParams({lng:String(baseline.geometry.coordinates[0]),lat:String(baseline.geometry.coordinates[1]),zoom:'14',q:baseline.name}).toString());await mobileView(page,'Map');
-  const canvas=page.locator('.explorer-map canvas');await poll(async()=>ctx.network.some(n=>n.path.startsWith('/api/v1/explorer/tiles/')&&n.status===200),'No real map tile loaded');
-  const initial=sha256(await canvas.screenshot());await page.getByRole('button',{name:'Layers',exact:true}).click();
-  await page.getByRole('radio',{name:'Plain',exact:true}).check();await poll(async()=>sha256(await canvas.screenshot())!==initial,'Basemap pixels did not change');
-  await page.getByRole('radio',{name:'Topographic',exact:true}).check();
+  const {page,baseline}=ctx;const start=ctx.network.length;
+  await navigate(page,new URLSearchParams({lng:String(baseline.geometry.coordinates[0]),lat:String(baseline.geometry.coordinates[1]),zoom:'14'}).toString());await mobileView(page,'Map');
+  const canvas=page.locator('.explorer-map canvas');await poll(async()=>ctx.network.slice(start).some(n=>n.path.startsWith('/api/v1/explorer/tiles/')&&n.status===200),'No real map tile loaded');
+  const pixels=async()=>{let previous='',same=0,result='';await poll(async()=>{result=sha256(await canvas.screenshot());same=result===previous?same+1:0;previous=result;return same>=2;},'Map pixels did not settle',{interval:500});return result;};
+  const initial=await pixels();await page.getByRole('button',{name:'Layers',exact:true}).click();
+  await page.getByRole('radio',{name:'Plain',exact:true}).check();assert.notEqual(await pixels(),initial,'Basemap pixels did not change');
+  await page.getByRole('radio',{name:'Topographic',exact:true}).check();await pixels();ctx.report.layers=[];
   for(const name of ['Imagery','Geology','Roads','Trails','Points of interest','Parking and approaches']){
-    const checkbox=page.getByRole('checkbox',{name,exact:true});const previous=await checkbox.isChecked();await checkbox.setChecked(!previous);assert.equal(await checkbox.isChecked(),!previous);await checkbox.setChecked(previous);
+    const checkbox=page.getByRole('checkbox',{name,exact:true}),previous=await checkbox.isChecked(),before=await pixels(),networkStart=ctx.network.length;
+    await checkbox.setChecked(!previous);assert.equal(await checkbox.isChecked(),!previous);const after=await pixels();
+    const role={Imagery:'IMAGERY_BASEMAP',Geology:'GEOLOGY_OVERLAY'}[name],sources=ctx.maps.sources.filter(s=>s.role===role);
+    const loaded=sources.filter(s=>ctx.network.slice(networkStart).some(n=>n.path.startsWith('/api/v1/explorer/tiles/'+s.id+'/')&&n.status===200));
+    if(role){assert(sources.length,'Expected map source missing: '+name);assert(loaded.length,'Enabled layer returned no real tiles: '+name);assert.notEqual(before,after,name+' tiles did not change rendered pixels');}
+    else if(before===after)ctx.report.coverageGaps.push(name+': no visible feature difference in the live baseline viewport');
+    ctx.report.layers.push({name,pixelsChanged:before!==after,loadedSources:loaded.map(s=>s.id)});
+    await screenshot(ctx,'layer-'+name.toLowerCase().replaceAll(' ','-'));await checkbox.setChecked(previous);await pixels();
   }
   const attribution=await page.locator('.ant-popover-inner').innerText();assert(attribution.length>100,'Map attribution missing');
   await page.getByRole('button',{name:'Layers',exact:true}).click();await screenshot(ctx,'layers');
