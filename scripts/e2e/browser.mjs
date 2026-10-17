@@ -65,8 +65,10 @@ export async function search(page,text){
   await page.getByRole('textbox',{name:'Search places',exact:true}).fill(text);assert.equal((await response).status(),200);await settled(page);
 }
 export async function pick(page,label,value){
-  await page.getByRole('combobox',{name:label,exact:true}).filter({visible:true}).first().click({force:true});
-  await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content').filter({hasText:new RegExp('^'+escape(value)+'$','u')}).click();
+  const control=page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:label,exact:true})}).filter({visible:true}).first();
+  await control.click();
+  const option=page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content').filter({hasText:new RegExp('^'+escape(value)+'$','u')});
+  await option.click();await option.waitFor({state:'hidden'});
 }
 export async function select(page,item){
   const title=page.locator('.ant-drawer-title').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')});
