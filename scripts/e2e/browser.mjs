@@ -69,10 +69,12 @@ export async function pick(page,label,value){
   await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content').filter({hasText:new RegExp('^'+escape(value)+'$','u')}).click();
 }
 export async function select(page,item){
+  const title=page.locator('.ant-drawer-title').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')});
+  if(new URL(page.url()).searchParams.get('selected')===item.id&&await title.isVisible())return;
   await mobileView(page,'List');await settled(page);
   const row=page.locator('.explorer-result').filter({has:page.locator('strong').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')})}).filter({hasText:item.kind.charAt(0)+item.kind.slice(1).toLowerCase()});
   assert.equal(await row.count(),1,'Ambiguous live place selector');await row.click();
-  await page.locator('.ant-drawer-title').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')}).waitFor();
+  await title.waitFor();
   assert.equal(new URL(page.url()).searchParams.get('selected'),item.id);
 }
 export async function closeDrawer(page,title){
