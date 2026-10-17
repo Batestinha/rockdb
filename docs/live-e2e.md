@@ -73,7 +73,10 @@ the authenticated API. Source evidence, topos and pagination depend on live data
 and missing prerequisites are explicit coverage gaps, never passed checks.
 Intentional browser network failures are identified in the report; no positive
 journey uses substituted API responses. Offline downloads use detail 12 and a
-250 MiB per-project ceiling. Every ready photo must actually decode.
+250 MiB per-project ceiling. Every ready photo must actually decode. Layer
+comparisons capture the map interior
+with the menu closed, exclude controls, and require real imagery/geology tile
+responses. The open layer panel must fit the viewport.
 
 The suite writes `report.json`, per-project reports and authenticated-state
 screenshots under the run's `browser/` directory. Reports contain sanitized
@@ -83,7 +86,9 @@ case, unexplained browser/network error or failed cleanup prevents acceptance.
 
 ## Recovery and retention
 
-`devices.json` durably records exact device IDs and owners as enrollment starts.
+`devices.json` durably records exact device IDs and owners before an enrollment
+request is sent. A damaged ledger fails closed. Enrollment interception is active
+only for the offline journey so ordinary browsing retains its cache behavior.
 The suite revokes its devices and verifies their status before closing its
 profiles. Host finalization retries pending cleanup, then always attempts
 Platform `release --run-id` and removal of exact run-owned containers. Retirement
