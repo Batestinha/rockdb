@@ -5,12 +5,18 @@ services:
       ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: "${ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN:?set exact Rockingest evidence origin}"
       ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: /run/secrets/rockingest-evidence-token
       ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
+      ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE: /run/secrets/reviewed-delivery-token
       NODE_EXTRA_CA_CERTS: /run/secrets/rockingest-provider-ca
       ROCKDB_ENABLE_ROCKINGEST_TOPO: "${ROCKDB_ENABLE_ROCKINGEST_TOPO:-false}"
       ROCKDB_ENABLE_ACCESS_FEATURE: "${ROCKDB_ENABLE_ACCESS_FEATURE:-false}"
       ROCKDB_ENABLE_ACCESS_MAP: "${ROCKDB_ENABLE_ACCESS_MAP:-false}"
       ROCKDB_ENABLE_PLACE_CONTEXT: "${ROCKDB_ENABLE_PLACE_CONTEXT:-false}"
     secrets:
+      - source: reviewed_delivery_token
+        target: reviewed-delivery-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
       - source: approved_delivery_token
         target: approved-delivery-token
         uid: "62006"
@@ -43,6 +49,8 @@ services:
         gid: "0"
         mode: 0444
 secrets:
+  reviewed_delivery_token:
+    file: "${ROCKDB_REVIEWED_DELIVERY_TOKEN_SECRET_FILE:-/etc/topomare/rockdb/secrets/reviewed-delivery-token}"
   approved_delivery_token:
     file: "${ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE:?set distinct Rockingest approved delivery transport token}"
   rockingest_evidence_token:
