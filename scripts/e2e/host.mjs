@@ -70,7 +70,7 @@ export async function main(input){
   const record=async(name,passed,error)=>{receipt.phases.push({name,passed,...(error?{error}:{}),at:new Date().toISOString()});await save(join(folder,'host-result.json'),receipt);console.log(JSON.stringify({runId:input.runId,name,passed}));};
   const launch=async(mode)=>{
     const args=['run','--rm','--init','--name',names[mode==='cleanup'?1:0],'--label','de.topomare.e2e.run='+input.runId,'--memory','4g','--memory-swap','4g','--cpus','2','--pids-limit','512','--shm-size','512m','--read-only',
-      '--tmpfs','/tmp:rw,nosuid,nodev,size=768m','--tmpfs','/run/private:rw,nosuid,nodev,size=768m',
+      '--tmpfs','/tmp:rw,nosuid,nodev,size=4g','--tmpfs','/run/private:rw,nosuid,nodev,size=768m',
       '--mount','type=bind,source={machine-credentials},target=/run/machine-credentials,readonly',
       '--mount','type=bind,source='+out+',target=/out',
       '--mount','type=bind,source='+join(folder,'release.json')+',target=/run/release.json,readonly',input.runnerImage,

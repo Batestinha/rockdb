@@ -26,7 +26,7 @@ export async function localRun(input){
   else{const old=JSON.parse(await readFile(join(root,'input.json'),'utf8'));assert.equal(old.runId,input.runId);assert.equal(old.runnerImage,input.runnerImage);}
   const launch=mode=>new Promise((resolve,reject)=>{
     const args=[...engine,'run','--rm','--init','--name',name+(mode==='cleanup'?'-cleanup':''),'--label','de.topomare.e2e.run='+input.runId,'--network','host','--memory','4g','--memory-swap','4g','--cpus','2','--pids-limit','512','--shm-size','512m','--read-only',
-      '--tmpfs','/tmp:rw,nosuid,nodev,size=768m','--tmpfs','/run/private:rw,nosuid,nodev,size=768m',
+      '--tmpfs','/tmp:rw,nosuid,nodev,size=4g','--tmpfs','/run/private:rw,nosuid,nodev,size=768m',
       '--volume',credentials+':/run/machine-credentials:ro,Z','--volume',out+':/out:Z',
       '--volume',join(root,'release.json')+':/run/release.json:ro,Z',input.runnerImage,'--proof','/run/release.json','--mode',mode];
     if(input.project)args.push('--project',input.project);if(input.case)args.push('--case',input.case);

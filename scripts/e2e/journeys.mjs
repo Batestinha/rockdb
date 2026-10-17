@@ -127,7 +127,10 @@ export async function recovery(ctx){
   await page.getByRole('button',{name:'Retry',exact:true}).click();await photos(page,baseline);ctx.expectedFault=null;await closeDrawer(page);
 }
 export async function offline(ctx){
-  const {page,context,baseline}=ctx;ctx.phase='enrollment';await navigate(page,'q='+encodeURIComponent(baseline.name));await select(page,baseline);
+  const {page,context,baseline}=ctx;ctx.phase='storage-preflight';await navigate(page,'q='+encodeURIComponent(baseline.name));
+  const storage=await page.evaluate(()=>navigator.storage.estimate());ctx.report.storage=storage;
+  assert(storage.quota-(storage.usage??0)>=250*1024**2,'Browser storage quota cannot cover the live suite download budget');
+  ctx.phase='enrollment';await select(page,baseline);
   await page.getByRole('button',{name:'Download this place',exact:true}).click();const pin=String(randomInt(10000000,100000000));
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Enable offline access',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();await ctx.flush();
   const device=(await records(page,'device:')).map(r=>r.value).find(d=>d.userId===ctx.userId&&!d.revoked);assert(device&&ctx.devices.some(d=>d.id===device.id),'Device missing from durable ledger');

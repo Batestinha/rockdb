@@ -54,6 +54,11 @@ maintenance and respects other leases. The suite deadline is 90 minutes, with
 12 minutes per project. The container runs browser processes unprivileged, uses
 Xvfb for actual Chromium/Firefox rendering, and keeps credentials/profiles in
 temporary storage. No application service is restarted by the suite itself.
+The `/tmp` filesystem has a 4 GiB capacity so Firefox's quota calculation can
+accommodate the 250 MiB download budget. Actual memory use, including temporary
+files, remains constrained by the container's 4 GiB memory limit. Runtime image
+qualification requires WebGL and at least 300 MiB of real browser storage quota;
+the live offline journey records and checks its quota before enrollment.
 
 ## Matrix and evidence
 

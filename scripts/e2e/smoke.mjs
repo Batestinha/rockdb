@@ -1,9 +1,16 @@
 // Image qualification only, never counted as live application evidence.
 import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
 import {chromium,firefox} from 'playwright-core';
+const server=createServer((_request,response)=>{response.setHeader('content-type','text/html');response.end('<canvas width="128" height="128"></canvas>');});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+try{
 for(const [name,engine] of Object.entries({chromium,firefox})){
   const browser=await engine.launch({headless:false,...(name==='chromium'?{args:['--enable-unsafe-swiftshader']}:{firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.all':true,'gfx.webrender.software':true}})});
-  try{const page=await browser.newPage();await page.setContent('<canvas width="128" height="128"></canvas>');const result=await page.evaluate(()=>{
+  try{const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port);const result=await page.evaluate(()=>{
     const c=document.querySelector('canvas'),gl=c.getContext('webgl2');if(!gl)return {webgl:false};gl.clearColor(0,.7,.3,1);gl.clear(gl.COLOR_BUFFER_BIT);const data=new Uint8Array(4);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,data);return {webgl:true,pixel:Array.from(data)};
-  });assert(result.webgl&&result.pixel[1]>100);console.log(JSON.stringify({browser:name,version:browser.version(),...result}));}finally{await browser.close();}
+  });assert(result.webgl&&result.pixel[1]>100);const storage=await page.evaluate(()=>navigator.storage.estimate());
+    assert(storage.quota-(storage.usage??0)>=300*1024**2,'Runner temporary filesystem gives '+name+' insufficient offline storage');
+    console.log(JSON.stringify({browser:name,version:browser.version(),...result,storage}));}finally{await browser.close();}
 }
+}finally{await new Promise(resolve=>server.close(resolve));}
