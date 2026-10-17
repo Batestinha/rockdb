@@ -81,7 +81,9 @@ export async function layers(ctx){
   const canvas=page.locator('.explorer-map canvas');await poll(async()=>ctx.network.slice(start).some(n=>n.path.startsWith('/api/v1/explorer/tiles/')&&n.status===200),'No real map tile loaded');
   const layerButton=page.getByRole('button',{name:'Layers',exact:true}),box=await canvas.boundingBox();assert(box);
   const insetX=Math.min(80,box.width*.18),insetY=Math.min(80,box.height*.18),clip={x:box.x+insetX,y:box.y+insetY,width:box.width-2*insetX,height:box.height-2*insetY};
-  const pixels=async()=>{assert.equal(await page.locator('.ant-popover-inner').filter({visible:true}).count(),0,'Layer menu must be closed during pixel comparisons');let previous='',same=0,result='';await poll(async()=>{result=sha256(await page.screenshot({clip}));same=result===previous?same+1:0;previous=result;return same>=2;},'Map pixels did not settle',{interval:500});return result;};
+  // Attribution can expand well beyond an edge inset. Suppress controls only
+  // while capturing comparison pixels; normal evidence keeps the actual UI.
+  const pixels=async()=>{assert.equal(await page.locator('.ant-popover-inner').filter({visible:true}).count(),0,'Layer menu must be closed during pixel comparisons');let previous='',same=0,result='';await poll(async()=>{result=sha256(await page.screenshot({clip,animations:'disabled',style:'.maplibregl-control-container, .map-tools { visibility: hidden !important; }'}));same=result===previous?same+1:0;previous=result;return same>=2;},'Map pixels did not settle',{interval:500});return result;};
   const initial=await pixels();await layerButton.click();
   await poll(async()=>{const panel=await page.locator('.ant-popover-inner').boundingBox(),viewport=page.viewportSize();return panel&&viewport&&panel.x>=0&&panel.y>=0&&panel.x+panel.width<=viewport.width+1&&panel.y+panel.height<=viewport.height+1;},'Layers panel does not fit the viewport');
   await screenshot(ctx,'layer-controls');
@@ -95,7 +97,7 @@ export async function layers(ctx){
     const loaded=sources.filter(s=>ctx.network.slice(networkStart).some(n=>n.path.startsWith('/api/v1/explorer/tiles/'+s.id+'/')&&n.status===200));
     if(role){assert(sources.length,'Expected map source missing: '+name);assert(loaded.length,'Enabled layer returned no real tiles: '+name);assert.notEqual(before,after,name+' tiles did not change rendered pixels');}
     else if(before===after)ctx.report.coverageGaps.push(name+': no visible feature difference in the live baseline viewport');
-    ctx.report.layers.push({name,pixelsChanged:before!==after,loadedSources:loaded.map(s=>s.id),comparison:'Map interior with the layer menu closed',pixelRegion:clip});
+    ctx.report.layers.push({name,pixelsChanged:before!==after,loadedSources:loaded.map(s=>s.id),comparison:'Map interior with menu closed and controls/attribution suppressed only during capture',pixelRegion:clip});
     await screenshot(ctx,'layer-'+name.toLowerCase().replaceAll(' ','-'));await layerButton.click();await checkbox.setChecked(previous);await layerButton.click();await page.locator('.ant-popover-inner').filter({visible:true}).waitFor({state:'hidden'});await pixels();
   }
   await layerButton.click();const attribution=await page.locator('.ant-popover-inner').innerText();assert(attribution.length>100,'Map attribution missing');

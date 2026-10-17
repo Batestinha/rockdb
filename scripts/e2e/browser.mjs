@@ -87,7 +87,7 @@ export async function closeDrawer(page,title){
 }
 export async function screenshot(ctx,name){
   assert(new URL(ctx.page.url()).origin===ORIGIN&&ctx.authenticated,'Screenshots require an authenticated RockDB page');
-  await ctx.page.screenshot({path:join(ctx.output,name+'.png'),mask:[ctx.page.locator('.app-header-user'),ctx.page.locator('input[type="password"]')]});
+  await ctx.page.screenshot({path:join(ctx.output,name+'.png'),animations:'disabled',mask:[ctx.page.locator('.app-header-user'),ctx.page.locator('input[type="password"]')]});
 }
 export async function photos(page,item){
   const ready=item.media.filter(m=>m.status==='READY');assert(ready.length,'Baseline has no ready photos');

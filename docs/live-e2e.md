@@ -74,9 +74,10 @@ and missing prerequisites are explicit coverage gaps, never passed checks.
 Intentional browser network failures are identified in the report; no positive
 journey uses substituted API responses. Offline downloads use detail 12 and a
 250 MiB per-project ceiling. Every ready photo must actually decode. Layer
-comparisons capture the map interior
-with the menu closed, exclude controls, and require real imagery/geology tile
-responses. The open layer panel must fit the viewport.
+comparisons capture the map interior with the menu closed and controls/attribution
+hidden only during the pixel capture, and require real imagery/geology tile
+responses. Normal UI screenshots retain those controls and finish animations.
+The open layer panel must fit the viewport.
 
 The suite writes `report.json`, per-project reports and authenticated-state
 screenshots under the run's `browser/` directory. Reports contain sanitized
