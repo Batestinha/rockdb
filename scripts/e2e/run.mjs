@@ -71,6 +71,7 @@ if(args.mode==='cleanup'){
         }}catch{report.errors.push({type:'ledger',message:'Device enrollment could not be recorded'});}
       });
       ctx.caseName='login';const session=await login(page,args.credentials,project.role);ctx.userId=session.user.id;ctx.authenticated=true;
+      ctx.caseName='explorer-startup';await page.locator('.explorer-map canvas').waitFor();
       await verifyBuild(page,proof);await preflight(ctx);report.cases.push({name:'login-build-preflight',passed:true});
       const names=project.full?(args.case?[args.case]:Object.keys(JOURNEYS)):['role-smoke'];
       for(const name of names){
@@ -87,7 +88,9 @@ if(args.mode==='cleanup'){
       ctx.caseName='release-dataset-readback';await verifyBuild(page,proof);
       const current=await api(page,'/api/v1/explorer/items?limit=1');assert.equal(current.revision,ctx.fixture.revision,'Live dataset changed during project; rerun against a fresh snapshot');
       report.passed=report.cases.every(c=>c.passed)&&report.errors.length===0;
-    }catch(error){report.cases.push({name:ctx.caseName,passed:false,message:ctx.authenticated||error.authStage?scrub(error.message):'Browser startup or machine authentication failed'});}
+    }catch(error){report.cases.push({name:ctx.caseName,passed:false,message:ctx.authenticated||error.authStage?scrub(error.message):'Browser startup or machine authentication failed'});
+      if(ctx.authenticated)await screenshot(ctx,'failure-startup').catch(()=>{});
+    }
     finally{
       clearTimeout(hardTimer);await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
       try{report.cleanup=await cleanupDevices(project.id);}catch{report.cleanup={passed:false,error:'Device cleanup failed'};}

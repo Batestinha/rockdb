@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {credential,totp,ORIGIN,sha256} from './core.mjs';
+const usedOtpWindows=new Map();
 export const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
 export async function poll(fn,message,{timeout=45000,interval=200}={}){
   const until=Date.now()+timeout;let last;
@@ -18,19 +19,25 @@ export async function login(page,directory,role){
   await page.locator('#username').fill(c.username);await page.locator('#password').fill(c.password);await page.locator('#kc-login').click();
   stage='mfa-selection';
   await page.locator('#topomare-mfa-select-form').waitFor();await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();
-  stage='mfa-code';await page.locator('#topomare-mfa-code').waitFor();const phase=Date.now()%30000;if(phase>18000)await new Promise(r=>setTimeout(r,30300-phase));
+  stage='mfa-code';await page.locator('#topomare-mfa-code').waitFor();const phase=Date.now()%30000;
+  if(phase>18000||usedOtpWindows.get(c.username)===Math.floor(Date.now()/30000))await new Promise(r=>setTimeout(r,30300-phase));
+  usedOtpWindows.set(c.username,Math.floor(Date.now()/30000));
   await page.locator('#topomare-mfa-code').fill(totp(c.totpSeed));await page.locator('#topomare-mfa-verify').click();c=undefined;
-  stage='application-return';await page.waitForURL(u=>u.origin===ORIGIN);await page.locator('.explorer-map canvas').waitFor();
+  stage='application-return';await page.waitForURL(u=>u.origin===ORIGIN);
+  stage='session-readback';
   return api(page,'/platform-api/v1/auth/session');
-  }catch{const error=new Error('Machine login failed during '+stage);error.authStage=stage;throw error;}
+  }catch{const where=new URL(page.url());const error=new Error('Machine login failed during '+stage+'; host='+where.hostname+'; path='+where.pathname);error.authStage=stage;throw error;}
 }
 export async function signOut(page){
+  let stage='button';try{
   const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/platform-api/v1/auth/logout/workspace'&&r.request().method()==='POST');
-  await page.getByRole('button',{name:'Sign out of Topo & Maré',exact:true}).click();const result=await response;assert.equal(result.status(),200);
+  await page.getByRole('button',{name:'Sign out of Topo & Maré',exact:true}).click();stage='workspace-response';const result=await response;assert.equal(result.status(),200);
+  stage='issuer-confirmation';
   const url=new URL((await result.json()).logoutUrl),target=new URL(url.searchParams.get('post_logout_redirect_uri'));
-  assert.equal(url.origin,'https://auth.topomare.de');assert(target.protocol==='https:'&&target.hostname.endsWith('.topomare.de')&&target.pathname==='/signed-out');
+  assert.equal(url.origin,'https://auth.topomare.de');assert(target.protocol==='https:'&&(target.hostname==='topomare.de'||target.hostname.endsWith('.topomare.de'))&&target.pathname==='/signed-out');
   await poll(async()=>{if(page.url()===target.href)return true;const confirm=page.locator('#kc-logout');if(await confirm.isVisible())await confirm.click();return false;},'Workspace logout did not complete through the issuer');
   await page.waitForLoadState('domcontentloaded');
+  }catch{const where=new URL(page.url());const error=new Error('Workspace logout failed during '+stage+'; host='+where.hostname+'; path='+where.pathname);error.authStage='workspace-logout-'+stage;throw error;}
 }
 export async function api(page,path,method='GET'){
   assert(path.startsWith('/api/v1/explorer/')||path.startsWith('/platform-api/v1/'));

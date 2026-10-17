@@ -150,7 +150,9 @@ export async function offline(ctx){
   const offlineTiles=ctx.network.slice(offlineStart).filter(n=>n.path.startsWith('/api/v1/explorer/tiles/'));
   assert(offlineTiles.some(n=>n.status===200&&n.serviceWorker),'No offline tile was served by the saved-data worker');
   assert(!offlineTiles.some(n=>[401,403,500,503].includes(n.status)),'Saved map access failed');
-  ctx.phase='reconnect';await context.setOffline(false);await page.reload();await page.locator('.explorer-map canvas').waitFor();ctx.expectedFault=null;
+  ctx.phase='reconnect';const onlinePage=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()&&new URL(f.url()).origin===ORIGIN});
+  await context.setOffline(false);await onlinePage;await page.waitForLoadState('domcontentloaded');await page.locator('.explorer-map canvas').waitFor();await settled(page);
+  assert.equal((await api(page,'/platform-api/v1/auth/session')).user.id,ctx.userId);ctx.expectedFault=null;
   ctx.phase='viewer-sign-out';ctx.authenticated=false;await signOut(page);
   ctx.phase='contributor-sign-in';
   const second=await login(page,ctx.credentials,'contributor_a');ctx.authenticated=true;assert.notEqual(second.user.id,ctx.userId);
