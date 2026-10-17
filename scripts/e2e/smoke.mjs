@@ -18,6 +18,10 @@ for(const [name,engine] of Object.entries({chromium,firefox})){
     await context.setOffline(true);const offline=await page.reload();
     assert(offline.status()===200&&offline.fromServiceWorker());assert.equal(await page.locator('h1').textContent(),'Cached runner shell');
     assert.equal(await page.evaluate(()=>navigator.onLine),false);
-    console.log(JSON.stringify({browser:name,version:browser.version(),...result,storage,offlineShellAfterInterceptionRemoved:true}));}finally{await browser.close();}
+    await page.evaluate(()=>{globalThis.reconnectEvent=false;window.addEventListener('online',()=>{globalThis.reconnectEvent=true;});});
+    await context.setOffline(false);await page.waitForFunction(()=>navigator.onLine);
+    const reconnect=await page.evaluate(async()=>({onlineEvent:globalThis.reconnectEvent,liveFetchStatus:(await fetch('/online-check',{cache:'no-store'})).status}));
+    assert.equal(reconnect.liveFetchStatus,200);await page.reload();assert.equal(await page.locator('h1').textContent(),'Cached runner shell');
+    console.log(JSON.stringify({browser:name,version:browser.version(),...result,storage,offlineShellAfterInterceptionRemoved:true,reconnect:{...reconnect,explicitReload:true}}));}finally{await browser.close();}
 }
 }finally{await new Promise(resolve=>server.close(resolve));}

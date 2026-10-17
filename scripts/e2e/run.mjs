@@ -60,7 +60,11 @@ if(args.mode==='cleanup'){
         // responses produced while the browser is deliberately fully offline.
         const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:requestFaults.get(response.request())==='offline'};
         if(ctx.network.length<5000)ctx.network.push(item);
-        if(item.status>=400&&!item.expected)report.errors.push({...item,type:'response'});
+        if(item.status>=400&&!item.expected){
+          const failure={...item,type:'response'};report.errors.push(failure);
+          // Keep only a bounded machine-readable code, never response bodies.
+          void response.json().then(body=>{if(typeof body?.error==='string'&&/^[a-z][a-z0-9_]{0,79}$/u.test(body.error))failure.errorCode=body.error;}).catch(()=>{});
+        }
       });
       page.on('requestfailed',request=>{
         if(!ctx.authenticated)return;const url=new URL(request.url()),error=request.failure()?.errorText??'';

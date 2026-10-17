@@ -171,8 +171,16 @@ export async function offline(ctx){
   const offlineTiles=ctx.network.slice(offlineStart).filter(n=>n.path.startsWith('/api/v1/explorer/tiles/'));
   assert(offlineTiles.some(n=>n.status===200&&n.serviceWorker),'No offline tile was served by the saved-data worker');
   assert(!offlineTiles.some(n=>[401,403,500,503].includes(n.status)),'Saved map access failed');
-  ctx.phase='reconnect';const onlinePage=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()&&new URL(f.url()).origin===ORIGIN});
-  ctx.expectedFault=null;await context.setOffline(false);await onlinePage;await page.waitForLoadState('domcontentloaded');await page.locator('.explorer-map canvas').waitFor();await settled(page);
+  ctx.phase='reconnect';ctx.expectedFault=null;
+  if(ctx.project.browser==='firefox'){
+    // This runtime restores real networking without emitting window.online.
+    // Exercise an actual user reload instead of manufacturing that event.
+    ctx.report.reconnect={method:'browser-reload'};await context.setOffline(false);await page.reload({waitUntil:'domcontentloaded'});
+  }else{
+    ctx.report.reconnect={method:'online-event'};const onlinePage=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()&&new URL(f.url()).origin===ORIGIN});
+    await context.setOffline(false);await onlinePage;await page.waitForLoadState('domcontentloaded');
+  }
+  await page.locator('.explorer-map canvas').waitFor();await settled(page);await page.getByText('Offline · saved places and map coverage',{exact:true}).waitFor({state:'hidden'});
   assert.equal((await api(page,'/platform-api/v1/auth/session')).user.id,ctx.userId);
   ctx.phase='viewer-sign-out';ctx.authenticated=false;await signOut(page);
   ctx.phase='contributor-sign-in';
@@ -187,4 +195,4 @@ export async function offline(ctx){
   ctx.phase='revoke-device';await page.getByRole('button',{name:'Revoke this device',exact:true}).click();await poll(async()=>(await records(page,'device:')).some(r=>r.value.id===device.id&&r.value.revoked),'Device was not revoked');
   const status=await api(page,`/platform-api/v1/rockdb/offline/devices/${device.id}/status`);assert.equal(status.revoked,true);await ctx.markRevoked(device.id);await closeDrawer(page,'RockDB downloads');
 }
-export const JOURNEYS={explorer,geography,layers,preferences,recovery,offline};
+export const JOURNEYS={offline,explorer,geography,layers,preferences,recovery};

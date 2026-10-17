@@ -72,7 +72,7 @@ browser version and source revision are recorded. Dataset or deployment drift
 invalidates the corresponding evidence.
 
 Named cases are `explorer`, `geography`, `layers`, `preferences`, `recovery` and
-`offline`. Selectors use accessible controls and exact place name/type, and
+`offline`. The full run checks the offline lifecycle first. Selectors use accessible controls and exact place name/type, and
 verify the selected source-scoped ID. The known Bloco dos Amores identity is a
 required baseline; its current hierarchy and ready photos are discovered through
 the authenticated API. Source evidence, topos and pagination depend on live data
@@ -86,6 +86,11 @@ comparisons capture the map interior with the menu closed and controls/attributi
 hidden only during the pixel capture, and require real imagery/geology tile
 responses. Normal UI screenshots retain those controls and finish animations.
 The open layer panel must fit the viewport.
+
+Chromium verifies automatic reconnection through the browser's online event.
+The pinned Firefox runtime restores real networking without emitting that event;
+its journey reconnects through an actual browser reload and verifies the live
+session and workspace. The reports record which reconnect method was used.
 
 The suite writes `report.json`, per-project reports and authenticated-state
 screenshots under the run's `browser/` directory. Reports contain sanitized
