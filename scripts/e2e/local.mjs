@@ -21,10 +21,11 @@ export async function localRun(input){
   const image=JSON.parse(execute('sudo',[...engine,'image','inspect',input.runnerImage],{encoding:'utf8'}))[0];
   assert.equal(image.Labels['org.opencontainers.image.revision'],input.runnerRoot.split('/').at(-1));
   const name='rockdb-e2e-'+input.runId;let prepared=false,finished=false,browserPassed=false,cleanupPassed=false;
+  const normalizeOutput=()=>execute('sudo',['-n','chown','-hR',process.getuid()+':'+process.getgid(),out]);
   if(input.action==='run'){await mkdir(root,{recursive:true,mode:0o700});await mkdir(out,{mode:0o700});await save(join(root,'input.json'),input);}
   else{const old=JSON.parse(await readFile(join(root,'input.json'),'utf8'));assert.equal(old.runId,input.runId);assert.equal(old.runnerImage,input.runnerImage);}
   const launch=mode=>new Promise((resolve,reject)=>{
-    const args=[...engine,'run','--rm','--init','--name',name,'--label','de.topomare.e2e.run='+input.runId,'--network','host','--memory','4g','--memory-swap','4g','--cpus','2','--pids-limit','512','--shm-size','512m','--read-only',
+    const args=[...engine,'run','--rm','--init','--name',name+(mode==='cleanup'?'-cleanup':''),'--label','de.topomare.e2e.run='+input.runId,'--network','host','--memory','4g','--memory-swap','4g','--cpus','2','--pids-limit','512','--shm-size','512m','--read-only',
       '--tmpfs','/tmp:rw,nosuid,nodev,size=768m','--tmpfs','/run/private:rw,nosuid,nodev,size=768m',
       '--volume',credentials+':/run/machine-credentials:ro,Z','--volume',out+':/out:Z',
       '--volume',join(root,'release.json')+':/run/release.json:ro,Z',input.runnerImage,'--proof','/run/release.json','--mode',mode];
@@ -46,7 +47,8 @@ export async function localRun(input){
       browserPassed=await launch('run')===0;
     }else{
       prepared=true;
-      const ledger=JSON.parse(await readFile(join(out,'devices.json'),'utf8').catch(()=>'[]'));
+      normalizeOutput();
+      const ledger=JSON.parse(await readFile(join(out,'devices.json'),'utf8').catch(error=>{if(error.code==='ENOENT')return '[]';throw error;}));
       if(ledger.some(d=>!d.revoked)){
         const lease=JSON.parse(remote(input,'lease').trim().split('\n').at(-1));
         assert(lease.runId===input.runId&&/^\/srv\/topomare-private\/rockdev-machine-e2e\/credentials\/[a-f0-9-]{36}$/u.test(lease.credentialDirectory));
@@ -59,15 +61,17 @@ export async function localRun(input){
   }catch(error){console.error(JSON.stringify({runId:input.runId,error:scrub(error.message)}));}
   finally{
     try{
-      const ledger=JSON.parse(await readFile(join(out,'devices.json'),'utf8').catch(()=>'[]'));
+      normalizeOutput();
+      const ledger=JSON.parse(await readFile(join(out,'devices.json'),'utf8').catch(error=>{if(error.code==='ENOENT')return '[]';throw error;}));
       cleanupPassed=!ledger.some(d=>!d.revoked)||await launch('cleanup')===0;
     }catch{cleanupPassed=false;}
-    try{let container;try{container=JSON.parse(execute('sudo',[...engine,'inspect',name],{encoding:'utf8',stdio:['ignore','pipe','ignore']}))[0];}catch{}
-      if(container){assert.equal(container.Config.Labels['de.topomare.e2e.run'],input.runId);execute('sudo',[...engine,'rm','-f',container.Id]);}
+    try{for(const candidate of [name,name+'-cleanup']){let container;try{container=JSON.parse(execute('sudo',[...engine,'inspect',candidate],{encoding:'utf8',stdio:['ignore','pipe','ignore']}))[0];}catch{}
+      if(container){assert.equal(container.Config.Labels['de.topomare.e2e.run'],input.runId);execute('sudo',[...engine,'rm','-f',container.Id]);}}
     }catch{cleanupPassed=false;}
     // Upload only the artifact directory, never credentials or browser profiles.
     let evidenceUploaded=false;
     try{
+      normalizeOutput();
       await uploadEvidence(input,out);
       evidenceUploaded=true;
     }catch{console.error(JSON.stringify({runId:input.runId,cleanup:'Evidence transfer failed'}));}
