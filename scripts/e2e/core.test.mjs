@@ -7,7 +7,14 @@ import {PROJECTS,selectProjects,accepted,finalizeRun,credential,totp,scrub,ISSUE
 test('matrix cannot pass with missing, failed or unclean projects',()=>{
   const reports=Object.fromEntries(PROJECTS.map(p=>[p.id,{passed:true,cleanup:{passed:true}}]));
   assert(accepted(reports,PROJECTS));delete reports[PROJECTS[0].id];assert(!accepted(reports,PROJECTS));
+  reports[PROJECTS[0].id]={passed:false,cleanup:{passed:true}};assert(!accepted(reports,PROJECTS));
+  reports[PROJECTS[0].id]={passed:true,cleanup:{passed:false}};assert(!accepted(reports,PROJECTS));
   assert.throws(()=>selectProjects('chromium-desktop,chromium-desktop'));assert.throws(()=>selectProjects('webkit'));
+});
+test('evidence and retirement failures cannot prevent remaining cleanup',async()=>{
+  const calls=[];const result=await finalizeRun({devices:async()=>calls.push('devices'),retire:async()=>{calls.push('retire');throw Error('issuer unavailable');},remove:async()=>calls.push('remove'),record:async()=>{throw Error('disk full');}});
+  assert.deepEqual(calls,['devices','retire','remove']);assert.equal(result.passed,false);
+  assert.deepEqual(result.errors,['devices-evidence','retirement','retirement-evidence','transients-evidence']);
 });
 test('cleanup attempts retirement and resource removal even after device cleanup fails',async()=>{
   const calls=[];const result=await finalizeRun({devices:async()=>{calls.push('devices');throw Error('network');},retire:async()=>calls.push('retire'),remove:async()=>calls.push('remove'),record:async()=>{}});

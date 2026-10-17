@@ -56,7 +56,8 @@ export function accepted(reports,projects){return projects.every(p=>reports[p.id
 export async function finalizeRun({devices,retire,remove,record}){
   const errors=[];
   for(const [name,action] of [['devices',devices],['retirement',retire],['transients',remove]]){
-    try{await action();await record(name,true);}catch(error){errors.push(name);await record(name,false,scrub(error.message));}
+    let failure;try{await action();}catch(error){errors.push(name);failure=scrub(error.message);}
+    try{await record(name,!failure,failure);}catch{errors.push(name+'-evidence');}
   }
   return {passed:errors.length===0,errors};
 }
