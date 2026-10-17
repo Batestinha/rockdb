@@ -35,6 +35,9 @@ export function config(value){
 }
 export function scrub(message){return String(message).replace(/https?:\/\/[^\s)"']+/gu,'[URL]').replace(/\beyJ[A-Za-z0-9_.-]+/gu,'[token]').replace(/rockdev-e2e-[a-z0-9-]+/gu,'[machine user]').slice(0,1200);}
 export const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+export async function readOptionalJson(path,fallback){
+  try{return JSON.parse(await readFile(path,'utf8'));}catch(error){if(error.code==='ENOENT')return fallback;throw error;}
+}
 export async function save(path,value){const temporary=path+'.next';await writeFile(temporary,JSON.stringify(value,null,2)+'\n',{mode:0o600});await rename(temporary,path);}
 export async function credential(directory,role){
   assert(resolve(directory)===directory&&PROJECTS.some(p=>p.role===role));

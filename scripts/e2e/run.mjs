@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {chromium,firefox} from 'playwright-core';
-import {options,selectProjects,ORIGIN,UUID,save,scrub,accepted} from './core.mjs';
+import {options,selectProjects,ORIGIN,UUID,save,scrub,accepted,readOptionalJson} from './core.mjs';
 import {login,verifyBuild,api,revoke,screenshot,photos,navigate,select} from './browser.mjs';
 import {preflight,JOURNEYS} from './journeys.mjs';
 process.umask(0o077);
@@ -10,7 +10,7 @@ const args=options(process.argv.slice(2),['credentials','output','proof','projec
 assert(args.credentials?.startsWith('/')&&args.output?.startsWith('/')&&args.proof?.startsWith('/'));
 assert(['run','cleanup'].includes(args.mode));if(args.case)assert(Object.hasOwn(JOURNEYS,args.case),'Unknown case');
 const proof=JSON.parse(await readFile(args.proof,'utf8')),projects=selectProjects(args.project);
-const ledgerPath=join(args.output,'devices.json');let devices=JSON.parse(await readFile(ledgerPath,'utf8').catch(()=>'[]')),writeQueue=Promise.resolve();
+const ledgerPath=join(args.output,'devices.json');let devices=await readOptionalJson(ledgerPath,[]),writeQueue=Promise.resolve();
 const flush=()=>writeQueue;
 const persist=()=>{writeQueue=writeQueue.then(()=>save(ledgerPath,devices));return writeQueue;};
 const markRevoked=async id=>{const device=devices.find(d=>d.id===id);assert(device);device.revoked=true;device.revokedAt=new Date().toISOString();await persist();};
@@ -64,11 +64,11 @@ if(args.mode==='cleanup'){
         if(ctx.expectedFault&&(ctx.expectedFault==='offline'||url.pathname.startsWith(ctx.expectedFault)))return;
         report.errors.push({case:ctx.caseName,type:'requestfailed',path:url.pathname,message:scrub(error)});
       });
-      page.on('request',request=>{
-        if(new URL(request.url()).pathname!=='/platform-api/v1/rockdb/offline/devices/enroll'||request.method()!=='POST')return;
+      await context.route('**/platform-api/v1/rockdb/offline/devices/enroll',async route=>{
+        const request=route.request();if(request.method()!=='POST'){await route.continue();return;}
         try{const id=request.postDataJSON().deviceId;assert(UUID.test(id)&&ctx.userId);if(!devices.some(d=>d.id===id)){
-          devices.push({id,userId:ctx.userId,role:project.role,project:project.id,createdAt:new Date().toISOString(),revoked:false});void persist().catch(()=>{report.errors.push({type:'ledger',message:'Device ledger write failed'});});
-        }}catch{report.errors.push({type:'ledger',message:'Device enrollment could not be recorded'});}
+          devices.push({id,userId:ctx.userId,role:project.role,project:project.id,createdAt:new Date().toISOString(),revoked:false});await persist();
+        }await route.continue();}catch{report.errors.push({type:'ledger',message:'Device enrollment stopped because its cleanup ledger could not be saved'});await route.abort();}
       });
       ctx.caseName='login';const session=await login(page,args.credentials,project.role);ctx.userId=session.user.id;ctx.authenticated=true;
       ctx.caseName='explorer-startup';await page.locator('.explorer-map canvas').waitFor();

@@ -13,7 +13,7 @@ Podman store on the workstation. The reviewed host adapter uses Platform's
 documented `ensure` lease operation, verifies the live release, and transfers
 credentials only over a private SSH pipe into a mode-0700 directory. The local
 Podman mounts apply private SELinux labels only to the run's own files.
-runner enforces the lease window, uploads only sanitized evidence, deletes its
+The runner enforces the lease window, uploads only sanitized evidence, deletes its
 credential files, and invokes the same host `release` finalizer. It never changes
 the server guard or pulls the browser image into the server's Docker storage.
 
@@ -47,7 +47,7 @@ npm run test:e2e:cleanup -- --config /absolute/deployment.json --run-id EXACT_RU
 ```
 
 The wrapper creates a fresh UUID unless one is supplied. Reusing an existing run
-for execution is rejected; cleanup is repeatable. Platform's documented `run`
+for execution is rejected; cleanup is repeatable. For server execution, Platform's documented `run`
 command commissions and reserves the identities for two hours, then launches a
 single bounded browser container. It serializes its required Keycloak
 maintenance and respects other leases. The suite deadline is 90 minutes, with
@@ -60,7 +60,8 @@ temporary storage. No application service is restarted by the suite itself.
 Viewer journeys run in Chromium and Firefox at desktop 1440×1000 and mobile
 390×844 with touch input. Contributor A/B and admin run desktop Chromium role
 checks. The mobile cases are emulation, not physical-device certification.
-Every browser logs in freshly. The deployed release, public web bundle SHA-256,
+Every browser context logs in freshly with password and TOTP; browser processes
+render under Xvfb. The deployed release, public web bundle SHA-256,
 browser version and source revision are recorded. Dataset or deployment drift
 invalidates the corresponding evidence.
 

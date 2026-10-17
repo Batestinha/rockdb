@@ -4,7 +4,7 @@ import {readFile,mkdir,realpath,stat} from 'node:fs/promises';
 import {createWriteStream} from 'node:fs';
 import {spawn,execFileSync} from 'node:child_process';
 import {join} from 'node:path';
-import {config,UUID,ORIGIN,selectProjects,sha256,save,scrub,finalizeRun} from './core.mjs';
+import {config,UUID,ORIGIN,selectProjects,sha256,save,scrub,finalizeRun,readOptionalJson} from './core.mjs';
 const machine='/srv/topomare-private/rockdev-machine-e2e/runner.mjs';
 const machineRoot='/srv/topomare-private/rockdev-machine-e2e';
 const read=async path=>JSON.parse(await readFile(path,'utf8'));
@@ -85,13 +85,13 @@ export async function main(input){
   finally{
     const cleanup=await finalizeRun({
       devices:async()=>{
-        const ledger=await read(join(out,'devices.json')).catch(()=>[]);
+        const ledger=await readOptionalJson(join(out,'devices.json'),[]);
         if(ledger.some(d=>!d.revoked)){assert.notEqual(input.execution,'local','Pending devices require the off-host cleanup command before retirement');await launch('cleanup');}
-        const final=await read(join(out,'devices.json')).catch(()=>[]);assert(final.every(d=>d.revoked),'Unrevoked test device remains');
+        const final=await readOptionalJson(join(out,'devices.json'),[]);assert(final.every(d=>d.revoked),'Unrevoked test device remains');
       },
       retire:async()=>{
         await command('node',[machine,'release',...leaseArgs],join(folder,'release.log'));
-        const state=await read(machineRoot+'/runs/'+input.runId+'.json').catch(()=>null);
+        const state=await readOptionalJson(machineRoot+'/runs/'+input.runId+'.json',null);
         if(state){assert(state.releasedAt&&state.generations.every(g=>g.retiredAt));for(const g of state.generations){for(const path of [g.credentialDirectory,machineRoot+'/leases/'+g.cohort+'.json'])assert(!(await stat(path).catch(()=>null)),'Machine credentials or lease remain');}}
       },
       remove:async()=>{
