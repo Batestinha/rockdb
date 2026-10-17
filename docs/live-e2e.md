@@ -12,6 +12,7 @@ configuration. The same pinned browser container then runs through a dedicated
 Podman store on the workstation. The reviewed host adapter uses Platform's
 documented `ensure` lease operation, verifies the live release, and transfers
 credentials only over a private SSH pipe into a mode-0700 directory. The local
+Podman mounts apply private SELinux labels only to the run's own files.
 runner enforces the lease window, uploads only sanitized evidence, deletes its
 credential files, and invokes the same host `release` finalizer. It never changes
 the server guard or pulls the browser image into the server's Docker storage.
@@ -91,7 +92,9 @@ the browser report: browser success alone is insufficient.
 After cancellation, invoke the cleanup command with the original deployment
 configuration and run UUID. It must never retire another run or revoke a device
 belonging to a different subject. Expired identity authority is reported rather
-than bypassed. Preserve exact unresolved IDs and launcher recovery records.
+than bypassed. The local cleanup command can fetch credentials from its original,
+still-active lease; it never commissions replacement subjects. Preserve exact
+unresolved IDs and launcher recovery records if retirement already occurred.
 
 Reports and runner images are release evidence owned by `rockdb-live-e2e`,
 retained until their associated deployment/recovery references are retired.

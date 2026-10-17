@@ -33,7 +33,7 @@ async function command(bin,args,log,timeout=1200000){
 }
 export async function main(input){
   process.umask(0o077);assert.equal(process.getuid(),0);config(input);assert(UUID.test(input.runId));
-  assert(['run','cleanup','prepare'].includes(input.action));selectProjects(input.project);
+  assert(['run','cleanup','prepare','lease'].includes(input.action));selectProjects(input.project);
   const platform=await realpath('/opt/topomare/platform/current');
   for(const [installed,source] of [[machine,'rockdev-machine-e2e-host.mjs'],[machineRoot+'/rockdev-machine-e2e-lease.mjs','rockdev-machine-e2e-lease.mjs']]){
     const info=await stat(installed);assert.equal(info.uid,0);assert.equal(info.mode&0o777,0o500);
@@ -52,6 +52,13 @@ export async function main(input){
   }
   const names=['rockdb-e2e-'+input.runId,'rockdb-e2e-'+input.runId+'-cleanup'];
   const leaseArgs=['--operator-image',input.operatorImage,'--issuer',input.issuer,'--run-id',input.runId,'--archive-installation-id',input.archiveInstallationId,'--archive-scope-id',input.archiveScopeId];
+  if(input.action==='lease'){
+    assert.equal(input.execution,'local');
+    const state=await read(machineRoot+'/runs/'+input.runId+'.json'),lease=state.generations.at(-1);
+    assert(!state.releasedAt&&lease&&!lease.retiredAt&&Date.parse(lease.leaseUntil)>Date.now()+15*60*1000,'Existing cleanup authority has expired or been retired');
+    assert(UUID.test(lease.cohort)&&lease.credentialDirectory===machineRoot+'/credentials/'+lease.cohort);
+    console.log(JSON.stringify({runId:input.runId,credentialDirectory:lease.credentialDirectory,leaseUntil:lease.leaseUntil}));return;
+  }
   if(input.action==='prepare'){
     assert.equal(input.execution,'local');
     await command('node',[machine,'ensure',...leaseArgs,'--duration-seconds','7200'],join(folder,'ensure.log'));
@@ -88,7 +95,7 @@ export async function main(input){
         if(state){assert(state.releasedAt&&state.generations.every(g=>g.retiredAt));for(const g of state.generations){for(const path of [g.credentialDirectory,machineRoot+'/leases/'+g.cohort+'.json'])assert(!(await stat(path).catch(()=>null)),'Machine credentials or lease remain');}}
       },
       remove:async()=>{
-        for(const name of names){let container;try{container=JSON.parse(docker('inspect',name))[0];}catch{continue;}
+        for(const name of names){let container;try{container=JSON.parse(execFileSync('docker',['inspect',name],{encoding:'utf8',stdio:['ignore','pipe','ignore']}))[0];}catch{continue;}
           assert.equal(container.Config.Labels['de.topomare.e2e.run'],input.runId);docker('rm','-f',container.Id);
         }
       },record,

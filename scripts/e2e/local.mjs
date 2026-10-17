@@ -18,14 +18,15 @@ export async function localRun(input){
   const launch=mode=>new Promise((resolve,reject)=>{
     const args=[...engine,'run','--rm','--init','--name',name,'--label','de.topomare.e2e.run='+input.runId,'--network','host','--memory','4g','--memory-swap','4g','--cpus','2','--pids-limit','512','--shm-size','512m','--read-only',
       '--tmpfs','/tmp:rw,nosuid,nodev,size=768m','--tmpfs','/run/private:rw,nosuid,nodev,size=768m',
-      '--mount','type=bind,source='+credentials+',target=/run/machine-credentials,readonly','--mount','type=bind,source='+out+',target=/out',
-      '--mount','type=bind,source='+join(root,'release.json')+',target=/run/release.json,readonly',input.runnerImage,'--proof','/run/release.json','--mode',mode];
+      '--volume',credentials+':/run/machine-credentials:ro,Z','--volume',out+':/out:Z',
+      '--volume',join(root,'release.json')+':/run/release.json:ro,Z',input.runnerImage,'--proof','/run/release.json','--mode',mode];
     if(input.project)args.push('--project',input.project);if(input.case)args.push('--case',input.case);
     const child=spawn('sudo',args,{stdio:'inherit'});const stop=()=>child.kill('SIGTERM');
     process.once('SIGINT',stop);process.once('SIGTERM',stop);const timer=setTimeout(stop,mode==='run'?90*60*1000:15*60*1000);
     child.once('error',reject);child.once('close',code=>{clearTimeout(timer);process.off('SIGINT',stop);process.off('SIGTERM',stop);resolve(code);});
   });
   try{
+    console.log(JSON.stringify({runId:input.runId,action:input.action,evidence:input.outputRoot+'/'+input.runId}));
     if(input.action==='run'){
       const response=remote(input,'prepare'),lease=JSON.parse(response.trim().split('\n').at(-1));
       assert(lease.prepared&&lease.runId===input.runId&&/^\/srv\/topomare-private\/rockdev-machine-e2e\/credentials\/[a-f0-9-]{36}$/u.test(lease.credentialDirectory));prepared=true;
@@ -35,7 +36,18 @@ export async function localRun(input){
       const archive=execute('ssh',['-o','BatchMode=yes',input.host,'sudo','-n','tar','-C',lease.credentialDirectory,'-cf','-','viewer.json','contributor_a.json','contributor_b.json','admin.json']);
       try{execute('tar',['--no-same-owner','-xf','-','-C',credentials],{input:archive});}finally{archive.fill(0);}
       browserPassed=await launch('run')===0;
-    }else prepared=true;
+    }else{
+      prepared=true;
+      const ledger=JSON.parse(await readFile(join(out,'devices.json'),'utf8').catch(()=>'[]'));
+      if(ledger.some(d=>!d.revoked)){
+        const lease=JSON.parse(remote(input,'lease').trim().split('\n').at(-1));
+        assert(lease.runId===input.runId&&/^\/srv\/topomare-private\/rockdev-machine-e2e\/credentials\/[a-f0-9-]{36}$/u.test(lease.credentialDirectory));
+        assert(Date.parse(lease.leaseUntil)>Date.now()+15*60*1000,'Cleanup lease authority has expired or is too short');
+        await mkdir(credentials,{recursive:true,mode:0o700});
+        const archive=execute('ssh',['-o','BatchMode=yes',input.host,'sudo','-n','tar','-C',lease.credentialDirectory,'-cf','-','viewer.json','contributor_a.json','contributor_b.json','admin.json']);
+        try{execute('tar',['--no-same-owner','-xf','-','-C',credentials],{input:archive});}finally{archive.fill(0);}
+      }
+    }
   }catch(error){console.error(JSON.stringify({runId:input.runId,error:scrub(error.message)}));}
   finally{
     try{
