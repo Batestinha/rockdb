@@ -7,4 +7,4 @@ for role in viewer contributor_a contributor_b admin; do
   install -o pwuser -g pwuser -m 600 "/run/machine-credentials/$role.json" "/run/private/credentials/$role.json"
 done
 chown pwuser:pwuser /out
-exec runuser -u pwuser -- xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp' node /suite/run.mjs --credentials /run/private/credentials --output /out "$@"
+exec runuser -u pwuser -- env HOME=/run/private/home XDG_CACHE_HOME=/run/private/home/.cache XDG_CONFIG_HOME=/run/private/home/.config xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp' node /suite/run.mjs --credentials /run/private/credentials --output /out "$@"

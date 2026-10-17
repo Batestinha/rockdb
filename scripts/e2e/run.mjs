@@ -17,6 +17,7 @@ const markRevoked=async id=>{const device=devices.find(d=>d.id===id);assert(devi
 const launch=browser=>({chromium,firefox}[browser]).launch({headless:false,...(browser==='chromium'?{args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader']}:{firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.all':true,'gfx.webrender.software':true}})});
 async function newContext(browser,project){
   const context=await browser.newContext({viewport:project.mobile?{width:390,height:844}:{width:1440,height:1000},locale:'en-US',hasTouch:project.mobile,...(project.mobile&&project.browser==='chromium'?{isMobile:true}:{}),serviceWorkers:'allow'});
+  await context.addCookies([{name:'topomare-ui-preferences-v1',value:encodeURIComponent(JSON.stringify({version:1,language:'en',theme:'light'})),domain:'.topomare.de',path:'/',secure:true,sameSite:'Lax'}]);
   await context.addInitScript(()=>{if(location.hostname!=='rockdb.topomare.de')return;
     if(!localStorage.getItem('topomare-ui-preferences-v1'))localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'light'}));
     if(!localStorage.getItem('rockdb-language-v1'))localStorage.setItem('rockdb-language-v1','en');
