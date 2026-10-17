@@ -77,7 +77,9 @@ required baseline; its current hierarchy and ready photos are discovered through
 the authenticated API. Source evidence, topos and pagination depend on live data
 and missing prerequisites are explicit coverage gaps, never passed checks.
 Intentional browser network failures are identified in the report; no positive
-journey uses substituted API responses. Offline downloads use detail 12 and a
+journey uses substituted API responses. Injected route aborts do not exempt real
+HTTP errors. Recovery requires a real successful retry, and resumed/reconnected
+requests are checked after fault exemptions end. Offline downloads use detail 12 and a
 250 MiB per-project ceiling. Every ready photo must actually decode. Layer
 comparisons capture the map interior with the menu closed and controls/attribution
 hidden only during the pixel capture, and require real imagery/geology tile

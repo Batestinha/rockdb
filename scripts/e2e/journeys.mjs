@@ -119,12 +119,14 @@ export async function recovery(ctx){
   await context.route(matcher,route=>route.abort('internetdisconnected'));
   try{await page.getByRole('textbox',{name:'Search places',exact:true}).fill('Bloco dos Amores');await page.locator('.explorer-workspace').locator('..').getByRole('button',{name:'Retry',exact:true}).waitFor();}
   finally{await context.unroute(matcher);}
-  await page.getByRole('button',{name:'Retry',exact:true}).click();await settled(page);ctx.expectedFault=null;
+  ctx.expectedFault=null;
+  const retry=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/v1/explorer/items'&&u.searchParams.get('q')===baseline.name&&u.searchParams.has('limit');});
+  await page.getByRole('button',{name:'Retry',exact:true}).click();assert.equal((await retry).status(),200);await settled(page);
   const media='/api/v1/explorer/media/'+baseline.media.find(m=>m.status==='READY').sha256;ctx.expectedFault=media;
   await context.route('**'+media,route=>route.abort('internetdisconnected'));
   try{await select(page,baseline);await page.getByText('Photo is temporarily unavailable.',{exact:true}).first().waitFor();}
   finally{await context.unroute('**'+media);}
-  await page.getByRole('button',{name:'Retry',exact:true}).click();await photos(page,baseline);ctx.expectedFault=null;await closeDrawer(page);
+  ctx.expectedFault=null;await page.getByRole('button',{name:'Retry',exact:true}).click();await photos(page,baseline);await closeDrawer(page);
 }
 export async function offline(ctx){
   const {page,context,baseline}=ctx;ctx.phase='storage-preflight';await navigate(page,'q='+encodeURIComponent(baseline.name));
@@ -141,6 +143,7 @@ export async function offline(ctx){
   await context.route(abort,route=>{assetCount++;return assetCount>=8?route.abort('internetdisconnected'):route.continue();});
   try{await page.getByRole('button',{name:'Download / resume',exact:true}).click();await page.getByText('Incomplete · resume download',{exact:false}).waitFor({timeout:90000});}
   finally{await context.unroute(abort);}
+  ctx.expectedFault=null;assert(assetCount>=8,'Download stopped before the intentional interruption was reached');
   const partial=await records(page,'pack:');assert.equal(partial.length,1);assert.equal(partial[0].value.complete,false);
   assert(partial[0].value.done>0,'Interrupted download did not save partial progress');
   const partialAssets=await records(page,ctx.userId+':'+device.id+':asset:');assert(partialAssets.length>0,'No downloaded assets to resume');
@@ -162,8 +165,8 @@ export async function offline(ctx){
   assert(offlineTiles.some(n=>n.status===200&&n.serviceWorker),'No offline tile was served by the saved-data worker');
   assert(!offlineTiles.some(n=>[401,403,500,503].includes(n.status)),'Saved map access failed');
   ctx.phase='reconnect';const onlinePage=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()&&new URL(f.url()).origin===ORIGIN});
-  await context.setOffline(false);await onlinePage;await page.waitForLoadState('domcontentloaded');await page.locator('.explorer-map canvas').waitFor();await settled(page);
-  assert.equal((await api(page,'/platform-api/v1/auth/session')).user.id,ctx.userId);ctx.expectedFault=null;
+  ctx.expectedFault=null;await context.setOffline(false);await onlinePage;await page.waitForLoadState('domcontentloaded');await page.locator('.explorer-map canvas').waitFor();await settled(page);
+  assert.equal((await api(page,'/platform-api/v1/auth/session')).user.id,ctx.userId);
   ctx.phase='viewer-sign-out';ctx.authenticated=false;await signOut(page);
   ctx.phase='contributor-sign-in';
   const second=await login(page,ctx.credentials,'contributor_a');ctx.authenticated=true;assert.notEqual(second.user.id,ctx.userId);

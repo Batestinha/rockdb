@@ -54,7 +54,9 @@ if(args.mode==='cleanup'){
       page.on('pageerror',error=>{if(ctx.authenticated)report.errors.push({case:ctx.caseName,type:'pageerror',message:scrub(error.message)});});
       page.on('response',response=>{
         const url=new URL(response.url());if(!ctx.authenticated||url.origin!==ORIGIN||!url.pathname.startsWith('/api/'))return;
-        const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:Boolean(ctx.expectedFault&&(ctx.expectedFault==='offline'||url.pathname.startsWith(ctx.expectedFault)))};
+        // Injected route aborts never create HTTP error responses. Exempt only
+        // responses produced while the browser is deliberately fully offline.
+        const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:ctx.expectedFault==='offline'};
         if(ctx.network.length<5000)ctx.network.push(item);
         if(item.status>=400&&!item.expected)report.errors.push({...item,type:'response'});
       });
