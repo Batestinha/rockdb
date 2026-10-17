@@ -37,7 +37,8 @@ export async function signOut(page){
   assert.equal(url.origin,'https://auth.topomare.de');assert(target.protocol==='https:'&&(target.hostname==='topomare.de'||target.hostname.endsWith('.topomare.de'))&&target.pathname==='/signed-out');
   await poll(async()=>{if(page.url()===target.href)return true;const confirm=page.locator('#kc-logout');if(await confirm.isVisible())await confirm.click();return false;},'Workspace logout did not complete through the issuer');
   await page.waitForLoadState('domcontentloaded');
-  }catch{const where=new URL(page.url());const error=new Error('Workspace logout failed during '+stage+'; host='+where.hostname+'; path='+where.pathname);error.authStage='workspace-logout-'+stage;throw error;}
+  }catch{const where=new URL(page.url()),state=await page.evaluate(()=>({title:document.title,forms:Array.from(document.forms,f=>f.id),buttons:Array.from(document.querySelectorAll('button,input[type="submit"]'),e=>({id:e.id,name:e.getAttribute('name'),text:e.tagName==='BUTTON'?e.textContent?.slice(0,120):undefined})),message:Array.from(document.querySelectorAll('.alert-error,.alert-warning,#kc-error-message,#kc-info-message'),e=>e.textContent?.slice(0,300)).join(' ')})).catch(()=>({}));
+    const error=new Error('Workspace logout failed during '+stage+'; host='+where.hostname+'; path='+where.pathname+'; state='+JSON.stringify(state));error.authStage='workspace-logout-'+stage;throw error;}
 }
 export async function api(page,path,method='GET'){
   assert(path.startsWith('/api/v1/explorer/')||path.startsWith('/platform-api/v1/'));
@@ -51,7 +52,7 @@ export async function verifyBuild(page,proof){
   const entry=await page.locator('script[type="module"]').first().getAttribute('src');assert.equal(entry,proof.entry);
   const response=await page.context().request.get(ORIGIN+entry);assert.equal(response.status(),200);assert.equal(sha256(await response.body()),proof.entrySha256);
 }
-export async function settled(page){await page.locator('.explorer-list .ant-spin-spinning').waitFor({state:'hidden'});await page.locator('.explorer-count').filter({hasText:/\d+ results/u}).waitFor();}
+export async function settled(page){await page.locator('.explorer-list .ant-spin-spinning').waitFor({state:'hidden'});await page.locator('.explorer-count').filter({hasText:/\d+ results/u}).waitFor({state:'attached'});}
 export async function navigate(page,query=''){
   await page.goto(ORIGIN+'/'+(query?'?'+query:''),{waitUntil:'domcontentloaded'});await page.locator('.explorer-map canvas').waitFor();await settled(page);
 }
