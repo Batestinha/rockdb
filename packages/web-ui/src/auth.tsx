@@ -111,7 +111,7 @@ export function AuthGate({ children, messages, locale = authenticationLocale(), 
   return <>{children(state.session)}</>;
 }
 export function HubButton({ label }: { label?: string }) {
-  return <Button icon={<Home size={16} />} href="/platform-api/v1/auth/hub">{label ?? authCopy().hub}</Button>;
+  return <Button aria-label={label ?? authCopy().hub} icon={<Home size={16} />} href="/platform-api/v1/auth/hub">{label ?? authCopy().hub}</Button>;
 }
 export function SignOutButton({ label }: { label?: string }) {
   const [busy, setBusy] = useState(false);
@@ -130,7 +130,7 @@ export function SignOutButton({ label }: { label?: string }) {
     } catch { setError(true); } finally { setBusy(false); }
   };
   return <>
-    <Button icon={<LogOut size={16} />} loading={busy} onClick={() => void logout()}>{label ?? authCopy().logout}</Button>
+    <Button aria-label={label ?? authCopy().logout} icon={<LogOut size={16} />} loading={busy} onClick={() => void logout()}>{label ?? authCopy().logout}</Button>
     {error ? <Alert type="error" message={authCopy().failed} /> : null}
   </>;
 }

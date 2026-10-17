@@ -53,7 +53,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   useEffect(()=>{const c=new AbortController();void(async()=>{const chain:ExplorerItemV1[]=[];let id=state.parent;while(id&&chain.length<34&&!chain.some(n=>n.id===id)){const p=await detail(id,c.signal);if(!p)break;chain.unshift(p);id=p.parentId??'';}if(!c.signal.aborted)setParents(chain);})().catch(()=>undefined);return()=>c.abort();},[state.parent,offlineSnapshot]);
   const select=(id:string)=>patch({selected:id});
   const initialCamera=(()=>{const p=new URLSearchParams(location.search),lng=Number(p.get('lng')),lat=Number(p.get('lat')),zoom=Number(p.get('zoom'));return p.has('lng')&&Number.isFinite(lng)&&Number.isFinite(lat)&&Number.isFinite(zoom)&&Math.abs(lng)<=180&&Math.abs(lat)<=85&&zoom>=0&&zoom<=22?{lng,lat,zoom}:undefined;})();
-  return <div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
+  return <div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
     {offline?<Alert type="info" message={t('Offline · saved places and map coverage')} description={new Date(offlineSnapshot!.savedAt).toLocaleString()}/>:null}
     <div className="explorer-toolbar"><Input allowClear prefix={<Search size={18}/>} placeholder={t('Search places, boulders and problems')} aria-label={t('Search places')} value={input} onChange={e=>setInput(e.target.value)}/>
       <Select aria-label={t('Content type')} value={state.kind} onChange={kind=>patch({kind})} options={['','REGION','AREA','SECTOR','BOULDER','PROBLEM','PARKING','APPROACH'].map(value=>({value,label:value?t(value.charAt(0)+value.slice(1).toLowerCase()):t('All types')}))}/>
@@ -78,12 +78,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       <ExplorerMap items={mapItems} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(initialCamera?{initialCamera}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline}/>
     </div>
-    <Drawer title={selected?.name??t('Place details')} open={Boolean(selected)} width={400} onClose={()=>patch({selected:''})} mask={false}>
+    <Drawer title={selected?.name??t('Place details')} open={Boolean(selected)&&!downloads} width={400} onClose={()=>patch({selected:''})} mask={false}>
       {selected?<Space direction="vertical" size="large" style={{width:'100%'}}><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:null}</Space>
         {selected.parentId?<Button type="link" onClick={()=>select(selected.parentId!)}>{t('View parent place')}</Button>:null}
         <Typography.Paragraph>{selected.description}</Typography.Paragraph>
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         <Button onClick={()=>{patch({mode:'TREE',parent:selected.id,selected:''});setMobile('LIST');}}>{t('Explore children')}</Button>
+        {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
         <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
         {selected.media.map(m=><div key={m.id}><Typography.Text strong>{m.kind==='TOPO'?t('Topo'):t('Photo')}</Typography.Text>{offlineSnapshot?.savedMediaSha256&&!offlineSnapshot.savedMediaSha256.includes(m.sha256??'')?<Alert type="info" message={t('This photo was not included in the download.')}/>:m.status==='READY'&&m.sha256?
           <ExplorerPhoto key={m.sha256} src={offlineSnapshot?.mediaUrls?.[m.sha256]??`/api/v1/explorer/media/${m.sha256}`} alt={`${selected.name} · ${t(m.kind==='TOPO'?'Topo':'Photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}<small>{m.attribution}</small></div>)}

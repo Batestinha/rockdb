@@ -17,7 +17,7 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
   const [devices,setDevices]=useState<Device[]>([]),[packs,setPacks]=useState<SavedPack[]>([]),[pin,setPin]=useState(''),[photos,setPhotos]=useState(true),[detail,setDetail]=useState(15),
     [scope,setScope]=useState<'VIEW'|'PLACE'>('VIEW'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[progress,setProgress]=useState(0),[vault,setVault]=useState<Vault|null>(currentVault()),[estimate,setEstimate]=useState('');
   const reload=async()=>{setDevices((await records<Device>('device:')).filter(d=>d.userId===session.user.id&&!d.revoked));setPacks((await records<SavedPack>('pack:')).filter(p=>p.userId===session.user.id));};
-  useEffect(()=>{if(open)void reload();},[open,session.user.id]);
+  useEffect(()=>{if(open){void reload();setScope(selected?'PLACE':'VIEW');}},[open,session.user.id,selected?.id]);
   useEffect(()=>{if(vault?.device.userId!==session.user.id){lockVault();setVault(null);}if(vault&&!offline)void checkDevice(vault).catch(e=>{setError(e.message);setVault(null);});},[session.user.id,open]);
   const unlock=async()=>{setBusy(true);setError('');try{const v=devices[0]?await unlockVault(devices[0],pin):await createVault(session,pin);if(!offline)await checkDevice(v);setVault(v);setPin('');await reload();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
   const plan=async()=>{if(!maps)throw Error('Map layers are unavailable');const query=scope==='PLACE'&&selected?new URLSearchParams({within:selected.id}):new URLSearchParams({bounds:bounds.join(',')});

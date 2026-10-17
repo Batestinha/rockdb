@@ -121,11 +121,12 @@ export async function recovery(ctx){
 }
 export async function offline(ctx){
   const {page,context,baseline}=ctx;ctx.phase='enrollment';await navigate(page,'q='+encodeURIComponent(baseline.name));await select(page,baseline);
-  await page.getByRole('button',{name:'Downloads',exact:true}).click();const pin=String(randomInt(10000000,100000000));
+  await page.getByRole('button',{name:'Download this place',exact:true}).click();const pin=String(randomInt(10000000,100000000));
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Enable offline access',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();await ctx.flush();
   const device=(await records(page,'device:')).map(r=>r.value).find(d=>d.userId===ctx.userId&&!d.revoked);assert(device&&ctx.devices.some(d=>d.id===device.id),'Device missing from durable ledger');
   await pick(page,'Download area',baseline.name);await pick(page,'Map detail','Map detail 12');await page.getByRole('button',{name:'Estimate size',exact:true}).click();
-  await page.getByText(/\d+ files · ~/u).waitFor();
+  const estimate=page.getByText(/\d+ files · ~/u);await estimate.waitFor();
+  const estimatedMb=Number((await estimate.innerText()).match(/~([\d.]+) MB/u)?.[1]);assert(Number.isFinite(estimatedMb)&&estimatedMb<=250,'Estimated download exceeds the live suite budget');
   ctx.phase='interrupted-download';let assetCount=0;const abort='**/api/v1/explorer/tiles/**';ctx.expectedFault='/api/v1/explorer/tiles/';
   await context.route(abort,route=>{assetCount++;return assetCount>=8?route.abort('internetdisconnected'):route.continue();});
   try{await page.getByRole('button',{name:'Download / resume',exact:true}).click();await page.getByText('Incomplete · resume download',{exact:false}).waitFor({timeout:90000});}

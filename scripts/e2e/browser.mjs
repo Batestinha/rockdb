@@ -35,7 +35,8 @@ export async function signOut(page){
   stage='issuer-confirmation';
   const url=new URL((await result.json()).logoutUrl),target=new URL(url.searchParams.get('post_logout_redirect_uri'));
   assert.equal(url.origin,'https://auth.topomare.de');assert(target.protocol==='https:'&&(target.hostname==='topomare.de'||target.hostname.endsWith('.topomare.de'))&&target.pathname==='/signed-out');
-  await poll(async()=>{if(page.url()===target.href)return true;const confirm=page.locator('#kc-logout');if(await confirm.isVisible())await confirm.click();return false;},'Workspace logout did not complete through the issuer');
+  await poll(async()=>{if(page.url()===target.href)return true;const confirm=page.locator('#kc-logout');if(await confirm.isVisible())await confirm.click();
+    const next=page.locator('a#continue');if(await next.isVisible()){const destination=new URL(await next.getAttribute('href'),page.url());assert([url.origin,target.origin].includes(destination.origin));await next.click();}return false;},'Workspace logout did not complete through the issuer');
   await page.waitForLoadState('domcontentloaded');
   }catch{const where=new URL(page.url()),state=await page.evaluate(()=>({title:document.title,forms:Array.from(document.forms,f=>f.id),buttons:Array.from(document.querySelectorAll('button,input[type="submit"]'),e=>({id:e.id,name:e.getAttribute('name'),text:e.tagName==='BUTTON'?e.textContent?.slice(0,120):undefined})),message:Array.from(document.querySelectorAll('.alert-error,.alert-warning,#kc-error-message,#kc-info-message'),e=>e.textContent?.slice(0,300)).join(' ')})).catch(()=>({}));
     const error=new Error('Workspace logout failed during '+stage+'; host='+where.hostname+'; path='+where.pathname+'; state='+JSON.stringify(state));error.authStage='workspace-logout-'+stage;throw error;}
