@@ -1,0 +1,24 @@
+/* RockDB owns this scope and cache. Protected content is encrypted in IndexedDB. */
+const SHELL='rockdb-shell-v1-__BUILD__',ASSETS=__ASSETS__,sessions=new Map();
+self.addEventListener('install',event=>event.waitUntil(caches.open(SHELL).then(cache=>cache.addAll(['/',...ASSETS])).then(()=>self.skipWaiting())));
+self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('rockdb-shell-v1-')&&k!==SHELL).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+self.addEventListener('message',event=>{if(!event.source?.id)return;
+  if(event.data?.type==='ROCKDB_LOCK')sessions.delete(event.source.id);
+  if(event.data?.type==='ROCKDB_UNLOCK'&&event.data.expiry>Date.now()&&event.data.key instanceof CryptoKey){sessions.set(event.source.id,event.data);event.ports[0]?.postMessage({ready:true});}
+});
+function getRecord(key){return new Promise((resolve,reject)=>{const r=indexedDB.open('topomare-rockdb-offline-v1',1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains('records')){db.close();resolve(null);return;}const q=db.transaction('records').objectStore('records').get(key);q.onsuccess=()=>{db.close();resolve(q.result);};q.onerror=()=>{db.close();reject(q.error);};};});}
+self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(url.origin!==self.location.origin||event.request.method!=='GET')return;
+  const session=sessions.get(event.clientId);
+  if(url.pathname.startsWith('/api/v1/explorer/tiles/')||url.pathname.startsWith('/api/v1/explorer/media/')){
+    if(!session)return;
+    event.respondWith((async()=>{const device=await getRecord('device:'+session.device);if(session.expiry<=Date.now()||device?.revoked){sessions.delete(event.clientId);return new Response('Offline access expired',{status:403});}
+      const id=session.account+':'+session.device+':asset:'+session.packId+':'+url.pathname,record=await getRecord(id);if(!record)return new Response('Outside saved coverage',{status:404});
+      const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:new TextEncoder().encode(id)},session.key,record.data);
+      const data=new Uint8Array(bytes),view=new DataView(bytes),metaLength=view.getUint32(0),meta=JSON.parse(new TextDecoder().decode(data.slice(4,4+metaLength)));
+      return new Response(meta.status===204?null:data.slice(4+metaLength),{status:meta.status,headers:{'content-type':meta.type,'cache-control':'no-store'}});
+    })().catch(()=>new Response('Saved data unavailable',{status:503})));return;
+  }
+  if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/'))return;
+  if(event.request.mode==='navigate')event.respondWith(fetch(event.request).catch(()=>caches.open(SHELL).then(c=>c.match('/'))));
+  else if(ASSETS.includes(url.pathname))event.respondWith(caches.open(SHELL).then(async cache=>(await cache.match(url.pathname))??fetch(event.request)));
+});

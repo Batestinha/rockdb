@@ -37,10 +37,10 @@ export function AppShell({
           </Typography.Title>
           <Typography.Text style={{ color: "#c5d9d0" }}>{subtitle}</Typography.Text>
         </div>
-        <Space wrap>
+        <Space wrap className="app-header-controls">
           {headerActions}
           <HubButton />
-          <Typography.Text style={{ color: "white" }}>{userName}</Typography.Text>
+          <Typography.Text className="app-header-user" style={{ color: "white" }}>{userName}</Typography.Text>
           <SignOutButton />
         </Space>
       </Layout.Header>

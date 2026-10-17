@@ -32,6 +32,9 @@ describe("migration transaction ownership", () => {
       "024_convert_historical_sector_approaches.sql",
       "025_unnamed_source_climbs.sql",
       "026_approved_source_fact_intake.sql",
+      "027_entry_free_shared_access.sql",
+      "028_reviewed_fact_ledger.sql",
+      "030_rockdev_explorer_projection.sql",
     ]);
     for (const migration of migrations) {
       expect(sqlForRunnerTransaction(migration.version, migration.sql)).toBe(migration.sql);

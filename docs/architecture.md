@@ -1,3 +1,5 @@
+> Historical architecture. The active read-only workflow is documented in [explorer.md](explorer.md). Proposal acceptance below describes retained compatibility services.
+
 # RockDB architecture
 
 ## Authority

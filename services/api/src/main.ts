@@ -1,3 +1,4 @@
+import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
 import { loadConfig } from "./config.js";
@@ -37,8 +38,11 @@ const catalogMediaObjectImporter = new HttpCatalogMediaObjectImporter(
   config.media.token,
   config.media.timeoutMs,
 );
+const explorerProvider=new ExplorerProvider(config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool);
 const server = createServer({
+  explorerProvider,
   readPool,
+  ...(config.projectionToken?{projectionToken:config.projectionToken}:{}),
   writePool,
   platformAuthorization,
   ...(config.approvedDeliveryToken?{approvedDelivery:{token:config.approvedDeliveryToken,
@@ -60,10 +64,12 @@ const server = createServer({
     config.rockingestEvidenceProvider.origin, config.rockingestEvidenceProvider.token, config.providerTimeoutMs) } : {}),
 });
 
+const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
 let shuttingDown = false;
 const shutdown = async (): Promise<void> => {
   if (shuttingDown) return;
   shuttingDown = true;
+  await stopExplorerMediaCopies();
   await server.close();
   await Promise.all([readPool.end(), writePool.end()]);
 };

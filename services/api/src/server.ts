@@ -1,3 +1,6 @@
+import {registerExplorerAssets,type ExplorerProvider} from './explorer-provider.js';
+import {RockdevProjectionService,ProjectionError} from './rockdev-projection-service.js';
+import {ExplorerService} from './explorer-service.js';
 import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import {
   CatalogPlaceKindV2Schema,
@@ -143,11 +146,22 @@ export function createServer(input: {
   catalogMediaReader?: CatalogMediaReader;
   sourceCopyVerifier?: SourceCopyVerifier;
   approvedDelivery?:{token:string;verifier:ApprovedDeliveryVerifier;sourceProof:import('./approved-fact-delivery.js').ApprovedSourceProofVerifier;sourceCopy:SourceCopyVerifier};
+  projectionToken?:string;
+  explorerProvider?:ExplorerProvider;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
   enabledSourceFamilies?: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
+  if(input.projectionToken){
+    const projection=new RockdevProjectionService(input.writePool);
+    server.post('/v1/rockdev-projections',{bodyLimit:32*1024*1024},async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.projectionToken!))
+        return reply.code(401).send({error:'service_authentication_required'});
+      return projection.receive(request.body);
+    });
+  }
   const proposals = new CatalogProposalService(input.writePool);
   const sourceReviews=new ApprovedSourceReviewService(input.writePool);
   const reviewedFacts=new ReviewedFactLedger(input.readPool);
@@ -176,7 +190,8 @@ export function createServer(input: {
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDelivery!.token))
         return reply.code(401).send({error:'delivery_service_required'});
       try{return await delivery.receive(request.body);}catch(error){
-        if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
+        if(error instanceof ProjectionError)return reply.code(error.statusCode).send({error:error.code});
+    if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
     });
   }
   const proposalReviews = new CatalogProposalReviewService(input.writePool);
@@ -292,7 +307,24 @@ export function createServer(input: {
     return authorization.catalogVisibilities;
   };
 
-  server.get('/v1/catalog/spatial-facts',async(request,reply)=>{
+  if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'));
+  const explorer=new ExplorerService(input.readPool);
+  for(const endpoint of ['items','map'] as const)server.get(`/v1/explorer/${endpoint}`,async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    const authorization=await authorize(request,'catalog.view');
+    return explorer.page(request.query,authorization.catalogVisibilities);
+  });
+  server.get('/v1/explorer/detail',async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    const authorization=await authorize(request,'catalog.view');
+    return explorer.detail((request.query as {id?:unknown}).id,authorization.catalogVisibilities);
+  });
+  server.get('/v1/explorer/offline-manifest',async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    const authorization=await authorize(request,'catalog.view');
+    return explorer.snapshot(request.query,authorization.catalogVisibilities);
+  });
+  server.get('/v1/catalog/spatial-facts' ,async(request,reply)=>{
     reply.header('cache-control','no-store');
     const visible=await optionalReadVisibilities(request);
     return reviewedFacts.feed(request.query,visible);

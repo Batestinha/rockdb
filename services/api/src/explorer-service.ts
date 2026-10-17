@@ -1,0 +1,88 @@
+import {ExplorerQueryV1Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,ExplorerIdSchema} from '@topomare/rockdb-contracts';
+import type {DatabasePool} from './database.js';
+import {ProjectionError} from './rockdev-projection-service.js';
+
+// Visibility is applied to individual source claims before aggregation, spatial
+// filtering, ranking and counts. Similar names/coordinates never establish identity.
+const itemsSql=`WITH RECURSIVE visible_facts AS (
+  SELECT * FROM catalog.current_reviewed_facts WHERE source_system='CLIMBING_INGEST'
+    AND visibility=ANY($1::catalog.visibility[]) AND operation='upsert'
+), source_subjects AS (
+  SELECT source_system,source_id,source_subject_id,subject_kind,max(sequence) revision,max(received_at) updated_at,
+    coalesce(max(fact->>'value') FILTER(WHERE field='name'),max(fact#>>'{value,name}'),source_subject_id) name,
+    max(fact#>>'{value,targetSourceSubjectId}') FILTER(WHERE field='subject_relation' AND fact#>>'{value,relation}'='parent') parent_id,
+    coalesce(jsonb_object_agg(field,fact->'value'),'{}'::jsonb) details,
+    (array_agg(fact#>'{value,normalized,geometry}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>'{value,normalized,geometry}'<>'null'::jsonb))[1] geometry,
+    (array_agg(fact#>'{value,extent}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>'{value,extent}'<>'null'::jsonb))[1] extent,
+    jsonb_agg(jsonb_build_object('revisionId',revision_id,'field',field,'value',fact->'value','citation',fact->'citation','derivation',fact->'derivation','visibility',visibility)) provenance
+  FROM visible_facts GROUP BY source_system,source_id,source_subject_id,subject_kind
+), items AS (
+  SELECT 'rockdev:'||source_id||':'||id id,
+    CASE WHEN parent_id IS NOT NULL THEN 'rockdev:'||source_id||':'||parent_id END parent_id,kind,name,geometry,extent,
+    body || jsonb_build_object('id','rockdev:'||source_id||':'||id,'parentId',CASE WHEN parent_id IS NOT NULL THEN 'rockdev:'||source_id||':'||parent_id END,
+      'source','ROCKDEV','sourceId',source_id,'subjectId',id,'rootIds',(SELECT jsonb_agg('rockdev:'||source_id||':'||root) FROM unnest(root_ids) root)) body
+  FROM catalog.rockdev_explorer_nodes
+  UNION ALL
+  SELECT 'climbing_ingest:'||source_id||':'||source_subject_id,
+    CASE WHEN parent_id IS NOT NULL THEN 'climbing_ingest:'||source_id||':'||parent_id END,upper(subject_kind),name,
+    CASE WHEN geometry IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(geometry::text),4326) END,
+    CASE WHEN extent IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(extent::text),4326) END,
+    jsonb_build_object('id','climbing_ingest:'||source_id||':'||source_subject_id,
+      'parentId',CASE WHEN parent_id IS NOT NULL THEN 'climbing_ingest:'||source_id||':'||parent_id END,
+      'source','CLIMBING_INGEST','sourceId',source_id,'subjectId',source_subject_id,'kind',upper(subject_kind),'name',name,
+      'description',coalesce(details->>'description',''),'context',false,'geometry',geometry,'extent',extent,
+      'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance))
+  FROM source_subjects
+)`;
+export class ExplorerService {
+  constructor(private readonly pool:DatabasePool){}
+  async page(raw:unknown,visibilities:string[]){
+    const q=ExplorerQueryV1Schema.parse(raw),bounds=q.bounds?.split(',').map(Number);
+    const result=await this.pool.query(`${itemsSql}, descendants AS (
+      SELECT id,ARRAY[id] path FROM items WHERE id=$7 UNION ALL
+      SELECT i.id,d.path||i.id FROM items i JOIN descendants d ON i.parent_id=d.id WHERE NOT i.id=ANY(d.path) AND cardinality(d.path)<35
+    ), filtered AS (SELECT * FROM items WHERE
+      ($2='' OR strpos(lower(name||' '||coalesce(body->>'description','')),lower($2))>0)
+      AND ($3::text IS NULL OR body->>'source'=$3) AND ($4::text IS NULL OR kind=$4)
+      AND ($5='FLAT' OR (parent_id IS NOT DISTINCT FROM $6::text AND ($6::text IS NOT NULL OR kind NOT IN('PARKING','APPROACH'))))
+      AND ($7::text IS NULL OR id IN(SELECT id FROM descendants))
+      AND ($8::float8 IS NULL OR ST_Intersects(coalesce(extent,geometry),ST_MakeEnvelope($8,$9,$10,$11,4326)))
+    ), picked AS (SELECT * FROM filtered ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC,
+      lower(name) COLLATE "C",id COLLATE "C" LIMIT $13 OFFSET $14)
+    SELECT (SELECT count(*)::int FROM filtered) total,(SELECT count(*)::int FROM filtered WHERE geometry IS NULL) unlocated,
+      coalesce((SELECT jsonb_agg(body ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC,lower(name) COLLATE "C",id COLLATE "C") FROM picked),'[]'::jsonb) items,
+      concat(coalesce((SELECT sha256 FROM catalog.rockdev_projection_head WHERE singleton),''),':',coalesce((SELECT max(sequence) FROM visible_facts),0)) revision`,
+      [visibilities,q.q,q.source??null,q.kind??null,q.mode,q.parent??null,q.within??null,...(bounds??[null,null,null,null]),q.sort,q.limit,q.offset]);
+    return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',...result.rows[0],limit:q.limit,offset:q.offset});
+  }
+  async detail(raw:unknown,visibilities:string[]){
+    const id=ExplorerIdSchema.parse(raw),result=await this.pool.query(`${itemsSql} SELECT body FROM items WHERE id=$2`,[visibilities,id]);
+    if(!result.rows[0])throw new ProjectionError('place_unavailable',404);
+    return ExplorerItemV1Schema.parse(result.rows[0].body);
+  }
+  async snapshot(raw:unknown,visibilities:string[]){
+    const client=await this.pool.connect();
+    try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
+      const service=new ExplorerService({query:client.query.bind(client)} as DatabasePool);
+      const result=await service.snapshotContent(raw,visibilities);
+      if(Buffer.byteLength(JSON.stringify(result))>30*1024*1024)throw new ProjectionError('Choose a smaller area for offline download',413);
+      await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  private async snapshotContent(raw:unknown,visibilities:string[]){
+    const {limit:_limit,offset:_offset,mode:_mode,...query}=ExplorerQueryV1Schema.parse(raw);
+    const page=await this.page({...query,mode:'FLAT',limit:5000},visibilities);
+    if(page.total>5000)throw new ProjectionError('Choose a smaller area for offline download',413);
+    // Traverse parents and root-owned access context outside the selected bounds.
+    const selected=new Map(page.items.map(i=>[i.id,i]));
+    const pending=[...selected.values()];
+    while(pending.length){const n=pending.pop()!;
+      if(n.parentId&&!selected.has(n.parentId)){try{const parent=await this.detail(n.parentId,visibilities);selected.set(parent.id,parent);pending.push(parent);}catch(error){if(!(error instanceof ProjectionError&&error.statusCode===404))throw error;}}
+    }
+    const sources=[...selected.values()].filter(i=>i.source==='ROCKDEV');
+    if(sources.length){const access=await this.pool.query(`${itemsSql} SELECT body FROM items WHERE kind IN('PARKING','APPROACH') AND
+      EXISTS(SELECT 1 FROM jsonb_array_elements_text(body->'rootIds') root WHERE root=ANY($2::text[]))`,[visibilities,[...new Set(sources.flatMap(i=>[i.id,...i.rootIds]))]]);
+      for(const row of access.rows){const n=ExplorerItemV1Schema.parse(row.body);selected.set(n.id,n);}}
+    return {schemaVersion:1,contract:'rockdb.offline-manifest.v1',revision:page.revision,createdAt:new Date().toISOString(),items:[...selected.values()],coverage:query};
+  }
+}

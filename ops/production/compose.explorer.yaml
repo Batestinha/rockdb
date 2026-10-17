@@ -1,0 +1,14 @@
+# Automatic projections require a dedicated machine credential, separate from approvals.
+services:
+  api:
+    environment:
+      ROCKDB_PROJECTION_TOKEN_FILE: /run/secrets/rockdev-projection-token
+    secrets:
+      - source: rockdev_projection_token
+        target: rockdev-projection-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
+secrets:
+  rockdev_projection_token:
+    file: ${ROCKDB_PROJECTION_TOKEN_FILE:?set the private automatic projection token file}

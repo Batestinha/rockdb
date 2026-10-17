@@ -2,11 +2,12 @@
 
 ## Purpose and boundaries
 
-RockDB is the sole authority for the canonical climbing catalog. This
-repository owns places, problems, topos, catalog search, proposal intake and
-review, publication/version history, provenance, catalog-owned media, and
-catalog media reconciliation.
-
+RockDB is the read-only climbing exploration application. It owns the map/list
+read model, source facts, automatic advanced-place projections, provenance,
+revision history, copied media and offline read snapshots. Producers own their
+working state and fact review. RockDB does not add an acceptance or publication
+step. See `docs/explorer.md` for the active workflow. Historical contracts and
+receipts remain compatibility evidence.
 It does not implement Topomare IAM, grants, sessions, the application hub,
 Rockdev working state, Mergin projects, protected working media, Drawpile,
 Piwigo, WhatsApp, or source extraction. Cross-domain input is accepted only

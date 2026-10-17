@@ -1,0 +1,66 @@
+import {createHash} from 'node:crypto';
+import {z} from 'zod';
+import type {DatabasePool} from './database.js';
+import type {FastifyInstance,FastifyRequest} from 'fastify';
+import {ProjectionError} from './rockdev-projection-service.js';
+import {readBoundedResponseBytes} from './bounded-response.js';
+const Hash=z.string().regex(/^[a-f0-9]{64}$/u),Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
+export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.maps-2d-provider.v1'),revision:z.union([z.string(),z.number()]),
+  sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
+    tileSize:z.number(),encoding:z.string().optional(),sourceLayer:z.string().optional(),attribution:z.string().max(2000),coverage:z.unknown(),offlineAllowed:z.boolean(),rights:z.unknown().optional()}).strict()).max(100)}).strict();
+export class ExplorerProvider {
+  constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool){}
+  private async source(path:string){const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{headers:{authorization:`Bearer ${this.token}`},redirect:'error',signal:AbortSignal.timeout(60000)});
+    if(!response.ok){await response.body?.cancel();throw new ProjectionError('explorer_provider_unavailable',response.status===404?404:503);}return response;}
+  async manifest(){const r=await this.source('manifest');return MapProviderManifest.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(r,1024*1024)).toString('utf8')));}
+  async tile(path:string){const response=await this.source('tiles/'+path);if(response.status===204)return null;
+    const bytes=Buffer.from(await readBoundedResponseBytes(response,8*1024*1024)),sha=createHash('sha256').update(bytes).digest('hex');
+    if(response.headers.get('x-content-sha256')!==sha)throw new ProjectionError('map_tile_integrity',503);
+    return {bytes,sha,type:response.headers.get('content-type')?.startsWith('application/x-protobuf')?'application/x-protobuf':'image/png'};}
+  async mediaBytes(sha:string){
+    const row=(await this.pool.query(`SELECT m FROM catalog.rockdev_explorer_nodes n,LATERAL jsonb_array_elements(body->'media') m WHERE m->>'sha256'=$1 AND m->>'status'='READY' LIMIT 1`,[sha])).rows[0]?.m;
+    if(!row)throw new ProjectionError('media_unavailable',404);
+    const target=new URL('/v1/explorer-media/'+sha,this.media.origin),headers={authorization:`Bearer ${this.media.token}`};
+    let response=await fetch(target,{headers,redirect:'error',signal:AbortSignal.timeout(60000)});
+    if(response.status===404){await response.body?.cancel();const source=await this.source('media/'+sha);
+      const bytes=Buffer.from(await readBoundedResponseBytes(source,row.byteSize));
+      if(bytes.length!==row.byteSize||createHash('sha256').update(bytes).digest('hex')!==sha)throw new ProjectionError('media_integrity',503);
+      const copied=await fetch(target,{method:'PUT',headers:{...headers,'content-type':'application/octet-stream'},body:bytes,redirect:'error',signal:AbortSignal.timeout(60000)});
+      if(!copied.ok){await copied.body?.cancel();throw new ProjectionError('media_copy_pending',503);}await copied.body?.cancel();
+      await this.pool.query(`INSERT INTO catalog.explorer_media_copies(sha256,byte_size,mime_type) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[sha,row.byteSize,row.mimeType]);
+      return {bytes,type:row.mimeType};
+    }
+    if(!response.ok){await response.body?.cancel();throw new ProjectionError('media_copy_pending',503);}
+    const bytes=Buffer.from(await readBoundedResponseBytes(response,row.byteSize));
+    if(bytes.length!==row.byteSize||createHash('sha256').update(bytes).digest('hex')!==sha)throw new ProjectionError('media_integrity',503);
+    return {bytes,type:row.mimeType};
+  }
+  async copyPending(){const rows=(await this.pool.query(`SELECT DISTINCT m->>'sha256' sha FROM catalog.rockdev_explorer_nodes n,
+    LATERAL jsonb_array_elements(body->'media') m WHERE m->>'status'='READY' AND NOT EXISTS(
+      SELECT 1 FROM catalog.explorer_media_copies c WHERE c.sha256=m->>'sha256') AND NOT EXISTS(
+      SELECT 1 FROM catalog.explorer_media_copy_attempts a WHERE a.sha256=m->>'sha256' AND a.next_attempt_at>clock_timestamp()) LIMIT 5`)).rows;
+    const errors:unknown[]=[];
+    for(const row of rows)try{await this.mediaBytes(row.sha);}catch(error){
+      await this.pool.query(`INSERT INTO catalog.explorer_media_copy_attempts(sha256) VALUES($1)
+        ON CONFLICT(sha256) DO UPDATE SET attempts=catalog.explorer_media_copy_attempts.attempts+1,
+        next_attempt_at=clock_timestamp()+make_interval(secs=>least(3600,30*power(2,least(catalog.explorer_media_copy_attempts.attempts,7)))::int)`,[row.sha]);
+      errors.push(error);
+    }
+    if(errors.length)throw new AggregateError(errors,'Explorer media copies retained for retry');
+  }
+}
+export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerProvider,authorize:(request:FastifyRequest)=>Promise<unknown>){
+  server.get('/v1/explorer/maps',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.manifest());});
+  server.get('/v1/explorer/tiles/:id/:revision/:z/:x/:y',async(request,reply)=>{
+    await authorize(request);const p=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
+    if(p.x>=2**p.z||p.y>=2**p.z)throw new ProjectionError('invalid_tile',400);
+    const tile=await provider.tile(`${p.id}/${p.revision}/${p.z}/${p.x}/${p.y}`);if(!tile)return reply.code(204).send();
+    return reply.header('cache-control','private, no-store').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);
+  });
+  server.get('/v1/explorer/media/:sha256',async(request,reply)=>{await authorize(request);const sha=Hash.parse((request.params as {sha256:string}).sha256),media=await provider.mediaBytes(sha);
+    return reply.header('cache-control','private, no-store').header('x-content-sha256',sha).header('content-length',media.bytes.length).type(media.type).send(media.bytes);
+  });
+}
+export function startExplorerMediaCopies(provider:ExplorerProvider,onError:(e:unknown)=>void){let pending:Promise<void>|undefined;
+  const timer=setInterval(()=>{if(!pending)pending=provider.copyPending().catch(onError).finally(()=>{pending=undefined;});},20000);timer.unref();
+  return async()=>{clearInterval(timer);await pending;};}

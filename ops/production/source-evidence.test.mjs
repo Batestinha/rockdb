@@ -5,7 +5,7 @@ import { parseEnvironment, productionComposeFiles, sourceEvidenceEnabled, valida
 
 const base = parseEnvironment(await readFile(new URL("./.env.example", import.meta.url), "utf8"));
 const flags = ["ROCKDB_ENABLE_ROCKINGEST_TOPO", "ROCKDB_ENABLE_ACCESS_FEATURE", "ROCKDB_ENABLE_ACCESS_MAP", "ROCKDB_ENABLE_PLACE_CONTEXT"];
-test("member pages permit verified local raster blobs only as images", async () => {
+test("member pages confine map workers and raster images to local origins", async () => {
   const nginx = await readFile(new URL("../images/nginx.conf", import.meta.url), "utf8");
   const policies = [...nginx.matchAll(/add_header Content-Security-Policy "([^"]+)" always;/g)];
   assert.equal(policies.length, 2);
@@ -13,9 +13,10 @@ test("member pages permit verified local raster blobs only as images", async () 
     const directives = new Map(policy.split(";").map(value => value.trim().split(/\s+/)).filter(parts => parts[0]).map(([name, ...sources]) => [name, sources]));
     assert.deepEqual(directives.get("img-src"), ["'self'", "data:", "blob:"]);
     assert.deepEqual(directives.get("default-src"), ["'self'"]);
-    assert.deepEqual(directives.get("connect-src"), ["'self'"]);
+    assert.deepEqual(directives.get("connect-src"), ["'self'", "blob:"]);
+    assert.deepEqual(directives.get("worker-src"), ["'self'", "blob:"]);
     assert.deepEqual(directives.get("object-src"), ["'none'"]);
-    for (const [name, sources] of directives) if (name !== "img-src") assert.ok(!sources.includes("blob:"));
+    for (const [name, sources] of directives) if (!["img-src","worker-src","connect-src"].includes(name)) assert.ok(!sources.includes("blob:"));
   }
 });
 function fixture() {
@@ -68,6 +69,7 @@ test("source evidence commissioning selects the real Compose overlay and its eff
     "ops/production/compose.yaml",
     "ops/production/compose.heavy.yaml",
     "ops/production/compose.source-evidence.yaml",
+    "ops/production/compose.activity.yaml",
   ]);
   assert.deepEqual(ownerRuntime.composeProfiles, ["core"]);
 });

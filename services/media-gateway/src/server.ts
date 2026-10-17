@@ -1,3 +1,4 @@
+import {registerExplorerMediaRoutes} from './explorer-media-routes.js';
 import { startActivityProvider } from "./activity-provider-runtime.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
@@ -18,7 +19,7 @@ export async function createMediaGatewayServer(
     trustProxy: false,
     bodyLimit: 2_097_152,
   });
-  server.addContentTypeParser("application/octet-stream",{parseAs:"buffer",bodyLimit:1_048_576},(_request,body,done)=>done(null,body));
+  server.addContentTypeParser("application/octet-stream",{parseAs:"buffer",bodyLimit:67_108_864},(_request,body,done)=>done(null,body));
   const catalogStore = new CatalogMediaStore(
     config.dataRoot,
     config.maxObjectBytes,
@@ -55,6 +56,7 @@ export async function createMediaGatewayServer(
 
   await registerCatalogMediaRoutes({ server, config, catalogStore });
   await registerSourceCopyRoutes(server,config);
+  await registerExplorerMediaRoutes(server,config);
   const activityProvider = await startActivityProvider(query => catalogStore.activity(query));
   server.addHook("onClose", async () => { await activityProvider?.close(); });
   return server;

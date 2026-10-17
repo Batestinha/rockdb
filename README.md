@@ -1,5 +1,15 @@
 # RockDB
 
+RockDB explores climbing places on a synchronized map and list. Advanced
+Rockdev places appear automatically with their supporting context; Rockingest
+facts keep their source review and visibility. There is no RockDB acceptance
+step. See [the active explorer architecture](docs/explorer.md).
+
+The material below documents retained compatibility contracts and operations.
+It does not define the current user workflow.
+
+# RockDB
+
 RockDB is the canonical climbing catalog in the Topomare six-repository
 architecture. It owns proposal intake and review, publication, version history,
 provenance, search, catalog-owned media, and catalog media reconciliation.

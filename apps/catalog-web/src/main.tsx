@@ -21,3 +21,5 @@ function WorkspaceApp() {
   </ConfigProvider>;
 }
 createRoot(document.getElementById("root")!).render(<StrictMode><WorkspaceApp /></StrictMode>);
+
+if(import.meta.env.PROD&&'serviceWorker' in navigator)void navigator.serviceWorker.register('/service-worker.js',{scope:'/'});
