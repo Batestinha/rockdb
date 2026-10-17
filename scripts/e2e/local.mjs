@@ -6,6 +6,14 @@ import {join} from 'node:path';
 import {save,scrub,UUID} from './core.mjs';
 const execute=(bin,args,options={})=>execFileSync(bin,args,{maxBuffer:32*1024*1024,...options});
 const remote=(input,action)=>execute('ssh',['-o','BatchMode=yes',input.host,'sudo','-n','node',input.runnerRoot+'/host.mjs'],{input:JSON.stringify({...input,action}),encoding:'utf8',timeout:1200000});
+async function uploadEvidence(input,out){
+  const pack=spawn('tar',['-C',out,'-cf','-','.'],{stdio:['ignore','pipe','ignore']});
+  const upload=spawn('ssh',['-o','BatchMode=yes',input.host,'sudo','-n','tar','-C',input.outputRoot+'/'+input.runId+'/browser','-xf','-'],{stdio:['pipe','ignore','ignore']});
+  const stop=()=>{pack.kill('SIGTERM');upload.kill('SIGTERM');};
+  const timer=setTimeout(stop,180000);upload.stdin.on('error',stop);pack.stdout.pipe(upload.stdin);
+  try{const codes=await Promise.all([pack,upload].map(child=>new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve);})));assert(codes.every(c=>c===0),'Evidence streaming failed');}
+  finally{clearTimeout(timer);stop();}
+}
 export async function localRun(input){
   process.umask(0o077);
   const root=join(input.localContainerRoot,'..','live',input.runId),credentials=join(root,'credentials'),out=join(root,'browser');
@@ -60,8 +68,7 @@ export async function localRun(input){
     // Upload only the artifact directory, never credentials or browser profiles.
     let evidenceUploaded=false;
     try{
-      const archive=execute('tar',['-C',out,'-cf','-','.']);
-      execute('ssh',['-o','BatchMode=yes',input.host,'sudo','-n','tar','-C',input.outputRoot+'/'+input.runId+'/browser','-xf','-'],{input:archive});
+      await uploadEvidence(input,out);
       evidenceUploaded=true;
     }catch{console.error(JSON.stringify({runId:input.runId,cleanup:'Evidence transfer failed'}));}
     try{const result=remote(input,'cleanup');console.log(result.trim());finished=evidenceUploaded;}
