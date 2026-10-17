@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
-import {credential,totp,ORIGIN,sha256} from './core.mjs';
+import {credential,totp,ORIGIN,sha256,scrub} from './core.mjs';
 const usedOtpWindows=new Map();
 export const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
 export async function poll(fn,message,{timeout=45000,interval=200}={}){
@@ -38,8 +38,8 @@ export async function signOut(page){
   await poll(async()=>{if(page.url()===target.href)return true;const confirm=page.locator('#kc-logout');if(await confirm.isVisible())await confirm.click();
     const next=page.locator('a#continue');if(await next.isVisible()){const destination=new URL(await next.getAttribute('href'),page.url());assert([url.origin,target.origin].includes(destination.origin));await next.click();}return false;},'Workspace logout did not complete through the issuer');
   await page.waitForLoadState('domcontentloaded');
-  }catch{const where=new URL(page.url()),state=await page.evaluate(()=>({title:document.title,forms:Array.from(document.forms,f=>f.id),buttons:Array.from(document.querySelectorAll('button,input[type="submit"]'),e=>({id:e.id,name:e.getAttribute('name'),text:e.tagName==='BUTTON'?e.textContent?.slice(0,120):undefined})),message:Array.from(document.querySelectorAll('.alert-error,.alert-warning,#kc-error-message,#kc-info-message'),e=>e.textContent?.slice(0,300)).join(' ')})).catch(()=>({}));
-    const error=new Error('Workspace logout failed during '+stage+'; host='+where.hostname+'; path='+where.pathname+'; state='+JSON.stringify(state));error.authStage='workspace-logout-'+stage;throw error;}
+  }catch(cause){const where=new URL(page.url()),state=await page.evaluate(()=>({title:document.title,links:Array.from(document.querySelectorAll('a'),e=>{const u=new URL(e.href);return {id:e.id,text:e.textContent?.slice(0,100),host:u.hostname,path:u.pathname};}),forms:Array.from(document.forms,f=>f.id),buttons:Array.from(document.querySelectorAll('button,input[type="submit"]'),e=>({id:e.id,name:e.getAttribute('name'),text:e.tagName==='BUTTON'?e.textContent?.slice(0,120):undefined})),message:Array.from(document.querySelectorAll('.alert-error,.alert-warning,#kc-error-message,#kc-info-message'),e=>e.textContent?.slice(0,300)).join(' ')})).catch(()=>({}));
+    const error=new Error('Workspace logout failed during '+stage+'; host='+where.hostname+'; path='+where.pathname+'; cause='+scrub(cause.message).slice(0,500)+'; state='+JSON.stringify(state));error.authStage='workspace-logout-'+stage;throw error;}
 }
 export async function api(page,path,method='GET'){
   assert(path.startsWith('/api/v1/explorer/')||path.startsWith('/platform-api/v1/'));
