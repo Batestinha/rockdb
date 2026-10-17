@@ -138,6 +138,9 @@ export async function offline(ctx){
   await page.getByRole('button',{name:'Download this place',exact:true}).click();const pin=String(randomInt(10000000,100000000));
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Enable offline access',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();await ctx.flush();
   const device=(await records(page,'device:')).map(r=>r.value).find(d=>d.userId===ctx.userId&&!d.revoked);assert(device&&ctx.devices.some(d=>d.id===device.id),'Device missing from durable ledger');
+  // An installed route breaks Firefox's offline service-worker navigation.
+  // The enrollment barrier has fulfilled its purpose once recorded.
+  await ctx.stopEnrollmentInterception();
   await pick(page,'Download area',baseline.name);await pick(page,'Map detail','Map detail 12');await page.getByRole('button',{name:'Estimate size',exact:true}).click();
   const estimate=page.getByText(/\d+ files · ~/u);await estimate.waitFor();
   const estimatedMb=Number((await estimate.innerText()).match(/~([\d.]+) MB/u)?.[1]);assert(Number.isFinite(estimatedMb)&&estimatedMb<=250,'Estimated download exceeds the live suite budget');
@@ -157,6 +160,8 @@ export async function offline(ctx){
   assert(!JSON.stringify(protectedRecords).includes(baseline.name));
   ctx.phase='pin-lock';await page.getByRole('button',{name:'Lock downloads',exact:true}).click();await page.getByLabel('Device PIN',{exact:true}).fill('00000000');await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.getByText('Incorrect device PIN',{exact:true}).waitFor();
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();await closeDrawer(page,'RockDB downloads');
+  ctx.phase='offline-worker-preflight';ctx.report.offlineWorker=await page.evaluate(async()=>({controlled:!!navigator.serviceWorker.controller,shellCached:!!await caches.match('/')}));
+  assert(ctx.report.offlineWorker.controlled&&ctx.report.offlineWorker.shellCached,'Offline shell must be cached and controlling the page');
   ctx.phase='offline-reload';ctx.expectedFault='offline';const offlineStart=ctx.network.length;await context.setOffline(true);await page.reload();await page.getByText('Unlock a saved area to explore offline.',{exact:true}).waitFor();
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.locator('.explorer-map canvas').waitFor();
   await select(page,baseline);await photos(page,baseline);await screenshot(ctx,'offline-place');await closeDrawer(page);await mobileView(page,'Map');

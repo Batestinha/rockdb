@@ -58,7 +58,8 @@ The `/tmp` filesystem has a 4 GiB capacity so Firefox's quota calculation can
 accommodate the 250 MiB download budget. Actual memory use, including temporary
 files, remains constrained by the container's 4 GiB memory limit. Runtime image
 qualification requires WebGL and at least 300 MiB of real browser storage quota;
-the live offline journey records and checks its quota before enrollment.
+it also verifies offline service-worker navigation after removing request
+interception. The live offline journey records and checks its quota before enrollment.
 
 ## Matrix and evidence
 
@@ -96,7 +97,11 @@ case, unexplained browser/network error or failed cleanup prevents acceptance.
 
 `devices.json` durably records exact device IDs and owners before an enrollment
 request is sent. A damaged ledger fails closed. Enrollment interception is active
-only for the offline journey so ordinary browsing retains its cache behavior.
+only until enrollment and its durable ledger are confirmed. It is removed before
+downloads and offline navigation: the pinned Firefox runtime fails offline
+service-worker navigation while an unrelated request route remains installed.
+The suite checks that the real shell is cached and controls the page before
+disconnecting it. Ordinary browsing retains its cache behavior.
 The suite revokes its devices and verifies their status before closing its
 profiles. Host finalization retries pending cleanup, then always attempts
 Platform `release --run-id` and removal of exact run-owned containers. Retirement

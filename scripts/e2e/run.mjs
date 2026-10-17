@@ -82,7 +82,10 @@ if(args.mode==='cleanup'){
         ctx.caseName=name;ctx.phase=name;ctx.expectedFault=null;const start=Date.now();const before=report.errors.length;
         try{
           // Keep ordinary browsing cache behavior; enrollment alone needs this durable request barrier.
-          if(name==='offline')await context.route(enrollmentPattern,enrollmentRoute);
+          if(name==='offline'){
+            await context.route(enrollmentPattern,enrollmentRoute);
+            ctx.stopEnrollmentInterception=()=>context.unroute(enrollmentPattern,enrollmentRoute);
+          }
           if(name==='role-smoke'){await navigate(page,'q='+encodeURIComponent(ctx.baseline.name));await select(page,ctx.baseline);await photos(page,ctx.baseline);assert.equal(await page.title(),'RockDB');assert.equal(await page.getByRole('button',{name:/accept|publish|final stamp/iu}).count(),0);await screenshot(ctx,'role-explorer');}
           else await JOURNEYS[name](ctx);
           assert.equal(report.errors.length,before,'Unexpected browser/network errors');report.cases.push({name,passed:true,durationMs:Date.now()-start});
