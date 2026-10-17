@@ -64,12 +64,12 @@ if(args.mode==='cleanup'){
         if(ctx.expectedFault&&(ctx.expectedFault==='offline'||url.pathname.startsWith(ctx.expectedFault)))return;
         report.errors.push({case:ctx.caseName,type:'requestfailed',path:url.pathname,message:scrub(error)});
       });
-      await context.route('**/platform-api/v1/rockdb/offline/devices/enroll',async route=>{
+      const enrollmentPattern='**/platform-api/v1/rockdb/offline/devices/enroll',enrollmentRoute=async route=>{
         const request=route.request();if(request.method()!=='POST'){await route.continue();return;}
         try{const id=request.postDataJSON().deviceId;assert(UUID.test(id)&&ctx.userId);if(!devices.some(d=>d.id===id)){
           devices.push({id,userId:ctx.userId,role:project.role,project:project.id,createdAt:new Date().toISOString(),revoked:false});await persist();
         }await route.continue();}catch{report.errors.push({type:'ledger',message:'Device enrollment stopped because its cleanup ledger could not be saved'});await route.abort();}
-      });
+      };
       ctx.caseName='login';const session=await login(page,args.credentials,project.role);ctx.userId=session.user.id;ctx.authenticated=true;
       ctx.caseName='explorer-startup';await page.locator('.explorer-map canvas').waitFor();
       await verifyBuild(page,proof);await preflight(ctx);report.cases.push({name:'login-build-preflight',passed:true});
@@ -77,12 +77,14 @@ if(args.mode==='cleanup'){
       for(const name of names){
         ctx.caseName=name;ctx.phase=name;ctx.expectedFault=null;const start=Date.now();const before=report.errors.length;
         try{
+          // Keep ordinary browsing cache behavior; enrollment alone needs this durable request barrier.
+          if(name==='offline')await context.route(enrollmentPattern,enrollmentRoute);
           if(name==='role-smoke'){await navigate(page,'q='+encodeURIComponent(ctx.baseline.name));await select(page,ctx.baseline);await photos(page,ctx.baseline);assert.equal(await page.title(),'RockDB');assert.equal(await page.getByRole('button',{name:/accept|publish|final stamp/iu}).count(),0);await screenshot(ctx,'role-explorer');}
           else await JOURNEYS[name](ctx);
           assert.equal(report.errors.length,before,'Unexpected browser/network errors');report.cases.push({name,passed:true,durationMs:Date.now()-start});
         }catch(error){report.cases.push({name,phase:ctx.phase,passed:false,durationMs:Date.now()-start,message:ctx.authenticated||error.authStage?scrub(error.message):'Authentication transition failed'});
           if(ctx.authenticated)await screenshot(ctx,'failure-'+name).catch(()=>{});
-        }finally{await flush();await save(join(output,'report.json'),report);}
+        }finally{if(name==='offline')await context.unroute(enrollmentPattern,enrollmentRoute);await flush();await save(join(output,'report.json'),report);}
         console.log(JSON.stringify({project:project.id,case:name,passed:report.cases.at(-1).passed}));
       }
       ctx.caseName='release-dataset-readback';await verifyBuild(page,proof);
