@@ -59,7 +59,8 @@ export async function navigate(page,query=''){
   await page.goto(ORIGIN+'/'+(query?'?'+query:''),{waitUntil:'domcontentloaded'});await page.locator('.explorer-map canvas').waitFor();await settled(page);
 }
 export async function mobileView(page,mode){
-  const switcher=page.locator('.mobile-view-toggle');if(await switcher.isVisible())await switcher.getByText(mode,{exact:true}).click();
+  await page.locator('.explorer-workspace').waitFor();
+  const switcher=page.locator('.mobile-view-toggle');if(await switcher.isVisible()){await switcher.getByText(mode,{exact:true}).click();await page.locator('.explorer-workspace.mobile-'+mode.toLowerCase()).waitFor();}
 }
 export async function search(page,text){
   const response=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/v1/explorer/items'&&u.searchParams.has('limit')&&(u.searchParams.get('q')??'')===text;});
