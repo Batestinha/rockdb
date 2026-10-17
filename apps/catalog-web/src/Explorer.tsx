@@ -13,6 +13,11 @@ type State={q:string;kind:string;source:string;mode:'TREE'|'FLAT';parent:string;
 function readState():State{const q=new URLSearchParams(location.search);return {q:q.get('q')??'',kind:q.get('kind')??'',source:q.get('source')??'',mode:q.get('mode')==='TREE'?'TREE':'FLAT',
   parent:q.get('parent')??'',selected:q.get('selected')??'',sort:q.get('sort')==='UPDATED'?'UPDATED':'NAME',offset:Math.max(0,Number(q.get('offset'))||0)};}
 const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':'Rockingest';
+function ExplorerPhoto({src,alt}:{src:string;alt:string}){
+  const [failed,setFailed]=useState(false);
+  return failed?<Alert type="warning" message={t('Photo is temporarily unavailable.')} action={<Button onClick={()=>setFailed(false)}>{t('Retry')}</Button>}/>:
+    <img className="explorer-photo" src={src} alt={alt} loading="lazy" onError={()=>setFailed(true)}/>;
+}
 function pretty(value:unknown):string{if(value===null||value===undefined)return '';if(typeof value==='boolean')return value?t('Yes'):t('No');if(typeof value==='object'){
   if(Array.isArray(value))return value.map(pretty).filter(Boolean).join(' · ');return Object.entries(value as Record<string,unknown>).filter(([k])=>!/(id|sha256|contract|schemaVersion)$/iu.test(k)).map(([k,v])=>`${k.replace(/_/gu,' ')}: ${pretty(v)}`).join(' · ');}
   return String(value);}
@@ -81,7 +86,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <Button onClick={()=>{patch({mode:'TREE',parent:selected.id,selected:''});setMobile('LIST');}}>{t('Explore children')}</Button>
         <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
         {selected.media.map(m=><div key={m.id}><Typography.Text strong>{m.kind==='TOPO'?t('Topo'):t('Photo')}</Typography.Text>{offlineSnapshot?.savedMediaSha256&&!offlineSnapshot.savedMediaSha256.includes(m.sha256??'')?<Alert type="info" message={t('This photo was not included in the download.')}/>:m.status==='READY'&&m.sha256?
-          <img className="explorer-photo" src={offlineSnapshot?.mediaUrls?.[m.sha256]??`/api/v1/explorer/media/${m.sha256}`} alt={`${selected.name} · ${t(m.kind==='TOPO'?'Topo':'Photo')}`} loading="lazy"/>:<Alert type="info" message={t('Media is still being prepared.')}/>}<small>{m.attribution}</small></div>)}
+          <ExplorerPhoto key={m.sha256} src={offlineSnapshot?.mediaUrls?.[m.sha256]??`/api/v1/explorer/media/${m.sha256}`} alt={`${selected.name} · ${t(m.kind==='TOPO'?'Topo':'Photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}<small>{m.attribution}</small></div>)}
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>
       </Space>:null}

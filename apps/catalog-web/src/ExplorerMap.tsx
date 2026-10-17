@@ -6,6 +6,7 @@ import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {Alert,Button,Checkbox,Popover,Radio,Space} from 'antd';
 import {Layers,LocateFixed,Maximize} from 'lucide-react';
 import {t} from './i18n.js';
+import {displayedMinimumZoom} from './offline-coverage.js';
 export type MapSource={id:string;title:string;revision:string;kind:'vector'|'raster'|'dem';role:string;minzoom:number;maxzoom:number;tileSize:number;encoding?:string;sourceLayer?:string;attribution:string;offlineAllowed:boolean;coverage?:unknown};
 export type MapManifest={schemaVersion:1;contract:'topomare.maps-2d-provider.v1';revision:string|number;sources:MapSource[]};
 export type MapAppearance={basemap:'TOPOGRAPHIC'|'PLAIN';imagery:boolean;geology:boolean;roads:boolean;trails:boolean;pois:boolean;access:boolean};
@@ -20,7 +21,7 @@ export function explorerStyle(manifest:MapManifest,a:MapAppearance):StyleSpecifi
   const glyphs=`${location.origin}/map-assets/fonts/{fontstack}/{range}.pbf`;
   for(const s of selectedMapSources(manifest,a)){
     const id=s.id;
-    const common={tiles:[location.origin+tileUrl(s)],minzoom:s.minzoom,maxzoom:s.maxzoom,attribution:s.attribution};
+    const common={tiles:[location.origin+tileUrl(s)],minzoom:displayedMinimumZoom(s),maxzoom:s.maxzoom,attribution:s.attribution};
     sources[id]=s.kind==='vector'?{...common,type:'vector'}:s.kind==='raster'?{...common,type:'raster',tileSize:s.tileSize}:
       {...common,type:'raster-dem',tileSize:s.tileSize,encoding:s.encoding==='terrarium'?'terrarium':'mapbox'};
     if(s.kind==='raster')layers.push({id:id+'-raster',type:'raster',source:id,paint:{'raster-opacity':s.role==='GEOLOGY_OVERLAY'?.6:1}});
@@ -36,6 +37,7 @@ export function explorerStyle(manifest:MapManifest,a:MapAppearance):StyleSpecifi
     for(const [id,color] of [['earth','#e6e2cf'],['landcover','#d4dec5'],['water','#a9cfdd']] as const)
       fills.push({id:id+'-fill',type:'fill',source,'source-layer':id,filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':color}});
     layers.splice(1,0,...fills);
+    if(a.basemap==='TOPOGRAPHIC'&&!a.imagery)layers.push({id:'water-above-terrain',type:'fill',source,'source-layer':'water',filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':'#a9cfdd'}});
     if(a.roads)layers.push({id:'roads',type:'line',source,'source-layer':'roads',minzoom:6,filter:['==',['geometry-type'],'LineString'],
       paint:{'line-color':'#f8f5e7','line-width':mapWayWidth(['coalesce',['get','kind_detail'],['get','kind'],'residential'])}});
     layers.push({id:'places-labels',type:'symbol',source,'source-layer':'places',layout:{'text-field':['coalesce',['get','name:pt'],['get','name'],''],'text-font':['Noto Sans Regular'],'text-size':12},paint:{'text-color':'#445047','text-halo-color':'#fff','text-halo-width':1.5}});
@@ -54,8 +56,8 @@ export function ExplorerMap({items,manifest,selected,onSelect,onBounds,appearanc
 }){
   const container=useRef<HTMLDivElement>(null),map=useRef<LibreMap|null>(null),positionMarker=useRef<maplibregl.Marker|null>(null),latest=useRef({items,selected,onSelect,onBounds,onCamera,appearance});
   latest.current={items,selected,onSelect,onBounds,onCamera,appearance};const [error,setError]=useState(''),[ready,setReady]=useState(false);
-  const update=()=>{const m=map.current;if(!m?.isStyleLoaded())return;const data=features(latest.current.items,latest.current.appearance.access);
-    (m.getSource('places') as GeoJSONSource|undefined)?.setData(data);
+  const update=()=>{const m=map.current,source=m?.getSource('places') as GeoJSONSource|undefined;if(!m||!source||!m.getLayer('selected'))return;
+    const data=features(latest.current.items,latest.current.appearance.access);source.setData(data);
     m.setFilter('selected',['all',['==',['geometry-type'],'Point'],['==',['get','id'],latest.current.selected?.id??'']]);};
   useEffect(()=>{if(!container.current)return;let m:LibreMap;
     try{m=createMapRenderer({container:container.current,style:manifest?explorerStyle(manifest,appearance):{version:8,sources:{},layers:[{id:'background',type:'background',paint:{'background-color':'#eae8d8'}}]},

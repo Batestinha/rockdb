@@ -1,6 +1,11 @@
 import {geometryBounds} from '@topomare/maps-2d';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 
+export function displayedMinimumZoom(source:{id:string;role:string;minzoom:number}):number{
+  return Math.max(source.minzoom,source.id==='portugal-outdoor-detail'?10:
+    source.role==='TRAIL_OVERLAY'||source.role==='AUTHORITY_ROUTES'?9:0);
+}
+
 export function downloadBounds(items:ExplorerItemV1[],selected:ExplorerItemV1|null,viewport:number[]):[number,number,number,number]{
   const ancestors=new Set<string>();
   let parent=selected?.parentId;

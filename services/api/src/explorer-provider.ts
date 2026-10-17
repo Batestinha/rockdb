@@ -9,7 +9,20 @@ export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z
   sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
     tileSize:z.number(),encoding:z.string().optional(),sourceLayer:z.string().optional(),attribution:z.string().max(2000),coverage:z.unknown(),offlineAllowed:z.boolean(),rights:z.unknown().optional()}).strict()).max(100)}).strict();
 export class ExplorerProvider {
+  private mediaReads=0;
+  private readonly mediaWaiters:Array<()=>void>=[];
   constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool){}
+  private async withMediaSlot<T>(read:()=>Promise<T>):Promise<T>{
+    if(this.mediaReads>=2){
+      if(this.mediaWaiters.length>=32)throw new ProjectionError('explorer_media_busy',429);
+      await new Promise<void>((resolve,reject)=>{
+        const ready=()=>{clearTimeout(timer);resolve();};
+        const timer=setTimeout(()=>{const index=this.mediaWaiters.indexOf(ready);if(index>=0)this.mediaWaiters.splice(index,1);reject(new ProjectionError('explorer_media_busy',503));},30000);
+        this.mediaWaiters.push(ready);
+      });
+    }else this.mediaReads++;
+    try{return await read();}finally{const next=this.mediaWaiters.shift();if(next)next();else this.mediaReads--;}
+  }
   private async source(path:string){const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{headers:{authorization:`Bearer ${this.token}`},redirect:'error',signal:AbortSignal.timeout(60000)});
     if(!response.ok){await response.body?.cancel();throw new ProjectionError('explorer_provider_unavailable',response.status===404?404:503);}return response;}
   async manifest(){const r=await this.source('manifest');return MapProviderManifest.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(r,1024*1024)).toString('utf8')));}
@@ -17,7 +30,8 @@ export class ExplorerProvider {
     const bytes=Buffer.from(await readBoundedResponseBytes(response,8*1024*1024)),sha=createHash('sha256').update(bytes).digest('hex');
     if(response.headers.get('x-content-sha256')!==sha)throw new ProjectionError('map_tile_integrity',503);
     return {bytes,sha,type:response.headers.get('content-type')?.startsWith('application/x-protobuf')?'application/x-protobuf':'image/png'};}
-  async mediaBytes(sha:string){
+  async mediaBytes(sha:string){return this.withMediaSlot(()=>this.readMediaBytes(sha));}
+  private async readMediaBytes(sha:string){
     const row=(await this.pool.query(`SELECT m FROM catalog.rockdev_explorer_nodes n,LATERAL jsonb_array_elements(body->'media') m WHERE m->>'sha256'=$1 AND m->>'status'='READY' LIMIT 1`,[sha])).rows[0]?.m;
     if(!row)throw new ProjectionError('media_unavailable',404);
     const target=new URL('/v1/explorer-media/'+sha,this.media.origin),headers={authorization:`Bearer ${this.media.token}`};

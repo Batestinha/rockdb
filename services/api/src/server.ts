@@ -190,8 +190,7 @@ export function createServer(input: {
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDelivery!.token))
         return reply.code(401).send({error:'delivery_service_required'});
       try{return await delivery.receive(request.body);}catch(error){
-        if(error instanceof ProjectionError)return reply.code(error.statusCode).send({error:error.code});
-    if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
+        if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
     });
   }
   const proposalReviews = new CatalogProposalReviewService(input.writePool);
@@ -331,6 +330,10 @@ export function createServer(input: {
   });
 
   server.setErrorHandler((error, _request, reply) => {
+    if(error instanceof ProjectionError){
+      if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','1');
+      return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});
+    }
     if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});
     if (error instanceof ZodError) {
       return reply.code(400).send({ error: "invalid_request", issues: error.issues });

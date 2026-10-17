@@ -10,7 +10,7 @@ import {catalogRequest} from './catalog-request.js';
 import {selectedMapSources,tileUrl,type MapManifest,type MapAppearance} from './ExplorerMap.js';
 import {activateOffline,checkDevice,createVault,currentVault,deletePrefix,digest,lockVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type SavedPack,type Vault} from './offline-vault.js';
 import {t} from './i18n.js';
-import {downloadBounds} from './offline-coverage.js';
+import {downloadBounds,displayedMinimumZoom} from './offline-coverage.js';
 export type OfflineSnapshot={items:ExplorerItemV1[];maps:MapManifest;revision:string;savedAt:string;appearance?:MapAppearance;coverage?:number[];savedMediaSha256?:string[];mediaUrls?:Record<string,string>};
 const encoder=new TextEncoder(),size=(bytes:number)=>`${(bytes/1024/1024).toFixed(1)} MB`;
 export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appearance,offline}:{open:boolean;onClose:()=>void;session:BrowserSession;selected:ExplorerItemV1|null;bounds:number[];maps:MapManifest|null;appearance:MapAppearance;offline:boolean}){
@@ -27,7 +27,7 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
     // The saved renderer must overzoom downloaded tiles at higher camera zooms,
     // rather than request detail levels that this pack deliberately excludes.
     const sources=selectedMapSources(maps,appearance).filter(s=>s.offlineAllowed)
-      .map(s=>({...s,maxzoom:Math.min(detail,s.maxzoom)})).filter(s=>s.minzoom<=s.maxzoom),assets:Array<{url:string;sha?:string;bytes?:number}>=[];
+      .map(s=>({...s,minzoom:displayedMinimumZoom(s),maxzoom:Math.min(detail,s.maxzoom)})).filter(s=>s.minzoom<=s.maxzoom),assets:Array<{url:string;sha?:string;bytes?:number}>=[];
     for(const s of sources)for(const tile of planTiles(coverage,Math.max(0,s.minzoom),Math.min(detail,s.maxzoom),12000))assets.push({url:tileUrl(s,tile.z,tile.x,tile.y)});
     if(assets.length>12000)throw Error('Choose a smaller area or lower detail');
     if(photos)for(const m of items.flatMap(i=>i.media))if(m.status==='READY'&&m.sha256&&!assets.some(a=>a.sha===m.sha256))assets.push({url:'/api/v1/explorer/media/'+m.sha256,sha:m.sha256,bytes:m.byteSize!});
