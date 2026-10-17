@@ -30,10 +30,10 @@ export async function login(page,directory,role){
 }
 export async function signOut(page){
   let stage='button';try{
-  const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/platform-api/v1/auth/logout/workspace'&&r.request().method()==='POST');
-  await page.getByRole('button',{name:'Sign out of Topo & Maré',exact:true}).click();stage='workspace-response';const result=await response;assert.equal(result.status(),200);
+  const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/platform-api/v1/auth/logout/workspace'&&r.request().method()==='POST').then(async r=>{assert.equal(r.status(),200);return r.json();});
+  stage='workspace-response';const [,result]=await Promise.all([page.getByRole('button',{name:'Sign out of Topo & Maré',exact:true}).click(),response]);
   stage='issuer-confirmation';
-  const url=new URL((await result.json()).logoutUrl),target=new URL(url.searchParams.get('post_logout_redirect_uri'));
+  const url=new URL(result.logoutUrl),target=new URL(url.searchParams.get('post_logout_redirect_uri'));
   assert.equal(url.origin,'https://auth.topomare.de');assert(target.protocol==='https:'&&(target.hostname==='topomare.de'||target.hostname.endsWith('.topomare.de'))&&target.pathname==='/signed-out');
   await poll(async()=>{if(page.url()===target.href)return true;const confirm=page.locator('#kc-logout');if(await confirm.isVisible())await confirm.click();
     const next=page.locator('a#continue');if(await next.isVisible()){const destination=new URL(await next.getAttribute('href'),page.url());assert([url.origin,target.origin].includes(destination.origin));await next.click();}return false;},'Workspace logout did not complete through the issuer');
