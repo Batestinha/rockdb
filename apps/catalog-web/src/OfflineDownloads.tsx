@@ -24,7 +24,10 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
     const raw=await catalogRequest('/v1/explorer/offline-manifest?'+query) as {items:unknown[];revision:string};
     const items=raw.items.map(i=>ExplorerItemV1Schema.parse(i));
     const coverage=downloadBounds(items,scope==='PLACE'?selected:null,bounds);
-    const sources=selectedMapSources(maps,appearance).filter(s=>s.offlineAllowed),assets:Array<{url:string;sha?:string;bytes?:number}>=[];
+    // The saved renderer must overzoom downloaded tiles at higher camera zooms,
+    // rather than request detail levels that this pack deliberately excludes.
+    const sources=selectedMapSources(maps,appearance).filter(s=>s.offlineAllowed)
+      .map(s=>({...s,maxzoom:Math.min(detail,s.maxzoom)})).filter(s=>s.minzoom<=s.maxzoom),assets:Array<{url:string;sha?:string;bytes?:number}>=[];
     for(const s of sources)for(const tile of planTiles(coverage,Math.max(0,s.minzoom),Math.min(detail,s.maxzoom),12000))assets.push({url:tileUrl(s,tile.z,tile.x,tile.y)});
     if(assets.length>12000)throw Error('Choose a smaller area or lower detail');
     if(photos)for(const m of items.flatMap(i=>i.media))if(m.status==='READY'&&m.sha256&&!assets.some(a=>a.sha===m.sha256))assets.push({url:'/api/v1/explorer/media/'+m.sha256,sha:m.sha256,bytes:m.byteSize!});
