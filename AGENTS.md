@@ -64,7 +64,10 @@ reads or writes another domain's database or object-storage namespace.
 - Keep handlers small; domain rules belong in services and transactions.
 - Security-sensitive and administrative actions require immutable audit events.
 - Frontends use React, Ant Design, Lucide icons, and accessible named controls.
-- Tests must not depend on live services or production accounts.
+- Ordinary tests must not depend on live services or production accounts.
+  Explicitly invoked `test:e2e:live` uses the reviewed Platform machine-account
+  lease path and existing live read-only places; see `docs/live-e2e.md`.
+  Human credentials and producer fixture mutations are outside that suite.
 - Before handoff run format/lint where configured, typecheck, unit tests,
   integration tests, empty-database migration tests, and rebuilt-container
   smoke tests for every changed image. When container execution is explicitly

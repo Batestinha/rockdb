@@ -18,7 +18,7 @@
     "typecheck": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm --workspace @topomare/rockdb-web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
     "test": "npm run production:validate:test && npm run production:backup:test && npm run test:production-release && npm run test:scripts && npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm run test --workspaces --if-present",
-    "test:scripts": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && node --test scripts/tests/host-portability-fixture.test.mjs scripts/tests/run-native-ci.test.mjs && vitest run --dir scripts/test",
+    "test:scripts": "npm run test:e2e:check && npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && node --test scripts/tests/host-portability-fixture.test.mjs scripts/tests/run-native-ci.test.mjs && vitest run --dir scripts/test",
     "test:integration": "npm --workspace @topomare/rockdb-api run test:integration",
     "test:integration:isolated": "./scripts/integration-test.sh",
     "test:database-container": "bash scripts/tests/database-container-test.sh",
@@ -35,7 +35,10 @@
     "test:production-release": "node --test scripts/release-build-contract.test.mjs",
     "dev:api": "npm --workspace @topomare/rockdb-api run dev",
     "dev:web": "npm --workspace @topomare/rockdb-web run dev",
-    "dev:media": "npm --workspace @topomare/rockdb-media run dev"
+    "dev:media": "npm --workspace @topomare/rockdb-media run dev",
+    "test:e2e:check": "node scripts/e2e/check.mjs",
+    "test:e2e:live": "node scripts/e2e/live.mjs",
+    "test:e2e:cleanup": "node scripts/e2e/live.mjs --action cleanup"
   },
   "dependencies": {
     "pg": "^8.22.0",
@@ -44,6 +47,7 @@
   "devDependencies": {
     "@types/node": "^22.18.0",
     "@types/pg": "^8.15.5",
+    "playwright-core": "1.63.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4",

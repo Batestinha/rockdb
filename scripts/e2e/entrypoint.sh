@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+umask 077
+install -d -o pwuser -g pwuser -m 700 /run/private/credentials
+install -d -o pwuser -g pwuser -m 700 /run/private/home
+for role in viewer contributor_a contributor_b admin; do
+  install -o pwuser -g pwuser -m 600 "/run/machine-credentials/$role.json" "/run/private/credentials/$role.json"
+done
+chown pwuser:pwuser /out
+exec runuser -u pwuser -- xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp' node /suite/run.mjs --credentials /run/private/credentials --output /out "$@"

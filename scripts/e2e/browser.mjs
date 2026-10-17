@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import {join} from 'node:path';
+import {credential,totp,ORIGIN,sha256} from './core.mjs';
+export const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
+export async function poll(fn,message,{timeout=45000,interval=200}={}){
+  const until=Date.now()+timeout;let last;
+  while(Date.now()<until){try{const value=await fn();if(value)return value;}catch(e){last=e;}await new Promise(r=>setTimeout(r,interval));}
+  throw Error(message+(last?': '+last.message:''));
+}
+export async function login(page,directory,role){
+  let c=await credential(directory,role);await page.goto(ORIGIN,{waitUntil:'domcontentloaded'});
+  await poll(async()=>{
+    if(await page.locator('#username').isVisible())return true;
+    const link=page.locator('a[href*="/platform-api/v1/auth/login"]').first();if(await link.isVisible())await link.click();return false;
+  },'Login form unavailable');
+  await page.locator('#username').fill(c.username);await page.locator('#password').fill(c.password);await page.locator('#kc-login').click();
+  await page.locator('#topomare-mfa-select-form').waitFor();await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();
+  await page.locator('#topomare-mfa-code').waitFor();const phase=Date.now()%30000;if(phase>18000)await new Promise(r=>setTimeout(r,30300-phase));
+  await page.locator('#topomare-mfa-code').fill(totp(c.totpSeed));await page.locator('#topomare-mfa-verify').click();c=undefined;
+  await page.waitForURL(u=>u.origin===ORIGIN);await page.locator('.explorer-map canvas').waitFor();
+  return api(page,'/platform-api/v1/auth/session');
+}
+export async function api(page,path,method='GET'){
+  assert(path.startsWith('/api/v1/explorer/')||path.startsWith('/platform-api/v1/'));
+  const value=await page.evaluate(async({path,method})=>{
+    const headers={};if(method!=='GET'){for(const part of document.cookie.split(';')){const [key,...v]=part.trim().split('=');if(['__Host-topomare-csrf','topomare_csrf'].includes(key))headers['x-topomare-csrf']=decodeURIComponent(v.join('='));}}
+    const response=await fetch(path,{method,headers,signal:AbortSignal.timeout(30000),cache:'no-store'});
+    return {status:response.status,body:await response.json().catch(()=>null)};
+  },{path,method});assert.equal(value.status,200,'Unexpected API status for '+path.split('?')[0]);return value.body;
+}
+export async function verifyBuild(page,proof){
+  const entry=await page.locator('script[type="module"]').first().getAttribute('src');assert.equal(entry,proof.entry);
+  const response=await page.context().request.get(ORIGIN+entry);assert.equal(response.status(),200);assert.equal(sha256(await response.body()),proof.entrySha256);
+}
+export async function settled(page){await page.locator('.explorer-list .ant-spin-spinning').waitFor({state:'hidden'});await page.locator('.explorer-count').filter({hasText:/\d+ results/u}).waitFor();}
+export async function navigate(page,query=''){
+  await page.goto(ORIGIN+'/'+(query?'?'+query:''),{waitUntil:'domcontentloaded'});await page.locator('.explorer-map canvas').waitFor();await settled(page);
+}
+export async function mobileView(page,mode){
+  const switcher=page.locator('.mobile-view-toggle');if(await switcher.isVisible())await switcher.getByText(mode,{exact:true}).click();
+}
+export async function search(page,text){
+  const response=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/v1/explorer/items'&&u.searchParams.has('limit')&&(u.searchParams.get('q')??'')===text;});
+  await page.getByRole('textbox',{name:'Search places',exact:true}).fill(text);assert.equal((await response).status(),200);await settled(page);
+}
+export async function pick(page,label,value){
+  await page.getByRole('combobox',{name:label,exact:true}).filter({visible:true}).first().click({force:true});
+  await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content').filter({hasText:new RegExp('^'+escape(value)+'$','u')}).click();
+}
+export async function select(page,item){
+  await mobileView(page,'List');await settled(page);
+  const row=page.locator('.explorer-result').filter({has:page.locator('strong').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')})}).filter({hasText:item.kind.charAt(0)+item.kind.slice(1).toLowerCase()});
+  assert.equal(await row.count(),1,'Ambiguous live place selector');await row.click();
+  await page.locator('.ant-drawer-title').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('selected'),item.id);
+}
+export async function closeDrawer(page,title){
+  const drawer=title?page.locator('.ant-drawer-content').filter({has:page.locator('.ant-drawer-title').filter({hasText:new RegExp('^'+escape(title)+'$','u')})}):page.locator('.ant-drawer-content').filter({visible:true}).last();
+  await drawer.locator('.ant-drawer-close').click();await drawer.waitFor({state:'hidden'});
+}
+export async function screenshot(ctx,name){
+  assert(new URL(ctx.page.url()).origin===ORIGIN&&ctx.authenticated,'Screenshots require an authenticated RockDB page');
+  await ctx.page.screenshot({path:join(ctx.output,name+'.png'),mask:[ctx.page.locator('.app-header-user'),ctx.page.locator('input[type="password"]')]});
+}
+export async function photos(page,item){
+  const ready=item.media.filter(m=>m.status==='READY');assert(ready.length,'Baseline has no ready photos');
+  for(let i=0;i<ready.length;i++){const image=page.locator('.explorer-photo').nth(i);await image.scrollIntoViewIfNeeded();await poll(()=>image.evaluate(i=>i.complete&&i.naturalWidth>0),'Photo did not decode',{timeout:90000});}
+  assert.equal(await page.locator('.explorer-photo').count(),ready.length);return ready.length;
+}
+export async function records(page,prefix){return page.evaluate(prefix=>new Promise((resolve,reject)=>{
+  const r=indexedDB.open('topomare-rockdb-offline-v1',1);r.onerror=()=>reject(Error('Offline storage unavailable'));r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains('records')){db.close();resolve([]);return;}
+    const q=db.transaction('records').objectStore('records').openCursor();const values=[];q.onerror=()=>reject(Error('Offline storage read failed'));q.onsuccess=()=>{const c=q.result;if(c){if(String(c.key).startsWith(prefix))values.push({key:c.key,value:c.value});c.continue();}else{db.close();resolve(values);}};};
+}),prefix);}
+export async function revoke(page,device){
+  const user=await api(page,'/platform-api/v1/auth/session');assert.equal(user.user.id,device.userId,'Cleanup subject differs from device owner');
+  await api(page,`/platform-api/v1/rockdb/offline/devices/${device.id}/revoke`,'POST');
+  const status=await api(page,`/platform-api/v1/rockdb/offline/devices/${device.id}/status`);assert.equal(status.revoked,true);
+}
