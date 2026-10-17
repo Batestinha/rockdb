@@ -20,7 +20,7 @@ const Owner=z.object({sector:CatalogEntityReferenceV2Schema,pathId:UuidSchema,me
   preferenceTier:z.number().int().positive().safe().nullable(),preferenceRevision:Revision}).strict();
 const SharedApproachBaseSchema=z.object({entityKind:z.literal('ACCESS_FEATURE'),featureKind:z.literal('APPROACH'),
   localRef:NonEmptyIdentifierSchema,targetCatalogEntityId:UuidSchema.optional(),baseCatalogVersion:Revision.optional(),
-  visibility:z.literal('MEMBERS'),approachId:UuidSchema,name:z.string().trim().min(1).max(240),parking:CatalogEntityReferenceV2Schema,
+  visibility:z.literal('MEMBERS'),approachId:UuidSchema,name:z.string().trim().max(240).nullable().optional().transform(value=>value||null),parking:CatalogEntityReferenceV2Schema,
   identityRevision:Revision,membershipRevision:Revision,segments:z.array(CatalogApproachSegmentV5Schema).min(1).max(2048),
   paths:z.array(CatalogApproachPathV5Schema).min(1).max(128),owners:z.array(Owner).min(1).max(4096),
   provenance:RockdevAccessProvenanceSchema,

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {PathSectionMetadataSchema,PathTraversalSchema} from './path-evidence.js';
 import {IsoDateTimeSchema,Sha256Schema} from './common.js';
 
 export const ApproachCoordinateSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
@@ -55,7 +56,7 @@ export const ApproachNetworkBindingSchema=z.object({releaseId:Id,manifestSha256:
 export const ApproachEdgeStepSchema=z.object({edgeId:Id,fromFraction:z.number().finite().min(0).max(1),
   toFraction:z.number().finite().min(0).max(1)}).strict();
 export type ApproachEdgeStep=z.infer<typeof ApproachEdgeStepSchema>;
-export const ApproachFreeSectionSchema=z.object({mode:z.literal('FREE'),coordinates:z.array(ApproachCoordinateSchema).min(2).max(4096)}).strict();
+export const ApproachFreeSectionSchema=z.object({mode:z.literal('FREE'),coordinates:z.array(ApproachCoordinateSchema).min(2).max(4096),path:PathSectionMetadataSchema.optional(),traversal:PathTraversalSchema.optional()}).strict();
 export const ApproachFollowSectionSchema=z.object({mode:z.literal('FOLLOW'),network:ApproachNetworkBindingSchema,
   radiusMetres:ApproachSnapRadiusSchema,anchors:z.array(ApproachCoordinateSchema).min(2).max(128),
   steps:z.array(ApproachEdgeStepSchema).max(8192),coordinates:z.array(ApproachCoordinateSchema).min(2).max(16_384),

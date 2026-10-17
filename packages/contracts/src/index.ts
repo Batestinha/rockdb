@@ -28,3 +28,4 @@ export * from './catalog-publication-receipt.js';
 
 export * from './rockdev-catalog-projection.js';
 export * from './explorer.js';
+export * from './path-evidence.js';

@@ -13,3 +13,5 @@ storage/
 **/evidence/
 ops/production/release.env
 ops/production/*.release.env
+
+/operator-dist/
