@@ -19,6 +19,7 @@ export async function preflight(ctx){
   if(ctx.fixture.total<=50)ctx.report.coverageGaps.push('Pagination: live dataset does not exceed one page');
   if(!ctx.fixture.items.some(i=>i.media.some(m=>m.kind==='TOPO'&&m.status==='READY')))ctx.report.coverageGaps.push('Ready topo media: unavailable in current live data');
   ctx.report.dataset={revision:ctx.fixture.revision,total:ctx.fixture.total,unlocated:ctx.fixture.unlocated,baseline:BASELINE,readyPhotos:ctx.baseline.media.filter(m=>m.status==='READY').length,rockingest:ingest.total};
+  await page.locator('.explorer-count > span').filter({hasText:new RegExp('^'+ctx.fixture.total+' results$','u')}).waitFor({state:'attached'});
 }
 export async function explorer(ctx){
   const {page,baseline,unlocated}=ctx;await navigate(page);await mobileView(page,'List');
@@ -85,6 +86,7 @@ export async function layers(ctx){
   // while capturing comparison pixels; normal evidence keeps the actual UI.
   const pixels=async()=>{assert.equal(await page.locator('.ant-popover-inner').filter({visible:true}).count(),0,'Layer menu must be closed during pixel comparisons');let previous='',same=0,result='';await poll(async()=>{result=sha256(await page.screenshot({clip,animations:'disabled',style:'.maplibregl-control-container, .map-tools { visibility: hidden !important; }'}));same=result===previous?same+1:0;previous=result;return same>=2;},'Map pixels did not settle',{interval:500});return result;};
   const initial=await pixels();await layerButton.click();
+  await poll(()=>page.locator('.ant-popover').filter({visible:true}).evaluate(p=>getComputedStyle(p).opacity==='1'&&p.getAnimations({subtree:true}).every(a=>a.playState!=='running')),'Layer controls did not finish opening');
   await poll(async()=>{const panel=await page.locator('.ant-popover-inner').boundingBox(),viewport=page.viewportSize();return panel&&viewport&&panel.x>=0&&panel.y>=0&&panel.x+panel.width<=viewport.width+1&&panel.y+panel.height<=viewport.height+1;},'Layers panel does not fit the viewport');
   await screenshot(ctx,'layer-controls');
   await page.getByRole('radio',{name:'Plain',exact:true}).check();await layerButton.click();await page.locator('.ant-popover-inner').filter({visible:true}).waitFor({state:'hidden'});assert.notEqual(await pixels(),initial,'Basemap pixels did not change');
@@ -119,12 +121,14 @@ export async function recovery(ctx){
   await context.route(matcher,route=>route.abort('internetdisconnected'));
   try{await page.getByRole('textbox',{name:'Search places',exact:true}).fill('Bloco dos Amores');await page.locator('.explorer-workspace').locator('..').getByRole('button',{name:'Retry',exact:true}).waitFor();}
   finally{await context.unroute(matcher);}
-  await page.getByRole('button',{name:'Retry',exact:true}).click();await settled(page);ctx.expectedFault=null;
+  ctx.expectedFault=null;
+  const retry=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/v1/explorer/items'&&u.searchParams.get('q')===baseline.name&&u.searchParams.has('limit');});
+  await page.getByRole('button',{name:'Retry',exact:true}).click();assert.equal((await retry).status(),200);await settled(page);
   const media='/api/v1/explorer/media/'+baseline.media.find(m=>m.status==='READY').sha256;ctx.expectedFault=media;
   await context.route('**'+media,route=>route.abort('internetdisconnected'));
   try{await select(page,baseline);await page.getByText('Photo is temporarily unavailable.',{exact:true}).first().waitFor();}
   finally{await context.unroute('**'+media);}
-  await page.getByRole('button',{name:'Retry',exact:true}).click();await photos(page,baseline);ctx.expectedFault=null;await closeDrawer(page);
+  ctx.expectedFault=null;await page.getByRole('button',{name:'Retry',exact:true}).click();await photos(page,baseline);await closeDrawer(page);
 }
 export async function offline(ctx){
   const {page,context,baseline}=ctx;ctx.phase='storage-preflight';await navigate(page,'q='+encodeURIComponent(baseline.name));
@@ -134,6 +138,9 @@ export async function offline(ctx){
   await page.getByRole('button',{name:'Download this place',exact:true}).click();const pin=String(randomInt(10000000,100000000));
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Enable offline access',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();await ctx.flush();
   const device=(await records(page,'device:')).map(r=>r.value).find(d=>d.userId===ctx.userId&&!d.revoked);assert(device&&ctx.devices.some(d=>d.id===device.id),'Device missing from durable ledger');
+  // An installed route breaks Firefox's offline service-worker navigation.
+  // The enrollment barrier has fulfilled its purpose once recorded.
+  await ctx.stopEnrollmentInterception();
   await pick(page,'Download area',baseline.name);await pick(page,'Map detail','Map detail 12');await page.getByRole('button',{name:'Estimate size',exact:true}).click();
   const estimate=page.getByText(/\d+ files · ~/u);await estimate.waitFor();
   const estimatedMb=Number((await estimate.innerText()).match(/~([\d.]+) MB/u)?.[1]);assert(Number.isFinite(estimatedMb)&&estimatedMb<=250,'Estimated download exceeds the live suite budget');
@@ -141,6 +148,7 @@ export async function offline(ctx){
   await context.route(abort,route=>{assetCount++;return assetCount>=8?route.abort('internetdisconnected'):route.continue();});
   try{await page.getByRole('button',{name:'Download / resume',exact:true}).click();await page.getByText('Incomplete · resume download',{exact:false}).waitFor({timeout:90000});}
   finally{await context.unroute(abort);}
+  ctx.expectedFault=null;assert(assetCount>=8,'Download stopped before the intentional interruption was reached');
   const partial=await records(page,'pack:');assert.equal(partial.length,1);assert.equal(partial[0].value.complete,false);
   assert(partial[0].value.done>0,'Interrupted download did not save partial progress');
   const partialAssets=await records(page,ctx.userId+':'+device.id+':asset:');assert(partialAssets.length>0,'No downloaded assets to resume');
@@ -152,6 +160,8 @@ export async function offline(ctx){
   assert(!JSON.stringify(protectedRecords).includes(baseline.name));
   ctx.phase='pin-lock';await page.getByRole('button',{name:'Lock downloads',exact:true}).click();await page.getByLabel('Device PIN',{exact:true}).fill('00000000');await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.getByText('Incorrect device PIN',{exact:true}).waitFor();
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.getByText('Offline access until',{exact:false}).waitFor();await closeDrawer(page,'RockDB downloads');
+  ctx.phase='offline-worker-preflight';ctx.report.offlineWorker=await page.evaluate(async()=>({controlled:!!navigator.serviceWorker.controller,shellCached:!!await caches.match('/')}));
+  assert(ctx.report.offlineWorker.controlled&&ctx.report.offlineWorker.shellCached,'Offline shell must be cached and controlling the page');
   ctx.phase='offline-reload';ctx.expectedFault='offline';const offlineStart=ctx.network.length;await context.setOffline(true);await page.reload();await page.getByText('Unlock a saved area to explore offline.',{exact:true}).waitFor();
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.locator('.explorer-map canvas').waitFor();
   await select(page,baseline);await photos(page,baseline);await screenshot(ctx,'offline-place');await closeDrawer(page);await mobileView(page,'Map');
@@ -161,9 +171,17 @@ export async function offline(ctx){
   const offlineTiles=ctx.network.slice(offlineStart).filter(n=>n.path.startsWith('/api/v1/explorer/tiles/'));
   assert(offlineTiles.some(n=>n.status===200&&n.serviceWorker),'No offline tile was served by the saved-data worker');
   assert(!offlineTiles.some(n=>[401,403,500,503].includes(n.status)),'Saved map access failed');
-  ctx.phase='reconnect';const onlinePage=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()&&new URL(f.url()).origin===ORIGIN});
-  await context.setOffline(false);await onlinePage;await page.waitForLoadState('domcontentloaded');await page.locator('.explorer-map canvas').waitFor();await settled(page);
-  assert.equal((await api(page,'/platform-api/v1/auth/session')).user.id,ctx.userId);ctx.expectedFault=null;
+  ctx.phase='reconnect';ctx.expectedFault=null;
+  if(ctx.project.browser==='firefox'){
+    // This runtime restores real networking without emitting window.online.
+    // Exercise an actual user reload instead of manufacturing that event.
+    ctx.report.reconnect={method:'browser-reload'};await context.setOffline(false);await page.reload({waitUntil:'domcontentloaded'});
+  }else{
+    ctx.report.reconnect={method:'online-event'};const onlinePage=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()&&new URL(f.url()).origin===ORIGIN});
+    await context.setOffline(false);await onlinePage;await page.waitForLoadState('domcontentloaded');
+  }
+  await page.locator('.explorer-map canvas').waitFor();await settled(page);await page.getByText('Offline · saved places and map coverage',{exact:true}).waitFor({state:'hidden'});
+  assert.equal((await api(page,'/platform-api/v1/auth/session')).user.id,ctx.userId);
   ctx.phase='viewer-sign-out';ctx.authenticated=false;await signOut(page);
   ctx.phase='contributor-sign-in';
   const second=await login(page,ctx.credentials,'contributor_a');ctx.authenticated=true;assert.notEqual(second.user.id,ctx.userId);
@@ -177,4 +195,4 @@ export async function offline(ctx){
   ctx.phase='revoke-device';await page.getByRole('button',{name:'Revoke this device',exact:true}).click();await poll(async()=>(await records(page,'device:')).some(r=>r.value.id===device.id&&r.value.revoked),'Device was not revoked');
   const status=await api(page,`/platform-api/v1/rockdb/offline/devices/${device.id}/status`);assert.equal(status.revoked,true);await ctx.markRevoked(device.id);await closeDrawer(page,'RockDB downloads');
 }
-export const JOURNEYS={explorer,geography,layers,preferences,recovery,offline};
+export const JOURNEYS={offline,explorer,geography,layers,preferences,recovery};

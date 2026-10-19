@@ -51,17 +51,25 @@ if(args.mode==='cleanup'){
       try{for(const path of ['/api/v1/explorer/items','/api/v1/explorer/maps']){
         const r=await anonymous.request.get(ORIGIN+path,{maxRedirects:0});assert([401,403].includes(r.status()),'Anonymous explorer request was not denied');
       }}finally{await anonymous.close();}
+      const requestFaults=new WeakMap();
+      page.on('request',request=>requestFaults.set(request,ctx.expectedFault));
       page.on('pageerror',error=>{if(ctx.authenticated)report.errors.push({case:ctx.caseName,type:'pageerror',message:scrub(error.message)});});
       page.on('response',response=>{
         const url=new URL(response.url());if(!ctx.authenticated||url.origin!==ORIGIN||!url.pathname.startsWith('/api/'))return;
-        const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:Boolean(ctx.expectedFault&&(ctx.expectedFault==='offline'||url.pathname.startsWith(ctx.expectedFault)))};
+        // Injected route aborts never create HTTP error responses. Exempt only
+        // responses produced while the browser is deliberately fully offline.
+        const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:requestFaults.get(response.request())==='offline'};
         if(ctx.network.length<5000)ctx.network.push(item);
-        if(item.status>=400&&!item.expected)report.errors.push({...item,type:'response'});
+        if(item.status>=400&&!item.expected){
+          const failure={...item,type:'response'};report.errors.push(failure);
+          // Keep only a bounded machine-readable code, never response bodies.
+          void response.json().then(body=>{if(typeof body?.error==='string'&&/^[a-z][a-z0-9_]{0,79}$/u.test(body.error))failure.errorCode=body.error;}).catch(()=>{});
+        }
       });
       page.on('requestfailed',request=>{
         if(!ctx.authenticated)return;const url=new URL(request.url()),error=request.failure()?.errorText??'';
         if(url.origin!==ORIGIN||!url.pathname.startsWith('/api/')||/abort|cancel/iu.test(error))return;
-        if(ctx.expectedFault&&(ctx.expectedFault==='offline'||url.pathname.startsWith(ctx.expectedFault)))return;
+        const fault=requestFaults.get(request);if(fault&&(fault==='offline'||url.pathname.startsWith(fault)))return;
         report.errors.push({case:ctx.caseName,type:'requestfailed',path:url.pathname,message:scrub(error)});
       });
       const enrollmentPattern='**/platform-api/v1/rockdb/offline/devices/enroll',enrollmentRoute=async route=>{
@@ -78,7 +86,10 @@ if(args.mode==='cleanup'){
         ctx.caseName=name;ctx.phase=name;ctx.expectedFault=null;const start=Date.now();const before=report.errors.length;
         try{
           // Keep ordinary browsing cache behavior; enrollment alone needs this durable request barrier.
-          if(name==='offline')await context.route(enrollmentPattern,enrollmentRoute);
+          if(name==='offline'){
+            await context.route(enrollmentPattern,enrollmentRoute);
+            ctx.stopEnrollmentInterception=()=>context.unroute(enrollmentPattern,enrollmentRoute);
+          }
           if(name==='role-smoke'){await navigate(page,'q='+encodeURIComponent(ctx.baseline.name));await select(page,ctx.baseline);await photos(page,ctx.baseline);assert.equal(await page.title(),'RockDB');assert.equal(await page.getByRole('button',{name:/accept|publish|final stamp/iu}).count(),0);await screenshot(ctx,'role-explorer');}
           else await JOURNEYS[name](ctx);
           assert.equal(report.errors.length,before,'Unexpected browser/network errors');report.cases.push({name,passed:true,durationMs:Date.now()-start});

@@ -58,7 +58,8 @@ The `/tmp` filesystem has a 4 GiB capacity so Firefox's quota calculation can
 accommodate the 250 MiB download budget. Actual memory use, including temporary
 files, remains constrained by the container's 4 GiB memory limit. Runtime image
 qualification requires WebGL and at least 300 MiB of real browser storage quota;
-the live offline journey records and checks its quota before enrollment.
+it also verifies offline service-worker navigation after removing request
+interception. The live offline journey records and checks its quota before enrollment.
 
 ## Matrix and evidence
 
@@ -71,18 +72,25 @@ browser version and source revision are recorded. Dataset or deployment drift
 invalidates the corresponding evidence.
 
 Named cases are `explorer`, `geography`, `layers`, `preferences`, `recovery` and
-`offline`. Selectors use accessible controls and exact place name/type, and
+`offline`. The full run checks the offline lifecycle first. Selectors use accessible controls and exact place name/type, and
 verify the selected source-scoped ID. The known Bloco dos Amores identity is a
 required baseline; its current hierarchy and ready photos are discovered through
 the authenticated API. Source evidence, topos and pagination depend on live data
 and missing prerequisites are explicit coverage gaps, never passed checks.
 Intentional browser network failures are identified in the report; no positive
-journey uses substituted API responses. Offline downloads use detail 12 and a
+journey uses substituted API responses. Injected route aborts do not exempt real
+HTTP errors. Recovery requires a real successful retry, and resumed/reconnected
+requests are checked after fault exemptions end. Offline downloads use detail 12 and a
 250 MiB per-project ceiling. Every ready photo must actually decode. Layer
 comparisons capture the map interior with the menu closed and controls/attribution
 hidden only during the pixel capture, and require real imagery/geology tile
 responses. Normal UI screenshots retain those controls and finish animations.
 The open layer panel must fit the viewport.
+
+Chromium verifies automatic reconnection through the browser's online event.
+The pinned Firefox runtime restores real networking without emitting that event;
+its journey reconnects through an actual browser reload and verifies the live
+session and workspace. The reports record which reconnect method was used.
 
 The suite writes `report.json`, per-project reports and authenticated-state
 screenshots under the run's `browser/` directory. Reports contain sanitized
@@ -94,7 +102,11 @@ case, unexplained browser/network error or failed cleanup prevents acceptance.
 
 `devices.json` durably records exact device IDs and owners before an enrollment
 request is sent. A damaged ledger fails closed. Enrollment interception is active
-only for the offline journey so ordinary browsing retains its cache behavior.
+only until enrollment and its durable ledger are confirmed. It is removed before
+downloads and offline navigation: the pinned Firefox runtime fails offline
+service-worker navigation while an unrelated request route remains installed.
+The suite checks that the real shell is cached and controls the page before
+disconnecting it. Ordinary browsing retains its cache behavior.
 The suite revokes its devices and verifies their status before closing its
 profiles. Host finalization retries pending cleanup, then always attempts
 Platform `release --run-id` and removal of exact run-owned containers. Retirement
