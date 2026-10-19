@@ -36,6 +36,7 @@ describe("migration transaction ownership", () => {
       "028_reviewed_fact_ledger.sql",
       "029_optional_approach_names.sql",
   "030_rockdev_explorer_projection.sql",
+      "031_rockdev_projection_v2_cutover.sql",
     ]);
     for (const migration of migrations) {
       expect(sqlForRunnerTransaction(migration.version, migration.sql)).toBe(migration.sql);

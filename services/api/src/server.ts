@@ -155,12 +155,14 @@ export function createServer(input: {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
   if(input.projectionToken){
     const projection=new RockdevProjectionService(input.writePool);
-    server.post('/v1/rockdev-projections',{bodyLimit:32*1024*1024},async(request,reply)=>{
-      reply.header('cache-control','no-store');
-      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.projectionToken!))
-        return reply.code(401).send({error:'service_authentication_required'});
-      return projection.receive(request.body);
-    });
+    // Every projection route is machine-only: the dedicated bearer token, never a browser cookie.
+    const authenticated=(request:FastifyRequest,reply:FastifyReply)=>{reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.projectionToken!)){void reply.code(401).send({error:'service_authentication_required'});return false;}
+      return true;};
+    server.post('/v1/rockdev-projections',{bodyLimit:32*1024*1024},async(request,reply)=>authenticated(request,reply)?projection.receive(request.body):reply);
+    server.post('/v2/rockdev-projections',{bodyLimit:32*1024*1024},async(request,reply)=>authenticated(request,reply)?projection.receiveV2(request.body):reply);
+    server.post('/v1/rockdev-projections/cutover',async(request,reply)=>authenticated(request,reply)?projection.cutover(request.body):reply);
+    server.get('/v1/rockdev-projections/status',async(request,reply)=>authenticated(request,reply)?projection.status(request.query):reply);
   }
   const proposals = new CatalogProposalService(input.writePool);
   const sourceReviews=new ApprovedSourceReviewService(input.writePool);

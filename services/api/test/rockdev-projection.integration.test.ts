@@ -4,7 +4,7 @@ import pg from 'pg';
 import {afterAll,describe,expect,it} from 'vitest';
 import {RockdevProjectionService,projectionDigest} from '../src/rockdev-projection-service.js';
 import {ExplorerService} from '../src/explorer-service.js';
-import type {ProjectionNodeV1,RockdevCatalogProjectionV1} from '@topomare/rockdb-contracts';
+import type {ProjectionNodeV1,ProjectionNodeV2,RockdevCatalogProjectionV1,RockdevCatalogProjectionV2} from '@topomare/rockdb-contracts';
 import {ApprovedFactsEnvelopeV2Schema,reviewedFactHashInput} from '@topomare/rockdb-contracts';
 import {ReviewedFactLedger,factDigest} from '../src/reviewed-fact-ledger.js';
 const url=process.env.ROCKDB_TEST_DATABASE_URL;
@@ -14,6 +14,7 @@ const writer=new pg.Pool({connectionString:url,options:'-c role=rockdb_api_write
 const reader=new pg.Pool({connectionString:url,options:'-c role=rockdb_api_read'});
 const receiver=new RockdevProjectionService(writer),explorer=new ExplorerService(reader);
 afterAll(async()=>{await reader.end();await writer.end();await pool.end();});
+const resetReceiver=async()=>{await pool.query('DELETE FROM catalog.rockdev_explorer_nodes');await pool.query('DELETE FROM catalog.rockdev_projection_head');};
 suite('automatic Rockdev projection and explorer',()=>{
   it('applies a complete closure atomically, deduplicates retries, preserves identity and withdraws omitted roots',async()=>{
     const sourceId=randomUUID(),parent=randomUUID(),root=randomUUID(),root2=randomUUID(),parking=randomUUID();
@@ -36,6 +37,76 @@ suite('automatic Rockdev projection and explorer',()=>{
     expect((await explorer.page({},['PUBLIC'])).items).toEqual([]);
     expect(Number((await pool.query('SELECT count(*) count FROM catalog.rockdev_projection_snapshots WHERE source_id=$1',[sourceId])).rows[0].count)).toBe(3);
     await expect(pool.query('DELETE FROM catalog.rockdev_projection_snapshots WHERE source_id=$1',[sourceId])).rejects.toThrow('immutable');
+  });
+  it('fences v1 at cutover, accepts approved places at any stage over v2 and chains strictly',async()=>{
+    await resetReceiver();
+    const sourceId=randomUUID(),area=randomUUID(),scouted=randomUUID(),started=randomUUID(),cutoverId=randomUUID(),now=new Date().toISOString();
+    const base=(id:string,lifecycle:ProjectionNodeV1['lifecycle'],parentId:string|null=null):ProjectionNodeV1=>({id,name:`Place ${lifecycle}`,parentId,kind:'BOULDER',description:'',lifecycle,
+      rootIds:[id],context:false,geometry:{type:'Point',coordinates:[-8.4,40.1]},extent:null,revision:1,updatedAt:now,details:{},media:[],provenance:{source:'DIRECT',scannerDerived:false}});
+    const approved=(id:string,lifecycle:ProjectionNodeV1['lifecycle']):ProjectionNodeV2=>({...base(id,lifecycle,area),publication:{approvalId:randomUUID(),approvedRevision:1,approvedAt:now,origin:'CURATOR'}});
+    const v1=(revision:number,previousSha256:string|null):RockdevCatalogProjectionV1=>({schemaVersion:1,contract:'rockdev.catalog-projection.v1',sourceId,snapshotId:randomUUID(),revision,previousSha256,createdAt:now,
+      nodes:[base(area,'DEVELOPMENT_ADVANCED')]});
+    const cutover={schemaVersion:1,contract:'rockdb.projection-cutover.v1',sourceId,cutoverId,acceptedContract:'rockdev.catalog-projection.v2'} as const;
+    const context:ProjectionNodeV2={...base(area,'DEVELOPMENT_STARTED'),kind:'AREA',context:true,rootIds:[scouted,started],publication:null};
+    const v2=(revision:number,previousSha256:string|null,transition:RockdevCatalogProjectionV2['transition']):RockdevCatalogProjectionV2=>({schemaVersion:2,contract:'rockdev.catalog-projection.v2',
+      sourceId,snapshotId:randomUUID(),revision,previousSha256,createdAt:now,transition,nodes:[context,approved(scouted,'SCOUTED'),approved(started,'DEVELOPMENT_STARTED')]});
+    const status=()=>receiver.status({sourceId});
+    expect(await status()).toEqual({schemaVersion:1,contract:'rockdb.projection-status.v1',sourceId,acceptedContract:'rockdev.catalog-projection.v1',cutover:null,head:null});
+    const first=v1(1,null),r1=await receiver.receive(first);
+    await expect(receiver.receiveV2(v2(2,r1.sha256,{fromContract:'rockdev.catalog-projection.v1',cutoverId,confirmedRevision:1,confirmedSha256:r1.sha256,skippedRevisions:[]})))
+      .rejects.toMatchObject({code:'projection_contract_not_accepted'});
+    await expect(receiver.cutover({...cutover,sourceId:randomUUID(),cutoverId:randomUUID()})).rejects.toMatchObject({code:'projection_source_mismatch'});
+    const fenced=await receiver.cutover(cutover);
+    expect(fenced).toMatchObject({sourceId,cutoverId,acceptedContract:'rockdev.catalog-projection.v2',head:{snapshotId:first.snapshotId,revision:1,sha256:r1.sha256,contract:'rockdev.catalog-projection.v1'}});
+    expect(await receiver.cutover(cutover)).toEqual(fenced);
+    await expect(receiver.cutover({...cutover,cutoverId:randomUUID()})).rejects.toMatchObject({code:'projection_cutover_conflict'});
+    expect(await status()).toEqual({schemaVersion:1,contract:'rockdb.projection-status.v1',sourceId,acceptedContract:'rockdev.catalog-projection.v2',
+      cutover:{cutoverId,fencedAt:fenced.fencedAt},head:fenced.head});
+    // v1 is fenced, but an exact replay still returns its original receipt.
+    expect(await receiver.receive(first)).toEqual(r1);
+    await expect(receiver.receive(v1(2,r1.sha256))).rejects.toMatchObject({code:'projection_contract_fenced'});
+    // Revisions 2 and 3 were produced as v1 but never delivered; the transition supersedes them.
+    const transition={fromContract:'rockdev.catalog-projection.v1',cutoverId,confirmedRevision:1,confirmedSha256:r1.sha256,skippedRevisions:[2,3]} as const;
+    await expect(receiver.receiveV2(v2(4,r1.sha256,{...transition,cutoverId:randomUUID()}))).rejects.toMatchObject({code:'projection_cutover_mismatch'});
+    await expect(receiver.receiveV2(v2(5,'f'.repeat(64),{...transition,confirmedRevision:2,confirmedSha256:'f'.repeat(64),skippedRevisions:[3,4]})))
+      .rejects.toMatchObject({code:'projection_predecessor_mismatch'});
+    await expect(receiver.receiveV2(v2(2,r1.sha256,null))).rejects.toMatchObject({code:'projection_predecessor_mismatch'});
+    const t1=v2(4,r1.sha256,transition),r4=await receiver.receiveV2(t1);
+    expect(r4).toMatchObject({schemaVersion:2,contract:'rockdb.projection-receipt.v2',revision:4,skippedRevisions:2,nodeCount:3});
+    expect(await receiver.receiveV2(t1)).toEqual(r4);
+    await expect(receiver.receiveV2({...t1,nodes:[context,approved(scouted,'SCOUTED')].map(n=>({...n,rootIds:n.context?[scouted]:n.rootIds}))})).rejects.toMatchObject({code:'projection_idempotency_conflict'});
+    expect((await pool.query('SELECT contract_version,skipped_revisions,transition_cutover_id FROM catalog.rockdev_projection_snapshots WHERE snapshot_id=$1',[t1.snapshotId])).rows[0])
+      .toEqual({contract_version:2,skipped_revisions:['2','3'],transition_cutover_id:cutoverId});
+    expect((await pool.query('SELECT contract_version FROM catalog.rockdev_projection_snapshots WHERE snapshot_id=$1',[first.snapshotId])).rows[0].contract_version).toBe(1);
+    // Approved places are explorable at their own stage; the selected identity opens the exact item.
+    const items=(await explorer.page({source:'ROCKDEV'},['PUBLIC'])).items;
+    expect(items.map(i=>[i.subjectId,i.lifecycle]).sort()).toEqual([[area,'DEVELOPMENT_STARTED'],[scouted,'SCOUTED'],[started,'DEVELOPMENT_STARTED']].sort());
+    expect(await explorer.detail(`rockdev:${sourceId}:${scouted}`,['PUBLIC'])).toMatchObject({subjectId:scouted,sourceId,lifecycle:'SCOUTED',context:false});
+    // A second transition is refused; afterwards strict v2 chaining applies.
+    await expect(receiver.receiveV2(v2(5,r4.sha256,{...transition,confirmedRevision:4,confirmedSha256:r4.sha256,skippedRevisions:[]}))).rejects.toMatchObject({code:'projection_predecessor_mismatch'});
+    await expect(receiver.receiveV2(v2(6,r4.sha256,null))).rejects.toMatchObject({code:'projection_predecessor_mismatch'});
+    await expect(receiver.receiveV2(v2(5,r1.sha256,null))).rejects.toMatchObject({code:'projection_predecessor_mismatch'});
+    const next={...v2(5,r4.sha256,null),nodes:[{...context,rootIds:[scouted]},approved(scouted,'SCOUTED')]},r5=await receiver.receiveV2(next);
+    expect(r5).toMatchObject({revision:5,skippedRevisions:0,nodeCount:2});
+    await expect(explorer.detail(`rockdev:${sourceId}:${started}`,['PUBLIC'])).rejects.toMatchObject({statusCode:404});
+    expect((await status()).head).toEqual({snapshotId:next.snapshotId,revision:5,sha256:r5.sha256,contract:'rockdev.catalog-projection.v2'});
+    expect(await receiver.cutover(cutover)).toEqual(fenced);
+    const audit=(await pool.query(`SELECT action,detail FROM audit.events WHERE actor_service='rockdev.projection' AND (target_id=$1 OR detail->>'sourceId'=$1) ORDER BY id`,[sourceId])).rows;
+    expect(audit.map(a=>a.action)).toEqual(['rockdb.projection.received','rockdb.projection.cutover','rockdb.projection.received','rockdb.projection.received']);
+    expect(audit[2].detail).toMatchObject({contract:'rockdev.catalog-projection.v2',cutoverId,skippedRevisions:[2,3]});
+    await expect(pool.query('DELETE FROM catalog.rockdev_projection_cutovers WHERE source_id=$1',[sourceId])).rejects.toThrow('immutable');
+  });
+  it('fences a source without history and accepts a first v2 snapshot from an empty head',async()=>{
+    await resetReceiver();
+    const sourceId=randomUUID(),cutoverId=randomUUID(),root=randomUUID(),now=new Date().toISOString();
+    const receipt=await receiver.cutover({schemaVersion:1,contract:'rockdb.projection-cutover.v1',sourceId,cutoverId,acceptedContract:'rockdev.catalog-projection.v2'});
+    expect(receipt.head).toBeNull();
+    const payload:RockdevCatalogProjectionV2={schemaVersion:2,contract:'rockdev.catalog-projection.v2',sourceId,snapshotId:randomUUID(),revision:1,previousSha256:null,createdAt:now,
+      transition:{fromContract:'rockdev.catalog-projection.v1',cutoverId,confirmedRevision:0,confirmedSha256:null,skippedRevisions:[]},
+      nodes:[{id:root,parentId:null,kind:'BOULDER',name:'Unvisited block',description:'',lifecycle:'POTENTIAL_UNVISITED',rootIds:[root],context:false,geometry:null,extent:null,revision:1,
+        updatedAt:now,details:{},media:[],provenance:{source:'DIRECT',scannerDerived:false},publication:{approvalId:randomUUID(),approvedRevision:1,approvedAt:now,origin:'CURATOR'}}]};
+    expect(await receiver.receiveV2(payload)).toMatchObject({revision:1,skippedRevisions:0,nodeCount:1});
+    expect((await explorer.detail(`rockdev:${sourceId}:${root}`,['PUBLIC'])).lifecycle).toBe('POTENTIAL_UNVISITED');
   });
   it('filters Rockingest claims before search, spatial counts and offline snapshots',async()=>{
     const example=JSON.parse(readFileSync(new URL('../../../packages/contracts/schemas/spatial-facts.fixtures.v1.json',import.meta.url),'utf8')).wire.payload;
