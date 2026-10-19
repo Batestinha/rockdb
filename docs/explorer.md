@@ -9,12 +9,16 @@ position stays in the list; its parent's coordinates are never substituted.
 
 ## Source ownership
 
-Rockdev owns working places and field edits. Every non-retired place whose own
-lifecycle is `DEVELOPMENT_ADVANCED` is automatically projected to RockDB. Its
-ancestors, problems, photos, verified drawing revisions, parking and relevant
-shared approach paths provide context. A context ancestor need not be advanced.
-Unfinished siblings and children are not included merely because their parent
-qualifies. Shared context is retained while any eligible root needs it.
+Rockdev owns working places, field edits and publication. A curator publishes
+a place by explicit, audited approval in Rockdev at any active lifecycle stage
+(potential/unvisited, scouted, development started or advanced); Rockdev then
+projects it to RockDB. RockDB validates and ingests producer-approved content
+and adds no curation gate of its own. The explorer shows each place's stage
+rather than assuming one. Ancestors, problems, photos, verified drawing
+revisions, parking and relevant shared approach paths provide context; a
+context ancestor need not be approved. Unapproved siblings and children are not
+included merely because their parent is published. Shared context is retained
+while any approved root needs it.
 
 Rockingest owns review of extracted source facts. RockDB exposes delivered
 current claims with their original visibility, lineage and citation. RockDB
@@ -25,16 +29,33 @@ when names or coordinates coincide.
 
 ## Automatic projection
 
-`rockdev.catalog-projection.v1` is a machine contract, separate from approved
-fact envelopes. Source snapshots and receiver receipts are immutable. A durable
+`rockdev.catalog-projection.v2` is a machine contract, separate from approved
+fact envelopes. Every approved root carries its `publication` approval; v1
+(advanced-only, lifecycle-derived) remains historical evidence. Source snapshots and receiver receipts are immutable. A durable
 outbox retries in revision order; the receiver requires the exact predecessor
 and deduplicates identical snapshot retries. One transaction replaces the
 current complete closure. Omitted nodes are withdrawals and remain in history.
-The initial snapshot backfills existing advanced places. Relevant source tables
+The initial snapshot backfills existing approved places. Relevant source tables
 mark the projection dirty; the worker runs every 15 seconds, with a five-minute
 full reconciliation. A 10,000-node / 30 MiB bound fails explicitly rather than
 truncating the graph. Delivery errors remain queued with bounded exponential
 backoff. Monitor `rockdev.catalog_projection_outbox` attempts and age.
+
+### v1 to v2 cutover
+
+Rockdev first calls `POST /v1/rockdev-projections/cutover` with a `cutoverId`.
+Under the receive lock RockDB fences the source: it records the cutover
+immutably (with audit) and returns the confirmed head. Replaying the same
+`cutoverId` returns the identical receipt; a different one is a 409
+`projection_cutover_conflict`. After fencing, new v1 snapshots are rejected
+with `projection_contract_fenced` (an exact replay of an already-received v1
+snapshot still returns its original receipt), and v2 snapshots are accepted
+(before fencing they are rejected with `projection_contract_not_accepted`).
+The first v2 snapshot carries `transition`: it names the fence's `cutoverId`,
+continues exactly from the confirmed head and lists the undelivered v1
+revisions it supersedes, which RockDB records. Later v2 snapshots require the
+strict predecessor. `GET /v1/rockdev-projections/status?sourceId=…` reports the
+accepted contract, fence and head.
 
 A dedicated projection credential has no human approval authority. RockDB
 view authorization is sufficient to explore projected content; no Rockdev user
@@ -75,13 +96,16 @@ disconnected. Signing out or switching accounts removes the in-memory key.
 
 ## APIs
 
-- `POST /v1/rockdev-projections`: authenticated machine snapshot intake.
+- `POST /v1/rockdev-projections`: historical machine snapshot intake, fenced per source after cutover.
+- `POST /v1/rockdev-projections/cutover`, `GET /v1/rockdev-projections/status`: machine cutover fence and receiver state.
+- `POST /v2/rockdev-projections`: authenticated machine snapshot intake of curator-approved places.
 - `GET /v1/explorer/items` and `/map`: filtered, paged source-scoped items.
 - `GET /v1/explorer/detail?id=…`: read-only place and evidence details.
 - `GET /v1/explorer/offline-manifest`: a consistent snapshot plus access context.
 - `GET /v1/explorer/maps`, `/tiles/…`, `/media/…`: authenticated map/media reads.
 
 Roll out append-only receiver migration 030 before producer migration 325 and
-its token. Platform migration 082 enables the separate read-only offline device
+its token, and receiver migration 031 (cutover fence and v2 intake) before the
+producer switches to v2. Platform migration 082 enables the separate read-only offline device
 ledger. Deploy only tested digest-qualified application images, then verify
 backfill, receiver lag, source isolation and the Bloco dos Amores journey.

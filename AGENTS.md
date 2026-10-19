@@ -3,7 +3,8 @@
 ## Purpose and boundaries
 
 RockDB is the read-only climbing exploration application. It owns the map/list
-read model, source facts, automatic advanced-place projections, provenance,
+read model, source facts, Rockdev projections of curator-approved places,
+provenance,
 revision history, copied media and offline read snapshots. Producers own their
 working state and fact review. RockDB does not add an acceptance or publication
 step. See `docs/explorer.md` for the active workflow. Historical contracts and

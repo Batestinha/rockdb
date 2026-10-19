@@ -13,6 +13,9 @@ type State={q:string;kind:string;source:string;mode:'TREE'|'FLAT';parent:string;
 function readState():State{const q=new URLSearchParams(location.search);return {q:q.get('q')??'',kind:q.get('kind')??'',source:q.get('source')??'',mode:q.get('mode')==='TREE'?'TREE':'FLAT',
   parent:q.get('parent')??'',selected:q.get('selected')??'',sort:q.get('sort')==='UPDATED'?'UPDATED':'NAME',offset:Math.max(0,Number(q.get('offset'))||0)};}
 const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':'Rockingest';
+const stages={POTENTIAL_UNVISITED:'Potential, unvisited',SCOUTED:'Scouted',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development'} as const;
+/** Rockdev publishes explicitly approved places at any active stage; show the stage rather than assuming one. */
+const stageLabel=(item:ExplorerItemV1)=>item.lifecycle?t(stages[item.lifecycle]):t(item.source==='ROCKDEV'?'Rockdev place':'Source information');
 function ExplorerPhoto({src,alt}:{src:string;alt:string}){
   const [failed,setFailed]=useState(false);
   return failed?<Alert type="warning" message={t('Photo is temporarily unavailable.')} action={<Button onClick={()=>setFailed(false)}>{t('Retry')}</Button>}/>:
@@ -71,7 +74,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <List loading={loading} dataSource={page?.items??[]} locale={{emptyText:<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('No places match these filters.')}/>}}
           renderItem={item=><List.Item className={item.id===state.selected?'explorer-row selected':'explorer-row'} actions={state.mode==='TREE'&&!['PROBLEM','PARKING','APPROACH'].includes(item.kind)?[<Button type="text" key="children" icon={<ChevronRight size={17}/>} aria-label={t('Explore children of {0}',item.name)} onClick={()=>patch({parent:item.id})}/ >]:[]}>
             <button className="explorer-result" onClick={()=>select(item.id)}><div className="result-icon">{item.kind==='BOULDER'?<Mountain size={20}/>:<MapPin size={20}/>}</div>
-              <div><strong>{item.name}</strong><span>{t(item.kind.charAt(0)+item.kind.slice(1).toLowerCase())} · {sourceLabel(item.source)}</span><small>{!item.geometry?t('No recorded position'):item.context?t('Supporting context'):t(item.source==='ROCKDEV'?'Advanced development':'Source information')}</small></div></button>
+              <div><strong>{item.name}</strong><span>{t(item.kind.charAt(0)+item.kind.slice(1).toLowerCase())} · {sourceLabel(item.source)}</span><small>{!item.geometry?t('No recorded position'):item.context?t('Supporting context'):stageLabel(item)}</small></div></button>
           </List.Item>}/>
         {page&&page.total>50?<Pagination simple current={1+state.offset/50} pageSize={50} total={page.total} onChange={p=>patch({offset:(p-1)*50})}/>:null}
       </section>
@@ -79,7 +82,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {...(initialCamera?{initialCamera}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline}/>
     </div>
     <Drawer title={selected?.name??t('Place details')} open={Boolean(selected)&&!downloads} width={400} onClose={()=>patch({selected:''})} mask={false}>
-      {selected?<Space direction="vertical" size="large" style={{width:'100%'}}><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:null}</Space>
+      {selected?<Space direction="vertical" size="large" style={{width:'100%'}}><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
         {selected.parentId?<Button type="link" onClick={()=>select(selected.parentId!)}>{t('View parent place')}</Button>:null}
         <Typography.Paragraph>{selected.description}</Typography.Paragraph>
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
