@@ -7,7 +7,7 @@ import {readBoundedResponseBytes} from './bounded-response.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u),Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.maps-2d-provider.v1'),revision:z.union([z.string(),z.number()]),
   sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
-    tileSize:z.number(),encoding:z.string().optional(),sourceLayer:z.string().optional(),attribution:z.string().max(2000),coverage:z.unknown(),offlineAllowed:z.boolean(),rights:z.unknown().optional()}).strict()).max(100)}).strict();
+    tileSize:z.number(),encoding:z.string().optional(),sourceLayer:z.string().optional(),vectorSchema:z.string().max(200).optional(),outdoorContract:z.string().max(200).optional(),labelSchema:z.string().max(200).optional(),labelMetadata:z.object({name:z.string().max(200),description:z.string().max(100),vector_layers:z.array(z.object({id:z.enum(['label_points','label_lines'])}).strict()).max(2)}).strict().optional(),attribution:z.string().max(2000),coverage:z.unknown(),offlineAllowed:z.boolean(),rights:z.unknown().optional()}).strict()).max(100)}).strict();
 export class ExplorerProvider {
   private mediaReads=0;
   private readonly mediaWaiters:Array<()=>void>=[];

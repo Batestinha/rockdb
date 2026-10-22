@@ -4,7 +4,7 @@ import {Download,LockKeyhole,Trash2} from 'lucide-react';
 import type {BrowserSession} from '@topomare/rockdb-web-ui';
 import {platformRequest} from '@topomare/rockdb-web-ui';
 import {ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
-import {planTiles} from '@topomare/maps-2d';
+import {planTiles} from '@topomare/rockexplorer/map/primitives';
 import {Explorer} from './Explorer.js';
 import {catalogRequest} from './catalog-request.js';
 import {selectedMapSources,tileUrl,type MapManifest,type MapAppearance} from './ExplorerMap.js';

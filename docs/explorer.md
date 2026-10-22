@@ -7,6 +7,18 @@ offline use. Mobile users switch between map and list. URL parameters preserve
 filters, hierarchy, selection and camera. An item without its own recorded
 position stays in the list; its parent's coordinates are never substituted.
 
+Map, list/tree, marker artwork and topo presentation come from the same private
+`Batestinha/rockexplorer` release used by Rockdev. `vendor/rockexplorer/release.json`
+records the immutable artifact, source commit and SHA-256. Both apps update this
+pin together. Application authorization, filtering, persistence and editing
+actions remain in their owning app. Vector-source label metadata travels through
+the authenticated tile adapter, preserving the common outdoor style offline.
+
+Annotated topos appear before original photos. Their legend is bound to the
+rendered image's document, revision and SHA-256; pending or empty drawings are
+shown explicitly. Originals remain available separately and are never used as
+an annotated-topo fallback.
+
 ## Source ownership
 
 Rockdev owns working places, field edits and publication. A curator publishes
@@ -26,6 +38,16 @@ has no second acceptance or publication workflow. Historical proposals,
 approvals, delivery receipts and APIs remain immutable compatibility evidence;
 they are not the explorer's intake path. Source identities stay distinct even
 when names or coordinates coincide.
+
+Rockdev consumes the current Climbing Ingest public/member ledger through
+`GET /v1/rockdev-projections/source-facts`, authenticated by the dedicated machine
+projection bearer. Browser cookies and private claims are rejected at this
+boundary. Import cursors resume at a fixed watermark and backfill from zero.
+Source imports become ordinary working places and metadata-only problems in
+Rockdev. Once an approved Rockdev projection carries an exact source binding,
+the explorer uses its native identity and retains the visible source claims in
+provenance. Old source links resolve to that node. Ambiguous bindings never
+collapse subjects; a withdrawn native projection exposes the source node again.
 
 ## Automatic projection
 

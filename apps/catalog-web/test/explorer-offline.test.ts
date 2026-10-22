@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {geometryBounds,planTiles} from '@topomare/maps-2d';
+import {geometryBounds,planTiles} from '@topomare/rockexplorer/map/primitives';
 import {downloadBounds,displayedMinimumZoom} from '../src/offline-coverage.js';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 describe('offline coverage',()=>{

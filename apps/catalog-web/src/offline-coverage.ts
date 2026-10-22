@@ -1,4 +1,4 @@
-import {geometryBounds} from '@topomare/maps-2d';
+import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 
 export function displayedMinimumZoom(source:{id:string;role:string;minzoom:number}):number{

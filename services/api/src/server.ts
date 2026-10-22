@@ -163,6 +163,15 @@ export function createServer(input: {
     server.post('/v2/rockdev-projections',{bodyLimit:32*1024*1024},async(request,reply)=>authenticated(request,reply)?projection.receiveV2(request.body):reply);
     server.post('/v1/rockdev-projections/cutover',async(request,reply)=>authenticated(request,reply)?projection.cutover(request.body):reply);
     server.get('/v1/rockdev-projections/status',async(request,reply)=>authenticated(request,reply)?projection.status(request.query):reply);
+    // Ordinary Rockdev imports share this explicitly scoped machine boundary.
+    // Browser identity is never forwarded; private claims remain in Catalog.
+    server.get('/v1/rockdev-projections/source-facts',async(request,reply)=>{
+      if(!authenticated(request,reply))return reply;
+      const query=z.object({after:z.coerce.number().int().nonnegative().safe().default(0),
+        through:z.coerce.number().int().nonnegative().safe().optional(),
+        limit:z.coerce.number().int().min(1).max(25).default(25)}).strict().parse(request.query);
+      return new ReviewedFactLedger(input.readPool).feed({...query,sourceSystem:'CLIMBING_INGEST'},['PUBLIC','MEMBERS']);
+    });
   }
   const proposals = new CatalogProposalService(input.writePool);
   const sourceReviews=new ApprovedSourceReviewService(input.writePool);

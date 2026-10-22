@@ -1,8 +1,10 @@
-import {geometryBounds} from '@topomare/maps-2d';
+import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
+import {ExplorerProvider,ListView,TopoViewer,orderedExplorerMedia,presentationForMedia,type ExplorerNode} from '@topomare/rockexplorer';
+import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState} from 'react';
 import {ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1,type ExplorerPageV1} from '@topomare/rockdb-contracts';
 import {AppShell,type BrowserSession} from '@topomare/rockdb-web-ui';
-import {Alert,Breadcrumb,Button,Checkbox,Descriptions,Drawer,Empty,Input,List,Pagination,Segmented,Select,Space,Tag,Typography} from 'antd';
+import {Alert,Breadcrumb,Button,Checkbox,Collapse,Descriptions,Drawer,Empty,Input,List,Pagination,Segmented,Select,Space,Tag,Typography} from 'antd';
 import {ChevronRight,Download,FolderTree,List as ListIcon,Map as MapIcon,MapPin,Mountain,Search,X} from 'lucide-react';
 import {catalogRequest} from './catalog-request.js';
 import {WorkspacePreferences} from './WorkspacePreferences.js';
@@ -24,6 +26,34 @@ function ExplorerPhoto({src,alt}:{src:string;alt:string}){
 function pretty(value:unknown):string{if(value===null||value===undefined)return '';if(typeof value==='boolean')return value?t('Yes'):t('No');if(typeof value==='object'){
   if(Array.isArray(value))return value.map(pretty).filter(Boolean).join(' · ');return Object.entries(value as Record<string,unknown>).filter(([k])=>!/(id|sha256|contract|schemaVersion)$/iu.test(k)).map(([k,v])=>`${k.replace(/_/gu,' ')}: ${pretty(v)}`).join(' · ');}
   return String(value);}
+export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerItemV1[]):ExplorerNode {
+  return {id:item.id,parentId:item.parentId,name:item.name,kind:item.kind,
+    path:[...parents.filter(p=>p.id!==item.id),item].map(p=>({id:p.id,name:p.name,kind:p.kind})),
+    updatedAt:item.updatedAt,grade:typeof item.details.grade==='string'?item.details.grade:null,
+    mapTargetId:item.geometry?item.id:null,mediaTargetId:item.media.some(m=>m.kind==='TOPO')?item.id:null,
+    hasChildren:!['PROBLEM','PARKING','APPROACH'].includes(item.kind),matched:true,
+    badges:[{label:sourceLabel(item.source)},{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):stageLabel(item)}]};
+}
+function ExplorerMedia({item,snapshot}:{item:ExplorerItemV1;snapshot?:OfflineSnapshot|undefined}){
+  const [retry,setRetry]=useState(0);
+  const media=orderedExplorerMedia(item.media),topos=media.filter(m=>m.kind==='TOPO'),photos=media.filter(m=>m.kind==='PHOTO');
+  const render=(m:ExplorerItemV1['media'][number])=>{
+    const saved=!snapshot?.savedMediaSha256||snapshot.savedMediaSha256.includes(m.sha256??'');
+    const url=saved&&m.status==='READY'&&m.sha256?(snapshot?.mediaUrls?.[m.sha256]??`/api/v1/explorer/media/${m.sha256}`):undefined;
+    const presentations=item.details.topoPresentations as Record<string,unknown>|undefined;
+    const states=item.details.topoStates as Record<string,unknown>|undefined;
+    return <div key={m.id}>{!saved?<Alert type="info" message={t('This photo was not included in the download.')}/>:
+      m.kind==='TOPO'?<TopoViewer key={`${m.id}:${retry}`} url={url} alt={`${item.name} · ${t('Topo')}`}
+        presentation={presentationForMedia(m,presentations?.[m.id])} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
+        error={states?.[m.id]==='EMPTY'?t('No route line is visible yet.'):undefined} onRetry={()=>setRetry(n=>n+1)}/>:
+      url?<ExplorerPhoto src={url} alt={`${item.name} · ${t('Original photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}
+      <small>{m.attribution}</small></div>;
+  };
+  return <ExplorerProvider t={t} locale="pt-PT"><Space direction="vertical" style={{width:'100%'}}>
+    {topos.map(render)}{!topos.length&&photos.length?<Alert type="info" message={t('No annotated topo is available yet.')}/>:null}
+    {photos.length?<Collapse items={[{key:'originals',label:t('Original photos'),children:<Space direction="vertical">{photos.map(render)}</Space>}]}/>:null}
+  </Space></ExplorerProvider>;
+}
 export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offlineSnapshot?:OfflineSnapshot}){
   const [state,setState]=useState(readState),[input,setInput]=useState(state.q),[page,setPage]=useState<ExplorerPageV1|null>(null),[mapItems,setMapItems]=useState<ExplorerItemV1[]>([]),
     [manifest,setManifest]=useState<MapManifest|null>(offlineSnapshot?.maps??null),[selected,setSelected]=useState<ExplorerItemV1|null>(null),[parents,setParents]=useState<ExplorerItemV1[]>([]),
@@ -66,17 +96,16 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     {error?<Alert type="warning" showIcon message={error} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
     <div className={`explorer-workspace mobile-${mobile.toLowerCase()}`}>
       <section className="explorer-list" aria-label={t('Climbing places list')}>
-        <div className="explorer-list-heading"><Segmented<'TREE'|'FLAT'> value={state.mode} onChange={mode=>patch({mode,parent:''})} options={[{value:'FLAT',label:t('List'),icon:<ListIcon size={15}/>},{value:'TREE',label:t('Hierarchy'),icon:<FolderTree size={15}/>}]} />
-          <Select size="small" aria-label={t('Sort')} value={state.sort} onChange={sort=>patch({sort})} options={[{value:'NAME',label:t('Name')},{value:'UPDATED',label:t('Recently updated')}]}/></div>
         {state.mode==='TREE'?<Breadcrumb items={[{title:<button className="text-button" onClick={()=>patch({parent:''})}>RockDB</button>},...parents.map(p=>({title:<button className="text-button" onClick={()=>patch({parent:p.id})}>{p.name}</button>}))]}/>:null}
         <div className="explorer-count"><span>{page?`${page.total} ${t('results')}`:t('Loading…')}</span><Checkbox checked={Boolean(filterBounds)} onChange={e=>{setFilterBounds(e.target.checked&&bounds.length===4?bounds:null);patch({offset:0});}}>{t('In map view')}</Checkbox></div>
         {filterBounds?<Button size="small" onClick={()=>{setFilterBounds([...bounds]);patch({offset:0});}}>{t('Search this map')}</Button>:null}
-        <List loading={loading} dataSource={page?.items??[]} locale={{emptyText:<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('No places match these filters.')}/>}}
-          renderItem={item=><List.Item className={item.id===state.selected?'explorer-row selected':'explorer-row'} actions={state.mode==='TREE'&&!['PROBLEM','PARKING','APPROACH'].includes(item.kind)?[<Button type="text" key="children" icon={<ChevronRight size={17}/>} aria-label={t('Explore children of {0}',item.name)} onClick={()=>patch({parent:item.id})}/ >]:[]}>
-            <button className="explorer-result" onClick={()=>select(item.id)}><div className="result-icon">{item.kind==='BOULDER'?<Mountain size={20}/>:<MapPin size={20}/>}</div>
-              <div><strong>{item.name}</strong><span>{t(item.kind.charAt(0)+item.kind.slice(1).toLowerCase())} · {sourceLabel(item.source)}</span><small>{!item.geometry?t('No recorded position'):item.context?t('Supporting context'):stageLabel(item)}</small></div></button>
-          </List.Item>}/>
-        {page&&page.total>50?<Pagination simple current={1+state.offset/50} pageSize={50} total={page.total} onChange={p=>patch({offset:(p-1)*50})}/>:null}
+        <ExplorerProvider t={t} locale="pt-PT"><ListView
+          nodes={page?.items.map(item=>explorerListNode(item,parents))} loading={loading} selectedId={state.selected}
+          mode={state.mode==='TREE'?'tree':'flat'} sort={state.sort==='UPDATED'?'last-edit':'path'} sortOptions={['path','last-edit']}
+          onMode={mode=>patch({mode:mode==='tree'?'TREE':'FLAT',parent:''})} onSort={sort=>patch({sort:sort==='last-edit'?'UPDATED':'NAME'})}
+          onOpen={node=>select(node.id)} onShowMap={id=>{select(id);setMobile('MAP');}} onShowMedia={select}
+          onLoadChildren={node=>patch({parent:node.id})}
+          footer={page&&page.total>50?<Pagination simple current={1+state.offset/50} pageSize={50} total={page.total} onChange={p=>patch({offset:(p-1)*50})}/>:null}/></ExplorerProvider>
       </section>
       <ExplorerMap items={mapItems} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(initialCamera?{initialCamera}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline}/>
@@ -88,9 +117,8 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         <Button onClick={()=>{patch({mode:'TREE',parent:selected.id,selected:''});setMobile('LIST');}}>{t('Explore children')}</Button>
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
-        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
-        {selected.media.map(m=><div key={m.id}><Typography.Text strong>{m.kind==='TOPO'?t('Topo'):t('Photo')}</Typography.Text>{offlineSnapshot?.savedMediaSha256&&!offlineSnapshot.savedMediaSha256.includes(m.sha256??'')?<Alert type="info" message={t('This photo was not included in the download.')}/>:m.status==='READY'&&m.sha256?
-          <ExplorerPhoto key={m.sha256} src={offlineSnapshot?.mediaUrls?.[m.sha256]??`/api/v1/explorer/media/${m.sha256}`} alt={`${selected.name} · ${t(m.kind==='TOPO'?'Topo':'Photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}<small>{m.attribution}</small></div>)}
+        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
+        <ExplorerMedia item={selected} snapshot={offlineSnapshot}/>
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>
       </Space>:null}

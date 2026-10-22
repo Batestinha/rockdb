@@ -80,6 +80,10 @@ export async function readSectorApproachesV5(pool:DatabasePool,sectorId:string,v
 export function sharedApproachPathFilterSql(filters:'$11',visibility:'$10'){
   return `(NOT EXISTS(SELECT 1 FROM jsonb_array_elements(${filters}::jsonb) f(value)
     WHERE f.value->>'key' IN('APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY')) OR
+    -- Retained v3/v4 individual approaches are filtered by their own complete
+    -- characteristic set above; they do not have a shared-path row.
+    (searchable.entity_kind='ACCESS_FEATURE' AND EXISTS(SELECT 1 FROM catalog.rockdev_access_features legacy
+      WHERE legacy.entity_id=searchable.id AND legacy.feature_kind='APPROACH')) OR
     (searchable.entity_kind='PLACE' AND searchable.place_kind='SECTOR' AND EXISTS(
       SELECT 1 FROM catalog.sector_shared_approaches own JOIN catalog.shared_approach_paths path
         ON path.approach_entity_id=own.approach_entity_id AND path.path_id=own.path_id AND path.retired_at IS NULL
