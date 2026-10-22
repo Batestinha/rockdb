@@ -1,4 +1,6 @@
 {
+  "Loading map…": "A carregar o mapa…",
+  "The map is taking longer than expected to load.": "O mapa está a demorar mais do que o previsto a carregar.",
   "Load more under": "Carregar mais em",
   "Could not load the catalog": "Não foi possível carregar o catálogo",
   "Retry": "Tentar novamente",
