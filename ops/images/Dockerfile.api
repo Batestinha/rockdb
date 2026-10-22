@@ -7,11 +7,11 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
-COPY packages/maps-2d/package.json packages/maps-2d/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY ops/operator/package.json ops/operator/package.json
+COPY vendor/rockexplorer vendor/rockexplorer
 RUN npm ci
 COPY packages/contracts packages/contracts
 COPY services/api services/api
@@ -24,13 +24,13 @@ COPY package.json package-lock.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
-COPY packages/maps-2d/package.json packages/maps-2d/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY ops/operator/package.json ops/operator/package.json
 # npm follows the dev-only pixel-decoder workspace link even with --omit=dev.
 # Exclude dev metadata only in this derived production manifest; retain the lock.
+COPY vendor/rockexplorer vendor/rockexplorer
 RUN node -e "const fs = require('node:fs'); const path = 'services/api/package.json'; const manifest = JSON.parse(fs.readFileSync(path)); delete manifest.devDependencies; fs.writeFileSync(path, JSON.stringify(manifest));" \
  && npm ci --omit=dev --workspace @topomare/rockdb-api --include-workspace-root=false
 COPY --from=build /workspace/packages/contracts/dist packages/contracts/dist

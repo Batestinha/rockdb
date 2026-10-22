@@ -127,4 +127,27 @@ suite('automatic Rockdev projection and explorer',()=>{
     expect((await explorer.snapshot({within:hidden.id},['PUBLIC'])).items).toEqual([]);
     expect(JSON.stringify(page)).not.toContain(sourceIds[1]);
   });
+  it('uses exact source bindings once, preserves source facts and resolves existing source links',async()=>{
+    await resetReceiver();
+    const example=JSON.parse(readFileSync(new URL('../../../packages/contracts/schemas/spatial-facts.fixtures.v1.json',import.meta.url),'utf8')).wire.payload;
+    const payload=structuredClone(example);payload.sourceId=randomUUID();payload.idempotencyKey=randomUUID();
+    const fact=payload.facts[0];fact.revisionId=randomUUID();fact.visibility='MEMBERS';
+    fact.factSha256=factDigest(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;
+    await new ReviewedFactLedger(writer).receive(ApprovedFactsEnvelopeV2Schema.parse(payload),randomUUID());
+    const alias=`climbing_ingest:${payload.sourceId}:${fact.sourceSubjectId}`,sourceId=randomUUID(),id=randomUUID(),unrelated=randomUUID(),now=new Date().toISOString();
+    expect((await explorer.detail(alias,['MEMBERS'])).source).toBe('CLIMBING_INGEST');
+    const node:ProjectionNodeV1={id,parentId:null,kind:'SECTOR',name:'Exact binding fixture',description:'Locally edited',lifecycle:'DEVELOPMENT_ADVANCED',
+      rootIds:[id],context:false,geometry:fact.value.normalized.geometry,extent:null,revision:1,updatedAt:now,
+      details:{sourceBinding:{schemaVersion:1,sourceSystem:'CLIMBING_INGEST',sourceId:payload.sourceId,sourceSubjectId:fact.sourceSubjectId}},media:[],provenance:{source:'CATALOG',scannerDerived:false}};
+    await receiver.receive({schemaVersion:1,contract:'rockdev.catalog-projection.v1',sourceId,snapshotId:randomUUID(),revision:1,previousSha256:null,createdAt:now,
+      nodes:[node,{...node,id:unrelated,rootIds:[unrelated],details:{}}]});
+    const page=await explorer.page({q:'Exact binding fixture'},['MEMBERS']);
+    expect(page.total).toBe(2); // Same names and geometry do not merge the unrelated record.
+    const resolved=await explorer.detail(alias,['MEMBERS']);expect(resolved.id).toBe(`rockdev:${sourceId}:${id}`);
+    expect(resolved.description).toBe('Locally edited');expect(resolved.provenance.sourceFacts).toHaveLength(1);
+    expect((await explorer.page({q:'Exact binding fixture',source:'CLIMBING_INGEST'},['MEMBERS'])).total).toBe(1);
+    expect((await explorer.detail(`rockdev:${sourceId}:${id}`,['PUBLIC'])).provenance.sourceFacts).toBeUndefined();
+    expect((await explorer.snapshot({within:alias},['MEMBERS'])).items.filter(item=>item.id===resolved.id)).toHaveLength(1);
+  });
+
 });

@@ -24,7 +24,7 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(createHash('sha256').update(producer.sourceText).digest('hex')).toBe(payload.sourceSha256);
     const {evidenceSha256,...original}=producer.seal;
     expect(factDigest(original)).toBe(evidenceSha256);
-    const fresh={...original,generatedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+120000).toISOString()};
+    const now=Date.now(),fresh={...original,generatedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString()};
     const fetcher=vi.fn(async()=>new Response(JSON.stringify({...fresh,evidenceSha256:factDigest(fresh)})));
     vi.stubGlobal('fetch',fetcher);
     try{

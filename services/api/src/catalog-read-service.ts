@@ -460,7 +460,7 @@ export class CatalogReadService {
             AND ($5::uuid IS NULL OR $5 = ANY(ancestor_ids))
             AND NOT EXISTS (
               SELECT 1 FROM jsonb_array_elements($11::jsonb) filter(value)
-              WHERE filter.value->>'key' NOT IN('APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY') AND NOT EXISTS (
+              WHERE (searchable.entity_kind='ACCESS_FEATURE' OR filter.value->>'key' NOT IN('APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY')) AND NOT EXISTS (
                 SELECT 1 FROM catalog.entity_characteristics characteristic
                 WHERE characteristic.entity_id=searchable.id AND characteristic.key=filter.value->>'key'
                   AND (NOT (filter.value ? 'acceptedStars') OR characteristic.payload->>'stars' IN

@@ -8,43 +8,54 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
   SELECT * FROM catalog.current_reviewed_facts WHERE source_system='CLIMBING_INGEST'
     AND visibility=ANY($1::catalog.visibility[]) AND operation='upsert'
 ), source_subjects AS (
-  SELECT source_system,source_id,source_subject_id,subject_kind,max(sequence) revision,max(received_at) updated_at,
-    coalesce(max(fact->>'value') FILTER(WHERE field='name'),max(fact#>>'{value,name}'),source_subject_id) name,
+  SELECT source_system,source_id,source_subject_id,(array_agg(subject_kind ORDER BY sequence DESC))[1] subject_kind,max(sequence) revision,max(received_at) updated_at,
+    coalesce((array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='name'))[1],source_subject_id) name,
     max(fact#>>'{value,targetSourceSubjectId}') FILTER(WHERE field='subject_relation' AND fact#>>'{value,relation}'='parent') parent_id,
     coalesce(jsonb_object_agg(field,fact->'value'),'{}'::jsonb) details,
-    (array_agg(fact#>'{value,normalized,geometry}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>'{value,normalized,geometry}'<>'null'::jsonb))[1] geometry,
+    (array_agg(fact#>'{value,normalized,geometry}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN('region','area','sector','crag','wall','place') AND fact#>>'{value,role}' IN('area_reference','boundary')) AND fact#>'{value,normalized,geometry}'<>'null'::jsonb))[1] geometry,
     (array_agg(fact#>'{value,extent}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>'{value,extent}'<>'null'::jsonb))[1] extent,
     jsonb_agg(jsonb_build_object('revisionId',revision_id,'field',field,'value',fact->'value','citation',fact->'citation','derivation',fact->'derivation','visibility',visibility)) provenance
-  FROM visible_facts GROUP BY source_system,source_id,source_subject_id,subject_kind
-), items AS (
-  SELECT 'rockdev:'||source_id||':'||id id,
-    CASE WHEN parent_id IS NOT NULL THEN 'rockdev:'||source_id||':'||parent_id END parent_id,kind,name,geometry,extent,
-    body || jsonb_build_object('id','rockdev:'||source_id||':'||id,'parentId',CASE WHEN parent_id IS NOT NULL THEN 'rockdev:'||source_id||':'||parent_id END,
-      'source','ROCKDEV','sourceId',source_id,'subjectId',id,'rootIds',(SELECT jsonb_agg('rockdev:'||source_id||':'||root) FROM unnest(root_ids) root)) body
+  FROM visible_facts GROUP BY source_system,source_id,source_subject_id
+), identity_aliases AS (
+  SELECT 'climbing_ingest:'||(body#>>'{details,sourceBinding,sourceId}')||':'||(body#>>'{details,sourceBinding,sourceSubjectId}') alias,
+    min('rockdev:'||source_id||':'||id) canonical_id
   FROM catalog.rockdev_explorer_nodes
+  WHERE body#>>'{details,sourceBinding,schemaVersion}'='1' AND body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST'
+  GROUP BY body#>>'{details,sourceBinding,sourceId}',body#>>'{details,sourceBinding,sourceSubjectId}' HAVING count(*)=1
+), items AS (
+  SELECT 'rockdev:'||n.source_id||':'||n.id id,
+    CASE WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END parent_id,n.kind,n.name,n.geometry,n.extent,
+    n.body || jsonb_build_object('id','rockdev:'||n.source_id||':'||n.id,
+      'parentId',CASE WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END,
+      'source','ROCKDEV','sourceId',n.source_id,'subjectId',n.id,
+      'rootIds',(SELECT jsonb_agg('rockdev:'||n.source_id||':'||root) FROM unnest(n.root_ids) root),
+      'provenance',n.body->'provenance'||CASE WHEN source.provenance IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('sourceFacts',source.provenance) END) body
+  FROM catalog.rockdev_explorer_nodes n
+  LEFT JOIN source_subjects source ON n.body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST'
+    AND n.body#>>'{details,sourceBinding,sourceId}'=source.source_id::text AND n.body#>>'{details,sourceBinding,sourceSubjectId}'=source.source_subject_id
   UNION ALL
   SELECT 'climbing_ingest:'||source_id||':'||source_subject_id,
-    CASE WHEN parent_id IS NOT NULL THEN 'climbing_ingest:'||source_id||':'||parent_id END,upper(subject_kind),name,
+    CASE WHEN parent_id IS NOT NULL THEN coalesce((SELECT canonical_id FROM identity_aliases WHERE alias='climbing_ingest:'||source_id||':'||parent_id),'climbing_ingest:'||source_id||':'||parent_id) END,upper(subject_kind),name,
     CASE WHEN geometry IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(geometry::text),4326) END,
     CASE WHEN extent IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(extent::text),4326) END,
     jsonb_build_object('id','climbing_ingest:'||source_id||':'||source_subject_id,
-      'parentId',CASE WHEN parent_id IS NOT NULL THEN 'climbing_ingest:'||source_id||':'||parent_id END,
+      'parentId',CASE WHEN parent_id IS NOT NULL THEN coalesce((SELECT canonical_id FROM identity_aliases WHERE alias='climbing_ingest:'||source_id||':'||parent_id),'climbing_ingest:'||source_id||':'||parent_id) END,
       'source','CLIMBING_INGEST','sourceId',source_id,'subjectId',source_subject_id,'kind',upper(subject_kind),'name',name,
       'description',coalesce(details->>'description',''),'context',false,'geometry',geometry,'extent',extent,
       'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance))
-  FROM source_subjects
+  FROM source_subjects source WHERE NOT EXISTS(SELECT 1 FROM identity_aliases WHERE alias='climbing_ingest:'||source.source_id||':'||source.source_subject_id)
 )`;
 export class ExplorerService {
   constructor(private readonly pool:DatabasePool){}
   async page(raw:unknown,visibilities:string[]){
     const q=ExplorerQueryV1Schema.parse(raw),bounds=q.bounds?.split(',').map(Number);
     const result=await this.pool.query(`${itemsSql}, descendants AS (
-      SELECT id,ARRAY[id] path FROM items WHERE id=$7 UNION ALL
+      SELECT id,ARRAY[id] path FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$7),$7) UNION ALL
       SELECT i.id,d.path||i.id FROM items i JOIN descendants d ON i.parent_id=d.id WHERE NOT i.id=ANY(d.path) AND cardinality(d.path)<35
     ), filtered AS (SELECT * FROM items WHERE
       ($2='' OR strpos(lower(name||' '||coalesce(body->>'description','')),lower($2))>0)
-      AND ($3::text IS NULL OR body->>'source'=$3) AND ($4::text IS NULL OR kind=$4)
-      AND ($5='FLAT' OR (parent_id IS NOT DISTINCT FROM $6::text AND ($6::text IS NOT NULL OR kind NOT IN('PARKING','APPROACH'))))
+      AND ($3::text IS NULL OR (body->>'source'=$3 OR $3='CLIMBING_INGEST' AND body#>'{provenance,sourceFacts}' IS NOT NULL)) AND ($4::text IS NULL OR kind=$4)
+      AND ($5='FLAT' OR (parent_id IS NOT DISTINCT FROM coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$6),$6::text) AND ($6::text IS NOT NULL OR kind NOT IN('PARKING','APPROACH'))))
       AND ($7::text IS NULL OR id IN(SELECT id FROM descendants))
       AND ($8::float8 IS NULL OR ST_Intersects(coalesce(extent,geometry),ST_MakeEnvelope($8,$9,$10,$11,4326)))
     ), picked AS (SELECT * FROM filtered ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC,
@@ -56,7 +67,7 @@ export class ExplorerService {
     return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',...result.rows[0],limit:q.limit,offset:q.offset});
   }
   async detail(raw:unknown,visibilities:string[]){
-    const id=ExplorerIdSchema.parse(raw),result=await this.pool.query(`${itemsSql} SELECT body FROM items WHERE id=$2`,[visibilities,id]);
+    const id=ExplorerIdSchema.parse(raw),result=await this.pool.query(`${itemsSql} SELECT body FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$2),$2)`,[visibilities,id]);
     if(!result.rows[0])throw new ProjectionError('place_unavailable',404);
     return ExplorerItemV1Schema.parse(result.rows[0].body);
   }
