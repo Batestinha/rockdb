@@ -1,7 +1,9 @@
 import {createOfflineShell} from './__SHELL_MODULE__';
 /* RockDB owns this scope and cache. Protected content is encrypted in IndexedDB. */
 const SHELL='rockdb-shell-v2-__BUILD__',ASSETS=__ASSETS__,sessions=new Map();
-const shell=createOfflineShell({assets:ASSETS,cacheName:SHELL,retainedCachePrefixes:['rockdb-shell-']});
+const shell=createOfflineShell({assets:ASSETS,cacheName:SHELL,retainedCachePrefixes:['rockdb-shell-'],
+  canPrepareBackground:async()=>(await self.clients.matchAll({type:'window',includeUncontrolled:true}))
+    .some(client=>client.visibilityState==='visible'&&client.url.startsWith(self.registration.scope))});
 self.addEventListener('install',event=>event.waitUntil(shell.install().then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 self.addEventListener('message',event=>{if(!event.source?.id)return;

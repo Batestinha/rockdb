@@ -18,7 +18,7 @@ export function readinessObserver(){
 export function documentTiming(){
   return {map:window.mapBenchmarkReadiness,marks:performance.getEntriesByType('mark').filter(e=>e.name.startsWith('rockexplorer:')).map(e=>({name:e.name,ms:e.startTime})),
     navigation:performance.getEntriesByType('navigation').map(e=>({domMs:e.domContentLoadedEventEnd,loadMs:e.loadEventEnd})),
-    resources:performance.getEntriesByType('resource').filter(e=>new URL(e.name).origin===location.origin).map(e=>({path:new URL(e.name).pathname,type:e.initiatorType,startMs:e.startTime,durationMs:e.duration,bytes:e.transferSize})),
+    resources:performance.getEntriesByType('resource').filter(e=>new URL(e.name).origin===location.origin).map(e=>({path:new URL(e.name).pathname,type:e.initiatorType,startMs:e.startTime,durationMs:e.duration,firstByteMs:e.responseStart-e.startTime,bytes:e.transferSize,decodedBytes:e.decodedBodySize})),
     serviceWorker:!!navigator.serviceWorker?.controller};
 }
 export const targets=[
