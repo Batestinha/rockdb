@@ -150,7 +150,8 @@ container; its mocked upstream never contacts production providers. It verifies
 bounded reads/queues/cache, oversized-body rejection, client cancellation and
 post-saturation recovery. RockDev carries its corresponding imagery test.
 
-Map startup performance samples the visible map canvas after its loading cover is
+Map startup performance samples the visible map interior, outside the controls
+and with DOM place markers hidden only during pixel capture, after its loading cover is
 hidden. It requires more than 50 sampled colors and less than 85% dominance by
 one color. The retained composition snapshot is recorded only as a diagnostic:
 that snapshot is intentionally not redrawn for later tile arrival or every pan,

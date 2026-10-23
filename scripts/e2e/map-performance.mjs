@@ -32,7 +32,9 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
     await page.locator('.rockexplorer-map-composition[hidden]').waitFor({state:'attached',timeout:45000});
     const deadline=Date.now()+45000;
     while(Date.now()<deadline){
-      const screenshot=await page.locator('canvas.maplibregl-canvas').screenshot({type:'png',timeout:5000});
+      const box=await page.locator('canvas.maplibregl-canvas').boundingBox();assert(box);
+      const screenshot=await page.screenshot({type:'png',timeout:5000,clip:{x:box.x+box.width*.2,y:box.y+box.height*.3,width:box.width*.6,height:box.height*.5},
+        style:'.maplibregl-marker{visibility:hidden!important}'});
       const pixels=await page.evaluate(async base64=>{
         const bitmap=await createImageBitmap(await (await fetch('data:image/png;base64,'+base64)).blob());
         const canvas=new OffscreenCanvas(64,64),context=canvas.getContext('2d',{willReadFrequently:true});
