@@ -1,0 +1,18 @@
+import {describe,it,expect} from 'vitest';
+import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {catalogAccess} from '../src/catalog-access.js';
+const source='10000000-0000-4000-8000-000000000001',key=(id:string)=>`rockdev:${source}:${id}`;
+const item=(id:string,kind:string,details:Record<string,unknown>)=>({id:key(id),source:'ROCKDEV',sourceId:source,subjectId:id,kind,name:id,description:'Description',parentId:null,rootIds:[key('root')],details,
+ geometry:kind==='PARKING'?{type:'Point',coordinates:[-9,38]}:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]}} as ExplorerItemV1);
+describe('catalog access ownership adapter',()=>{
+ const parking=item('parking','PARKING',{places:[]}),direct=item('direct','PARKING',{places:['s2']}),unrelated=item('unrelated','PARKING',{places:['s3']}),
+ path=item('path','APPROACH',{sectors:['s1','s2'],parkingId:'parking',preferred:true}),records=[parking,direct,unrelated,path];
+ it('uses approach endpoints and direct sector links, never shared publication roots',()=>{
+  expect(catalogAccess(records,{id:key('s1'),kind:'SECTOR'}).parkings.map(p=>p.id)).toEqual([key('parking')]);
+  expect(catalogAccess(records,{id:key('s2'),kind:'SECTOR'}).parkings.map(p=>p.id)).toEqual([key('parking'),key('direct')]);
+  expect(catalogAccess(records,{id:key('s3'),kind:'SECTOR'}).lines).toEqual([]);
+ });
+ it('clears everything at country/container/boulder level and when the panel closes',()=>{
+  for(const selection of [null,{id:key('root'),kind:'REGION'},{id:key('s1'),kind:'BOULDER'}])expect(catalogAccess(records,selection)).toEqual({parkings:[],lines:[]});
+ });
+});

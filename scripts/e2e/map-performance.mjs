@@ -9,7 +9,7 @@ const percentile=(values,p)=>values.slice().sort((a,b)=>a-b)[Math.min(values.len
  * The load generator runs off-host. Cache state is named, never assumed cold. */
 export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?view=map&mode=FLAT&lng=-9.10&lat=38.44&zoom=12'}={}){
   const {page}=ctx;
-  const startupOnly=ctx.caseName==='stack-startup',timings=[];
+  const startupOnly=['stack-startup','stack-parity'].includes(ctx.caseName),timings=[];
   const timed=request=>{const url=new URL(request.url());if(url.origin!==origin||timings.length>=500)return;const t=request.timing();timings.push({path:url.pathname,type:request.resourceType(),start:t.startTime,ms:t.responseEnd});};
   page.on('requestfinished',timed);
   const result={app,startedAt:new Date().toISOString(),loads:[],ramps:[],generator:'off-host browser',serverCache:'existing, not flushed',readinessMetric:'Visible map canvas: more than 50 colors, dominant color below 85%; retained snapshot is diagnostic only'};
@@ -135,7 +135,7 @@ export async function stackPerformance(ctx){
         targets.push(await mapPerformance(ctx,app==='rockdev'?{app,origin:'https://rockdev.topomare.de',query:'?view=map&map=-9.10,38.44,12,0'}:{}));
       }catch(error){failures.push({app,message:String(error.message)});await save(join(ctx.output,app+'-performance-failure.json'),failures.at(-1));}
     }
-    if(ctx.caseName!=='stack-startup'&&ctx.project.id==='chromium-desktop'&&targets.length===2){
+    if(!['stack-startup','stack-parity'].includes(ctx.caseName)&&ctx.project.id==='chromium-desktop'&&targets.length===2){
       // Real protected tile/range requests from both apps share the same host.
       // Eight workers per app, bounded duration and bytes; no archive downloads.
       const started=Date.now(),measurements=await Promise.all(targets.map(async target=>{

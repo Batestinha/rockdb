@@ -1,0 +1,23 @@
+import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {sectorAccess,type AccessSelection} from '@topomare/rockexplorer/map/access-visibility';
+import type {ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
+const ids=(value:unknown):string[]=>Array.isArray(value)?value.filter((id):id is string=>typeof id==='string'):[];
+/** Translate producer identities, keeping direct parking links and approach
+ * ownership. Shared publication roots are deliberately not sector ownership. */
+export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSelection):ExplorerAccess {
+  const identity=(item:ExplorerItemV1,id:string)=>`${item.source.toLowerCase()}:${item.sourceId}:${id}`;
+  const lines=items.flatMap(item=>item.kind==='APPROACH'&&item.geometry?.type==='LineString'?[{
+    id:item.id,name:item.name,coordinates:item.geometry.coordinates as [number,number][],
+    preferred:item.details.preferred===true,properties:{...item.details,notes:item.description},
+    ownerSectorIds:[...ids(item.details.sectors).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[])],
+    parkingId:typeof item.details.parkingId==='string'?identity(item,item.details.parkingId):undefined,
+  }]:[]);
+  const parkingOwners=new Map<string,Set<string>>();
+  for(const line of lines)if(line.parkingId){const owners=parkingOwners.get(line.parkingId)??new Set<string>();
+    line.ownerSectorIds.forEach(id=>owners.add(id));parkingOwners.set(line.parkingId,owners);}
+  const parkings=items.flatMap(item=>item.kind==='PARKING'&&item.geometry?.type==='Point'?[{
+    id:item.id,name:item.name,coordinate:item.geometry.coordinates as [number,number],properties:{...item.details,notes:item.description},
+    ownerSectorIds:[...ids(item.details.places).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[]),...(parkingOwners.get(item.id)??[])],
+  }]:[]);
+  return sectorAccess({parkings,lines},selection);
+}

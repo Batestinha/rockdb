@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import {join} from 'node:path';
+import {ORIGIN,BASELINE,save} from './core.mjs';
+import {api,poll,screenshot,verifyBuild} from './browser.mjs';
+import {stackPerformance} from './map-performance.mjs';
+/** Read-only real records in both production applications; no API substitutes. */
+export async function stackParity(ctx){
+ if(ctx.project.browser==='chromium')await stackPerformance(ctx);
+ const {page}=ctx,baseline=await api(page,'/api/v1/explorer/detail?'+new URLSearchParams({id:BASELINE}));
+ const [lng,lat]=baseline.geometry.coordinates;let sector=baseline;
+ for(let n=0;sector.kind!=='SECTOR'&&sector.parentId&&n<34;n++)sector=await api(page,'/api/v1/explorer/detail?'+new URLSearchParams({id:sector.parentId}));
+ assert.equal(sector.kind,'SECTOR','Baseline sector is required');
+ const report={apps:[]};
+ try{for(const app of ['rockdb','rockdev']){
+  ctx.phase=app+'-parity';const origin=app==='rockdb'?ORIGIN:'https://rockdev.topomare.de';
+  const target=(item,tab='overview',zoom=15)=>app==='rockdb'?origin+'/?'+new URLSearchParams({view:'map',...(item?{selected:item.id}:{}),tab,lng:String(lng),lat:String(lat),zoom:String(zoom)}):origin+'/?'+new URLSearchParams({view:'map',...(item?{place:item.subjectId}:{}),tab,map:[lng,lat,zoom,0].join(',')});
+  await page.goto(target(null,'overview',6),{waitUntil:'domcontentloaded'});
+  await poll(async()=>{if(await page.locator('canvas.maplibregl-canvas').count())return true;const link=page.locator('a[href*="/platform-api/v1/auth/login"]').first();if(await link.isVisible())await link.click();return false;},'Application shared session unavailable',{timeout:60000});
+  await verifyBuild(page,app==='rockdev'?ctx.proof.rockdev:ctx.proof,origin);
+  await page.waitForTimeout(1200);assert.equal(await page.locator('.rockexplorer-parking-marker').count(),0,'Collapsed containers leaked parking');
+  await screenshot(ctx,app+'-parity-country');
+  await page.goto(target(sector),{waitUntil:'domcontentloaded'});
+  await page.locator('.rockexplorer-parking-marker').first().waitFor();
+  const parkingCount=await page.locator('.rockexplorer-parking-marker').count();assert(parkingCount>0);
+  await screenshot(ctx,app+'-parity-sector');
+  await page.goto(target(baseline,'media',17),{waitUntil:'domcontentloaded'});
+  const cards=page.locator('.rockexplorer-topo-card');await cards.first().waitFor();
+  await poll(()=>page.locator('.rockexplorer-topo img').evaluateAll(images=>images.length>0&&images.every(i=>i.complete&&i.naturalWidth>0)),'Annotated photos did not decode',{timeout:45000});
+  await poll(()=>page.locator('.rockexplorer-problem').count().then(n=>n>0),'Topo problems missing from shared cards');
+  const host=page.locator('.explorer-panel-host:visible');
+  const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn,.rockexplorer-topo-card .ant-tag')].filter(n=>n.getBoundingClientRect().width&&n.scrollWidth>n.clientWidth+2).map(n=>({class:n.className,width:n.clientWidth,scroll:n.scrollWidth})));
+  assert.deepEqual(overflow,[],'Shared media layout overflowed its panel');
+  const sections=await page.getByRole('navigation',{name:'Place sections',exact:true}).getByRole('button').allTextContents();
+  assert(sections.includes('Overview')&&sections.includes('Photos & Topos'));
+  await cards.first().scrollIntoViewIfNeeded();await screenshot(ctx,app+'-parity-topo');
+  await host.evaluate(e=>e.scrollTop=e.scrollHeight);await screenshot(ctx,app+'-parity-problems');
+  if(ctx.project.mobile){const handle=host.locator('.explorer-panel-resize-handle');await handle.focus();await handle.press('ArrowUp');await poll(()=>host.getAttribute('data-sheet-detent').then(v=>v==='near-full'),'Mobile sheet failed to expand');}
+  else await host.getByRole('button',{name:'Expand workspace',exact:true}).click();
+  await host.evaluate(e=>e.scrollTop=0);await screenshot(ctx,app+'-parity-expanded');
+  const cardCount=await cards.count(),problems=await page.locator('.rockexplorer-problem').count();
+  await host.getByRole('button',{name:'Close selection',exact:true}).click();await host.waitFor({state:'hidden'});
+  assert.equal(await page.locator('.rockexplorer-parking-marker').count(),0);
+  await page.locator('.rockexplorer-views-nav:visible').getByRole('button',{name:'List',exact:true}).click();
+  const list=page.getByRole('region',{name:'List places, photos, problems and candidates',exact:true}).first();await list.waitFor();
+  for(const mode of ['Tree','Flat']){await list.getByText(mode,{exact:true}).click();await poll(()=>list.locator('[data-node-id],.explorer-inventory-mobile-card,.explorer-inventory-desktop-table').count().then(n=>n>0),'List did not render');await screenshot(ctx,app+'-parity-list-'+mode.toLowerCase());}
+  report.apps.push({app,parkingCount,cardCount,problems,sections,overflow,passed:true});
+ }}finally{await save(join(ctx.output,'stack-parity.json'),report);await page.goto(ORIGIN,{waitUntil:'domcontentloaded'});await page.locator('canvas.maplibregl-canvas').waitFor();}
+}

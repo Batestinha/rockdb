@@ -1,11 +1,11 @@
-import {ExplorerCharacteristics,ExplorerRelated} from './ExplorerDetails.js';
+import {ExplorerCharacteristics,ExplorerRelated,useExplorerRelated} from './ExplorerDetails.js';
 import {getPreferences} from './workspace-preferences.js';
 import {useGeographicSearch} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,TopoCard,ProblemDetails,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
-import {ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {AppShell,type BrowserSession} from '@topomare/rockdb-web-ui';
 import {Alert,Breadcrumb,Button,Checkbox,Collapse,Descriptions,Drawer,Empty,Input,List,Pagination,Segmented,Select,Space,Tag,Typography} from 'antd';
 import {ChevronRight,Download,FolderTree,List as ListIcon,Map as MapIcon,MapPin,Mountain,Search,X} from 'lucide-react';
@@ -37,7 +37,7 @@ export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerIt
     hasChildren:item.hasChildren??!['PROBLEM','PARKING','APPROACH'].includes(item.kind),matched:true,
     badges:[{label:sourceLabel(item.source)},{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):stageLabel(item)}]};
 }
-function ExplorerMedia({item,snapshot,onSelect}:{item:ExplorerItemV1;snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void}){
+function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;related:readonly ExplorerItemV1[];snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void}){
   const [retry,setRetry]=useState(0);
   const media=orderedExplorerMedia(item.media),topos=media.filter(m=>m.kind==='TOPO'),photos=media.filter(m=>m.kind==='PHOTO');
   const render=(m:ExplorerItemV1['media'][number])=>{
@@ -45,17 +45,22 @@ function ExplorerMedia({item,snapshot,onSelect}:{item:ExplorerItemV1;snapshot?:O
     const url=saved&&m.status==='READY'&&m.sha256?(snapshot?.mediaUrls?.[m.sha256]??`/api/v1/explorer/media/${m.sha256}`):undefined;
     const presentations=item.details.topoPresentations as Record<string,unknown>|undefined;
     const states=item.details.topoStates as Record<string,unknown>|undefined;
-    return <div key={m.id}>{!saved?<Alert type="info" message={t('This photo was not included in the download.')}/>:
+    const presentation=presentationForMedia(m,presentations?.[m.id]);
+    const problems=presentation?.routes.flatMap(route=>{const problem=related.find(p=>p.kind==='PROBLEM'&&p.subjectId===route.problemId);if(!problem)return [];
+      const characteristics=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
+      return [<ProblemDetails key={problem.id} id={problem.subjectId} name={problem.name} number={route.number} color={route.color}
+        grade={route.grade} description={problem.description} characteristics={characteristics.success?characteristics.data:[]}
+        onOpen={()=>onSelect(problem.id)}/>];});
+    return <TopoCard key={m.id} attribution={m.attribution} problems={problems?.length?problems:undefined} preview={<>{!saved?<Alert type="info" message={t('This photo was not included in the download.')}/>:
       m.kind==='TOPO'?<TopoViewer key={`${m.id}:${retry}`} url={url} alt={`${item.name} · ${t('Topo')}`}
-        onProblem={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} presentation={presentationForMedia(m,presentations?.[m.id])} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
+        onProblem={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} presentation={presentation} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
         error={states?.[m.id]==='EMPTY'?t('No route line is visible yet.'):undefined} onRetry={()=>setRetry(n=>n+1)}/>:
-      url?<ExplorerPhoto src={url} alt={`${item.name} · ${t('Original photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}
-      <small>{m.attribution}</small></div>;
+      url?<ExplorerPhoto src={url} alt={`${item.name} · ${t('Original photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}</>}/>;
   };
-  return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><Space direction="vertical" style={{width:'100%'}}>
+  return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><MediaGroups expanded groups={[{id:item.id,name:item.name,count:topos.length||photos.length,content:<div className="site-detail-stack" style={{display:'grid',gap:16}}>
     {topos.map(render)}{!topos.length&&photos.length?<Alert type="info" message={t('No annotated topo is available yet.')}/>:null}
     {photos.length?<Collapse items={[{key:'originals',label:t('Original photos'),children:<Space direction="vertical">{photos.map(render)}</Space>}]}/>:null}
-  </Space></ExplorerProvider>;
+  </div>}]} /></ExplorerProvider>;
 }
 function readCamera(){
   const p=new URLSearchParams(location.search),lng=Number(p.get('lng')),lat=Number(p.get('lat')),zoom=Number(p.get('zoom'));
@@ -68,6 +73,11 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     [error,setError]=useState(''),[filtersOpen,setFiltersOpen]=useState(false),[inspectionOpen,setInspectionOpen]=useState(false),[searchOpen,setSearchOpen]=useState(Boolean(state.q)),[geographicSelection,setGeographicSelection]=useState<GeographicEntry>(),[mapError,setMapError]=useState(''),[manifestError,setManifestError]=useState(''),[appearance,setAppearance]=useState<MapAppearance>(offlineSnapshot?.appearance??readAppearance()),
     [bounds,setBounds]=useState<number[]>([]),[filterBounds,setFilterBounds]=useState<number[]|null>(()=>{const q=new URLSearchParams(location.search).get('bounds')?.split(',').map(Number);return q?.length===4&&q.every(Number.isFinite)&&q[0]!<q[2]!&&q[1]!<q[3]!?q:null;}),[downloads,setDownloads]=useState(false),[refresh,setRefresh]=useState(0);
   const camera=useRef(readCamera()),offline=Boolean(offlineSnapshot);
+  const related=useExplorerRelated(selected,offlineSnapshot?.items);
+  const [highlightedChild,setHighlightedChild]=useState<ExplorerItemV1>();
+  useEffect(()=>setHighlightedChild(undefined),[selected?.id]);
+  const [placeTab,setPlaceTab]=useState(()=>new URLSearchParams(location.search).get('tab')??'overview');
+  useEffect(()=>{if(selected&&placeTab==='access'&&selected.kind!=='SECTOR'||selected&&placeTab==='media'&&!['BOULDER','SECTOR'].includes(selected.kind))setPlaceTab('overview');},[selected?.id,selected?.kind]);
   const patch=(p:Partial<State>)=>setState(s=>({...s,...p,...(!('offset' in p)&&!('selected' in p)?{offset:0}:{})}));
   useEffect(()=>{const q=new URLSearchParams();for(const [key,value] of Object.entries(state))if(value!==''&&value!==0)q.set(key,String(value));if(filterBounds)q.set('bounds',filterBounds.join(','));
     if(camera.current){q.set('lng',camera.current.lng.toFixed(5));q.set('lat',camera.current.lat.toFixed(5));q.set('zoom',camera.current.zoom.toFixed(2));}
@@ -115,15 +125,15 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     void detail(state.parent,c.signal).then(item=>{if(item&&!c.signal.aborted){setPendingChildren(explorerListNode(item,[]));patch({parent:'',view:'list',mode:'TREE'});}}).catch(()=>undefined);
     return()=>c.abort();
   },[state.parent,offlineSnapshot]);
-  type PanelEntry={id:string;search:boolean;name?:string};
+  type PanelEntry={id:string;search:boolean;name?:string;tab:string};
   const [panelStack,setPanelStack]=useState<PanelEntry[]>([]);
   const [closeInspectionRevision,setCloseInspectionRevision]=useState(0);
   const closeSelection=()=>{setCloseInspectionRevision(n=>n+1);setPanelStack([]);setSearchOpen(false);setInspectionOpen(false);patch({selected:''});};
   const select=(id:string)=>{
-    setPanelStack(stack=>pushPanelSnapshot(stack,{id:state.selected,search:searchOpen,...(selected?.name?{name:selected.name}:{})},searchOpen?'search':state.selected||undefined,id));
+    setPanelStack(stack=>pushPanelSnapshot(stack,{id:state.selected,search:searchOpen,tab:placeTab,...(selected?.name?{name:selected.name}:{})},searchOpen?'search':state.selected||undefined,id));
     setSearchOpen(false);setInspectionOpen(false);patch({selected:id});
   };
-  const backPanel=()=>{const previous=panelStack.at(-1);if(!previous)return;setPanelStack(stack=>stack.slice(0,-1));setSearchOpen(previous.search);setInspectionOpen(false);patch({selected:previous.id});};
+  const backPanel=()=>{const previous=panelStack.at(-1);if(!previous)return;setPanelStack(stack=>stack.slice(0,-1));setSearchOpen(previous.search);setInspectionOpen(false);setPlaceTab(previous.tab);patch({selected:previous.id});};
   const panelBack=panelStack.length?{label:panelStack.at(-1)?.search?t('Back to results'):t('Previous object'),onBack:backPanel}:undefined;
 
   const setMobile=(view:'MAP'|'LIST')=>patch({view:view==='MAP'?'map':'list'});
@@ -138,11 +148,11 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry} selectedId={state.selected}
           mode={state.mode==='TREE'?'tree':'flat'} sort={state.sort==='UPDATED'?'last-edit':state.sort==='GRADE'?'grade':'path'}
           onMode={mode=>patch({mode:mode==='tree'?'TREE':'FLAT',parent:''})} onSort={sort=>patch({sort:sort==='last-edit'?'UPDATED':sort==='grade'?'GRADE':'NAME'})}
-          onOpen={node=>select(node.id)} onShowMap={id=>{select(id);setMobile('MAP');}} onShowMedia={select}
+          onOpen={node=>select(node.id)} onShowMap={id=>{select(id);setMobile('MAP');}} onShowMedia={id=>{setPlaceTab('media');select(id);}}
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
           {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>
       </section></>}
-      map={<><ExplorerMap closeInspectionRevision={closeInspectionRevision} items={mapItems} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
+      map={<><ExplorerMap highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<ExplorerPanelHost open={Boolean(selected||inspectionOpen||searchOpen&&state.view==='map')} onClose={closeSelection}/>} />
     {error?<Alert className="explorer-request-error" type="warning" message={error} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
@@ -154,23 +164,28 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       </Space>
     </Drawer>
     <WorkspacePanel title={t('Search results')} open={searchOpen&&state.view==='map'} onClose={()=>setSearchOpen(false)}>
-      <ListView nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry} mode="flat" sort="path" onMode={()=>{}} onSort={()=>{}} onOpen={node=>select(node.id)} onShowMap={select} onShowMedia={select}/>
+      <ListView nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry} mode="flat" sort="path" onMode={()=>{}} onSort={()=>{}} onOpen={node=>select(node.id)} onShowMap={select} onShowMedia={id=>{setPlaceTab('media');select(id);}}/>
       <GeographicResults group={geography.group} loading={geography.loading} onRetry={geography.retry} onSelect={entry=>{patch({selected:''});setGeographicSelection(entry);setSearchOpen(false);}} footer={geography.next?<Button onClick={geography.more}>{t('More results')}</Button>:null}/>
     </WorkspacePanel>
     <WorkspacePanel title={selected?.name??t('Place details')} open={Boolean(selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
-      {selected?<Space direction="vertical" size="large" style={{width:'100%'}}><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
-        {selected.parentId?<Button type="link" onClick={()=>select(selected.parentId!)}>{t('View parent place')}</Button>:null}
+      {selected?<PlaceDetailContent>
+        <PlaceBreadcrumb ancestors={(selected.path??[]).filter(p=>p.id!==selected.id).map(p=>({placeId:p.id,name:p.name}))} current={selected.name} onSelect={select}/>
+        {selected.kind!=='BOULDER'?<PlaceChildList children={related.items.filter(i=>i.parentId===selected.id).map(i=>({...i,placeId:i.id}))} onSelect={select} onHighlight={setHighlightedChild}/>:null}
+        <PlaceSections kind={selected.kind} active={placeTab} onChange={setPlaceTab}/>
+        {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{selected.description||t('Not recorded')}</Typography.Paragraph></section>
         <ExplorerCharacteristics item={selected}/>
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
-        {selected.hasChildren?<Button onClick={()=>{setPendingChildren(explorerListNode(selected,[]));patch({mode:'TREE',parent:''});setMobile('LIST');}}>{t('Explore children')}</Button>:null}
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
         <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
-        <ExplorerMedia item={selected} snapshot={offlineSnapshot} onSelect={select}/>
-        <ExplorerRelated key={selected.id} item={selected} onSelect={select} offlineItems={offlineSnapshot?.items}/>
+
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>
-      </Space>:null}
+        </>:null}
+        {placeTab==='media'?<>{selected.kind==='BOULDER'?<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>:null}
+          {related.items.filter(i=>i.kind==='BOULDER').map(item=><ExplorerMedia key={item.id} item={item} related={mapItems} snapshot={offlineSnapshot} onSelect={select}/>)}</>:null}
+        {placeTab==='access'||placeTab==='overview'?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select}/>:null}
+      </PlaceDetailContent>:null}
     </WorkspacePanel>
     <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline}/>
   </AppShell></div></PanelBackContext.Provider></ExplorerProvider>;

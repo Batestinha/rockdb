@@ -427,5 +427,19 @@
   "Include geographic search (up to 500 km²)": "Incluir pesquisa geográfica (até 500 km²)",
   "Include offline navigation": "Incluir navegação offline",
   "Details unavailable offline": "Detalhes indisponíveis offline",
-  "Geological context unavailable": "Contexto geológico indisponível"
+  "Geological context unavailable": "Contexto geológico indisponível",
+  "Overview": "Visão geral",
+  "Photos & Topos": "Fotografias e topos",
+  "Access & approach": "Acesso e aproximação",
+  "Place sections": "Secções do local",
+  "Place hierarchy": "Hierarquia do local",
+  "Places inside": "Locais dentro",
+  "{count} photos": "{count} fotografias",
+  "Regions": "Regiões",
+  "Areas": "Áreas",
+  "Sectors": "Setores",
+  "Scouting areas": "Áreas de prospeção",
+  "Boulders": "Blocos",
+  "Show fewer": "Mostrar menos",
+  "Show all {count}": "Mostrar todos ({count})"
 }

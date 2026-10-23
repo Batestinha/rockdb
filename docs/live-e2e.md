@@ -157,3 +157,9 @@ one color. The retained composition snapshot is recorded only as a diagnostic:
 that snapshot is intentionally not redrawn for later tile arrival or every pan,
 and therefore cannot measure current visible-map readiness. Earlier runs using
 that snapshot may contain false readiness timeouts and are retained as evidence.
+
+The `stack-parity` case uses current shared explorer controls in both apps. It
+checks real Bloco dos Amores annotated media, problem text, narrow panel overflow,
+mobile expansion, tree/flat lists and sector-owned parking. Chromium also records
+startup/pan timings; Firefox runs the read-only UI checks without repeating load
+ramps. This case does not use the older legacy-drawer journey selectors.
