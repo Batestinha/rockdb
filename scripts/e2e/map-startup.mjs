@@ -19,8 +19,8 @@ export async function mapStartup(ctx){
   const tileStart=ctx.network.length;
   const target=ORIGIN+'/?view=map&mode=FLAT&lng=-9.10&lat=38.44&zoom=12';
   const ready=async()=>{
-    await page.locator('.rockexplorer-map-composition[hidden]').waitFor({state:'attached',timeout:120000});
     await poll(()=>ctx.network.slice(tileStart).some(n=>n.status===200&&n.path.startsWith('/api/v1/explorer/tiles/portugal-vector/')),'No real basemap tile returned',{timeout:120000});
+    await page.locator('.rockexplorer-map-composition[hidden]').waitFor({state:'attached',timeout:120000});
     const pixels=await page.locator('.rockexplorer-map-composition-frame').evaluate(canvas=>{
       const {width,height}=canvas;const data=canvas.getContext('2d').getImageData(0,0,width,height).data,colors=new Map();let samples=0;
       for(let y=0;y<height;y+=Math.max(1,Math.floor(height/64)))for(let x=0;x<width;x+=Math.max(1,Math.floor(width/64))){
@@ -52,8 +52,10 @@ export async function mapStartup(ctx){
     assert.equal(await error.isVisible(),true,'A successful places request must not clear a manifest failure');
     assert.equal(await page.getByText('Map layers are loading. Places remain available in the list.',{exact:true}).count(),0);
     await ctx.context.unroute(pattern,abort);ctx.expectedFault=null;
-    const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/explorer/maps'&&r.status()===200);
-    await error.getByRole('button',{name:'Retry',exact:true}).click();await response;
+    await Promise.all([
+      page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/explorer/maps'&&r.status()===200),
+      error.getByRole('button',{name:'Retry',exact:true}).click(),
+    ]);
     await error.waitFor({state:'hidden'});await ready();await screenshot(ctx,'map-recovered');
   }finally{await ctx.context.unroute(pattern,abort);ctx.expectedFault=null;}
   ctx.report.mapBoundary={sources:maps.sources.length,parkings:parkings.records.length,trails:trails.records.length,geographicResults:search.entries.length,navigationDatasets:navigation.length,recovered:true};
