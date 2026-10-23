@@ -191,7 +191,9 @@ authorization before reading the cache. Partial tiles and failures are never
 cached. Duplicate reads coalesce; the basemap admits four upstream reads, 64 unique
 pending tiles and 256 subscribers. Imagery has two separate upstream slots, 32
 pending tiles and 128 subscribers so a stalled photo provider cannot block the
-basemap. The 32 MiB budget is split 24/8 MiB between them. Queued work expires after ten seconds,
+basemap. The 32 MiB budget is split 24/8 MiB between them. Outgoing responses,
+including cache hits, hold at most 16 MiB across 128 writes; clients that stop
+draining are disconnected after 20 seconds. Queued work expires after ten seconds,
 reads after twenty seconds, and abandoned requests release their work. Saturation
 returns a retryable 429 instead of growing memory or upstream concurrency.
 

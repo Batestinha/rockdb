@@ -7,6 +7,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {ProjectionError} from './rockdev-projection-service.js';
 import {readBoundedResponseBytes} from './bounded-response.js';
 import {ExplorerTileCache,TILE_LIMITS} from './explorer-tile-cache.js';
+import {TileResponseBudget} from './tile-response-budget.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u),Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.maps-2d-provider.v1'),revision:z.union([z.string(),z.number()]),
   sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
@@ -88,6 +89,7 @@ export class ExplorerProvider {
   }
 }
 export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerProvider,authorize:(request:FastifyRequest)=>Promise<unknown>){
+  const tileResponses=new TileResponseBudget();
   registerExplorerTools(server,provider,authorize);
   server.get('/v1/explorer/maps',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.manifest());});
   server.get('/v1/explorer/tiles/:id/:revision/:z/:x/:y',async(request,reply)=>{
@@ -96,7 +98,9 @@ export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerP
     const controller=new AbortController(),closed=()=>{if(!reply.raw.writableFinished)controller.abort();};reply.raw.on('close',closed);
     let tile;try{tile=await provider.tile(`${p.id}/${p.revision}/${p.z}/${p.x}/${p.y}`,controller.signal);}finally{reply.raw.off('close',closed);}
     if(!tile)return reply.header('cache-control','private, no-store').code(204).send();
-    return reply.header('cache-control','private, no-store').header('x-rockdev-imagery',tile.complete?'complete':'partial').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);
+    const release=tileResponses.retain(reply.raw,tile.bytes.length);
+    try{return reply.header('cache-control','private, no-store').header('x-rockdev-imagery',tile.complete?'complete':'partial').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);}
+    catch(error){release();throw error;}
   });
   server.get('/v1/explorer/media/:sha256',async(request,reply)=>{await authorize(request);const sha=Hash.parse((request.params as {sha256:string}).sha256),media=await provider.mediaBytes(sha);
     return reply.header('cache-control','private, no-store').header('x-content-sha256',sha).header('content-length',media.bytes.length).type(media.type).send(media.bytes);
