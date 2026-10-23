@@ -36,7 +36,8 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
       const screenshot=await page.screenshot({type:'png',timeout:5000,clip:{x:box.x+box.width*.2,y:box.y+box.height*.3,width:box.width*.6,height:box.height*.5},
         style:'.maplibregl-marker{visibility:hidden!important}'});
       const pixels=await page.evaluate(async base64=>{
-        const bitmap=await createImageBitmap(await (await fetch('data:image/png;base64,'+base64)).blob());
+        const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+        const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
         const canvas=new OffscreenCanvas(64,64),context=canvas.getContext('2d',{willReadFrequently:true});
         context.drawImage(bitmap,0,0,64,64);bitmap.close();
         const data=context.getImageData(0,0,64,64).data,colors=new Map();
