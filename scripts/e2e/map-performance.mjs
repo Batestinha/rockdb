@@ -22,10 +22,25 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
       const [start,end]=range.slice(6).split('-').map(Number);if(end>=start&&end-start<4*1024**2)reads.set(url.pathname+'|'+range,{path:url.pathname,range});
     }
   };page.on('response',collect);
-  await page.addInitScript(()=>{performance.setResourceTimingBufferSize(5000);});
+  await page.addInitScript(()=>{
+    performance.setResourceTimingBufferSize(5000);
+    const marks={canvasMs:null,compositionReadyMs:null};
+    window.mapBenchmarkReadiness=marks;
+    const observe=()=>{
+      if(marks.canvasMs===null&&document.querySelector('canvas.maplibregl-canvas'))marks.canvasMs=performance.now();
+      if(marks.compositionReadyMs===null&&document.querySelector('.rockexplorer-map-composition[hidden]')){
+        marks.compositionReadyMs=performance.now();observer.disconnect();
+      }
+    };
+    const observer=new MutationObserver(observe);
+    observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
+  });
   if(ctx.project.browser==='chromium'){
     const cdp=await ctx.context.newCDPSession(page);await cdp.send('Network.clearBrowserCache');await cdp.detach();
   }
+  // Finish the authentication navigation before starting another map. Otherwise
+  // its worker startup, style loads and profiler setup contaminate the fresh run.
+  await page.goto('about:blank');
   const ready=async()=>{
     // The retained composition snapshot is deliberately not refreshed for every
     // tile/viewport update. Measure the visible canvas, not that historical frame.
@@ -53,9 +68,11 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
     throw new Error('Visible map pixels did not meet the readiness budget');
   };
   const measure=async(name,action)=>{
-    const start=Date.now(),networkStart=ctx.network.length,timingStart=timings.length;
-    const cdp=startupOnly&&name==='fresh-document-new-viewport'&&ctx.project.browser==='chromium'?await ctx.context.newCDPSession(page):null;
+    // Profiling is diagnostic and opt-in: do not include its startup overhead in
+    // navigation timing, or run it during ordinary performance qualification.
+    const cdp=process.env.ROCKDB_E2E_PROFILE_STARTUP==='1'&&name==='fresh-document-new-viewport'&&ctx.project.browser==='chromium'?await ctx.context.newCDPSession(page):null;
     if(cdp){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
+    const start=Date.now(),networkStart=ctx.network.length,timingStart=timings.length;
     await action();let readyError,visiblePixels;try{visiblePixels=await ready();}catch(error){readyError=String(error.message);}
     const visibleMs=readyError?null:Date.now()-start;
     if(cdp){
@@ -69,7 +86,7 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
     const requests=ctx.network.slice(networkStart).filter(n=>n.origin===origin),tiles=entries.filter(e=>e.path.includes('/tiles/')||e.path.includes('/map-tiles/')||e.path.endsWith('.pmtiles'));
     const item={name,visibleMs,visiblePixels,readyError,elapsedMs:Date.now()-start,requests:requests.length,tileRequests:tiles.length,tileP50Ms:percentile(tiles.map(e=>e.durationMs),.5),tileP95Ms:percentile(tiles.map(e=>e.durationMs),.95),transferBytes:entries.reduce((sum,e)=>sum+e.bytes,0),errors:requests.filter(e=>e.status>=400),entries};
     item.requestTimings=timings.slice(timingStart).map(t=>({...t,startMs:Math.round(t.start-start)}));
-    item.document=await page.evaluate(()=>({navigation:performance.getEntriesByType('navigation').map(e=>({domMs:e.domContentLoadedEventEnd,loadMs:e.loadEventEnd})),paint:performance.getEntriesByType('paint').map(e=>({name:e.name,ms:e.startTime}))}));
+    item.document=await page.evaluate(()=>({map:window.mapBenchmarkReadiness,navigation:performance.getEntriesByType('navigation').map(e=>({domMs:e.domContentLoadedEventEnd,loadMs:e.loadEventEnd})),paint:performance.getEntriesByType('paint').map(e=>({name:e.name,ms:e.startTime}))}));
     result.loads.push(item);await persist();console.log(JSON.stringify({app,benchmark:name,visibleMs,tileP95Ms:item.tileP95Ms,requests:item.requests}));
     await screenshot(ctx,app+'-performance-'+name);
   };
