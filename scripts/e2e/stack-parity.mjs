@@ -5,7 +5,7 @@ import {api,poll,screenshot,verifyBuild} from './browser.mjs';
 import {stackPerformance} from './map-performance.mjs';
 /** Read-only real records in both production applications; no API substitutes. */
 export async function stackParity(ctx){
- if(ctx.project.browser==='chromium')await stackPerformance(ctx);
+ if(ctx.caseName==='stack-parity'&&ctx.project.browser==='chromium')await stackPerformance(ctx);
  const {page}=ctx,baseline=await api(page,'/api/v1/explorer/detail?'+new URLSearchParams({id:BASELINE}));
  const [lng,lat]=baseline.geometry.coordinates;let sector=baseline;
  for(let n=0;sector.kind!=='SECTOR'&&sector.parentId&&n<34;n++)sector=await api(page,'/api/v1/explorer/detail?'+new URLSearchParams({id:sector.parentId}));
@@ -30,6 +30,9 @@ export async function stackParity(ctx){
   const host=page.locator('.explorer-panel-host:visible');
   const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn,.rockexplorer-topo-card .ant-tag')].filter(n=>n.getBoundingClientRect().width&&n.scrollWidth>n.clientWidth+2).map(n=>({class:n.className,width:n.clientWidth,scroll:n.scrollWidth})));
   assert.deepEqual(overflow,[],'Shared media layout overflowed its panel');
+  const panel=await host.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,children:[...e.querySelectorAll('*')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:String(n.className),text:n.textContent?.slice(0,100),width:n.clientWidth,scroll:n.scrollWidth}))}));
+  await save(join(ctx.output,app+'-panel-layout.json'),panel);
+  assert(panel.scroll<=panel.width+2,'Entire panel overflows: '+JSON.stringify(panel));
   const sections=await page.getByRole('navigation',{name:'Place sections',exact:true}).getByRole('button').allTextContents();
   assert(sections.includes('Overview')&&sections.includes('Photos & Topos'));
   await cards.first().scrollIntoViewIfNeeded();await screenshot(ctx,app+'-parity-topo');
