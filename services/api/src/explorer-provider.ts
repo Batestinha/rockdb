@@ -1,5 +1,7 @@
+import {registerExplorerTools} from './explorer-tools.js';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
+import {NavigationDatasetSchema} from '@topomare/rockdb-contracts';
 import type {DatabasePool} from './database.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {ProjectionError} from './rockdev-projection-service.js';
@@ -7,7 +9,7 @@ import {readBoundedResponseBytes} from './bounded-response.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u),Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.maps-2d-provider.v1'),revision:z.union([z.string(),z.number()]),
   sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
-    tileSize:z.number(),encoding:z.string().optional(),sourceLayer:z.string().optional(),vectorSchema:z.string().max(200).optional(),outdoorContract:z.string().max(200).optional(),labelSchema:z.string().max(200).optional(),labelMetadata:z.object({name:z.string().max(200),description:z.string().max(100),vector_layers:z.array(z.object({id:z.enum(['label_points','label_lines'])}).strict()).max(2)}).strict().optional(),attribution:z.string().max(2000),coverage:z.unknown(),offlineAllowed:z.boolean(),rights:z.unknown().optional()}).strict()).max(100)}).strict();
+    tileSize:z.number(),encoding:z.string().optional(),resolutionClass:z.enum(['BASE','DETAIL','RENDER']).optional(),nativeResolutionMetres:z.number().positive().optional(),terrainPurpose:z.enum(['ANALYSIS','VISUALIZATION','BOTH']).optional(),sourceLayer:z.string().optional(),vectorSchema:z.string().max(200).optional(),outdoorContract:z.string().max(200).optional(),labelSchema:z.string().max(200).optional(),labelMetadata:z.object({name:z.string().max(200),description:z.string().max(100),vector_layers:z.array(z.object({id:z.enum(['label_points','label_lines'])}).strict()).max(2)}).strict().optional(),attribution:z.string().max(2000),coverage:z.unknown(),offlineAllowed:z.boolean(),rights:z.unknown().optional()}).strict()).max(100)}).strict();
 export class ExplorerProvider {
   private mediaReads=0;
   private readonly mediaWaiters:Array<()=>void>=[];
@@ -23,8 +25,17 @@ export class ExplorerProvider {
     }else this.mediaReads++;
     try{return await read();}finally{const next=this.mediaWaiters.shift();if(next)next();else this.mediaReads--;}
   }
-  private async source(path:string){const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{headers:{authorization:`Bearer ${this.token}`},redirect:'error',signal:AbortSignal.timeout(60000)});
-    if(!response.ok){await response.body?.cancel();throw new ProjectionError('explorer_provider_unavailable',response.status===404?404:503);}return response;}
+  private async source(path:string,body?:unknown){const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{authorization:`Bearer ${this.token}`,...(body===undefined?{}:{'content-type':'application/json'})},redirect:'error',signal:AbortSignal.timeout(60000)});
+    if(!response.ok){await response.body?.cancel();throw new ProjectionError('explorer_provider_unavailable',[400,401,403,404,422,429].includes(response.status)?response.status:503);}return response;}
+  async tool(path:string,body?:unknown){const response=await this.source('tools/'+path,body);return JSON.parse(Buffer.from(await readBoundedResponseBytes(response,path.startsWith('search-region?')?32*1024**2:4*1024**2)).toString('utf8')) as unknown;}
+  async navigationDatasets(){const response=await this.source('navigation');return NavigationDatasetSchema.array().max(128).parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(response,4*1024**2)).toString('utf8')));}
+  async navigationAsset(sha:string,index:number){
+    const dataset=(await this.navigationDatasets()).find(d=>d.bundle.sha256===sha),asset=dataset?.assets[index];
+    if(!asset)throw new ProjectionError('navigation_asset_unavailable',404);
+    const response=await this.source('navigation/'+sha+'/'+index),bytes=Buffer.from(await readBoundedResponseBytes(response,asset.byteSize));
+    if(bytes.length!==asset.byteSize||createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw new ProjectionError('navigation_asset_integrity',503);
+    return {bytes,sha:asset.sha256};
+  }
   async manifest(){const r=await this.source('manifest');return MapProviderManifest.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(r,1024*1024)).toString('utf8')));}
   async tile(path:string){const response=await this.source('tiles/'+path);if(response.status===204)return null;
     const bytes=Buffer.from(await readBoundedResponseBytes(response,8*1024*1024)),sha=createHash('sha256').update(bytes).digest('hex');
@@ -64,6 +75,7 @@ export class ExplorerProvider {
   }
 }
 export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerProvider,authorize:(request:FastifyRequest)=>Promise<unknown>){
+  registerExplorerTools(server,provider,authorize);
   server.get('/v1/explorer/maps',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.manifest());});
   server.get('/v1/explorer/tiles/:id/:revision/:z/:x/:y',async(request,reply)=>{
     await authorize(request);const p=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);

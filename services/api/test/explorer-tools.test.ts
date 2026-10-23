@@ -1,0 +1,28 @@
+import Fastify from 'fastify';
+import {describe,it,expect,vi} from 'vitest';
+import {z} from 'zod';
+import {registerExplorerTools} from '../src/explorer-tools.js';
+describe('catalog geographic tool boundary',()=>{
+ it('authorizes before parsing or forwarding every tool and immutable download',async()=>{
+  const server=Fastify(),tool=vi.fn(),navigationDatasets=vi.fn(),navigationAsset=vi.fn(),authorize=vi.fn(async()=>{throw Object.assign(Error('denied'),{statusCode:403});});
+  registerExplorerTools(server,{tool,navigationDatasets,navigationAsset},authorize);
+  try{
+   for(const [method,url] of [['GET','tools'],['GET','search?q=beach'],['GET','search-region'],['GET','navigation'],['GET','navigation/bad/0'],['POST','route'],['POST','inspect/icnf']] as const)
+    expect((await server.inject({method,url:'/v1/explorer/'+url,...(method==='POST'?{payload:{}}:{})})).statusCode).toBe(403);
+   expect(authorize).toHaveBeenCalledTimes(7);expect(tool).not.toHaveBeenCalled();expect(navigationDatasets).not.toHaveBeenCalled();expect(navigationAsset).not.toHaveBeenCalled();
+  }finally{await server.close();}
+ });
+ it('allows only bounded geographic inputs and validates producer responses',async()=>{
+  const server=Fastify(),tool=vi.fn().mockResolvedValue({state:'READY',entries:[],nextCursor:null,snapshot:null,message:null,coverage:'PORTUGAL'});
+  server.setErrorHandler((e,_r,reply)=>reply.code(e instanceof z.ZodError?400:e.statusCode??500).send({error:'rejected'}));
+  registerExplorerTools(server,{tool,navigationDatasets:vi.fn(),navigationAsset:vi.fn()},async()=>({}));
+  try{
+   const ok=await server.inject({url:'/v1/explorer/search?q=beach&limit=10'});expect(ok.statusCode).toBe(200);expect(ok.headers['cache-control']).toBe('private, no-store');
+   expect(tool).toHaveBeenCalledWith('search?q=beach&limit=10');tool.mockClear();
+   for(const q of ['q=x&scope=ROCKDEV','q=x&limit=101','q=x&longitude=1','q='+('a'.repeat(241))])expect((await server.inject({url:'/v1/explorer/search?'+q})).statusCode).toBe(400);
+   expect((await server.inject({method:'POST',url:'/v1/explorer/inspect/private',payload:{coordinate:[-9,38]}})).statusCode).toBe(400);expect(tool).not.toHaveBeenCalled();
+   tool.mockResolvedValue({state:'READY',entries:[{origin:'ROCKDEV',place:{name:'private'}}],nextCursor:null,snapshot:null,message:null,coverage:'PORTUGAL'});
+   expect((await server.inject({url:'/v1/explorer/search?q=x'})).statusCode).toBe(400);
+  }finally{await server.close();}
+ });
+});
