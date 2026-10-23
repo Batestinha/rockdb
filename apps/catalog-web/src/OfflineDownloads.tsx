@@ -1,3 +1,4 @@
+import {loadExplorerAccess} from './explorer-access.js';
 import {navigationCovers} from '@topomare/rockexplorer/map/offline-navigation';
 import {navigationAssetUrl,setNavigationPack} from './offline-navigation.js';
 import {useEffect,useState} from 'react';
@@ -5,7 +6,7 @@ import {Alert,Button,Checkbox,Drawer,Empty,Input,List,Progress,Select,Space,Typo
 import {Download,LockKeyhole,Trash2} from 'lucide-react';
 import type {BrowserSession} from '@topomare/rockdb-web-ui';
 import {platformRequest} from '@topomare/rockdb-web-ui';
-import {GeographicOfflineRegionSchema,NavigationDatasetSchema,type GeographicOfflineRegion,type NavigationDataset,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {ExplorerTrailSchema,ExplorerParkingSchema,type ExplorerTrail,type ExplorerParking,GeographicOfflineRegionSchema,NavigationDatasetSchema,type GeographicOfflineRegion,type NavigationDataset,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {planTiles} from '@topomare/rockexplorer/map/primitives';
 import {Explorer} from './Explorer.js';
 import {catalogRequest} from './catalog-request.js';
@@ -13,7 +14,7 @@ import {selectedMapSources,tileUrl,type MapManifest,type MapAppearance} from './
 import {activateOffline,checkDevice,createVault,currentVault,deletePrefix,digest,lockVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type SavedPack,type Vault} from './offline-vault.js';
 import {t} from './i18n.js';
 import {downloadBounds,displayedMinimumZoom} from './offline-coverage.js';
-export type OfflineSnapshot={geography?:GeographicOfflineRegion;navigation?:NavigationDataset[];items:ExplorerItemV1[];maps:MapManifest;revision:string;savedAt:string;appearance?:MapAppearance;coverage?:number[];savedMediaSha256?:string[];mediaUrls?:Record<string,string>};
+export type OfflineSnapshot={trails?:ExplorerTrail[];parkings?:ExplorerParking[];geography?:GeographicOfflineRegion;navigation?:NavigationDataset[];items:ExplorerItemV1[];maps:MapManifest;revision:string;savedAt:string;appearance?:MapAppearance;coverage?:number[];savedMediaSha256?:string[];mediaUrls?:Record<string,string>};
 const encoder=new TextEncoder(),size=(bytes:number)=>`${(bytes/1024/1024).toFixed(1)} MB`;
 export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appearance,offline}:{open:boolean;onClose:()=>void;session:BrowserSession;selected:ExplorerItemV1|null;bounds:number[];maps:MapManifest|null;appearance:MapAppearance;offline:boolean}){
   const [devices,setDevices]=useState<Device[]>([]),[packs,setPacks]=useState<SavedPack[]>([]),[pin,setPin]=useState(''),[photos,setPhotos]=useState(true),[detail,setDetail]=useState(15),
@@ -34,6 +35,11 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
     if(assets.length>12000)throw Error('Choose a smaller area or lower detail');
     if(photos)for(const m of items.flatMap(i=>i.media))if(m.status==='READY'&&m.sha256&&!assets.some(a=>a.sha===m.sha256))assets.push({url:'/api/v1/explorer/media/'+m.sha256,sha:m.sha256,bytes:m.byteSize!});
     const [west,south,east,north]=coverage;
+    const [trails,parkings]=await Promise.all([
+      appearance.rockdevTrails!==false?loadExplorerAccess('trails',coverage.join(','),AbortSignal.timeout(30000)):{records:[],limited:false},
+      appearance.parking!==false?loadExplorerAccess('parkings',coverage.join(','),AbortSignal.timeout(30000)):{records:[],limited:false},
+    ]);
+    if(trails.limited||parkings.limited)throw Error('Choose a smaller area to include all parking and Rockdev trails.');
     const search=geography?GeographicOfflineRegionSchema.parse(await catalogRequest('/v1/explorer/search-region?'+new URLSearchParams({west:String(west),south:String(south),east:String(east),north:String(north)}))):undefined;
     const datasets=navigation?NavigationDatasetSchema.array().max(128).parse(await catalogRequest('/v1/explorer/navigation')).filter(d=>navigationCovers(d,[west!,south!])&&navigationCovers(d,[east!,north!])):[];
     if(navigation&&!datasets.length)throw Error('Navigation data is unavailable for this area. Choose another area or download without navigation.');
@@ -41,7 +47,7 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
     if(routeDataset)for(const [index,asset] of routeDataset.assets.entries())assets.push({url:navigationAssetUrl(routeDataset,index),sha:asset.sha256,bytes:asset.byteSize});
     const bytes=assets.reduce((n,a)=>n+(a.bytes??80000),0);if(bytes>1024**3)throw Error('Choose a smaller area to keep this download under 1 GB');
     const estimate=await navigator.storage.estimate();if(estimate.quota&&bytes>estimate.quota-(estimate.usage??0))throw Error('Not enough device storage for this area');
-    return {items,coverage,search,navigation:routeDataset?[routeDataset]:[],maps:{...maps,sources},revision:raw.revision,assets,bytes,fingerprint:await digest(encoder.encode(JSON.stringify({query:String(query),sources,detail,photos,geography,navigation,searchSnapshot:search?.snapshot.snapshotId,navigationHash:routeDataset?.bundle.sha256,revision:raw.revision})))};
+    return {trails:trails.records,parkings:parkings.records,items,coverage,search,navigation:routeDataset?[routeDataset]:[],maps:{...maps,sources},revision:raw.revision,assets,bytes,fingerprint:await digest(encoder.encode(JSON.stringify({trails:trails.records.map(t=>[t.id,t.revision]),parkings:parkings.records.map(p=>[p.id,p.revision]),query:String(query),sources,detail,photos,geography,navigation,searchSnapshot:search?.snapshot.snapshotId,navigationHash:routeDataset?.bundle.sha256,revision:raw.revision})))};
   };
   const download=async()=>{if(!vault)return;setBusy(true);setError('');setProgress(0);try{await checkDevice(vault);const p=await plan();setEstimate(`${p.assets.length} ${t('files')} · ~${size(p.bytes)}`);
     const previous=(await records<SavedPack>('pack:')).find(x=>x.userId===session.user.id&&x.deviceId===vault.device.id&&x.fingerprint===p.fingerprint&&!x.complete);
@@ -51,13 +57,14 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
       for(let index=0;index<p.assets.length;index++){const a=p.assets[index]!,key='asset:'+pack.id+':'+a.url;
         if(!await vaultGet(vault,key)){const response=await fetch(a.url,{credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(60000),cache:'no-store'});
           if(!response.ok)throw Error(`Download interrupted (${response.status}). Retry to resume.`);
+          if(response.headers.get('x-rockdev-imagery')==='partial'){await response.body?.cancel();throw Error('Imagery is incomplete in this area. Retry the download when the source recovers.');}
           const expected=a.sha??response.headers.get('x-content-sha256'),bytes=new Uint8Array(await response.arrayBuffer());
           if(bytes.length>64*1024*1024||a.bytes&&bytes.length!==a.bytes||response.status!==204&&(!expected||await digest(bytes)!==expected))throw Error('Downloaded file integrity check failed');
           const meta=encoder.encode(JSON.stringify({status:response.status,type:response.headers.get('content-type')??'application/octet-stream'})),combined=new Uint8Array(4+meta.length+bytes.length);
           new DataView(combined.buffer).setUint32(0,meta.length);combined.set(meta,4);combined.set(bytes,4+meta.length);await vaultPut(vault,key,combined);pack.bytes+=bytes.length;}
         pack.done=index+1;if(index%10===0)await saveRecord('pack:'+pack.id,pack);setProgress(Math.round(pack.done/Math.max(1,pack.total)*100));
       }
-      const snapshot:OfflineSnapshot={...(p.search?{geography:p.search}:{}),navigation:p.navigation,items:p.items,maps:p.maps,appearance,coverage:p.coverage,savedMediaSha256:p.assets.flatMap(a=>a.sha?[a.sha]:[]),revision:p.revision,savedAt:new Date().toISOString()};await vaultPut(vault,'snapshot:'+pack.id,encoder.encode(JSON.stringify(snapshot)));
+      const snapshot:OfflineSnapshot={trails:p.trails,parkings:p.parkings,...(p.search?{geography:p.search}:{}),navigation:p.navigation,items:p.items,maps:p.maps,appearance,coverage:p.coverage,savedMediaSha256:p.assets.flatMap(a=>a.sha?[a.sha]:[]),revision:p.revision,savedAt:new Date().toISOString()};await vaultPut(vault,'snapshot:'+pack.id,encoder.encode(JSON.stringify(snapshot)));
       pack.complete=true;pack.savedAt=snapshot.savedAt;await saveRecord('pack:'+pack.id,pack);
     });await reload();
     // A browser permission prompt may remain unanswered after the pack is saved.
@@ -94,6 +101,8 @@ export function OfflineUnlock(){
   const unlock=async()=>{setBusy(true);setError('');try{const pack=packs.find(p=>p.id===chosen),device=devices.find(d=>d.id===pack?.deviceId);if(!pack||!device)throw Error('Choose a saved area');
     const v=await unlockVault(device,pin),bytes=await vaultGet(v,'snapshot:'+pack.id);if(!bytes)throw Error('Saved area is incomplete');
     const snapshot=JSON.parse(new TextDecoder().decode(bytes)) as OfflineSnapshot;snapshot.items=snapshot.items.map(i=>ExplorerItemV1Schema.parse(i));
+    if(snapshot.trails)snapshot.trails=ExplorerTrailSchema.array().max(500).parse(snapshot.trails);
+    if(snapshot.parkings)snapshot.parkings=ExplorerParkingSchema.array().max(500).parse(snapshot.parkings);
     if(snapshot.geography)snapshot.geography=GeographicOfflineRegionSchema.parse(snapshot.geography);
     if(snapshot.navigation)snapshot.navigation=NavigationDatasetSchema.array().max(128).parse(snapshot.navigation);
     await activateOffline(v,pack.id);setNavigationPack(pack.id);

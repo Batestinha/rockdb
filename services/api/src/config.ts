@@ -74,6 +74,7 @@ const ConfigSchema = z
     ROCKDB_HTTP_HOST: z.string().min(1),
     ROCKDB_HTTP_PORT: z.coerce.number().int().min(1).max(65_535),
     ROCKDB_PLATFORM_PROVIDER_ORIGIN: ServiceOriginSchema,
+    ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN: ServiceOriginSchema.optional(),
     ROCKDB_PLATFORM_OIDC_ISSUER: OidcIssuerSchema,
     ROCKDB_PLATFORM_OIDC_AUDIENCE: z.literal("topomare-api"),
     ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID: z
@@ -81,6 +82,7 @@ const ConfigSchema = z
       .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u),
     ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     ROCKDB_ROCKDEV_EVIDENCE_ORIGIN: ServiceOriginSchema,
+    ROCKDB_EXPLORER_PROVIDER_ORIGIN: ServiceOriginSchema.optional(),
     ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE: z.string().min(1),
     ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: ServiceOriginSchema.optional(),
     ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: z.string().min(1).optional(),
@@ -156,6 +158,7 @@ export interface RockdbConfig {
     oidcClientSecret: string;
   };
   rockdevEvidenceProvider: { origin: string; token: string };
+  explorerProviderOrigin?:string;
   rockingestEvidenceProvider?: { origin: string; token: string };
   enabledSourceFamilies: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
   media: { origin: string; token: string; timeoutMs: number };
@@ -183,8 +186,10 @@ export async function loadConfig(
     production &&
     [
       parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
+      ...(parsed.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN?[parsed.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN]:[]),
       parsed.ROCKDB_ROCKDEV_EVIDENCE_ORIGIN,
       parsed.ROCKDB_PLATFORM_OIDC_ISSUER,
+      ...(parsed.ROCKDB_EXPLORER_PROVIDER_ORIGIN?[parsed.ROCKDB_EXPLORER_PROVIDER_ORIGIN]:[]),
     ]
       .some((origin) => new URL(origin).protocol !== "https:")
   ) {
@@ -251,7 +256,7 @@ export async function loadConfig(
     ...(reviewedDeliveryToken?{reviewedDeliveryToken}:{}),
     ...(approvedDeliveryToken?{approvedDeliveryToken}:{}),
     platformProvider: {
-      origin: parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
+      origin: parsed.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN??parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
       oidcIssuer: parsed.ROCKDB_PLATFORM_OIDC_ISSUER,
       oidcAudience: parsed.ROCKDB_PLATFORM_OIDC_AUDIENCE,
       oidcClientId: parsed.ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID,
@@ -261,6 +266,7 @@ export async function loadConfig(
       origin: parsed.ROCKDB_ROCKDEV_EVIDENCE_ORIGIN,
       token: rockdevToken,
     },
+    ...(parsed.ROCKDB_EXPLORER_PROVIDER_ORIGIN?{explorerProviderOrigin:parsed.ROCKDB_EXPLORER_PROVIDER_ORIGIN}:{}),
     ...(rockingestToken && parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN ? {
       rockingestEvidenceProvider: { origin: parsed.ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN, token: rockingestToken },
     } : {}),

@@ -1,3 +1,4 @@
+import {ExplorerCharacteristics,ExplorerRelated} from './ExplorerDetails.js';
 import {getPreferences} from './workspace-preferences.js';
 import {useGeographicSearch} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
@@ -36,7 +37,7 @@ export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerIt
     hasChildren:!['PROBLEM','PARKING','APPROACH'].includes(item.kind),matched:true,
     badges:[{label:sourceLabel(item.source)},{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):stageLabel(item)}]};
 }
-function ExplorerMedia({item,snapshot}:{item:ExplorerItemV1;snapshot?:OfflineSnapshot|undefined}){
+function ExplorerMedia({item,snapshot,onSelect}:{item:ExplorerItemV1;snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void}){
   const [retry,setRetry]=useState(0);
   const media=orderedExplorerMedia(item.media),topos=media.filter(m=>m.kind==='TOPO'),photos=media.filter(m=>m.kind==='PHOTO');
   const render=(m:ExplorerItemV1['media'][number])=>{
@@ -46,7 +47,7 @@ function ExplorerMedia({item,snapshot}:{item:ExplorerItemV1;snapshot?:OfflineSna
     const states=item.details.topoStates as Record<string,unknown>|undefined;
     return <div key={m.id}>{!saved?<Alert type="info" message={t('This photo was not included in the download.')}/>:
       m.kind==='TOPO'?<TopoViewer key={`${m.id}:${retry}`} url={url} alt={`${item.name} · ${t('Topo')}`}
-        presentation={presentationForMedia(m,presentations?.[m.id])} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
+        onProblem={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} presentation={presentationForMedia(m,presentations?.[m.id])} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
         error={states?.[m.id]==='EMPTY'?t('No route line is visible yet.'):undefined} onRetry={()=>setRetry(n=>n+1)}/>:
       url?<ExplorerPhoto src={url} alt={`${item.name} · ${t('Original photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}
       <small>{m.attribution}</small></div>;
@@ -115,7 +116,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           footer={page&&page.total>50?<Pagination simple current={1+state.offset/50} pageSize={50} total={page.total} onChange={p=>patch({offset:(p-1)*50})}/>:null}/></ExplorerProvider>
       </section></>}
       map={<><ExplorerMap items={mapItems} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
-        {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation}/>{mapError?<Alert className="rockexplorer-map-message" type="warning" message={mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
+        {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{mapError?<Alert className="rockexplorer-map-message" type="warning" message={mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<aside id="workspace-context" aria-label={t('Workspace context')} hidden={!(selected||inspectionOpen||searchOpen&&state.view==='map')}/>} />
     {error?<Alert className="explorer-request-error" type="warning" message={error} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
     <Drawer title={t('Filters')} open={filtersOpen} onClose={()=>setFiltersOpen(false)} width={420}>
@@ -131,12 +132,14 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     <WorkspacePanel title={selected?.name??t('Place details')} open={Boolean(selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={()=>patch({selected:''})}>
       {selected?<Space direction="vertical" size="large" style={{width:'100%'}}><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
         {selected.parentId?<Button type="link" onClick={()=>select(selected.parentId!)}>{t('View parent place')}</Button>:null}
-        <Typography.Paragraph>{selected.description}</Typography.Paragraph>
+        <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{selected.description||t('Not recorded')}</Typography.Paragraph></section>
+        <ExplorerCharacteristics item={selected}/>
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         <Button onClick={()=>{patch({mode:'TREE',parent:selected.id,selected:''});setMobile('LIST');}}>{t('Explore children')}</Button>
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
-        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
-        <ExplorerMedia item={selected} snapshot={offlineSnapshot}/>
+        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
+        <ExplorerMedia item={selected} snapshot={offlineSnapshot} onSelect={select}/>
+        <ExplorerRelated key={selected.id} item={selected} onSelect={select} offlineItems={offlineSnapshot?.items}/>
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>
       </Space>:null}

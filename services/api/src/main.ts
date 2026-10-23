@@ -38,7 +38,7 @@ const catalogMediaObjectImporter = new HttpCatalogMediaObjectImporter(
   config.media.token,
   config.media.timeoutMs,
 );
-const explorerProvider=new ExplorerProvider(config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool);
+const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool);
 const server = createServer({
   explorerProvider,
   readPool,

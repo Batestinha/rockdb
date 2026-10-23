@@ -1,0 +1,16 @@
+services:
+  api:
+    environment:
+      ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN: ${ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN:?set private HTTPS authorization provider origin}
+      ROCKDB_EXPLORER_PROVIDER_ORIGIN: ${ROCKDB_EXPLORER_PROVIDER_ORIGIN:?set private HTTPS map provider origin}
+      NODE_EXTRA_CA_CERTS: /run/secrets/explorer-provider-ca
+    secrets:
+      - source: explorer_provider_ca
+        target: explorer-provider-ca
+        uid: "0"
+        gid: "0"
+        mode: 0444
+secrets:
+  explorer_provider_ca:
+    # Includes the existing Rockingest trust anchor when that provider is enabled.
+    file: ${ROCKDB_EXPLORER_PROVIDER_CA_FILE:?set provider trust bundle}

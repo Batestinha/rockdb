@@ -57,13 +57,16 @@ export class ExplorerService {
       AND ($3::text IS NULL OR (body->>'source'=$3 OR $3='CLIMBING_INGEST' AND body#>'{provenance,sourceFacts}' IS NOT NULL)) AND ($4::text IS NULL OR kind=$4)
       AND ($5='FLAT' OR (parent_id IS NOT DISTINCT FROM coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$6),$6::text) AND ($6::text IS NOT NULL OR kind NOT IN('PARKING','APPROACH'))))
       AND ($7::text IS NULL OR id IN(SELECT id FROM descendants))
+      AND ($15::text IS NULL OR parent_id=$15 OR kind IN('PARKING','APPROACH') AND EXISTS(
+        SELECT 1 FROM items owner,LATERAL jsonb_array_elements_text(owner.body->'rootIds') root
+        WHERE owner.id=$15 AND items.body->'rootIds' ? root))
       AND ($8::float8 IS NULL OR ST_Intersects(coalesce(extent,geometry),ST_MakeEnvelope($8,$9,$10,$11,4326)))
     ), picked AS (SELECT * FROM filtered ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC,
       lower(name) COLLATE "C",id COLLATE "C" LIMIT $13 OFFSET $14)
     SELECT (SELECT count(*)::int FROM filtered) total,(SELECT count(*)::int FROM filtered WHERE geometry IS NULL) unlocated,
       coalesce((SELECT jsonb_agg(body ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC,lower(name) COLLATE "C",id COLLATE "C") FROM picked),'[]'::jsonb) items,
       concat(coalesce((SELECT sha256 FROM catalog.rockdev_projection_head WHERE singleton),''),':',coalesce((SELECT max(sequence) FROM visible_facts),0)) revision`,
-      [visibilities,q.q,q.source??null,q.kind??null,q.mode,q.parent??null,q.within??null,...(bounds??[null,null,null,null]),q.sort,q.limit,q.offset]);
+      [visibilities,q.q,q.source??null,q.kind??null,q.mode,q.parent??null,q.within??null,...(bounds??[null,null,null,null]),q.sort,q.limit,q.offset,q.related??null]);
     return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',...result.rows[0],limit:q.limit,offset:q.offset});
   }
   async detail(raw:unknown,visibilities:string[]){

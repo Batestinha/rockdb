@@ -158,3 +158,30 @@ remain readable. Topos retain their verified revision and rendered image binding
 Both apps must pin the same immutable Rockexplorer tarball and integrity. Publish
 and qualify that artifact before updating the application release images. Deploy
 the provider API before the browser releases that require its endpoints.
+
+## Layers, access and problem details
+
+The map inventory includes Rockdev's published thematic releases, including rock
+types, land classification, ownership and available ICNF layers. The shared
+Rockexplorer controls and native renderer own their legends and filters. Private
+scanner inputs remain with the development application.
+
+`GET /v1/explorer/trails` and `/parkings` expose bounded, viewport-paged access
+context through the provider. Authored free trail sections preserve difficulty
+and notes; OpenStreetMap-backed sections continue to use the map dataset.
+Approved approach paths and linked parking also appear in related place details
+via `items?related=…`. Problem cards and numbered topo links show descriptions
+and direct characteristics; ancestor characteristics are not silently inherited.
+
+The private HTTPS listener on Rockdev's existing web gateway serves map-provider
+calls and Platform request authorization. Enable `compose.explorer-provider.yaml`
+with `ROCKDB_EXPLORER_PROVIDER_ORIGIN` and
+`ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN` set to `https://rockdev-explorer:8443`.
+`ROCKDB_EXPLORER_PROVIDER_CA_FILE` is the combined trust bundle, retaining the
+Rockingest provider CA. Verification and request-bound authorization remain
+mandatory. Public origins stay configured for legacy operations and rollback.
+
+New offline packs include selected parking and authored trails. Oversized access
+selections require a smaller area. Partial imagery can be displayed online but
+cannot be committed as a complete offline tile; online-only thematic layers are
+explicitly excluded from downloads.

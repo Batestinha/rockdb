@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { parseEnvironment, productionComposeFiles, sourceEvidenceEnabled, validateSourceEvidenceBoundary, validateReleaseEnvironment } from "./validate-deployment.mjs";
+import { parseEnvironment, productionComposeFiles, sourceEvidenceEnabled, validateSourceEvidenceBoundary, validateReleaseEnvironment, validateExplorerProviderBoundary } from "./validate-deployment.mjs";
 
 const base = parseEnvironment(await readFile(new URL("./.env.example", import.meta.url), "utf8"));
 const flags = ["ROCKDB_ENABLE_ROCKINGEST_TOPO", "ROCKDB_ENABLE_ACCESS_FEATURE", "ROCKDB_ENABLE_ACCESS_MAP", "ROCKDB_ENABLE_PLACE_CONTEXT"];
 test("member pages confine map workers and raster images to local origins", async () => {
   const nginx = await readFile(new URL("../images/nginx.conf", import.meta.url), "utf8");
   const policies = [...nginx.matchAll(/add_header Content-Security-Policy "([^"]+)" always;/g)];
-  assert.equal(policies.length, 2);
-  for (const [, policy] of policies) {
+  assert.equal(policies.length, 3);
+  const documents=policies.filter(([,policy])=>policy.includes("img-src")),workers=policies.filter(([,policy])=>!policy.includes("img-src"));
+  assert.equal(documents.length,2);assert.equal(workers.length,1);
+  assert.ok(workers[0][1].includes("script-src 'self' 'unsafe-eval'"));
+  assert.match(nginx,/location ~ \^\/assets\/navigation-worker-/);
+  for (const [, policy] of documents) {
     const directives = new Map(policy.split(";").map(value => value.trim().split(/\s+/)).filter(parts => parts[0]).map(([name, ...sources]) => [name, sources]));
     assert.deepEqual(directives.get("img-src"), ["'self'", "data:", "blob:"]);
     assert.deepEqual(directives.get("default-src"), ["'self'"]);
@@ -70,6 +74,7 @@ test("source evidence commissioning selects the real Compose overlay and its eff
     "ops/production/compose.heavy.yaml",
     "ops/production/compose.source-evidence.yaml",
     "ops/production/compose.activity.yaml",
+    "ops/production/compose.explorer-provider.yaml",
   ]);
   assert.deepEqual(ownerRuntime.composeProfiles, ["core"]);
 });
@@ -108,4 +113,22 @@ test('approved delivery transport is private, distinct and bound only to the API
   assert.throws(()=>validateSourceEvidenceBoundary(readable,env),/secret_binding_invalid:approved_delivery_token/);
   const shared=new Map(env);shared.set('ROCKDB_APPROVED_DELIVERY_TOKEN_SECRET_FILE',env.get('ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE'));
   assert.throws(()=>validateReleaseEnvironment(shared,{allowExample:true}),/not_distinct/);
+});
+
+test("private Explorer transport retains source-provider boundaries and strict TLS",()=>{
+ const {env,model}=fixture();
+ env.set("ROCKDB_EXPLORER_PROVIDER_ORIGIN","https://rockdev-explorer:8443");
+ env.set("ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN","https://rockdev-explorer:8443");
+ env.set("ROCKDB_EXPLORER_PROVIDER_CA_FILE","/etc/topomare/rockdb/secrets/explorer-provider-ca");
+ Object.assign(model.services.api.environment,{ROCKDB_EXPLORER_PROVIDER_ORIGIN:env.get("ROCKDB_EXPLORER_PROVIDER_ORIGIN"),ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN:env.get("ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN"),NODE_EXTRA_CA_CERTS:"/run/secrets/explorer-provider-ca"});
+ model.secrets.explorer_provider_ca={file:env.get("ROCKDB_EXPLORER_PROVIDER_CA_FILE")};
+ model.services.api.secrets.push({source:"explorer_provider_ca",target:"explorer-provider-ca",uid:"0",gid:"0",mode:"0444"});
+ assert.doesNotThrow(()=>validateSourceEvidenceBoundary(model,env));
+ assert.doesNotThrow(()=>validateExplorerProviderBoundary(model,env));
+ assert.match(productionComposeFiles(env).at(-1),/compose\.explorer-provider\.yaml$/);
+ model.services.api.environment.NODE_TLS_REJECT_UNAUTHORIZED="0";
+ assert.throws(()=>validateExplorerProviderBoundary(model,env),/tls_invalid/);
+ delete model.services.api.environment.NODE_TLS_REJECT_UNAUTHORIZED;
+ model.services.media.secrets.push(model.services.api.secrets.at(-1));
+ assert.throws(()=>validateExplorerProviderBoundary(model,env),/scope_invalid/);
 });

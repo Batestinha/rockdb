@@ -52,6 +52,9 @@ describe("RockDB API configuration", () => {
 
     environment.ROCKDB_PLATFORM_OIDC_ISSUER =
       "https://identity.example.test/realms/topomare";
+    environment.ROCKDB_EXPLORER_PROVIDER_ORIGIN = "http://rockdev-explorer:8443";
+    await expect(loadConfig(environment)).rejects.toThrow(/HTTPS/u);
+    environment.ROCKDB_EXPLORER_PROVIDER_ORIGIN = "https://rockdev-explorer:8443";
     environment.ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID = "topomare-api";
     await expect(loadConfig(environment)).rejects.toThrow(/differ/u);
   });

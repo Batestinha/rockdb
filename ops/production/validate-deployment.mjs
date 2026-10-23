@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import {X509Certificate} from "node:crypto";
 import { activityEnabled, validateActivityBoundary } from "./activity-policy.mjs";
 import { lstat, readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -181,16 +182,31 @@ export function validateSourceEvidenceBoundary(model, environment) {
   invariant(model.secrets?.rockingest_provider_ca?.file === requireEnvironment(environment, "ROCKDB_ROCKINGEST_PROVIDER_CA_FILE"), "source_provider_ca_file_invalid");
   for (const [name, service] of Object.entries(model.services ?? {})) {
     const receivesCa = ["api", "media-copy"].includes(name);
+    const caPath=name==="api"&&explorerProviderEnabled(environment)?"/run/secrets/explorer-provider-ca":"/run/secrets/rockingest-provider-ca";
     const bindings = (service.secrets ?? []).filter(secret => secret.source === "rockingest_provider_ca");
-    invariant(service.environment?.NODE_EXTRA_CA_CERTS === (receivesCa ? "/run/secrets/rockingest-provider-ca" : undefined), "source_provider_ca_environment_invalid");
+    invariant(service.environment?.NODE_EXTRA_CA_CERTS === (receivesCa ? caPath : undefined), "source_provider_ca_environment_invalid");
     invariant(service.environment?.NODE_TLS_REJECT_UNAUTHORIZED === undefined, "source_provider_tls_verification_disabled");
     invariant(receivesCa ? bindings.length === 1 && bindings[0].target === "rockingest-provider-ca" && String(bindings[0].uid) === "0" && String(bindings[0].gid) === "0" &&
       (bindings[0].mode === 292 || bindings[0].mode === "0444") : bindings.length === 0, "source_provider_ca_scope_invalid");
   }
 }
 
+export const explorerProviderEnabled=environment=>environment.has("ROCKDB_EXPLORER_PROVIDER_ORIGIN");
+export function validateExplorerProviderBoundary(model,environment){
+  if(!explorerProviderEnabled(environment))return;
+  const origin=requireEnvironment(environment,"ROCKDB_EXPLORER_PROVIDER_ORIGIN"),api=model.services?.api;
+  invariant(origin==="https://rockdev-explorer:8443"&&api?.environment?.ROCKDB_EXPLORER_PROVIDER_ORIGIN===origin,"explorer_provider_origin_invalid");
+  invariant(requireEnvironment(environment,"ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN")===origin&&api.environment.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN===origin,"explorer_authorization_origin_invalid");
+  invariant(api.environment.NODE_EXTRA_CA_CERTS==="/run/secrets/explorer-provider-ca"&&api.environment.NODE_TLS_REJECT_UNAUTHORIZED===undefined,"explorer_provider_tls_invalid");
+  const file=requireEnvironment(environment,"ROCKDB_EXPLORER_PROVIDER_CA_FILE");
+  invariant(file==="/etc/topomare/rockdb/secrets/explorer-provider-ca"&&model.secrets?.explorer_provider_ca?.file===file,"explorer_provider_ca_file_invalid");
+  for(const [name,service] of Object.entries(model.services)){
+    const bindings=(service.secrets??[]).filter(s=>s.source==="explorer_provider_ca");
+    invariant(name==="api"?bindings.length===1&&bindings[0].target==="explorer-provider-ca"&&String(bindings[0].uid)==="0"&&String(bindings[0].gid)==="0"&&[292,"0444"].includes(bindings[0].mode):bindings.length===0,"explorer_provider_ca_scope_invalid");
+  }
+}
 export function productionComposeFiles(environment) {
-  return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : []), ...(activityEnabled(environment) ? [resolve(productionDirectory,"compose.activity.yaml")] : [])];
+  return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : []), ...(activityEnabled(environment) ? [resolve(productionDirectory,"compose.activity.yaml")] : []), ...(explorerProviderEnabled(environment)?[resolve(productionDirectory,"compose.explorer-provider.yaml")]:[])];
 }
 
 function serviceNetworks(service) {
@@ -249,6 +265,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     model.services.migration.restart === "no", "migration_profile_invalid");
   validateMediaCopyBoundary(model.services);
   validateSourceEvidenceBoundary(model, environment);
+  validateExplorerProviderBoundary(model,environment);
   invariant(model.services.media.environment?.ROCKDB_SOURCE_COPY_TOKEN_FILE === "/run/secrets/source-copy-token" &&
     (model.services.media.secrets ?? []).some(secret => secret.target === "source-copy-token"),
   "source_copy_media_secret_missing");
@@ -308,15 +325,22 @@ export function renderCompose(environmentPath) {
 }
 
 async function validateSecretFiles(environment) {
-  for (const [key, owner] of [...secretFileOwners, ...(sourceEvidenceEnabled(environment) ? sourceSecrets : [])]) {
+  for (const [key, owner] of [...secretFileOwners, ...(sourceEvidenceEnabled(environment) ? sourceSecrets : []),...(explorerProviderEnabled(environment)?[["ROCKDB_EXPLORER_PROVIDER_CA_FILE",0]]:[])]) {
     const path = requireEnvironment(environment, key);
     const metadata = await lstat(path);
     invariant(metadata.isFile() && !metadata.isSymbolicLink(), `secret_file_invalid:${key}`);
-    invariant((metadata.mode & 0o777) === (key === "ROCKDB_ROCKINGEST_PROVIDER_CA_FILE" ? 0o444 : 0o400), `secret_mode_invalid:${key}`);
+    invariant((metadata.mode & 0o777) === (["ROCKDB_ROCKINGEST_PROVIDER_CA_FILE","ROCKDB_EXPLORER_PROVIDER_CA_FILE"].includes(key) ? 0o444 : 0o400), `secret_mode_invalid:${key}`);
     invariant(metadata.uid === owner, `secret_owner_invalid:${key}`);
-    if (key === "ROCKDB_ROCKINGEST_PROVIDER_CA_FILE") invariant(metadata.gid === 0 && metadata.nlink === 1, "source_provider_ca_metadata_invalid");
-    invariant(metadata.size > 0 && metadata.size <= 4096, `secret_size_invalid:${key}`);
+    if (["ROCKDB_ROCKINGEST_PROVIDER_CA_FILE","ROCKDB_EXPLORER_PROVIDER_CA_FILE"].includes(key)) invariant(metadata.gid === 0 && metadata.nlink === 1, "source_provider_ca_metadata_invalid");
+    invariant(metadata.size > 0 && metadata.size <= (key==="ROCKDB_EXPLORER_PROVIDER_CA_FILE"?16384:4096), `secret_size_invalid:${key}`);
   }
+  if(explorerProviderEnabled(environment)&&sourceEvidenceEnabled(environment)){
+    const fingerprints=text=>(text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g)??[]).map(pem=>new X509Certificate(pem).fingerprint256);
+    const existing=fingerprints(await readFile(requireEnvironment(environment,"ROCKDB_ROCKINGEST_PROVIDER_CA_FILE"),"utf8"));
+    const combined=fingerprints(await readFile(requireEnvironment(environment,"ROCKDB_EXPLORER_PROVIDER_CA_FILE"),"utf8"));
+    invariant(existing.length>0&&combined.length>existing.length&&existing.every(fp=>combined.includes(fp)),"explorer_provider_ca_lost_existing_trust");
+  }
+
 }
 
 function validateLocalImages(environment) {

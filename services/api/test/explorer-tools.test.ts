@@ -7,9 +7,9 @@ describe('catalog geographic tool boundary',()=>{
   const server=Fastify(),tool=vi.fn(),navigationDatasets=vi.fn(),navigationAsset=vi.fn(),authorize=vi.fn(async()=>{throw Object.assign(Error('denied'),{statusCode:403});});
   registerExplorerTools(server,{tool,navigationDatasets,navigationAsset},authorize);
   try{
-   for(const [method,url] of [['GET','tools'],['GET','search?q=beach'],['GET','search-region'],['GET','navigation'],['GET','navigation/bad/0'],['POST','route'],['POST','inspect/icnf']] as const)
+   for(const [method,url] of [['GET','tools'],['GET','trails'],['GET','parkings'],['GET','search?q=beach'],['GET','search-region'],['GET','navigation'],['GET','navigation/bad/0'],['POST','route'],['POST','inspect/icnf']] as const)
     expect((await server.inject({method,url:'/v1/explorer/'+url,...(method==='POST'?{payload:{}}:{})})).statusCode).toBe(403);
-   expect(authorize).toHaveBeenCalledTimes(7);expect(tool).not.toHaveBeenCalled();expect(navigationDatasets).not.toHaveBeenCalled();expect(navigationAsset).not.toHaveBeenCalled();
+   expect(authorize).toHaveBeenCalledTimes(9);expect(tool).not.toHaveBeenCalled();expect(navigationDatasets).not.toHaveBeenCalled();expect(navigationAsset).not.toHaveBeenCalled();
   }finally{await server.close();}
  });
  it('allows only bounded geographic inputs and validates producer responses',async()=>{
@@ -25,4 +25,21 @@ describe('catalog geographic tool boundary',()=>{
    expect((await server.inject({url:'/v1/explorer/search?q=x'})).statusCode).toBe(400);
   }finally{await server.close();}
  });
+});
+
+it('bounds access feeds and rejects private producer fields',async()=>{
+ const server=Fastify(),tool=vi.fn();
+ server.setErrorHandler((e,_r,reply)=>reply.code(e instanceof z.ZodError?400:e.statusCode??500).send({error:'rejected'}));
+ registerExplorerTools(server,{tool,navigationDatasets:vi.fn(),navigationAsset:vi.fn()},async()=>({}));
+ try{
+  for(const kind of ['trails','parkings']){
+   tool.mockResolvedValue({schemaVersion:1,contract:'topomare.explorer-'+kind+'.v1',records:[],nextCursor:null});
+   expect((await server.inject({url:'/v1/explorer/'+kind+'?bbox=-10,37,-8,39&limit=100'})).statusCode).toBe(200);
+   tool.mockClear();
+   for(const query of ['bbox=-8,37,-10,39','limit=201','scope=private'])expect((await server.inject({url:'/v1/explorer/'+kind+'?'+query})).statusCode).toBe(400);
+   expect(tool).not.toHaveBeenCalled();
+   tool.mockResolvedValue({schemaVersion:1,contract:'topomare.explorer-'+kind+'.v1',records:[],nextCursor:null,workingPlaceIds:['private']});
+   expect((await server.inject({url:'/v1/explorer/'+kind})).statusCode).toBe(400);
+  }
+ }finally{await server.close();}
 });

@@ -27,6 +27,9 @@ suite('automatic Rockdev projection and explorer',()=>{
     await expect(receiver.receive({...payload,nodes:[]})).rejects.toMatchObject({code:'projection_idempotency_conflict'});
     const page=await explorer.page({q:'Same name'},['PUBLIC']);expect(page.total).toBe(2);expect(new Set(page.items.map(i=>i.id)).size).toBe(2);
     expect((await explorer.page({mode:'TREE'},['PUBLIC'])).items.map(i=>i.subjectId)).toEqual([parent]);
+    expect((await explorer.page({related:`rockdev:${sourceId}:${root}`},['PUBLIC'])).items.map(i=>i.subjectId)).toEqual([parking]);
+    expect((await explorer.page({related:`rockdev:${sourceId}:${parent}`},['PUBLIC'])).items.map(i=>i.subjectId).sort()).toEqual([parking,root,root2].sort());
+    expect((await explorer.page({related:`rockdev:${sourceId}:${randomUUID()}`},['PUBLIC'])).total).toBe(0);
     expect((await explorer.page({bounds:'-9,39,-8,41'},['PUBLIC'])).total).toBe(2);
     const manifest=await explorer.snapshot({within:`rockdev:${sourceId}:${root}`},['PUBLIC']);expect(manifest.items.map(i=>i.subjectId).sort()).toEqual([root,parent,parking].sort());
     await expect(receiver.receive({...payload,snapshotId:randomUUID(),revision:3,previousSha256:receipt.sha256})).rejects.toMatchObject({code:'projection_predecessor_mismatch'});

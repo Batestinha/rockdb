@@ -17,7 +17,7 @@ export const ExplorerPageV1Schema=z.object({schemaVersion:z.literal(1),contract:
   limit:z.number().int().positive(),revision:z.string(),unlocated:z.number().int().nonnegative()});
 export const ExplorerQueryV1Schema=z.object({
   q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST']).optional(),kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),
-  parent:ExplorerIdSchema.optional(),within:ExplorerIdSchema.optional(),mode:z.enum(['TREE','FLAT']).default('FLAT'),
+  parent:ExplorerIdSchema.optional(),within:ExplorerIdSchema.optional(),related:ExplorerIdSchema.optional(),mode:z.enum(['TREE','FLAT']).default('FLAT'),
   sort:z.enum(['NAME','UPDATED']).default('NAME'),limit:z.coerce.number().int().min(1).max(5000).default(100),
   offset:z.coerce.number().int().min(0).max(1000000).default(0),
   bounds:z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/u).optional(),
