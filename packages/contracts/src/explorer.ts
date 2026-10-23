@@ -11,6 +11,9 @@ export const ExplorerItemV1Schema=z.object({
   /** Rockdev working stage; published places may be at any active stage. Absent for other sources. */
   lifecycle:ProjectionNodeV1Schema.shape.lifecycle.optional(),
   provenance:z.record(z.unknown()),
+  /** Bounded, authorized ancestry supplied only by list/detail reads. */
+  path:z.array(z.object({id:ExplorerIdSchema,name:z.string(),kind:z.string()})).max(35).optional(),
+  hasChildren:z.boolean().optional(),
 });
 export const ExplorerPageV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdb.explorer-page.v1'),
   items:z.array(ExplorerItemV1Schema),total:z.number().int().nonnegative(),offset:z.number().int().nonnegative(),
@@ -18,7 +21,7 @@ export const ExplorerPageV1Schema=z.object({schemaVersion:z.literal(1),contract:
 export const ExplorerQueryV1Schema=z.object({
   q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST']).optional(),kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),
   parent:ExplorerIdSchema.optional(),within:ExplorerIdSchema.optional(),related:ExplorerIdSchema.optional(),mode:z.enum(['TREE','FLAT']).default('FLAT'),
-  sort:z.enum(['NAME','UPDATED']).default('NAME'),limit:z.coerce.number().int().min(1).max(5000).default(100),
+  sort:z.enum(['NAME','UPDATED','GRADE']).default('NAME'),limit:z.coerce.number().int().min(1).max(5000).default(100),
   offset:z.coerce.number().int().min(0).max(1000000).default(0),
   bounds:z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/u).optional(),
 }).strict().superRefine((q,c)=>{if(q.bounds){const [w,s,e,n]=q.bounds.split(',').map(Number) as [number,number,number,number];

@@ -27,6 +27,16 @@ suite('automatic Rockdev projection and explorer',()=>{
     await expect(receiver.receive({...payload,nodes:[]})).rejects.toMatchObject({code:'projection_idempotency_conflict'});
     const page=await explorer.page({q:'Same name'},['PUBLIC']);expect(page.total).toBe(2);expect(new Set(page.items.map(i=>i.id)).size).toBe(2);
     expect((await explorer.page({mode:'TREE'},['PUBLIC'])).items.map(i=>i.subjectId)).toEqual([parent]);
+    const tree=await explorer.page({mode:'TREE'},['PUBLIC'],true);
+    expect(tree.items[0]).toMatchObject({hasChildren:true,path:[{id:`rockdev:${sourceId}:${parent}`,name:'Shared area',kind:'AREA'}]});
+    const children=await explorer.page({mode:'TREE',parent:`rockdev:${sourceId}:${parent}`,limit:1},['PUBLIC'],true);
+    expect(children.total).toBe(2);expect(children.items).toHaveLength(1);
+    expect(children.items[0].path?.map(p=>p.id)).toEqual([`rockdev:${sourceId}:${parent}`,children.items[0].id]);
+    expect(children.items[0].hasChildren).toBe(false);
+    expect((await explorer.detail(children.items[0].id,['PUBLIC'])).path).toEqual(children.items[0].path);
+    expect((await explorer.page({mode:'TREE',parent:`rockdev:${sourceId}:${parent}`,limit:1,offset:1,sort:'GRADE'},['PUBLIC'],true)).items[0].id).not.toBe(children.items[0].id);
+    expect(page.items[0]).not.toHaveProperty('path'); // The map avoids ancestry traversal.
+
     expect((await explorer.page({related:`rockdev:${sourceId}:${root}`},['PUBLIC'])).items.map(i=>i.subjectId)).toEqual([parking]);
     expect((await explorer.page({related:`rockdev:${sourceId}:${parent}`},['PUBLIC'])).items.map(i=>i.subjectId).sort()).toEqual([parking,root,root2].sort());
     expect((await explorer.page({related:`rockdev:${sourceId}:${randomUUID()}`},['PUBLIC'])).total).toBe(0);

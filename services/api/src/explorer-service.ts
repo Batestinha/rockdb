@@ -45,9 +45,23 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
       'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance))
   FROM source_subjects source WHERE NOT EXISTS(SELECT 1 FROM identity_aliases WHERE alias='climbing_ingest:'||source.source_id||':'||source.source_subject_id)
 )`;
+// Only picked list/detail records traverse ancestry. Map reads do not pay for
+// paths, and inaccessible ancestors never enter the authorized items relation.
+const browseContextSql=`, ancestor_paths AS (
+  SELECT id start_id,id,parent_id,ARRAY[id] visited,
+    jsonb_build_array(jsonb_build_object('id',id,'name',name,'kind',kind)) path FROM picked
+  UNION ALL SELECT w.start_id,p.id,p.parent_id,w.visited||p.id,
+    jsonb_build_array(jsonb_build_object('id',p.id,'name',p.name,'kind',p.kind))||w.path
+  FROM ancestor_paths w JOIN items p ON p.id=w.parent_id
+  WHERE NOT p.id=ANY(w.visited) AND cardinality(w.visited)<35
+), browse_paths AS (
+  SELECT DISTINCT ON(start_id) start_id,path FROM ancestor_paths ORDER BY start_id,cardinality(visited) DESC
+), browse_parents AS (SELECT DISTINCT parent_id FROM items WHERE parent_id IS NOT NULL)`;
+const browseBody=`body||jsonb_build_object('path',(SELECT path FROM browse_paths WHERE start_id=picked.id),
+  'hasChildren',EXISTS(SELECT 1 FROM browse_parents WHERE parent_id=picked.id))`;
 export class ExplorerService {
   constructor(private readonly pool:DatabasePool){}
-  async page(raw:unknown,visibilities:string[]){
+  async page(raw:unknown,visibilities:string[],context=false){
     const q=ExplorerQueryV1Schema.parse(raw),bounds=q.bounds?.split(',').map(Number);
     const result=await this.pool.query(`${itemsSql}, descendants AS (
       SELECT id,ARRAY[id] path FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$7),$7) UNION ALL
@@ -61,16 +75,16 @@ export class ExplorerService {
         SELECT 1 FROM items owner,LATERAL jsonb_array_elements_text(owner.body->'rootIds') root
         WHERE owner.id=$15 AND items.body->'rootIds' ? root))
       AND ($8::float8 IS NULL OR ST_Intersects(coalesce(extent,geometry),ST_MakeEnvelope($8,$9,$10,$11,4326)))
-    ), picked AS (SELECT * FROM filtered ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC,
-      lower(name) COLLATE "C",id COLLATE "C" LIMIT $13 OFFSET $14)
+    ), picked AS (SELECT * FROM filtered ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC, CASE WHEN $12='GRADE' THEN coalesce(body#>>'{details,grade}',body#>>'{details,gradeValue}') END ASC NULLS LAST,
+      lower(name) COLLATE "C",id COLLATE "C" LIMIT $13 OFFSET $14)${context?browseContextSql:''}
     SELECT (SELECT count(*)::int FROM filtered) total,(SELECT count(*)::int FROM filtered WHERE geometry IS NULL) unlocated,
-      coalesce((SELECT jsonb_agg(body ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC,lower(name) COLLATE "C",id COLLATE "C") FROM picked),'[]'::jsonb) items,
+      coalesce((SELECT jsonb_agg(${context?browseBody:'body'} ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC, CASE WHEN $12='GRADE' THEN coalesce(body#>>'{details,grade}',body#>>'{details,gradeValue}') END ASC NULLS LAST,lower(name) COLLATE "C",id COLLATE "C") FROM picked),'[]'::jsonb) items,
       concat(coalesce((SELECT sha256 FROM catalog.rockdev_projection_head WHERE singleton),''),':',coalesce((SELECT max(sequence) FROM visible_facts),0)) revision`,
       [visibilities,q.q,q.source??null,q.kind??null,q.mode,q.parent??null,q.within??null,...(bounds??[null,null,null,null]),q.sort,q.limit,q.offset,q.related??null]);
     return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',...result.rows[0],limit:q.limit,offset:q.offset});
   }
   async detail(raw:unknown,visibilities:string[]){
-    const id=ExplorerIdSchema.parse(raw),result=await this.pool.query(`${itemsSql} SELECT body FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$2),$2)`,[visibilities,id]);
+    const id=ExplorerIdSchema.parse(raw),result=await this.pool.query(`${itemsSql}, picked AS (SELECT * FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$2),$2))${browseContextSql} SELECT ${browseBody} body FROM picked`,[visibilities,id]);
     if(!result.rows[0])throw new ProjectionError('place_unavailable',404);
     return ExplorerItemV1Schema.parse(result.rows[0].body);
   }

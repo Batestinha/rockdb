@@ -1,7 +1,7 @@
 import enUS from "antd/locale/en_US.js";
 import ptPT from "antd/locale/pt_PT.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
-import { theme as antTheme } from "antd";
+import {explorerTheme} from "@topomare/rockexplorer";
 import { initializePreferences } from "./workspace-preferences.js";
 import "antd/dist/reset.css";
 import { ConfigProvider } from "antd";
@@ -15,8 +15,7 @@ initializePreferences();
 function WorkspaceApp() {
   const { theme, language } = useWorkspacePreferences();
   return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default}
-    theme={{ algorithm: theme === "dark" ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
-      token: { colorPrimary: theme === "dark" ? "#58c59d" : "#20624b", borderRadius: 10, fontFamily: "Inter, system-ui, sans-serif" } }}>
+    theme={explorerTheme(theme)}>
     <App />
   </ConfigProvider>;
 }
