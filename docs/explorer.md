@@ -131,3 +131,30 @@ its token, and receiver migration 031 (cutover fence and v2 intake) before the
 producer switches to v2. Platform migration 082 enables the separate read-only offline device
 ledger. Deploy only tested digest-qualified application images, then verify
 backfill, receiver lag, source isolation and the Bloco dos Amores journey.
+
+
+## Shared workspace and geographic tools
+
+Rockexplorer owns the complete 2D map/list workspace, common controls, symbols,
+selection panels, measurement, geographic results, route planning and guidance.
+RockDB supplies approved Catalog records and permission checked HTTP adapters.
+It does not expose Rockdev editing, discovery, working records or 3D tools.
+
+The authenticated `/v1/explorer/tools`, `/search`, `/route` and `/inspect/:section`
+routes forward only strict geographic requests to the machine authenticated
+Rockdev explorer provider. They use the existing `catalog.view` authorization
+before any upstream request. No shared database or browser credential is added.
+The map provider also publishes immutable navigation dataset inventories and
+individually hashed graph assets through `/navigation` and `/navigation/:sha/:index`.
+
+Downloads can include geographic search for up to 500 km² and a covering offline
+navigation graph. Graph bytes stay in the existing encrypted, device bound vault.
+The app checks the saved inventory before starting the worker and verifies each
+asset on read. Expired or locked access and damaged data fail closed. An online
+permission failure is shown to the user; only transport unavailability can fall
+back to an unlocked saved area. Existing saved maps without these optional fields
+remain readable. Topos retain their verified revision and rendered image binding.
+
+Both apps must pin the same immutable Rockexplorer tarball and integrity. Publish
+and qualify that artifact before updating the application release images. Deploy
+the provider API before the browser releases that require its endpoints.

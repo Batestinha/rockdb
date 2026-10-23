@@ -1,9 +1,11 @@
+import {navigationCovers} from '@topomare/rockexplorer/map/offline-navigation';
+import {navigationAssetUrl,setNavigationPack} from './offline-navigation.js';
 import {useEffect,useState} from 'react';
 import {Alert,Button,Checkbox,Drawer,Empty,Input,List,Progress,Select,Space,Typography} from 'antd';
 import {Download,LockKeyhole,Trash2} from 'lucide-react';
 import type {BrowserSession} from '@topomare/rockdb-web-ui';
 import {platformRequest} from '@topomare/rockdb-web-ui';
-import {ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {GeographicOfflineRegionSchema,NavigationDatasetSchema,type GeographicOfflineRegion,type NavigationDataset,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {planTiles} from '@topomare/rockexplorer/map/primitives';
 import {Explorer} from './Explorer.js';
 import {catalogRequest} from './catalog-request.js';
@@ -11,11 +13,11 @@ import {selectedMapSources,tileUrl,type MapManifest,type MapAppearance} from './
 import {activateOffline,checkDevice,createVault,currentVault,deletePrefix,digest,lockVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type SavedPack,type Vault} from './offline-vault.js';
 import {t} from './i18n.js';
 import {downloadBounds,displayedMinimumZoom} from './offline-coverage.js';
-export type OfflineSnapshot={items:ExplorerItemV1[];maps:MapManifest;revision:string;savedAt:string;appearance?:MapAppearance;coverage?:number[];savedMediaSha256?:string[];mediaUrls?:Record<string,string>};
+export type OfflineSnapshot={geography?:GeographicOfflineRegion;navigation?:NavigationDataset[];items:ExplorerItemV1[];maps:MapManifest;revision:string;savedAt:string;appearance?:MapAppearance;coverage?:number[];savedMediaSha256?:string[];mediaUrls?:Record<string,string>};
 const encoder=new TextEncoder(),size=(bytes:number)=>`${(bytes/1024/1024).toFixed(1)} MB`;
 export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appearance,offline}:{open:boolean;onClose:()=>void;session:BrowserSession;selected:ExplorerItemV1|null;bounds:number[];maps:MapManifest|null;appearance:MapAppearance;offline:boolean}){
   const [devices,setDevices]=useState<Device[]>([]),[packs,setPacks]=useState<SavedPack[]>([]),[pin,setPin]=useState(''),[photos,setPhotos]=useState(true),[detail,setDetail]=useState(15),
-    [scope,setScope]=useState<'VIEW'|'PLACE'>('VIEW'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[progress,setProgress]=useState(0),[vault,setVault]=useState<Vault|null>(currentVault()),[estimate,setEstimate]=useState('');
+    [geography,setGeography]=useState(true),[navigation,setNavigation]=useState(false),[scope,setScope]=useState<'VIEW'|'PLACE'>('VIEW'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[progress,setProgress]=useState(0),[vault,setVault]=useState<Vault|null>(currentVault()),[estimate,setEstimate]=useState('');
   const reload=async()=>{setDevices((await records<Device>('device:')).filter(d=>d.userId===session.user.id&&!d.revoked));setPacks((await records<SavedPack>('pack:')).filter(p=>p.userId===session.user.id));};
   useEffect(()=>{if(open){void reload();setScope(selected?'PLACE':'VIEW');}},[open,session.user.id,selected?.id]);
   useEffect(()=>{if(vault?.device.userId!==session.user.id){lockVault();setVault(null);}if(vault&&!offline)void checkDevice(vault).catch(e=>{setError(e.message);setVault(null);});},[session.user.id,open]);
@@ -31,9 +33,15 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
     for(const s of sources)for(const tile of planTiles(coverage,Math.max(0,s.minzoom),Math.min(detail,s.maxzoom),12000))assets.push({url:tileUrl(s,tile.z,tile.x,tile.y)});
     if(assets.length>12000)throw Error('Choose a smaller area or lower detail');
     if(photos)for(const m of items.flatMap(i=>i.media))if(m.status==='READY'&&m.sha256&&!assets.some(a=>a.sha===m.sha256))assets.push({url:'/api/v1/explorer/media/'+m.sha256,sha:m.sha256,bytes:m.byteSize!});
+    const [west,south,east,north]=coverage;
+    const search=geography?GeographicOfflineRegionSchema.parse(await catalogRequest('/v1/explorer/search-region?'+new URLSearchParams({west:String(west),south:String(south),east:String(east),north:String(north)}))):undefined;
+    const datasets=navigation?NavigationDatasetSchema.array().max(128).parse(await catalogRequest('/v1/explorer/navigation')).filter(d=>navigationCovers(d,[west!,south!])&&navigationCovers(d,[east!,north!])):[];
+    if(navigation&&!datasets.length)throw Error('Navigation data is unavailable for this area. Choose another area or download without navigation.');
+    const routeDataset=datasets.sort((a,b)=>a.bundle.byteSize-b.bundle.byteSize)[0];
+    if(routeDataset)for(const [index,asset] of routeDataset.assets.entries())assets.push({url:navigationAssetUrl(routeDataset,index),sha:asset.sha256,bytes:asset.byteSize});
     const bytes=assets.reduce((n,a)=>n+(a.bytes??80000),0);if(bytes>1024**3)throw Error('Choose a smaller area to keep this download under 1 GB');
     const estimate=await navigator.storage.estimate();if(estimate.quota&&bytes>estimate.quota-(estimate.usage??0))throw Error('Not enough device storage for this area');
-    return {items,coverage,maps:{...maps,sources},revision:raw.revision,assets,bytes,fingerprint:await digest(encoder.encode(JSON.stringify({query:String(query),sources,detail,photos,revision:raw.revision})))};
+    return {items,coverage,search,navigation:routeDataset?[routeDataset]:[],maps:{...maps,sources},revision:raw.revision,assets,bytes,fingerprint:await digest(encoder.encode(JSON.stringify({query:String(query),sources,detail,photos,geography,navigation,searchSnapshot:search?.snapshot.snapshotId,navigationHash:routeDataset?.bundle.sha256,revision:raw.revision})))};
   };
   const download=async()=>{if(!vault)return;setBusy(true);setError('');setProgress(0);try{await checkDevice(vault);const p=await plan();setEstimate(`${p.assets.length} ${t('files')} · ~${size(p.bytes)}`);
     const previous=(await records<SavedPack>('pack:')).find(x=>x.userId===session.user.id&&x.deviceId===vault.device.id&&x.fingerprint===p.fingerprint&&!x.complete);
@@ -49,7 +57,7 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
           new DataView(combined.buffer).setUint32(0,meta.length);combined.set(meta,4);combined.set(bytes,4+meta.length);await vaultPut(vault,key,combined);pack.bytes+=bytes.length;}
         pack.done=index+1;if(index%10===0)await saveRecord('pack:'+pack.id,pack);setProgress(Math.round(pack.done/Math.max(1,pack.total)*100));
       }
-      const snapshot:OfflineSnapshot={items:p.items,maps:p.maps,appearance,coverage:p.coverage,savedMediaSha256:p.assets.flatMap(a=>a.sha?[a.sha]:[]),revision:p.revision,savedAt:new Date().toISOString()};await vaultPut(vault,'snapshot:'+pack.id,encoder.encode(JSON.stringify(snapshot)));
+      const snapshot:OfflineSnapshot={...(p.search?{geography:p.search}:{}),navigation:p.navigation,items:p.items,maps:p.maps,appearance,coverage:p.coverage,savedMediaSha256:p.assets.flatMap(a=>a.sha?[a.sha]:[]),revision:p.revision,savedAt:new Date().toISOString()};await vaultPut(vault,'snapshot:'+pack.id,encoder.encode(JSON.stringify(snapshot)));
       pack.complete=true;pack.savedAt=snapshot.savedAt;await saveRecord('pack:'+pack.id,pack);
     });await reload();
     // A browser permission prompt may remain unanswered after the pack is saved.
@@ -63,6 +71,8 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
       <Typography.Text type="secondary">{t('Offline access until')} {new Date(vault.expiry).toLocaleDateString()}</Typography.Text>
       {!offline?<><Select aria-label={t('Download area')} value={scope} onChange={setScope} options={[{value:'VIEW',label:t('Current map area')},{value:'PLACE',label:selected?selected.name:t('Select a place first'),disabled:!selected}]}/>
         <Select aria-label={t('Map detail')} value={detail} onChange={setDetail} options={[12,14,15,16].map(value=>({value,label:`${t('Map detail')} ${value}`}))}/><Checkbox checked={photos} onChange={e=>setPhotos(e.target.checked)}>{t('Include photos and topos')}</Checkbox>
+        <Checkbox checked={geography} onChange={e=>setGeography(e.target.checked)}>{t('Include geographic search (up to 500 km²)')}</Checkbox>
+        <Checkbox checked={navigation} onChange={e=>setNavigation(e.target.checked)}>{t('Include offline navigation')}</Checkbox>
         {maps&&selectedMapSources(maps,appearance).some(s=>!s.offlineAllowed)?<Alert type="info" message={t('Some selected layers are available online only and will be excluded.')}/>:null}
         <Space><Button disabled={busy} onClick={()=>{void plan().then(p=>setEstimate(`${p.assets.length} ${t('files')} · ~${size(p.bytes)}`)).catch(e=>setError(e.message));}}>{t('Estimate size')}</Button><Button type="primary" icon={<Download size={17}/>} loading={busy} onClick={()=>void download()}>{t('Download / resume')}</Button></Space>
         {estimate?<Typography.Text>{estimate}</Typography.Text>:null}{busy?<Progress percent={progress}/>:null}</>:null}
@@ -83,7 +93,10 @@ export function OfflineUnlock(){
     window.addEventListener('online',check);return()=>{clearInterval(timer);window.removeEventListener('online',check);};},[opened]);
   const unlock=async()=>{setBusy(true);setError('');try{const pack=packs.find(p=>p.id===chosen),device=devices.find(d=>d.id===pack?.deviceId);if(!pack||!device)throw Error('Choose a saved area');
     const v=await unlockVault(device,pin),bytes=await vaultGet(v,'snapshot:'+pack.id);if(!bytes)throw Error('Saved area is incomplete');
-    const snapshot=JSON.parse(new TextDecoder().decode(bytes)) as OfflineSnapshot;snapshot.items=snapshot.items.map(i=>ExplorerItemV1Schema.parse(i));await activateOffline(v,pack.id);
+    const snapshot=JSON.parse(new TextDecoder().decode(bytes)) as OfflineSnapshot;snapshot.items=snapshot.items.map(i=>ExplorerItemV1Schema.parse(i));
+    if(snapshot.geography)snapshot.geography=GeographicOfflineRegionSchema.parse(snapshot.geography);
+    if(snapshot.navigation)snapshot.navigation=NavigationDatasetSchema.array().max(128).parse(snapshot.navigation);
+    await activateOffline(v,pack.id);setNavigationPack(pack.id);
     setOpened({session:{authenticated:true,user:{id:device.userId,displayName:device.displayName}},snapshot});setPin('');
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
   if(opened)return <Explorer session={opened.session} offlineSnapshot={opened.snapshot}/>;

@@ -1,5 +1,9 @@
 import { apiRequest } from "@topomare/rockdb-web-ui";
 
+export class CatalogRequestError extends Error {
+  constructor(message:string,readonly status:number){super(message);this.name="CatalogRequestError";}
+}
+
 // The deadline covers both headers and the body. Keep the session/CSRF handling
 // in apiRequest, and apply these bounds to every current RockDB request.
 export async function catalogRequest(path: string, init: RequestInit = {}): Promise<unknown> {
@@ -38,7 +42,7 @@ export async function catalogRequest(path: string, init: RequestInit = {}): Prom
     if (!response.ok) {
       const error = body as { message?: unknown; error?: unknown } | null;
       const message = typeof error?.message === "string" ? error.message : error?.error;
-      throw new Error(typeof message === "string" ? message : `RockDB request failed (${response.status})`);
+      throw new CatalogRequestError(typeof message === "string" ? message : `RockDB request failed (${response.status})`,response.status);
     }
     controller.signal.throwIfAborted();
     return body;
