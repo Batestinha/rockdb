@@ -12,7 +12,7 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
   const startupOnly=ctx.caseName==='stack-startup',timings=[];
   const timed=request=>{const url=new URL(request.url());if(url.origin!==origin||timings.length>=500)return;const t=request.timing();timings.push({path:url.pathname,type:request.resourceType(),start:t.startTime,ms:t.responseEnd});};
   page.on('requestfinished',timed);
-  const result={app,startedAt:new Date().toISOString(),loads:[],ramps:[],generator:'off-host browser',serverCache:'existing, not flushed'};
+  const result={app,startedAt:new Date().toISOString(),loads:[],ramps:[],generator:'off-host browser',serverCache:'existing, not flushed',readinessMetric:'Visible map canvas: more than 50 colors, dominant color below 85%; retained snapshot is diagnostic only'};
   const persist=()=>save(join(ctx.output,app+'-performance.json'),result);
   const target=origin+'/'+query,reads=new Map();
   const collect=response=>{const url=new URL(response.url()),range=response.request().headers().range;
@@ -27,20 +27,33 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
     const cdp=await ctx.context.newCDPSession(page);await cdp.send('Network.clearBrowserCache');await cdp.detach();
   }
   const ready=async()=>{
-    await page.waitForFunction(()=>{
-      const cover=document.querySelector('.rockexplorer-map-composition');
-      const canvas=document.querySelector('.rockexplorer-map-composition-frame');
-      if(!cover?.hidden||!canvas?.width||!canvas?.height)return false;
-      const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data,colors=new Set();
-      for(let i=0;i<pixels.length;i+=Math.max(4,Math.floor(pixels.length/1024/4)*4))colors.add((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2]);
-      return colors.size>50;
-    },undefined,{timeout:45000,polling:100});
+    // The retained composition snapshot is deliberately not refreshed for every
+    // tile/viewport update. Measure the visible canvas, not that historical frame.
+    await page.locator('.rockexplorer-map-composition[hidden]').waitFor({state:'attached',timeout:45000});
+    const deadline=Date.now()+45000;
+    while(Date.now()<deadline){
+      const screenshot=await page.locator('canvas.maplibregl-canvas').screenshot({type:'png',timeout:5000});
+      const pixels=await page.evaluate(async base64=>{
+        const bitmap=await createImageBitmap(await (await fetch('data:image/png;base64,'+base64)).blob());
+        const canvas=new OffscreenCanvas(64,64),context=canvas.getContext('2d',{willReadFrequently:true});
+        context.drawImage(bitmap,0,0,64,64);bitmap.close();
+        const data=context.getImageData(0,0,64,64).data,colors=new Map();
+        for(let i=0;i<data.length;i+=4){const key=(data[i]<<16)|(data[i+1]<<8)|data[i+2];colors.set(key,(colors.get(key)??0)+1);}
+        const snapshot=document.querySelector('.rockexplorer-map-composition-frame'),oldColors=new Set();
+        if(snapshot?.width&&snapshot?.height){const old=snapshot.getContext('2d').getImageData(0,0,snapshot.width,snapshot.height).data;
+          for(let i=0;i<old.length;i+=Math.max(4,Math.floor(old.length/1024/4)*4))oldColors.add((old[i]<<16)|(old[i+1]<<8)|old[i+2]);}
+        return {colors:colors.size,largestColorFraction:Math.max(...colors.values())/4096,retainedSnapshotColors:oldColors.size};
+      },screenshot.toString('base64'));
+      if(pixels.colors>50&&pixels.largestColorFraction<.85)return pixels;
+      await page.waitForTimeout(250);
+    }
+    throw new Error('Visible map pixels did not meet the readiness budget');
   };
   const measure=async(name,action)=>{
     const start=Date.now(),networkStart=ctx.network.length,timingStart=timings.length;
     const cdp=startupOnly&&name==='fresh-document-new-viewport'&&ctx.project.browser==='chromium'?await ctx.context.newCDPSession(page):null;
     if(cdp){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
-    await action();let readyError;try{await ready();}catch(error){readyError=String(error.message);}
+    await action();let readyError,visiblePixels;try{visiblePixels=await ready();}catch(error){readyError=String(error.message);}
     const visibleMs=readyError?null:Date.now()-start;
     if(cdp){
       const {profile}=await cdp.send('Profiler.stop'),weights=new Map();
@@ -51,7 +64,7 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
     await page.waitForTimeout(1500);
     const entries=await page.evaluate(()=>performance.getEntriesByType('resource').filter(e=>{const u=new URL(e.name);return u.origin===location.origin&&(u.pathname.startsWith('/api/')||u.pathname.endsWith('.pmtiles'));}).map(e=>({path:new URL(e.name).pathname,durationMs:Math.round(e.duration),bytes:e.transferSize})));
     const requests=ctx.network.slice(networkStart).filter(n=>n.origin===origin),tiles=entries.filter(e=>e.path.includes('/tiles/')||e.path.includes('/map-tiles/')||e.path.endsWith('.pmtiles'));
-    const item={name,visibleMs,readyError,elapsedMs:Date.now()-start,requests:requests.length,tileRequests:tiles.length,tileP50Ms:percentile(tiles.map(e=>e.durationMs),.5),tileP95Ms:percentile(tiles.map(e=>e.durationMs),.95),transferBytes:entries.reduce((sum,e)=>sum+e.bytes,0),errors:requests.filter(e=>e.status>=400),entries};
+    const item={name,visibleMs,visiblePixels,readyError,elapsedMs:Date.now()-start,requests:requests.length,tileRequests:tiles.length,tileP50Ms:percentile(tiles.map(e=>e.durationMs),.5),tileP95Ms:percentile(tiles.map(e=>e.durationMs),.95),transferBytes:entries.reduce((sum,e)=>sum+e.bytes,0),errors:requests.filter(e=>e.status>=400),entries};
     item.requestTimings=timings.slice(timingStart).map(t=>({...t,startMs:Math.round(t.start-start)}));
     item.document=await page.evaluate(()=>({navigation:performance.getEntriesByType('navigation').map(e=>({domMs:e.domContentLoadedEventEnd,loadMs:e.loadEventEnd})),paint:performance.getEntriesByType('paint').map(e=>({name:e.name,ms:e.startTime}))}));
     result.loads.push(item);await persist();console.log(JSON.stringify({app,benchmark:name,visibleMs,tileP95Ms:item.tileP95Ms,requests:item.requests}));

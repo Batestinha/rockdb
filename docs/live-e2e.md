@@ -149,3 +149,10 @@ test for a built API image. It requires a 256 MiB, one CPU, network-isolated
 container; its mocked upstream never contacts production providers. It verifies
 bounded reads/queues/cache, oversized-body rejection, client cancellation and
 post-saturation recovery. RockDev carries its corresponding imagery test.
+
+Map startup performance samples the visible map canvas after its loading cover is
+hidden. It requires more than 50 sampled colors and less than 85% dominance by
+one color. The retained composition snapshot is recorded only as a diagnostic:
+that snapshot is intentionally not redrawn for later tile arrival or every pan,
+and therefore cannot measure current visible-map readiness. Earlier runs using
+that snapshot may contain false readiness timeouts and are retained as evidence.
