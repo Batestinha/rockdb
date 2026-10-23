@@ -6,13 +6,15 @@ import type {DatabasePool} from './database.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {ProjectionError} from './rockdev-projection-service.js';
 import {readBoundedResponseBytes} from './bounded-response.js';
-import {ExplorerTileCache} from './explorer-tile-cache.js';
+import {ExplorerTileCache,TILE_LIMITS} from './explorer-tile-cache.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u),Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.maps-2d-provider.v1'),revision:z.union([z.string(),z.number()]),
   sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
     tileSize:z.number(),encoding:z.string().optional(),resolutionClass:z.enum(['BASE','DETAIL','RENDER']).optional(),nativeResolutionMetres:z.number().positive().optional(),terrainPurpose:z.enum(['ANALYSIS','VISUALIZATION','BOTH']).optional(),sourceLayer:z.string().optional(),vectorSchema:z.string().max(200).optional(),outdoorContract:z.string().max(200).optional(),labelSchema:z.string().max(200).optional(),labelMetadata:z.object({name:z.string().max(200),description:z.string().max(100),vector_layers:z.array(z.object({id:z.enum(['label_points','label_lines'])}).strict()).max(2)}).strict().optional(),attribution:z.string().max(2000),coverage:z.unknown(),offlineAllowed:z.boolean(),rights:z.unknown().optional(),overlay:ExplorerOverlaySchema.optional()}).strict()).max(300)}).strict();
 export class ExplorerProvider {
-  private readonly tiles=new ExplorerTileCache();
+  private readonly tiles=new ExplorerTileCache({...TILE_LIMITS,bytes:24*1024**2});
+  // A stalled photographic provider must not occupy the basemap's read slots.
+  private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:2,pending:32,clients:128,bytes:8*1024**2,entries:64});
   private mediaReads=0;
   private readonly mediaWaiters:Array<()=>void>=[];
   constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool){}
@@ -43,7 +45,7 @@ export class ExplorerProvider {
     try{return MapProviderManifest.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(response,1024*1024)).toString('utf8')));}
     catch{throw new ProjectionError('map_manifest_invalid',503);}
   }
-  async tile(path:string,signal?:AbortSignal){return this.tiles.get(path,async upstreamSignal=>{
+  async tile(path:string,signal?:AbortSignal){return (path.startsWith('ortofotos/')?this.imageryTiles:this.tiles).get(path,async upstreamSignal=>{
     const response=await this.source('tiles/'+path,undefined,upstreamSignal);if(response.status===204)return null;
     let body:Uint8Array;try{body=await readBoundedResponseBytes(response,8*1024*1024);}catch{
       upstreamSignal.throwIfAborted();throw new ProjectionError('map_tile_invalid',503);

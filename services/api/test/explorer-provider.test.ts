@@ -31,6 +31,17 @@ describe('map manifest provider boundary',()=>{
 });
 
 describe('concurrent explorer photo reads',()=>{
+  it('keeps basemap reads available while the photographic provider is stalled',async()=>{
+    const bytes=Buffer.from('tile'),sha=createHash('sha256').update(bytes).digest('hex');let release!:()=>void;
+    const held=new Promise<void>(resolve=>{release=resolve;}),calls:string[]=[];
+    vi.stubGlobal('fetch',vi.fn(async(input:URL)=>{calls.push(input.pathname);if(input.pathname.includes('/ortofotos/'))await held;
+      return new Response(bytes,{headers:{'x-content-sha256':sha,'content-type':'image/png'}});
+    }));
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},{} as never);
+    const photos=Array.from({length:6},(_,i)=>provider.tile('ortofotos/revision/12/'+i+'/1'));
+    await expect(provider.tile('portugal-vector/revision/12/1/1')).resolves.toMatchObject({bytes});
+    expect(calls.filter(path=>path.includes('/ortofotos/'))).toHaveLength(2);release();await Promise.all(photos);
+  });
   it('authorizes every cached tile request and never returns cached bytes after access is denied',async()=>{
     const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;
     const bytes=Buffer.from('verified tile'),sha=createHash('sha256').update(bytes).digest('hex');
