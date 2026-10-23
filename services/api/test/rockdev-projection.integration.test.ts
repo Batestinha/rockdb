@@ -23,7 +23,10 @@ suite('automatic Rockdev projection and explorer',()=>{
       updatedAt:new Date().toISOString(),details:{},media:[],provenance:{source:'DIRECT',scannerDerived:false}});
     const payload:RockdevCatalogProjectionV1={schemaVersion:1,contract:'rockdev.catalog-projection.v1',sourceId,snapshotId:randomUUID(),revision:1,previousSha256:null,
       createdAt:new Date().toISOString(),nodes:[node(parent,'Shared area',null,true,'AREA'),node(root,'Same name',parent),node(root2,'Same name',parent),{...node(parking,'Parking',null,true,'PARKING'),lifecycle:null}]};
-    const receipt=await receiver.receive(payload);expect(receipt.nodeCount).toBe(4);expect(await receiver.receive(payload)).toEqual(receipt);
+    const extent:NonNullable<ProjectionNodeV1['extent']>={type:'MultiPolygon',coordinates:[[[[-8.6,39.9],[-8.3,39.9],[-8.3,40.2],[-8.6,39.9]]]]};
+    payload.nodes[0]!.extent=extent;
+    const receipt=await receiver.receive(payload);expect(receipt.nodeCount).toBe(4);
+    expect((await explorer.detail(`rockdev:${sourceId}:${parent}`,['PUBLIC'])).extent).toEqual(extent);expect(await receiver.receive(payload)).toEqual(receipt);
     await expect(receiver.receive({...payload,nodes:[]})).rejects.toMatchObject({code:'projection_idempotency_conflict'});
     const page=await explorer.page({q:'Same name'},['PUBLIC']);expect(page.total).toBe(2);expect(new Set(page.items.map(i=>i.id)).size).toBe(2);
     expect((await explorer.page({mode:'TREE'},['PUBLIC'])).items.map(i=>i.subjectId)).toEqual([parent]);
@@ -40,7 +43,7 @@ suite('automatic Rockdev projection and explorer',()=>{
     expect((await explorer.page({related:`rockdev:${sourceId}:${root}`},['PUBLIC'])).items.map(i=>i.subjectId)).toEqual([parking]);
     expect((await explorer.page({related:`rockdev:${sourceId}:${parent}`},['PUBLIC'])).items.map(i=>i.subjectId).sort()).toEqual([parking,root,root2].sort());
     expect((await explorer.page({related:`rockdev:${sourceId}:${randomUUID()}`},['PUBLIC'])).total).toBe(0);
-    expect((await explorer.page({bounds:'-9,39,-8,41'},['PUBLIC'])).total).toBe(2);
+    expect((await explorer.page({bounds:'-9,39,-8,41'},['PUBLIC'])).items.map(i=>i.subjectId).sort()).toEqual([parent,root,root2].sort());
     const manifest=await explorer.snapshot({within:`rockdev:${sourceId}:${root}`},['PUBLIC']);expect(manifest.items.map(i=>i.subjectId).sort()).toEqual([root,parent,parking].sort());
     await expect(receiver.receive({...payload,snapshotId:randomUUID(),revision:3,previousSha256:receipt.sha256})).rejects.toMatchObject({code:'projection_predecessor_mismatch'});
     const second={...payload,snapshotId:randomUUID(),revision:2,previousSha256:receipt.sha256,nodes:payload.nodes.filter(n=>n.id!==root).map(n=>({...n,rootIds:[root2]}))};

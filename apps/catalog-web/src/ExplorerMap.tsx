@@ -1,3 +1,4 @@
+import {hierarchyPlaces} from './explorer-hierarchy.js';
 import {hierarchyContext} from '@topomare/rockexplorer/map/container-footprints';
 import {containerExploreMaximumZoom} from '@topomare/rockexplorer/map/selection-camera';
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1} from '@topomare/rockexplorer/map/hierarchy';
@@ -79,12 +80,6 @@ export function explorerStyle(manifest:MapManifest,a:MapAppearance):StyleSpecifi
       return s.kind==='vector'?{...common,type:'vector'}:s.kind==='raster'?{...common,type:'raster',tileSize:s.tileSize}:{...common,type:'raster-dem',tileSize:s.tileSize,encoding:s.encoding==='terrarium'?'terrarium':'mapbox'};
     }},{...DEFAULT_MAP_ANNOTATIONS,namesEnabled:a.names!==false,roadsEnabled:a.roads,trailsEnabled:a.trails,viaFerratasEnabled:a.viaFerratas??a.trails,poisEnabled:a.pois,poiCategories:a.poiCategories??defaultAppearance.poiCategories!},presentation.hillshadeEnabled);
 }
-function hierarchyPlaces(items:ExplorerItemV1[]){return items.flatMap(item=>{
-  if(!['REGION','AREA','SECTOR','BOULDER'].includes(item.kind))return [];
-  const point=item.geometry?.type==='Point'?{coordinates:item.geometry.coordinates as [number,number]}:null;
-  return [{placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],location:point,labelPoint:point,footprint:item.extent?.type==='Polygon'?item.extent:null,
-    lifecycle:(item.lifecycle&&item.lifecycle!=='SCOUTED'?item.lifecycle:'POTENTIAL_UNVISITED') as PlaceLifecycle}];
-});}
 export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true):GeoJSON.FeatureCollection{
   const places=hierarchyPlaces(items),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(place.kind as MapMarkerKey,place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;

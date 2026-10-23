@@ -1,3 +1,4 @@
+import {prepareOfflineApplication} from './application-shell.js';
 import {loadExplorerAccess} from './explorer-access.js';
 import {navigationCovers} from '@topomare/rockexplorer/map/offline-navigation';
 import {navigationAssetUrl,setNavigationPack} from './offline-navigation.js';
@@ -65,7 +66,7 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
         pack.done=index+1;if(index%10===0)await saveRecord('pack:'+pack.id,pack);setProgress(Math.round(pack.done/Math.max(1,pack.total)*100));
       }
       const snapshot:OfflineSnapshot={trails:p.trails,parkings:p.parkings,...(p.search?{geography:p.search}:{}),navigation:p.navigation,items:p.items,maps:p.maps,appearance,coverage:p.coverage,savedMediaSha256:p.assets.flatMap(a=>a.sha?[a.sha]:[]),revision:p.revision,savedAt:new Date().toISOString()};await vaultPut(vault,'snapshot:'+pack.id,encoder.encode(JSON.stringify(snapshot)));
-      pack.complete=true;pack.savedAt=snapshot.savedAt;await saveRecord('pack:'+pack.id,pack);
+      await prepareOfflineApplication();pack.complete=true;pack.savedAt=snapshot.savedAt;await saveRecord('pack:'+pack.id,pack);
     });await reload();
     // A browser permission prompt may remain unanswered after the pack is saved.
     // Keep completed downloads usable while persistence is decided separately.

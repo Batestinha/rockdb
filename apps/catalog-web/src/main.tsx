@@ -1,3 +1,4 @@
+import {initializeApplicationShell} from './application-shell.js';
 import enUS from "antd/locale/en_US.js";
 import ptPT from "antd/locale/pt_PT.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
@@ -21,4 +22,4 @@ function WorkspaceApp() {
 }
 createRoot(document.getElementById("root")!).render(<StrictMode><WorkspaceApp /></StrictMode>);
 
-if(import.meta.env.PROD&&'serviceWorker' in navigator)void navigator.serviceWorker.register('/service-worker.js',{scope:'/'});
+initializeApplicationShell();

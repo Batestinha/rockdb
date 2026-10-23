@@ -1,11 +1,11 @@
 import {z} from 'zod';
 import {SpatialGeometryV1Schema} from './spatial-observations.js';
-import {ProjectionMediaV1Schema,ProjectionNodeV1Schema} from './rockdev-catalog-projection.js';
+import {DisplayExtentV1Schema,ProjectionMediaV1Schema,ProjectionNodeV1Schema} from './rockdev-catalog-projection.js';
 export const ExplorerIdSchema=z.string().min(1).max(1000);
 export const ExplorerItemV1Schema=z.object({
   id:ExplorerIdSchema,source:z.enum(['ROCKDEV','CLIMBING_INGEST']),sourceId:z.string().uuid(),subjectId:z.string(),
   parentId:ExplorerIdSchema.nullable(),kind:z.string(),name:z.string(),description:z.string(),context:z.boolean(),
-  geometry:SpatialGeometryV1Schema.nullable(),extent:SpatialGeometryV1Schema.nullable(),
+  geometry:SpatialGeometryV1Schema.nullable(),extent:DisplayExtentV1Schema.nullable(),
   revision:z.number().int().nonnegative(),updatedAt:z.string(),details:z.record(z.unknown()),
   rootIds:z.array(z.string()),media:z.array(ProjectionMediaV1Schema),
   /** Rockdev working stage; published places may be at any active stage. Absent for other sources. */

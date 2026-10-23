@@ -1,0 +1,9 @@
+import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
+import type {HierarchyPlace} from '@topomare/rockexplorer/map/hierarchy';
+import type {PlaceLifecycle} from '@topomare/rockexplorer/map/presentation-types';
+export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.flatMap(item=>{
+  if(!['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA'].includes(item.kind))return [];
+  const point=item.geometry?.type==='Point'?{coordinates:item.geometry.coordinates as [number,number]}:null;
+  return [{placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],location:point,labelPoint:point,footprint:item.extent?.type==='Polygon'||item.extent?.type==='MultiPolygon'?item.extent:null,
+    lifecycle:(item.lifecycle&&item.lifecycle!=='SCOUTED'?item.lifecycle:'POTENTIAL_UNVISITED') as PlaceLifecycle}];
+});}

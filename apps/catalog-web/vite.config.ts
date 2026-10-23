@@ -1,3 +1,4 @@
+import {coreOfflineAssets} from '@topomare/rockexplorer/map/offline-manifest';
 import {navigationRuntimePlugin} from './navigation-runtime-plugin.js';
 import {readFile,writeFile,readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -6,11 +7,15 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  worker:{format:'es'},
+  worker:{format:'es'},build:{manifest:true},
   plugins: [react(),navigationRuntimePlugin(),{name:'rockdb-offline-shell',async closeBundle(){
     const root='dist';const paths:string[]=[];const walk=async(dir:string)=>{for(const entry of await readdir(join(root,dir),{withFileTypes:true})){const relative=dir+'/'+entry.name;if(entry.isDirectory())await walk(relative);else if(/\.(js|css|pbf|svg|wasm|txt|woff2?)$/u.test(entry.name)&&entry.name!=='service-worker.js')paths.push(relative);}};
-    await walk('');const html=await readFile(join(root,'index.html'),'utf8'),version=createHash('sha256').update(html).digest('hex').slice(0,16);
-    const source=await readFile('public/service-worker.js','utf8');await writeFile(join(root,'service-worker.js'),source.replace('__BUILD__',version).replace('__ASSETS__',JSON.stringify(paths)));
+    await walk('');const html=await readFile(join(root,'index.html'),'utf8'),helper=await readFile('../../node_modules/@topomare/rockexplorer/dist/map/offline-shell.js'),version=createHash('sha256').update(html).update(helper).digest('hex').slice(0,16);
+    const core=coreOfflineAssets(JSON.parse(await readFile(join(root,'.vite/manifest.json'),'utf8')));
+    const module='offline-shell-'+version+'.js';await writeFile(join(root,module),helper);
+    const assets=paths.map(url=>({url,core:core.has(url.replace(/^\//u,''))||/display-terrain-worker-/.test(url)}));
+    assets.push({url:'/'+module,core:true},{url:'/',core:true});
+    const source=await readFile('public/service-worker.js','utf8');await writeFile(join(root,'service-worker.js'),source.replace('__BUILD__',version).replace('__ASSETS__',JSON.stringify(assets)).replace('__SHELL_MODULE__',module));
   }}],
   server: {
     host: "127.0.0.1",

@@ -2,7 +2,7 @@ import {ExplorerCharacteristics,ExplorerRelated,useExplorerRelated} from './Expl
 import {getPreferences} from './workspace-preferences.js';
 import {useGeographicSearch} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,TopoCard,ProblemDetails,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,TopoCard,ProblemDetails,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -93,14 +93,14 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     if(offlineSnapshot){
       const byId=new Map(offlineSnapshot.items.map(item=>[item.id,item]));
       const values=offlineSnapshot.items.filter(i=>(!q||i.name.toLowerCase().includes(q.toLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
-        (q||mode==='flat'||i.parentId===(parentId??null))&&(!filterBounds||(()=>{const b=geometryBounds(i.extent??i.geometry);return b&&b[0]<=filterBounds[2]!&&b[2]>=filterBounds[0]!&&b[1]<=filterBounds[3]!&&b[3]>=filterBounds[1]!;})()))
+        (!parentId||q||i.parentId===parentId)&&(!filterBounds||(()=>{const b=geometryBounds(i.extent??i.geometry);return b&&b[0]<=filterBounds[2]!&&b[2]>=filterBounds[0]!&&b[1]<=filterBounds[3]!&&b[3]>=filterBounds[1]!;})()))
         .sort((a,b)=>sort==='last-edit'?b.updatedAt.localeCompare(a.updatedAt):sort==='grade'?String(a.details.grade??a.details.gradeValue??'~').localeCompare(String(b.details.grade??b.details.gradeValue??'~')):a.name.localeCompare(b.name));
       const nodes=values.slice(offset,offset+100).map(item=>{const chain:ExplorerItemV1[]=[],seen=new Set<string>();let parent=item.parentId;
         while(parent&&chain.length<34&&!seen.has(parent)){seen.add(parent);const p=byId.get(parent);if(!p)break;chain.unshift(p);parent=p.parentId;}
         return explorerListNode(item,chain);});
       return {nodes,nextCursor:offset+100<values.length?String(offset+100):null,total:values.length};
     }
-    const query=new URLSearchParams({q,mode:q?'FLAT':mode.toUpperCase(),sort:sort==='last-edit'?'UPDATED':sort==='grade'?'GRADE':'NAME',limit:'100',offset:String(offset)});
+    const query=new URLSearchParams({q,mode:parentId&&!q?'TREE':'FLAT',sort:sort==='last-edit'?'UPDATED':sort==='grade'?'GRADE':'NAME',limit:'100',offset:String(offset)});
     if(parentId)query.set('parent',parentId);if(state.kind)query.set('kind',state.kind);if(state.source)query.set('source',state.source);if(filterBounds)query.set('bounds',filterBounds.join(','));
     const result=ExplorerPageV1Schema.parse(await catalogRequest('/v1/explorer/items?'+query,{signal}));
     return {nodes:result.items.map(item=>explorerListNode(item,[])),nextCursor:result.offset+result.items.length<result.total?String(result.offset+result.items.length):null,total:result.total};
@@ -143,7 +143,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     {offline?<Alert className="explorer-request-error" type="info" message={t('Offline · saved places and map coverage')} description={new Date(offlineSnapshot!.savedAt).toLocaleString()}/>:null}
     <ExplorerWorkspace view={state.view} onView={view=>patch({view})} query={input} onQuery={value=>{setInput(value);setSearchOpen(Boolean(value));}}
       loading={loading} onRefresh={()=>setRefresh(n=>n+1)} filtersOpen={filtersOpen} onFilters={()=>setFiltersOpen(v=>!v)}
-      list={<><section className="explorer-list" aria-label={t('Climbing places list')}>
+      list={<ListSurface views={<ListQuickViews value={state.sort==='UPDATED'?'recent':'all'} onChange={view=>patch({sort:view==='recent'?'UPDATED':'NAME'})}/>}>
         <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><ListView
           nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry} selectedId={state.selected}
           mode={state.mode==='TREE'?'tree':'flat'} sort={state.sort==='UPDATED'?'last-edit':state.sort==='GRADE'?'grade':'path'}
@@ -151,7 +151,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           onOpen={node=>select(node.id)} onShowMap={id=>{select(id);setMobile('MAP');}} onShowMedia={id=>{setPlaceTab('media');select(id);}}
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
           {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>
-      </section></>}
+      </ListSurface>}
       map={<><ExplorerMap highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<ExplorerPanelHost open={Boolean(selected||inspectionOpen||searchOpen&&state.view==='map')} onClose={closeSelection}/>} />

@@ -1,3 +1,4 @@
+import {androidUi} from './android-ui.mjs';
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -65,6 +66,7 @@ export async function androidSpeed(ctx){
           const frames=await execute(()=>{window.speedFrames.active=false;return window.speedFrames.values;});
           app.pan={frames:frames.length,p50Ms:percentile(frames,.5),p95Ms:percentile(frames,.95),maxMs:Math.max(...frames),values:frames};
           await writeFile(join(ctx.output,'android-'+target.app+'-pan.png'),Buffer.from(await command(path+'/screenshot'),'base64'));
+          app.ui=await androidUi({command,path,execute,target,output:ctx.output});
         }
       }finally{connection?.close();if(session)await command('/session/'+session,undefined,'DELETE');}
       await save(join(ctx.output,'android-speed.json'),result);

@@ -1,8 +1,12 @@
+import {createOfflineShell} from './__SHELL_MODULE__';
 /* RockDB owns this scope and cache. Protected content is encrypted in IndexedDB. */
-const SHELL='rockdb-shell-v1-__BUILD__',ASSETS=__ASSETS__,sessions=new Map();
-self.addEventListener('install',event=>event.waitUntil(caches.open(SHELL).then(cache=>cache.addAll(['/',...ASSETS])).then(()=>self.skipWaiting())));
-self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('rockdb-shell-v1-')&&k!==SHELL).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+const SHELL='rockdb-shell-v2-__BUILD__',ASSETS=__ASSETS__,sessions=new Map();
+const shell=createOfflineShell({assets:ASSETS,cacheName:SHELL,retainedCachePrefixes:['rockdb-shell-']});
+self.addEventListener('install',event=>event.waitUntil(shell.install().then(()=>self.skipWaiting())));
+self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 self.addEventListener('message',event=>{if(!event.source?.id)return;
+  if(event.data?.type==='ROCKEXPLORER_SHELL_BUSY')shell.pause(Number(event.data.milliseconds)||0);
+  if(event.data?.type==='ROCKEXPLORER_PREPARE_SHELL')event.waitUntil((event.data.explicit?shell.prepare():shell.prepareBackground()).then(()=>event.ports[0]?.postMessage({ready:true}),()=>event.ports[0]?.postMessage({ready:false})));
   if(event.data?.type==='ROCKDB_LOCK')sessions.delete(event.source.id);
   if(event.data?.type==='ROCKDB_UNLOCK'&&event.data.expiry>Date.now()&&event.data.key instanceof CryptoKey){sessions.set(event.source.id,event.data);event.ports[0]?.postMessage({ready:true});}
 });
@@ -19,6 +23,6 @@ self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(ur
     })().catch(()=>new Response('Saved data unavailable',{status:503})));return;
   }
   if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/'))return;
-  if(event.request.mode==='navigate')event.respondWith(fetch(event.request).catch(()=>caches.open(SHELL).then(c=>c.match('/'))));
-  else if(ASSETS.includes(url.pathname))event.respondWith(caches.open(SHELL).then(async cache=>(await cache.match(url.pathname))??fetch(event.request)));
+  if(event.request.mode==='navigate')event.respondWith(fetch(event.request).catch(()=>shell.match('/').then(response=>response??new Response('Offline application is not prepared',{status:503}))));
+  else if(shell.has(url.pathname))event.respondWith(shell.fetch(event.request));
 });

@@ -1,6 +1,11 @@
 import {z} from 'zod';
 import {UuidSchema,Sha256Schema} from './common.js';
-import {SpatialGeometryV1Schema} from './spatial-observations.js';
+import {SpatialGeometryV1Schema,SpatialPolygonV1Schema} from './spatial-observations.js';
+
+/** Display-only container extents; analytical source observations keep their contract. */
+export const DisplayExtentV1Schema=z.union([SpatialGeometryV1Schema,
+  z.object({type:z.literal('MultiPolygon'),coordinates:z.array(SpatialPolygonV1Schema.shape.coordinates).min(1).max(64)}).strict()
+    .refine(geometry=>geometry.coordinates.reduce((total,polygon)=>total+polygon.reduce((sum,ring)=>sum+ring.length,0),0)<=65536,'Container extent exceeds its point limit')]);
 
 export const ROCKDEV_CATALOG_PROJECTION_V1='rockdev.catalog-projection.v1' as const;
 export const ProjectionMediaV1Schema=z.object({
@@ -16,7 +21,7 @@ export const ProjectionNodeV1Schema=z.object({
   name:z.string().trim().min(1).max(500),description:z.string().max(100000).default(''),
   lifecycle:z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED']).nullable(),
   rootIds:z.array(UuidSchema).min(1).max(10000),context:z.boolean(),
-  geometry:SpatialGeometryV1Schema.nullable(),extent:SpatialGeometryV1Schema.nullable(),
+  geometry:SpatialGeometryV1Schema.nullable(),extent:DisplayExtentV1Schema.nullable(),
   revision:z.number().int().positive().safe(),updatedAt:z.string().datetime({offset:true}),
   details:z.record(z.unknown()),media:z.array(ProjectionMediaV1Schema).max(1000),
   provenance:z.object({source:z.string().max(100),scannerDerived:z.boolean()}).strict(),
