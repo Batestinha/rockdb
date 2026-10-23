@@ -15,4 +15,10 @@ describe('catalog access ownership adapter',()=>{
  it('clears everything at country/container/boulder level and when the panel closes',()=>{
   for(const selection of [null,{id:key('root'),kind:'REGION'},{id:key('s1'),kind:'BOULDER'}])expect(catalogAccess(records,selection)).toEqual({parkings:[],lines:[]});
  });
+ it('retains connector ranges for the shared renderer without changing sector ownership',()=>{
+  const connected=item('connected','APPROACH',{sectors:['s1'],parkingId:'parking',connectorRanges:[[0,1]]});
+  expect(catalogAccess([parking,connected],{id:key('s1'),kind:'SECTOR'}).lines[0]?.connectorRanges).toEqual([[0,1]]);
+  connected.details.connectorRanges=[[0,99]];
+  expect(catalogAccess([parking,connected],{id:key('s1'),kind:'SECTOR'}).lines[0]?.connectorRanges).toEqual([]);
+ });
 });

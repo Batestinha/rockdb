@@ -1,6 +1,6 @@
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {sectorAccess,type AccessSelection} from '@topomare/rockexplorer/map/access-visibility';
-import type {ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
+import {readConnectorRanges,type ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
 const ids=(value:unknown):string[]=>Array.isArray(value)?value.filter((id):id is string=>typeof id==='string'):[];
 /** Translate producer identities, keeping direct parking links and approach
  * ownership. Shared publication roots are deliberately not sector ownership. */
@@ -8,6 +8,7 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
   const identity=(item:ExplorerItemV1,id:string)=>`${item.source.toLowerCase()}:${item.sourceId}:${id}`;
   const lines=items.flatMap(item=>item.kind==='APPROACH'&&item.geometry?.type==='LineString'?[{
     id:item.id,name:item.name,coordinates:item.geometry.coordinates as [number,number][],
+    connectorRanges:readConnectorRanges(item.details.connectorRanges,item.geometry.coordinates.length),
     preferred:item.details.preferred===true,properties:{...item.details,notes:item.description},
     ownerSectorIds:[...ids(item.details.sectors).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[])],
     parkingId:typeof item.details.parkingId==='string'?identity(item,item.details.parkingId):undefined,

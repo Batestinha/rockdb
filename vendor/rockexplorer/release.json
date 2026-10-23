@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/Batestinha/rockexplorer",
-  "commit": "cf54379355545f2951ce04fd2b24bd495402b861",
-  "version": "1.4.5",
-  "artifact": "rockexplorer-1.4.5-2d81bb576a373445.tgz",
-  "sha256": "2d81bb576a373445255eef9731ec99016d7f1310824835920b4780d65db03f36",
-  "release": "https://github.com/Batestinha/rockexplorer/releases/tag/v1.4.5"
+  "commit": "65b954e083401e8be8048c06aeb35d8661a7fde8",
+  "version": "1.4.6",
+  "artifact": "rockexplorer-1.4.6-4664814686cce5ed.tgz",
+  "sha256": "4664814686cce5edaddbd204d40d716e390507625b4cff125183bccbf5fff76e",
+  "release": "https://github.com/Batestinha/rockexplorer/releases/tag/v1.4.6"
 }
