@@ -35,7 +35,7 @@ export async function stackParity(ctx){
   assert(panel.scroll<=panel.width+2,'Entire panel overflows: '+JSON.stringify(panel));
   const sections=await page.getByRole('navigation',{name:'Place sections',exact:true}).getByRole('button').allTextContents();
   assert(sections.includes('Overview')&&sections.includes('Photos & Topos'));
-  await cards.first().scrollIntoViewIfNeeded();await screenshot(ctx,app+'-parity-topo');
+  await page.locator('.rockexplorer-topo img').first().scrollIntoViewIfNeeded();await screenshot(ctx,app+'-parity-topo');
   await host.evaluate(e=>e.scrollTop=e.scrollHeight);await screenshot(ctx,app+'-parity-problems');
   if(ctx.project.mobile){const handle=host.locator('.explorer-panel-resize-handle');await handle.focus();await handle.press('ArrowUp');await poll(()=>host.getAttribute('data-sheet-detent').then(v=>v==='near-full'),'Mobile sheet failed to expand');}
   else await host.getByRole('button',{name:'Expand workspace',exact:true}).click();
