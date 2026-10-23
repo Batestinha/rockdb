@@ -5,6 +5,31 @@ import {ProjectionError} from '../src/rockdev-projection-service.js';
 import {createServer} from '../src/server.js';
 afterEach(()=>vi.unstubAllGlobals());
 
+describe('map manifest provider boundary',()=>{
+  const manifest=(acquiredAt:string)=>({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:1,sources:[
+    {id:'portugal-vector',title:'Topographic',revision:'20261023',kind:'vector',role:'BASEMAP',minzoom:0,maxzoom:14,tileSize:512,attribution:'OSM',coverage:null,offlineAllowed:true},
+    {id:'geology',title:'Rock types',revision:'20261023',kind:'vector',role:'THEMATIC',minzoom:0,maxzoom:14,tileSize:512,attribution:'LNEG',coverage:null,offlineAllowed:false,
+      overlay:{key:'geology.rock-types',color:'#527348',status:'READY',snapshotId:'10000000-0000-4000-8000-000000000001',featureCount:1,sourceUrl:null,metadataUrl:null,license:'Fixture',acquiredAt,sourceDate:null}},
+  ]});
+  async function request(value:unknown){
+    const never=vi.fn(async()=>{throw Error('Unexpected database access');}),pool={query:never,connect:never} as never;
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json(value)));
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:vi.fn().mockResolvedValue({catalogVisibilities:['PUBLIC']})},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
+    try{return await server.inject({method:'GET',url:'/v1/explorer/maps',headers:{authorization:'Bearer fixture'}});}
+    finally{await server.close();expect(never).not.toHaveBeenCalled();}
+  }
+  it.each(['2026-09-29T10:31:22.617440+00:00','2026-10-12T14:46:44.096989+00:00','2026-10-12T15:03:34+01:00','2026-10-12T15:03:34.010Z'])('serves basemap and thematic sources with an ISO timestamp: %s',async date=>{
+    const expected=manifest(date),response=await request(expected);
+    expect(response.statusCode).toBe(200);expect(response.json()).toEqual(expected);
+  });
+  it.each(['2026-10-12T15:03:34','not-a-date','2026-13-12T15:03:34Z'])('classifies malformed upstream metadata as a retryable provider failure: %s',async date=>{
+    const response=await request(manifest(date));
+    expect(response.statusCode).toBe(503);expect(response.headers['retry-after']).toBe('1');
+    expect(response.json()).toEqual({error:'map_manifest_invalid'});
+  });
+});
+
 describe('concurrent explorer photo reads',()=>{
   it.each([404,429,503])('preserves expected provider failures at the HTTP boundary: %s',async status=>{
     const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;

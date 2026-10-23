@@ -163,6 +163,5 @@ export function ExplorerMap({items,manifest,selected,onSelect,onBounds,appearanc
     {coordinate?<CoordinateDetailsPanel coordinate={coordinate} online={!offline} onClose={()=>setCoordinate(undefined)} provider={inspectionProvider} onRetryGeology={()=>setGeologyRetry(v=>v+1)} geology={<ExplorerGeology coordinate={coordinate} online={!offline} revision={geologyRetry}/>}/>:null}
     {parkings.error||parkings.limited?<Alert className="rockexplorer-map-message" type="warning" message={t(parkings.error?'Parking is temporarily unavailable.':'Zoom in to show all parking.')} action={parkings.error?<Button onClick={parkings.retry}>{t('Retry')}</Button>:undefined}/>:null}
     {authored.error||authored.limited?<Alert className="rockexplorer-map-message" type="warning" message={t(authored.error?'Rockdev trails are temporarily unavailable.':'Zoom in to show all Rockdev trails.')} action={authored.error?<Button onClick={authored.retry}>{t('Retry')}</Button>:undefined}/>:null}
-    {!manifest?<Alert className="map-message" type="info" message={t('Map layers are loading. Places remain available in the list.')}/>:null}
   </div>;
 }

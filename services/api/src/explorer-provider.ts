@@ -36,7 +36,11 @@ export class ExplorerProvider {
     if(bytes.length!==asset.byteSize||createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw new ProjectionError('navigation_asset_integrity',503);
     return {bytes,sha:asset.sha256};
   }
-  async manifest(){const r=await this.source('manifest');return MapProviderManifest.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(r,1024*1024)).toString('utf8')));}
+  async manifest(){
+    const response=await this.source('manifest');
+    try{return MapProviderManifest.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(response,1024*1024)).toString('utf8')));}
+    catch{throw new ProjectionError('map_manifest_invalid',503);}
+  }
   async tile(path:string){const response=await this.source('tiles/'+path);if(response.status===204)return null;
     const bytes=Buffer.from(await readBoundedResponseBytes(response,8*1024*1024)),sha=createHash('sha256').update(bytes).digest('hex');
     if(response.headers.get('x-content-sha256')!==sha)throw new ProjectionError('map_tile_integrity',503);

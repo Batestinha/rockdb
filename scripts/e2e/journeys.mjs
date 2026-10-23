@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomInt} from 'node:crypto';
 import {ORIGIN,BASELINE,sha256} from './core.mjs';
 import {api,poll,navigate,search,pick,select,closeDrawer,settled,mobileView,screenshot,photos,records,login,signOut} from './browser.mjs';
+import {mapStartup} from './map-startup.mjs';
 
 async function queryChange(ctx,action,key,value){
   const done=ctx.page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/v1/explorer/items'&&u.searchParams.get(key)===value&&u.searchParams.has('limit');});
@@ -195,4 +196,4 @@ export async function offline(ctx){
   ctx.phase='revoke-device';await page.getByRole('button',{name:'Revoke this device',exact:true}).click();await poll(async()=>(await records(page,'device:')).some(r=>r.value.id===device.id&&r.value.revoked),'Device was not revoked');
   const status=await api(page,`/platform-api/v1/rockdb/offline/devices/${device.id}/status`);assert.equal(status.revoked,true);await ctx.markRevoked(device.id);await closeDrawer(page,'RockDB downloads');
 }
-export const JOURNEYS={offline,explorer,geography,layers,preferences,recovery};
+export const JOURNEYS={offline,explorer,geography,layers,preferences,recovery,'map-startup':mapStartup};

@@ -71,8 +71,11 @@ render under Xvfb. The deployed release, public web bundle SHA-256,
 browser version and source revision are recorded. Dataset or deployment drift
 invalidates the corresponding evidence.
 
-Named cases are `explorer`, `geography`, `layers`, `preferences`, `recovery` and
-`offline`. The full run checks the offline lifecycle first. Selectors use accessible controls and exact place name/type, and
+Named cases are `explorer`, `geography`, `layers`, `preferences`, `recovery`,
+`offline` and `map-startup`. The focused `map-startup` case verifies the shared map,
+real basemap pixels, the authenticated layer/parking/trail/tool endpoints, silent
+loading, and recovery after an explicitly injected manifest transport failure.
+The full run checks the offline lifecycle first. Selectors use accessible controls and exact place name/type, and
 verify the selected source-scoped ID. The known Bloco dos Amores identity is a
 required baseline; its current hierarchy and ready photos are discovered through
 the authenticated API. Source evidence, topos and pagination depend on live data

@@ -1,8 +1,9 @@
 import {z} from 'zod';
+import {IsoDateTimeSchema} from './common.js';
 /** Display metadata only. Private scanner packages never cross this boundary. */
 export const ExplorerOverlaySchema=z.object({key:z.string().max(200),color:z.string().regex(/^#[a-f0-9]{6}$/iu),status:z.enum(['READY','STALE']),
  snapshotId:z.string().uuid(),featureCount:z.number().int().nonnegative(),sourceUrl:z.string().url().nullable(),metadataUrl:z.string().url().nullable(),
- license:z.string().max(4000),acquiredAt:z.string().datetime().nullable(),sourceDate:z.string().max(200).nullable()}).strict();
+ license:z.string().max(4000),acquiredAt:IsoDateTimeSchema.nullable(),sourceDate:z.string().max(200).nullable()}).strict();
 export type ExplorerOverlay=z.infer<typeof ExplorerOverlaySchema>;
 const Coordinate=z.tuple([z.number().min(-180).max(180),z.number().min(-85).max(85)]);
 export const ExplorerTrailSchema=z.object({id:z.string().uuid(),name:z.string().max(1000),notes:z.string().max(10000),revision:z.number().int().positive(),

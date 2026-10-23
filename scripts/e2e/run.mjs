@@ -79,8 +79,10 @@ if(args.mode==='cleanup'){
         }await route.continue();}catch{report.errors.push({type:'ledger',message:'Device enrollment stopped because its cleanup ledger could not be saved'});await route.abort();}
       };
       ctx.caseName='login';const session=await login(page,args.credentials,project.role);ctx.userId=session.user.id;ctx.authenticated=true;
-      ctx.caseName='explorer-startup';await page.locator('.explorer-map canvas').waitFor();
-      await verifyBuild(page,proof);await preflight(ctx);report.cases.push({name:'login-build-preflight',passed:true});
+      ctx.caseName='explorer-startup';await page.locator('.rockexplorer-map canvas.maplibregl-canvas').waitFor();
+      await verifyBuild(page,proof);
+      if(args.case==='map-startup')ctx.fixture=await api(page,'/api/v1/explorer/items?limit=1');else await preflight(ctx);
+      report.cases.push({name:'login-build-preflight',passed:true});
       const names=project.full?(args.case?[args.case]:Object.keys(JOURNEYS)):['role-smoke'];
       for(const name of names){
         ctx.caseName=name;ctx.phase=name;ctx.expectedFault=null;const start=Date.now();const before=report.errors.length;
