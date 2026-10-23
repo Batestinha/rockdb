@@ -21,7 +21,11 @@ async function proof(){
   const entrySha256=sha256(Buffer.from(await js.arrayBuffer()));
   const disk=docker('exec','rockdb-web-1','sha256sum','/usr/share/nginx/html'+entry).split(/\s/u)[0];
   assert.equal(entrySha256,disk,'Public bundle differs from running immutable web image');
-  return {services,entry,entrySha256};
+  const rockdevOrigin='https://rockdev.topomare.de',rdHtml=await fetch(rockdevOrigin,{signal:AbortSignal.timeout(15000)});assert.equal(rdHtml.status,200);
+  const rdEntry=(await rdHtml.text()).match(/<script[^>]*\bsrc="([^"]+\.js)"/u)?.[1];assert(/^\/assets\/[A-Za-z0-9_-]+\.js$/u.test(rdEntry??''));
+  const rdJs=await fetch(rockdevOrigin+rdEntry,{signal:AbortSignal.timeout(15000)});assert.equal(rdJs.status,200);
+  const rdHash=sha256(Buffer.from(await rdJs.arrayBuffer()));assert.equal(rdHash,docker('exec','rockdev-web-1','sha256sum','/usr/share/nginx/html'+rdEntry).split(/\s/u)[0]);
+  return {services,entry,entrySha256,rockdev:{entry:rdEntry,entrySha256:rdHash}};
 }
 async function command(bin,args,log,timeout=1200000){
   const stream=createWriteStream(log,{flags:'a',mode:0o600});

@@ -21,11 +21,13 @@ export async function localRun(input){
   const image=JSON.parse(execute('sudo',[...engine,'image','inspect',input.runnerImage],{encoding:'utf8'}))[0];
   assert.equal(image.Labels['org.opencontainers.image.revision'],input.runnerRoot.split('/').at(-1));
   const name='rockdb-e2e-'+input.runId;let prepared=false,finished=false,browserPassed=false,cleanupPassed=false;
+  const hardware=input.rendering==='hardware',xauthority=join(root,'xauthority');
   const normalizeOutput=()=>execute('sudo',['-n','chown','-hR',process.getuid()+':'+process.getgid(),out]);
   if(input.action==='run'){await mkdir(root,{recursive:true,mode:0o700});await mkdir(out,{mode:0o700});await save(join(root,'input.json'),input);}
   else{const old=JSON.parse(await readFile(join(root,'input.json'),'utf8'));assert.equal(old.runId,input.runId);assert.equal(old.runnerImage,input.runnerImage);}
   const launch=mode=>new Promise((resolve,reject)=>{
     const args=[...engine,'run','--rm','--init','--name',name+(mode==='cleanup'?'-cleanup':''),'--label','de.topomare.e2e.run='+input.runId,'--network','host','--memory','4g','--memory-swap','4g','--cpus','2','--pids-limit','512','--shm-size','512m','--read-only',
+      ...(hardware?['--device','/dev/dri/renderD128','--security-opt','label=disable','--env','ROCKDB_E2E_HARDWARE=1','--env','LIBGL_ALWAYS_SOFTWARE=0','--env','DISPLAY=:0','--env','XAUTHORITY=/run/xauthority','--volume','/tmp/.X11-unix:/tmp/.X11-unix:ro','--volume',xauthority+':/run/xauthority:ro']:[]),
       '--tmpfs','/tmp:rw,nosuid,nodev,size=4g','--tmpfs','/run/private:rw,nosuid,nodev,size=768m',
       '--volume',credentials+':/run/machine-credentials:ro,Z','--volume',out+':/out:Z',
       '--volume',join(root,'release.json')+':/run/release.json:ro,Z',input.runnerImage,'--proof','/run/release.json','--mode',mode];
@@ -35,6 +37,7 @@ export async function localRun(input){
     child.once('error',reject);child.once('close',code=>{clearTimeout(timer);process.off('SIGINT',stop);process.off('SIGTERM',stop);resolve(code);});
   });
   try{
+    if(hardware){assert(process.env.DISPLAY===':0'&&process.env.XAUTHORITY?.startsWith('/run/user/'+process.getuid()+'/'));await writeFile(xauthority,await readFile(process.env.XAUTHORITY),{mode:0o600});}
     console.log(JSON.stringify({runId:input.runId,action:input.action,evidence:input.outputRoot+'/'+input.runId}));
     if(input.action==='run'){
       const response=remote(input,'prepare'),lease=JSON.parse(response.trim().split('\n').at(-1));
@@ -78,6 +81,7 @@ export async function localRun(input){
     try{const result=remote(input,'cleanup');console.log(result.trim());finished=evidenceUploaded;}
     catch(error){console.error(JSON.stringify({runId:input.runId,cleanup:'Host finalization failed',message:scrub(error.message)}));}
     await rm(credentials,{recursive:true,force:true});
+    await rm(xauthority,{force:true});
     await save(join(root,'local-result.json'),{runId:input.runId,prepared,browserPassed,cleanupPassed,hostFinished:finished,passed:(input.action==='cleanup'||browserPassed)&&cleanupPassed&&finished});
     if(!(input.action==='cleanup'||browserPassed)||!cleanupPassed||!finished)process.exitCode=1;
     console.log(JSON.stringify({runId:input.runId,browserPassed,cleanupPassed,hostFinished:finished,evidence:input.outputRoot+'/'+input.runId}));

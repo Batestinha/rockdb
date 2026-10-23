@@ -14,7 +14,8 @@ const ledgerPath=join(args.output,'devices.json');let devices=await readOptional
 const flush=()=>writeQueue;
 const persist=()=>{writeQueue=writeQueue.then(()=>save(ledgerPath,devices));return writeQueue;};
 const markRevoked=async id=>{const device=devices.find(d=>d.id===id);assert(device);device.revoked=true;device.revokedAt=new Date().toISOString();await persist();};
-const launch=browser=>({chromium,firefox}[browser]).launch({headless:false,...(browser==='chromium'?{args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader']}:{firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.all':true,'gfx.webrender.software':true}})});
+const hardware=process.env.ROCKDB_E2E_HARDWARE==='1';
+const launch=browser=>({chromium,firefox}[browser]).launch({headless:false,...(browser==='chromium'?{args:['--disable-dev-shm-usage',...(hardware?['--enable-gpu','--use-gl=angle','--use-angle=gl']:['--enable-unsafe-swiftshader'])]}:{firefoxUserPrefs:hardware?{}:{'webgl.force-enabled':true,'gfx.webrender.all':true,'gfx.webrender.software':true}})});
 async function newContext(browser,project){
   const context=await browser.newContext({viewport:project.mobile?{width:390,height:844}:{width:1440,height:1000},locale:'en-US',hasTouch:project.mobile,...(project.mobile&&project.browser==='chromium'?{isMobile:true}:{}),serviceWorkers:'allow'});
   await context.addCookies([{name:'topomare-ui-preferences-v1',value:encodeURIComponent(JSON.stringify({version:1,language:'en',theme:'light'})),domain:'.topomare.de',path:'/',secure:true,sameSite:'Lax'}]);
@@ -42,9 +43,14 @@ if(args.mode==='cleanup'){
     const output=join(args.output,project.id);await mkdir(output,{mode:0o700});
     const report={project,cases:[],errors:[],coverageGaps:[],cleanup:{passed:false},passed:false};reports[project.id]=report;
     let browser,context,page,hardTimer;
-    const ctx={project,report,output,devices,credentials:args.credentials,flush,markRevoked,authenticated:false,expectedFault:null,network:[],runId:args.output.split('/').at(-1),caseName:'startup'};
+    const ctx={project,report,output,devices,proof,credentials:args.credentials,flush,markRevoked,authenticated:false,expectedFault:null,network:[],runId:args.output.split('/').at(-1),caseName:'startup'};
     try{
-      browser=await launch(project.browser);report.browserVersion=browser.version();hardTimer=setTimeout(()=>void browser.close(),12*60*1000);
+      browser=await launch(project.browser);report.browserVersion=browser.version();hardTimer=setTimeout(()=>void browser.close(),args.case==='stack-performance'?20*60*1000:12*60*1000);
+      if(project.browser==='chromium'){
+        const cdp=await browser.newBrowserCDPSession();const {gpu}=await cdp.send('SystemInfo.getInfo');await cdp.detach();
+        report.rendering={requested:hardware?'hardware':'software',renderer:gpu.auxAttributes?.glRenderer,compositor:gpu.featureStatus?.gpu_compositing,webgl:gpu.featureStatus?.webgl};
+        if(hardware)assert(report.rendering.compositor==='enabled'&&report.rendering.webgl==='enabled'&&!/swiftshader|llvmpipe|softpipe|software/iu.test(report.rendering.renderer??''),'Hardware rendering qualification failed');
+      }
       context=await newContext(browser,project);page=await context.newPage();page.setDefaultTimeout(45000);page.setDefaultNavigationTimeout(45000);Object.assign(ctx,{browser,context,page});
       // Anonymous checks use an independent cookie jar and real protected endpoints.
       const anonymous=await browser.newContext();
@@ -55,10 +61,10 @@ if(args.mode==='cleanup'){
       page.on('request',request=>requestFaults.set(request,ctx.expectedFault));
       page.on('pageerror',error=>{if(ctx.authenticated)report.errors.push({case:ctx.caseName,type:'pageerror',message:scrub(error.message)});});
       page.on('response',response=>{
-        const url=new URL(response.url());if(!ctx.authenticated||url.origin!==ORIGIN||!url.pathname.startsWith('/api/'))return;
+        const url=new URL(response.url());if(!ctx.authenticated||![ORIGIN,'https://rockdev.topomare.de'].includes(url.origin)||!url.pathname.startsWith('/api/'))return;
         // Injected route aborts never create HTTP error responses. Exempt only
         // responses produced while the browser is deliberately fully offline.
-        const item={case:ctx.caseName,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:requestFaults.get(response.request())==='offline'};
+        const item={case:ctx.caseName,origin:url.origin,path:url.pathname,status:response.status(),serviceWorker:response.fromServiceWorker(),expected:requestFaults.get(response.request())==='offline'};
         if(ctx.network.length<5000)ctx.network.push(item);
         if(item.status>=400&&!item.expected){
           const failure={...item,type:'response'};report.errors.push(failure);
@@ -81,7 +87,7 @@ if(args.mode==='cleanup'){
       ctx.caseName='login';const session=await login(page,args.credentials,project.role);ctx.userId=session.user.id;ctx.authenticated=true;
       ctx.caseName='explorer-startup';await page.locator('.rockexplorer-map canvas.maplibregl-canvas').waitFor();
       await verifyBuild(page,proof);
-      if(['map-startup','map-performance'].includes(args.case))ctx.fixture=await api(page,'/api/v1/explorer/items?limit=1');else await preflight(ctx);
+      if(['map-startup','map-performance','stack-performance'].includes(args.case))ctx.fixture=await api(page,'/api/v1/explorer/items?limit=1');else await preflight(ctx);
       report.cases.push({name:'login-build-preflight',passed:true});
       const names=project.full?(args.case?[args.case]:Object.keys(JOURNEYS)):['role-smoke'];
       for(const name of names){

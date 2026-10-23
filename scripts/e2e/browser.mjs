@@ -50,9 +50,9 @@ export async function api(page,path,method='GET'){
     return {status:response.status,body:await response.json().catch(()=>null)};
   },{path,method});assert.equal(value.status,200,'Unexpected API status for '+path.split('?')[0]);return value.body;
 }
-export async function verifyBuild(page,proof){
+export async function verifyBuild(page,proof,origin=ORIGIN){
   const entry=await page.locator('script[type="module"]').first().getAttribute('src');assert.equal(entry,proof.entry);
-  const response=await page.context().request.get(ORIGIN+entry);assert.equal(response.status(),200);assert.equal(sha256(await response.body()),proof.entrySha256);
+  const response=await page.context().request.get(origin+entry);assert.equal(response.status(),200);assert.equal(sha256(await response.body()),proof.entrySha256);await response.dispose();
 }
 export async function settled(page){await page.locator('.explorer-list .ant-spin-spinning').waitFor({state:'hidden'});await page.locator('.explorer-count').filter({hasText:/\d+ results/u}).waitFor({state:'attached'});}
 export async function navigate(page,query=''){

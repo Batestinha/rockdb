@@ -27,6 +27,8 @@ export function config(value){
   for(const key of ['runnerImage','operatorImage'])assert(DIGEST.test(value[key]??''),'Expected immutable '+key);
   assert(value.host==='strongsidecar'&&value.issuer===ISSUER,'Unexpected live authority');
   assert(value.execution===undefined||['server','local'].includes(value.execution));
+  assert(value.rendering===undefined||['software','hardware'].includes(value.rendering));
+  if(value.rendering==='hardware')assert(value.execution==='local','Hardware measurements run off-host');
   if(value.execution==='local')assert(/^\/home\/sidecar\/[a-z0-9-]+\/\.cache\/podman$/u.test(value.localContainerRoot??''),'Expected task-owned local container storage');
   assert(/^\/srv\/topomare-reviewed\/rockdb-e2e\/[a-f0-9]{40}$/u.test(value.runnerRoot??''),'Expected reviewed runner');
   assert(/^\/srv\/topomare-data\/release-authority\/[a-z0-9-]+$/u.test(value.outputRoot??''),'Expected owned evidence root');
