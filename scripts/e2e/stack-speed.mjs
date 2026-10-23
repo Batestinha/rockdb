@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {profileSlowPan} from './pan-profile.mjs';
 import {join} from 'node:path';
 import {save} from './core.mjs';
 import {poll,verifyBuild} from './browser.mjs';
@@ -61,6 +62,7 @@ export async function stackSpeed(ctx){
           const frames=await page.evaluate(()=>{window.speedFrames.active=false;return window.speedFrames.values;});
           app.pan={frames:frames.length,p50Ms:percentile(frames,.5),p95Ms:percentile(frames,.95),maxMs:Math.max(...frames),values:frames};
           await page.screenshot({path:join(ctx.output,target.app+'-pan.png')});
+          if(app.pan.p95Ms>33.5||app.pan.maxMs>100)await profileSlowPan(context,page,ctx.output,target.app);
         }
       }finally{await context.close();}
       await save(join(ctx.output,'stack-speed.json'),result);

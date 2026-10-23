@@ -23,6 +23,6 @@ self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(ur
     })().catch(()=>new Response('Saved data unavailable',{status:503})));return;
   }
   if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/'))return;
-  if(event.request.mode==='navigate')event.respondWith(fetch(event.request).catch(()=>shell.match('/').then(response=>response??new Response('Offline application is not prepared',{status:503}))));
-  else if(shell.has(url.pathname))event.respondWith(shell.fetch(event.request));
+  if(event.request.mode==='navigate'){shell.pause(15000);event.respondWith(fetch(event.request).catch(()=>shell.match('/').then(response=>response??new Response('Offline application is not prepared',{status:503}))));}
+  else if(shell.has(url.pathname))event.respondWith(shell.fetch(event.request,work=>event.waitUntil(work)));
 });
