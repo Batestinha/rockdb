@@ -2,10 +2,18 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {ORIGIN,BASELINE,save} from './core.mjs';
 import {api,poll,screenshot,verifyBuild} from './browser.mjs';
-import {stackPerformance} from './map-performance.mjs';
+import {boundedStackLoad} from './stack-bounded-load.mjs';
 /** Read-only real records in both production applications; no API substitutes. */
 export async function stackParity(ctx){
- if(ctx.caseName==='stack-parity'&&ctx.project.browser==='chromium')await stackPerformance(ctx);
+ const observed=new Map();
+ const read=response=>{const request=response.request(),url=new URL(request.url()),app=url.hostname==='rockdb.topomare.de'?'rockdb':url.hostname==='rockdev.topomare.de'?'rockdev':null;
+  if(!app||url.pathname.includes('/ortofotos/')||[...observed.values()].filter(r=>r.app===app).length>=8)return;
+  const range=request.headers().range;
+  if(response.status()===200&&(/\/(tiles|map-tiles)\//u.test(url.pathname)))observed.set(request.url(),{app,url:request.url()});
+  else if(response.status()===206&&url.pathname.endsWith('.pmtiles')&&/^bytes=\d+-\d+$/u.test(range??'')){
+   const [start,end]=range.slice(6).split('-').map(Number);if(end>=start&&end-start<4*1024**2)observed.set(request.url()+':'+range,{app,url:request.url(),range});
+  }
+ };ctx.page.on('response',read);
  const {page}=ctx,baseline=await api(page,'/api/v1/explorer/detail?'+new URLSearchParams({id:BASELINE}));
  const [lng,lat]=baseline.geometry.coordinates;let sector=baseline;
  for(let n=0;sector.kind!=='SECTOR'&&sector.parentId&&n<34;n++)sector=await api(page,'/api/v1/explorer/detail?'+new URLSearchParams({id:sector.parentId}));
@@ -47,5 +55,7 @@ export async function stackParity(ctx){
   const list=page.getByRole('region',{name:'List places, photos, problems and candidates',exact:true}).first();await list.waitFor();
   for(const mode of ['Tree','Flat']){await list.getByText(mode,{exact:true}).click();await poll(()=>list.locator('[data-node-id],.explorer-inventory-mobile-card,.explorer-inventory-desktop-table').count().then(n=>n>0),'List did not render');await screenshot(ctx,app+'-parity-list-'+mode.toLowerCase());}
   report.apps.push({app,parkingCount,cardCount,problems,sections,overflow,passed:true});
- }}finally{await save(join(ctx.output,'stack-parity.json'),report);await page.goto(ORIGIN,{waitUntil:'domcontentloaded'});await page.locator('canvas.maplibregl-canvas').waitFor();}
+ }
+  if(ctx.project.id==='chromium-desktop')await boundedStackLoad(ctx,observed);
+ }finally{ctx.page.off('response',read);await save(join(ctx.output,'stack-parity.json'),report);await page.goto(ORIGIN,{waitUntil:'domcontentloaded'});await page.locator('canvas.maplibregl-canvas').waitFor();}
 }
