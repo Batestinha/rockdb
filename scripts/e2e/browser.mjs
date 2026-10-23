@@ -86,7 +86,7 @@ export async function closeDrawer(page,title){
   await drawer.locator('.ant-drawer-close').click();await drawer.waitFor({state:'hidden'});
 }
 export async function screenshot(ctx,name){
-  assert(new URL(ctx.page.url()).origin===ORIGIN&&ctx.authenticated,'Screenshots require an authenticated RockDB page');
+  assert([ORIGIN,'https://rockdev.topomare.de'].includes(new URL(ctx.page.url()).origin)&&ctx.authenticated,'Screenshots require an authenticated application page');
   await ctx.page.screenshot({path:join(ctx.output,name+'.png'),animations:'disabled',mask:[ctx.page.locator('.app-header-user'),ctx.page.locator('input[type="password"]')]});
 }
 export async function photos(page,item){

@@ -14,7 +14,7 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
   const target=origin+'/'+query,reads=new Map();
   const collect=response=>{const url=new URL(response.url()),range=response.request().headers().range;
     if(url.origin!==origin)return;
-    if(response.status()===200&&url.pathname.includes('/tiles/'))reads.set(url.pathname,{path:url.pathname});
+    if(response.status()===200&&!url.pathname.includes('/ortofotos/')&&(url.pathname.includes('/tiles/')||url.pathname.includes('/map-tiles/')))reads.set(url.pathname,{path:url.pathname});
     else if(response.status()===206&&/\.pmtiles$/u.test(url.pathname)&&/^bytes=\d+-\d+$/u.test(range??'')){
       const [start,end]=range.slice(6).split('-').map(Number);if(end>=start&&end-start<4*1024**2)reads.set(url.pathname+'|'+range,{path:url.pathname,range});
     }
@@ -31,15 +31,16 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
       const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data,colors=new Set();
       for(let i=0;i<pixels.length;i+=Math.max(4,Math.floor(pixels.length/1024/4)*4))colors.add((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2]);
       return colors.size>50;
-    },undefined,{timeout:120000,polling:100});
+    },undefined,{timeout:45000,polling:100});
   };
   const measure=async(name,action)=>{
     const start=Date.now(),networkStart=ctx.network.length;
-    await action();await ready();const visibleMs=Date.now()-start;
+    await action();let readyError;try{await ready();}catch(error){readyError=String(error.message);}
+    const visibleMs=readyError?null:Date.now()-start;
     await page.waitForTimeout(1500);
     const entries=await page.evaluate(()=>performance.getEntriesByType('resource').filter(e=>{const u=new URL(e.name);return u.origin===location.origin&&(u.pathname.startsWith('/api/')||u.pathname.endsWith('.pmtiles'));}).map(e=>({path:new URL(e.name).pathname,durationMs:Math.round(e.duration),bytes:e.transferSize})));
-    const requests=ctx.network.slice(networkStart).filter(n=>n.origin===origin),tiles=entries.filter(e=>e.path.includes('/tiles/')||e.path.endsWith('.pmtiles'));
-    const item={name,visibleMs,requests:requests.length,tileRequests:tiles.length,tileP50Ms:percentile(tiles.map(e=>e.durationMs),.5),tileP95Ms:percentile(tiles.map(e=>e.durationMs),.95),transferBytes:entries.reduce((sum,e)=>sum+e.bytes,0),errors:requests.filter(e=>e.status>=400),entries};
+    const requests=ctx.network.slice(networkStart).filter(n=>n.origin===origin),tiles=entries.filter(e=>e.path.includes('/tiles/')||e.path.includes('/map-tiles/')||e.path.endsWith('.pmtiles'));
+    const item={name,visibleMs,readyError,elapsedMs:Date.now()-start,requests:requests.length,tileRequests:tiles.length,tileP50Ms:percentile(tiles.map(e=>e.durationMs),.5),tileP95Ms:percentile(tiles.map(e=>e.durationMs),.95),transferBytes:entries.reduce((sum,e)=>sum+e.bytes,0),errors:requests.filter(e=>e.status>=400),entries};
     result.loads.push(item);await persist();console.log(JSON.stringify({app,benchmark:name,visibleMs,tileP95Ms:item.tileP95Ms,requests:item.requests}));
     await screenshot(ctx,app+'-performance-'+name);
   };
@@ -84,8 +85,10 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
     }
     ctx.phase='load-recovery';await measure('after-load',()=>page.reload({waitUntil:'domcontentloaded'}));
   }
-  assert.equal(await page.locator('.rockexplorer-map-composition-status').isVisible(),false);
-  result.finishedAt=new Date().toISOString();result.passed=true;await persist();return {app,origin,target,reads:tilePaths};
+  result.loadingNoticeVisible=await page.locator('.rockexplorer-map-composition-status').isVisible();
+  result.finishedAt=new Date().toISOString();result.passed=result.loads.every(load=>load.visibleMs!==null)&&!result.loadingNoticeVisible;await persist();
+  if(!result.passed)ctx.report.errors.push({case:ctx.caseName,type:'map-readiness',app,message:'Map readiness budget exceeded'});
+  return {app,origin,target,reads:tilePaths};
 }
 
 export async function stackPerformance(ctx){
