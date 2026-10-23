@@ -57,7 +57,7 @@ export async function mapPerformance(ctx){
         await Promise.all(Array.from({length:concurrency},async()=>{
           while(performance.now()<deadline&&issued<400){
             const index=issued++,path=paths[index%paths.length],begin=performance.now();
-            try{const response=await fetch(path,{signal:AbortSignal.timeout(12000)});const body=await response.arrayBuffer();results.push({status:response.status(),ms:performance.now()-begin,bytes:body.byteLength});}
+            try{const response=await fetch(path,{signal:AbortSignal.timeout(12000)});const body=await response.arrayBuffer();results.push({status:response.status,ms:performance.now()-begin,bytes:body.byteLength});}
             catch{results.push({status:0,ms:performance.now()-begin,bytes:0});}
           }
         }));return {concurrency,durationMs:performance.now()-started,results};
