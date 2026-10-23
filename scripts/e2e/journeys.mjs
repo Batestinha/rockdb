@@ -197,4 +197,4 @@ export async function offline(ctx){
   ctx.phase='revoke-device';await page.getByRole('button',{name:'Revoke this device',exact:true}).click();await poll(async()=>(await records(page,'device:')).some(r=>r.value.id===device.id&&r.value.revoked),'Device was not revoked');
   const status=await api(page,`/platform-api/v1/rockdb/offline/devices/${device.id}/status`);assert.equal(status.revoked,true);await ctx.markRevoked(device.id);await closeDrawer(page,'RockDB downloads');
 }
-export const JOURNEYS={offline,explorer,geography,layers,preferences,recovery,'map-startup':mapStartup,'map-performance':mapPerformance,'stack-performance':stackPerformance};
+export const JOURNEYS={offline,explorer,geography,layers,preferences,recovery,'map-startup':mapStartup,'map-performance':mapPerformance,'stack-performance':stackPerformance,'stack-startup':stackPerformance};

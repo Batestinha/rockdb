@@ -9,6 +9,9 @@ const percentile=(values,p)=>values.slice().sort((a,b)=>a-b)[Math.min(values.len
  * The load generator runs off-host. Cache state is named, never assumed cold. */
 export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?view=map&mode=FLAT&lng=-9.10&lat=38.44&zoom=12'}={}){
   const {page}=ctx;
+  const startupOnly=ctx.caseName==='stack-startup',timings=[];
+  const timed=request=>{const url=new URL(request.url());if(url.origin!==origin||timings.length>=500)return;const t=request.timing();timings.push({path:url.pathname,type:request.resourceType(),start:t.startTime,ms:t.responseEnd});};
+  page.on('requestfinished',timed);
   const result={app,startedAt:new Date().toISOString(),loads:[],ramps:[],generator:'off-host browser',serverCache:'existing, not flushed'};
   const persist=()=>save(join(ctx.output,app+'-performance.json'),result);
   const target=origin+'/'+query,reads=new Map();
@@ -34,20 +37,30 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
     },undefined,{timeout:45000,polling:100});
   };
   const measure=async(name,action)=>{
-    const start=Date.now(),networkStart=ctx.network.length;
+    const start=Date.now(),networkStart=ctx.network.length,timingStart=timings.length;
+    const cdp=startupOnly&&name==='fresh-document-new-viewport'&&ctx.project.browser==='chromium'?await ctx.context.newCDPSession(page):null;
+    if(cdp){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
     await action();let readyError;try{await ready();}catch(error){readyError=String(error.message);}
     const visibleMs=readyError?null:Date.now()-start;
+    if(cdp){
+      const {profile}=await cdp.send('Profiler.stop'),weights=new Map();
+      for(let i=0;i<(profile.samples??[]).length;i++)weights.set(profile.samples[i],(weights.get(profile.samples[i])??0)+(profile.timeDeltas[i]??0));
+      const cpu=profile.nodes.map(node=>({function:node.callFrame.functionName,url:node.callFrame.url.split('?')[0],line:node.callFrame.lineNumber,selfMs:(weights.get(node.id)??0)/1000})).sort((a,b)=>b.selfMs-a.selfMs).slice(0,60);
+      await save(join(ctx.output,app+'-startup-cpu.json'),cpu);await cdp.detach();
+    }
     await page.waitForTimeout(1500);
     const entries=await page.evaluate(()=>performance.getEntriesByType('resource').filter(e=>{const u=new URL(e.name);return u.origin===location.origin&&(u.pathname.startsWith('/api/')||u.pathname.endsWith('.pmtiles'));}).map(e=>({path:new URL(e.name).pathname,durationMs:Math.round(e.duration),bytes:e.transferSize})));
     const requests=ctx.network.slice(networkStart).filter(n=>n.origin===origin),tiles=entries.filter(e=>e.path.includes('/tiles/')||e.path.includes('/map-tiles/')||e.path.endsWith('.pmtiles'));
     const item={name,visibleMs,readyError,elapsedMs:Date.now()-start,requests:requests.length,tileRequests:tiles.length,tileP50Ms:percentile(tiles.map(e=>e.durationMs),.5),tileP95Ms:percentile(tiles.map(e=>e.durationMs),.95),transferBytes:entries.reduce((sum,e)=>sum+e.bytes,0),errors:requests.filter(e=>e.status>=400),entries};
+    item.requestTimings=timings.slice(timingStart).map(t=>({...t,startMs:Math.round(t.start-start)}));
+    item.document=await page.evaluate(()=>({navigation:performance.getEntriesByType('navigation').map(e=>({domMs:e.domContentLoadedEventEnd,loadMs:e.loadEventEnd})),paint:performance.getEntriesByType('paint').map(e=>({name:e.name,ms:e.startTime}))}));
     result.loads.push(item);await persist();console.log(JSON.stringify({app,benchmark:name,visibleMs,tileP95Ms:item.tileP95Ms,requests:item.requests}));
     await screenshot(ctx,app+'-performance-'+name);
   };
   await measure('fresh-document-new-viewport',()=>page.goto(target,{waitUntil:'domcontentloaded'}));
   await verifyBuild(page,app==='rockdev'?ctx.proof.rockdev:ctx.proof,origin);
   await measure('repeat-document',()=>page.reload({waitUntil:'domcontentloaded'}));
-  await measure('repeat-document-2',()=>page.reload({waitUntil:'domcontentloaded'}));
+  if(!startupOnly)await measure('repeat-document-2',()=>page.reload({waitUntil:'domcontentloaded'}));
   const tilePaths=[...reads.values()].slice(-24);page.off('response',collect);
   assert(tilePaths.length>=4,'Not enough successful real tile paths for the load test');
   await page.evaluate(()=>performance.clearResourceTimings());
@@ -64,7 +77,7 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
     const frames=await page.evaluate(()=>{const s=window.mapBenchmarkFrames;s.stop();return {frames:s.frames,input:s.input};});
     result.panFrames={frames:frames.frames.length,p50FrameMs:percentile(frames.frames,.5),p95FrameMs:percentile(frames.frames,.95),longestFrameMs:Math.max(...frames.frames),p95EventToAnimationFrameMs:percentile(frames.input,.95)};
   });
-  if(ctx.project.id==='chromium-desktop'){
+  if(!startupOnly&&ctx.project.id==='chromium-desktop'){
     for(const concurrency of [1,4,8,16]){
       ctx.phase='tile-load-'+concurrency;
       const stage=await page.evaluate(async({paths,concurrency})=>{
@@ -87,6 +100,7 @@ export async function mapPerformance(ctx,{app='rockdb',origin=ORIGIN,query='?vie
   }
   result.loadingNoticeVisible=await page.locator('.rockexplorer-map-composition-status').isVisible();
   result.finishedAt=new Date().toISOString();result.passed=result.loads.every(load=>load.visibleMs!==null)&&!result.loadingNoticeVisible;await persist();
+  page.off('requestfinished',timed);
   if(!result.passed)ctx.report.errors.push({case:ctx.caseName,type:'map-readiness',app,message:'Map readiness budget exceeded'});
   return {app,origin,target,reads:tilePaths};
 }
@@ -105,7 +119,7 @@ export async function stackPerformance(ctx){
         targets.push(await mapPerformance(ctx,app==='rockdev'?{app,origin:'https://rockdev.topomare.de',query:'?view=map&map=-9.10,38.44,12,0'}:{}));
       }catch(error){failures.push({app,message:String(error.message)});await save(join(ctx.output,app+'-performance-failure.json'),failures.at(-1));}
     }
-    if(ctx.project.id==='chromium-desktop'&&targets.length===2){
+    if(ctx.caseName!=='stack-startup'&&ctx.project.id==='chromium-desktop'&&targets.length===2){
       // Real protected tile/range requests from both apps share the same host.
       // Eight workers per app, bounded duration and bytes; no archive downloads.
       const started=Date.now(),measurements=await Promise.all(targets.map(async target=>{

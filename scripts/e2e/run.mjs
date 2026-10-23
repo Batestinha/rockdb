@@ -87,7 +87,7 @@ if(args.mode==='cleanup'){
       ctx.caseName='login';const session=await login(page,args.credentials,project.role);ctx.userId=session.user.id;ctx.authenticated=true;
       ctx.caseName='explorer-startup';await page.locator('.rockexplorer-map canvas.maplibregl-canvas').waitFor();
       await verifyBuild(page,proof);
-      if(['map-startup','map-performance','stack-performance'].includes(args.case))ctx.fixture=await api(page,'/api/v1/explorer/items?limit=1');else await preflight(ctx);
+      if(['map-startup','map-performance','stack-performance','stack-startup'].includes(args.case))ctx.fixture=await api(page,'/api/v1/explorer/items?limit=1');else await preflight(ctx);
       report.cases.push({name:'login-build-preflight',passed:true});
       const names=project.full?(args.case?[args.case]:Object.keys(JOURNEYS)):['role-smoke'];
       for(const name of names){
