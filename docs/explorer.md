@@ -184,3 +184,16 @@ New offline packs include selected parking and authored trails. Oversized access
 selections require a smaller area. Partial imagery can be displayed online but
 cannot be committed as a complete offline tile; online-only thematic layers are
 explicitly excluded from downloads.
+
+Verified map tiles are reused in a process-local LRU capped at 32 MiB and 256
+entries for five minutes. Every request still obtains current Platform
+authorization before reading the cache. Partial tiles and failures are never
+cached. Duplicate reads coalesce; at most four upstream reads, 64 unique pending
+tiles and 256 subscribers are admitted. Queued work expires after ten seconds,
+reads after twenty seconds, and abandoned requests release their work. Saturation
+returns a retryable 429 instead of growing memory or upstream concurrency.
+
+Both applications use the same shared composition code: complete basemap vectors,
+terrain and symbols are committed together, while optional photographic
+underlays load independently. This changes display scheduling only; immutable
+source data, offline completeness checks and training inputs remain unchanged.

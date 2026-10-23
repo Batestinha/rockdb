@@ -9,6 +9,7 @@ export async function readBoundedResponseBytes(response: Response, maximumBytes:
   const declared = response.headers.get("content-length");
   if (declared !== null) {
     if (!/^(?:0|[1-9][0-9]*)$/u.test(declared) || Number(declared) > maximumBytes) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error("response content length exceeds its contract");
     }
   }

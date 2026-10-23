@@ -128,3 +128,24 @@ retained until their associated deployment/recovery references are retired.
 Remove task-specific builders, cache, staging and disposable containers by exact
 IDs; preserve service volumes and other tasks' resources. Finish with one I/O
 pressure read and `df` on the touched filesystems.
+
+`--case stack-performance` measures both RockDB and RockDev using the same leased
+machine session and verifies both deployed bundles. It records fresh/repeat map
+readiness, pan frame scheduling, bounded 1/4/8/16-request ramps and simultaneous
+eight-request workloads from each app. Load ramps use successfully read vector
+tiles and bounded PMTiles ranges; external imagery is exercised by the normal
+map views. Failed readiness and HTTP responses remain failures in the evidence.
+
+For hardware measurements use `execution: "local", rendering: "hardware"` on
+the reviewed workstation with display `:0` and `/dev/dri/renderD128`. The runner
+copies its X authority into its private tmpfs, verifies Chromium's GPU and WebGL
+status, and deletes the task's authority copy during finalization. Software
+rendering remains available for functional checks; do not present those timings
+as hardware smoothness acceptance. Sample server cgroups independently, outside
+the browser container, and compare identical workloads without concurrent builds.
+
+`scripts/tests/map-resource-exhaustion.mjs` is a separate isolated HTTP saturation
+test for a built API image. It requires a 256 MiB, one CPU, network-isolated
+container; its mocked upstream never contacts production providers. It verifies
+bounded reads/queues/cache, oversized-body rejection, client cancellation and
+post-saturation recovery. RockDev carries its corresponding imagery test.

@@ -31,6 +31,20 @@ describe('map manifest provider boundary',()=>{
 });
 
 describe('concurrent explorer photo reads',()=>{
+  it('authorizes every cached tile request and never returns cached bytes after access is denied',async()=>{
+    const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;
+    const bytes=Buffer.from('verified tile'),sha=createHash('sha256').update(bytes).digest('hex');
+    const fetcher=vi.fn(async()=>new Response(bytes,{headers:{'x-content-sha256':sha,'content-type':'image/png'}}));vi.stubGlobal('fetch',fetcher);
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    const authorize=vi.fn().mockResolvedValue({catalogVisibilities:['PUBLIC']});
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
+    try{
+      const request={method:'GET' as const,url:'/v1/explorer/tiles/base/revision/1/0/0',headers:{authorization:'Bearer fixture'}};
+      expect((await server.inject(request)).statusCode).toBe(200);expect((await server.inject(request)).statusCode).toBe(200);expect(fetcher).toHaveBeenCalledOnce();
+      authorize.mockRejectedValueOnce(new ProjectionError('access_denied',403));const denied=await server.inject(request);
+      expect(denied.statusCode).toBe(403);expect(denied.body).not.toContain('verified tile');expect(authorize).toHaveBeenCalledTimes(3);expect(fetcher).toHaveBeenCalledOnce();
+    }finally{await server.close();}
+  });
   it.each([404,429,503])('preserves expected provider failures at the HTTP boundary: %s',async status=>{
     const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;
     const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
