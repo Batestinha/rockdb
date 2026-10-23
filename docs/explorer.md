@@ -174,8 +174,7 @@ via `items?related=…`. Problem cards and numbered topo links show descriptions
 and direct characteristics; ancestor characteristics are not silently inherited.
 
 The private HTTPS listener on Rockdev's existing web gateway serves map-provider
-calls and Platform request authorization. Enable `compose.explorer-provider.yaml`
-with `ROCKDB_EXPLORER_PROVIDER_ORIGIN` and
+calls and Platform request authorization. The production Compose manifest uses `ROCKDB_EXPLORER_PROVIDER_ORIGIN` and
 `ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN` set to `https://rockdev-explorer:8443`.
 `ROCKDB_EXPLORER_PROVIDER_CA_FILE` is the combined trust bundle, retaining the
 Rockingest provider CA. Verification and request-bound authorization remain

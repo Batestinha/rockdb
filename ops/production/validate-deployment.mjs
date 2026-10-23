@@ -206,7 +206,7 @@ export function validateExplorerProviderBoundary(model,environment){
   }
 }
 export function productionComposeFiles(environment) {
-  return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : []), ...(activityEnabled(environment) ? [resolve(productionDirectory,"compose.activity.yaml")] : []), ...(explorerProviderEnabled(environment)?[resolve(productionDirectory,"compose.explorer-provider.yaml")]:[])];
+  return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : []), ...(activityEnabled(environment) ? [resolve(productionDirectory,"compose.activity.yaml")] : [])];
 }
 
 function serviceNetworks(service) {

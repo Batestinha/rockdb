@@ -35,7 +35,7 @@ function fixture() {
   const ca = { source: "rockingest_provider_ca", target: "rockingest-provider-ca", uid: "0", gid: "0", mode: "0444" };
   const model = { services: {
     api: { environment: { ...Object.fromEntries(flags.map(flag => [flag, "true"])),
-      NODE_EXTRA_CA_CERTS: "/run/secrets/rockingest-provider-ca",
+      NODE_EXTRA_CA_CERTS: "/run/secrets/explorer-provider-ca",
       ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: "/run/secrets/approved-delivery-token",
       ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: env.get("ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN"), ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: "/run/secrets/rockingest-evidence-token" },
       secrets: [{ source: "rockingest_evidence_token", target: "rockingest-evidence-token", uid: "62006", gid: "62006", mode: "0400" }, ca,
@@ -74,7 +74,6 @@ test("source evidence commissioning selects the real Compose overlay and its eff
     "ops/production/compose.heavy.yaml",
     "ops/production/compose.source-evidence.yaml",
     "ops/production/compose.activity.yaml",
-    "ops/production/compose.explorer-provider.yaml",
   ]);
   assert.deepEqual(ownerRuntime.composeProfiles, ["core"]);
 });
@@ -125,7 +124,7 @@ test("private Explorer transport retains source-provider boundaries and strict T
  model.services.api.secrets.push({source:"explorer_provider_ca",target:"explorer-provider-ca",uid:"0",gid:"0",mode:"0444"});
  assert.doesNotThrow(()=>validateSourceEvidenceBoundary(model,env));
  assert.doesNotThrow(()=>validateExplorerProviderBoundary(model,env));
- assert.match(productionComposeFiles(env).at(-1),/compose\.explorer-provider\.yaml$/);
+ assert.equal(productionComposeFiles(env).length,3);
  model.services.api.environment.NODE_TLS_REJECT_UNAUTHORIZED="0";
  assert.throws(()=>validateExplorerProviderBoundary(model,env),/tls_invalid/);
  delete model.services.api.environment.NODE_TLS_REJECT_UNAUTHORIZED;

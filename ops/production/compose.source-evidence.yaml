@@ -6,7 +6,7 @@ services:
       ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: /run/secrets/rockingest-evidence-token
       ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
       ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE: /run/secrets/reviewed-delivery-token
-      NODE_EXTRA_CA_CERTS: /run/secrets/rockingest-provider-ca
+      NODE_EXTRA_CA_CERTS: /run/secrets/explorer-provider-ca
       ROCKDB_ENABLE_ROCKINGEST_TOPO: "${ROCKDB_ENABLE_ROCKINGEST_TOPO:-false}"
       ROCKDB_ENABLE_ACCESS_FEATURE: "${ROCKDB_ENABLE_ACCESS_FEATURE:-false}"
       ROCKDB_ENABLE_ACCESS_MAP: "${ROCKDB_ENABLE_ACCESS_MAP:-false}"
