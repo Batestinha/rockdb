@@ -1,5 +1,5 @@
 import {readProblemFilter,saveProblemFilter,bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
-import {ExplorerCharacteristics,ExplorerRelated,useExplorerRelated} from './ExplorerDetails.js';
+import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplorerRelated} from './ExplorerDetails.js';
 import {getPreferences} from './workspace-preferences.js';
 import {useGeographicSearch} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
@@ -182,7 +182,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <PlaceSections kind={selected.kind} active={placeTab} onChange={setPlaceTab}/>
         {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(`rockdev:${selected.sourceId}:${id}`)}/></div></section>
-        <ExplorerCharacteristics item={selected}/>
+        {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:<ExplorerCharacteristics item={selected}/>}
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
         <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
