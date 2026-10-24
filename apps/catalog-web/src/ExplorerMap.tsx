@@ -15,7 +15,7 @@ import {rememberOsmLabelCapabilities} from '@topomare/rockexplorer/map/osm-label
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {StyleSpecification} from 'maplibre-gl';
-import type {ExplorerParking,ExplorerTrail,ExplorerOverlay,NavigationDataset,ExplorerItemV1} from '@topomare/rockdb-contracts';
+import type {GeographyProfile,ExplorerParking,ExplorerTrail,ExplorerOverlay,NavigationDataset,ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {PlaceSymbol,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,CoordinateDetailsPanel,type GeographicEntry,type RoutePickTarget} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
 import {mapMarkerImageId,lifecyclePresentation,type MapMarkerKey} from '@topomare/rockexplorer/map/presentation-registry';
@@ -36,7 +36,7 @@ import {createExplorerNavigationProvider,inspectionProvider,loadToolCapabilities
 import {loadFerrostar} from './ferrostar-loader.js';
 import {ExplorerGeology} from './ExplorerGeology.js';
 export type MapSource={overlay?:ExplorerOverlay;id:string;title:string;revision:string;kind:'vector'|'raster'|'dem';role:string;minzoom:number;maxzoom:number;tileSize:number;encoding?:string;sourceLayer?:string;attribution:string;offlineAllowed:boolean;coverage?:unknown;vectorSchema?:string;outdoorContract?:string;labelSchema?:string;labelMetadata?:{name:string;description:string;vector_layers:{id:string}[]};resolutionClass?:string;nativeResolutionMetres?:number;terrainPurpose?:string};
-export type MapManifest={schemaVersion:1;contract:'topomare.maps-2d-provider.v1';revision:string|number;sources:MapSource[]};
+export type MapManifest={geography?:{initialCamera:GeographyProfile['initialCamera'];regional:GeographyProfile['regional']|null};schemaVersion:1|2;contract:'topomare.maps-2d-provider.v1'|'topomare.maps-2d-provider.v2';revision:string|number;sources:MapSource[]};
 export type MapAppearance={rockdevTrails?:boolean;parking?:boolean;overlays?:Record<string,{visible:boolean;opacity:number;categories?:string[]|undefined}>;rockTypes?:string[];basemap:'TOPOGRAPHIC'|'PLAIN';imagery:boolean;geology:boolean;roads:boolean;trails:boolean;pois:boolean;access:boolean;names?:boolean;viaFerratas?:boolean;officialRoutes?:boolean;poiCategories?:PoiCategory[];imageryOpacity?:number;geologyOpacity?:number};
 export const defaultAppearance:MapAppearance={rockdevTrails:true,parking:true,basemap:'TOPOGRAPHIC',imagery:true,geology:false,roads:true,trails:true,pois:true,access:true,names:true,viaFerratas:true,officialRoutes:true,poiCategories:['OUTDOORS','TRANSPORT','FACILITIES','FOOD','STAY','OTHER'],imageryOpacity:1,geologyOpacity:.65};
 export function readAppearance():MapAppearance{
@@ -61,20 +61,20 @@ export function readAppearance():MapAppearance{
 export const tileUrl=(s:MapSource,z:string|number='{z}',x:string|number='{x}',y:string|number='{y}')=>`/api/v1/explorer/tiles/${s.id}/${s.revision}/${z}/${x}/${y}`;
 export function selectedMapSources(manifest:MapManifest,a:MapAppearance){return manifest.sources.filter(s=>
   s.role==='VECTOR_BASEMAP'||Boolean(s.outdoorContract)||s.role==='TRAIL_OVERLAY'&&(a.trails||a.viaFerratas)||s.role==='AUTHORITY_ROUTES'&&a.officialRoutes!==false||
-  s.role==='LIDAR_DEM'&&a.basemap==='TOPOGRAPHIC'&&s.terrainPurpose!=='ANALYSIS'&&s.resolutionClass!=='DETAIL'||s.id==='dgt-mainland-topographic-contours'&&a.basemap==='TOPOGRAPHIC'||
+  s.role==='LIDAR_DEM'&&a.basemap==='TOPOGRAPHIC'&&s.terrainPurpose!=='ANALYSIS'&&s.resolutionClass!=='DETAIL'||s.role==='LIDAR_CONTOURS'&&a.basemap==='TOPOGRAPHIC'||
   s.role==='IMAGERY_BASEMAP'&&a.imagery||s.role==='GEOLOGY_OVERLAY'&&a.geology||s.role==='THEMATIC_OVERLAY'&&a.overlays?.[s.id]?.visible); }
 const world:GeoJSON.Polygon={type:'Polygon',coordinates:[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]};
 function presentationSources(manifest:MapManifest):PresentationSource[]{return manifest.sources.filter(s=>s.role!=='THEMATIC_OVERLAY').map(s=>({sourceId:s.id,sourceVersion:s.revision,
   kind:s.kind==='dem'?'RASTER_DEM_PMTILES':s.role==='GEOLOGY_OVERLAY'?'GEOLOGY_RASTER_PMTILES':s.role==='TRAIL_OVERLAY'?'VECTOR_TRAILS_PMTILES':s.kind==='vector'?'VECTOR_PMTILES':'XYZ_RASTER',
   role:s.role,minimumZoom:displayedMinimumZoom(s),maximumZoom:s.maxzoom,tileSize:s.tileSize,coverage:s.coverage&&typeof s.coverage==='object'&&'coordinates' in s.coverage?s.coverage as GeoJSON.Polygon|GeoJSON.MultiPolygon:world,
-  initialOpacity:s.role==='GEOLOGY_OVERLAY'?.65:1,...(s.sourceLayer?{sourceLayer:s.sourceLayer}:{}),...(s.vectorSchema?{vectorSchema:s.vectorSchema}:s.id==='portugal-vector'?{vectorSchema:'PROTOMAPS'}:{}),
+  initialOpacity:s.role==='GEOLOGY_OVERLAY'?.65:1,...(s.sourceLayer?{sourceLayer:s.sourceLayer}:{}),...(s.vectorSchema?{vectorSchema:s.vectorSchema}:{}),
   ...(s.outdoorContract?{outdoorContract:s.outdoorContract}:{}),...(s.labelSchema?{labelSchema:s.labelSchema}:{}),...(s.resolutionClass?{resolutionClass:s.resolutionClass}:{}),...(s.nativeResolutionMetres?{nativeResolutionMetres:s.nativeResolutionMetres}:{}),...(s.terrainPurpose?{terrainPurpose:s.terrainPurpose}:{})}));}
 function underlays(a:MapAppearance){return [{id:'lneg-geological-sheets',visible:a.geology,opacity:a.geologyOpacity??.65},{id:'ortofotos',visible:a.imagery,opacity:a.imageryOpacity??1}];}
 export function explorerStyle(manifest:MapManifest,a:MapAppearance):StyleSpecification{
   const sources=presentationSources(manifest),byId=new Map(manifest.sources.map(s=>[s.id,s])),presentation=twoDPresentation(sources,a.basemap,underlays(a),a.trails,a.viaFerratas??a.trails);
   for(const source of sources){const metadata=byId.get(source.sourceId)?.labelMetadata;if(metadata)rememberOsmLabelCapabilities(source,metadata);}
   const overlays=[...presentation.overlaySourceIds,...(a.officialRoutes!==false?sources.filter(s=>s.role==='AUTHORITY_ROUTES').map(s=>s.sourceId):[])];
-  return buildCatalogStyle({sources},sources.find(s=>s.sourceId==='portugal-vector')?.sourceId??sources.find(s=>s.role==='VECTOR_BASEMAP')?.sourceId,overlays,{
+  return buildCatalogStyle({sources},sources.find(s=>s.role==='VECTOR_BASEMAP'&&!s.outdoorContract)?.sourceId,overlays,{
     glyphs:`${location.origin}/map-assets/fonts/{fontstack}/{range}.pbf`,
     source:descriptor=>{const s=byId.get(descriptor.sourceId)!,bounds=geometryBounds(s.coverage);
       const common={tiles:[presentationTileUrl(window.location.origin+tileUrl(s),isDisplayTerrain(s)?'display-terrain':s.kind==='vector'?'vector':'raster')],minzoom:displayedMinimumZoom(s),maxzoom:s.maxzoom,attribution:s.attribution,...(bounds?{bounds}:{})};
@@ -149,6 +149,7 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,items,accessI
     {points.length?<DistanceMeasurePanel points={points} measuring={measuring} onUndo={()=>setPoints(p=>p.slice(0,-1))} onFinish={()=>setMeasuring(false)} onClear={()=>{setPoints([]);setMeasuring(false);}}/>:null}
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
   </>;
+  if(!manifest)return <div role="status">Loading map coverage…</div>;
   return <div className="explorer-map-shell"><MapView hierarchyPlaces={places} access={access} footprints={footprints} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selected?.id} selectedGeometry={selected?.extent??selected?.geometry} active={active}
     onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}

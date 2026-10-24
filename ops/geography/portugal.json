@@ -1,0 +1,288 @@
+{
+  "schemaVersion": 1,
+  "id": "portugal",
+  "revision": "portugal-v1",
+  "title": "Portugal",
+  "workingArea": {
+    "coordinates": [
+      [
+        [
+          [
+            -9.6,
+            36.9
+          ],
+          [
+            -6.1,
+            36.9
+          ],
+          [
+            -6.1,
+            42.2
+          ],
+          [
+            -9.6,
+            42.2
+          ],
+          [
+            -9.6,
+            36.9
+          ]
+        ]
+      ],
+      [
+        [
+          [
+            -17.5,
+            29.7
+          ],
+          [
+            -15.7,
+            29.7
+          ],
+          [
+            -15.7,
+            33.3
+          ],
+          [
+            -17.5,
+            33.3
+          ],
+          [
+            -17.5,
+            29.7
+          ]
+        ]
+      ],
+      [
+        [
+          [
+            -31.7,
+            36.8
+          ],
+          [
+            -24.7,
+            36.8
+          ],
+          [
+            -24.7,
+            39.9
+          ],
+          [
+            -31.7,
+            39.9
+          ],
+          [
+            -31.7,
+            36.8
+          ]
+        ]
+      ]
+    ],
+    "type": "MultiPolygon"
+  },
+  "initialCamera": {
+    "center": [
+      -7.87,
+      39.6
+    ],
+    "zoom": 6,
+    "bearing": 0,
+    "pitch": 0
+  },
+  "regions": [
+    {
+      "id": "MAINLAND",
+      "label": "Mainland Portugal",
+      "countryCode": "PT",
+      "crs": "EPSG:3763",
+      "area": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [
+                -10,
+                36.7
+              ],
+              [
+                -6,
+                36.7
+              ],
+              [
+                -6,
+                42.4
+              ],
+              [
+                -10,
+                42.4
+              ],
+              [
+                -10,
+                36.7
+              ]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "id": "MADEIRA",
+      "label": "Madeira",
+      "countryCode": "PT",
+      "crs": "EPSG:5014",
+      "area": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [
+                -17.5,
+                29.3
+              ],
+              [
+                -15.5,
+                29.3
+              ],
+              [
+                -15.5,
+                33.3
+              ],
+              [
+                -17.5,
+                33.3
+              ],
+              [
+                -17.5,
+                29.3
+              ]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "id": "AZORES",
+      "label": "Azores",
+      "countryCode": "PT",
+      "crs": "EPSG:5015",
+      "area": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [
+                -31.7,
+                36.5
+              ],
+              [
+                -24.5,
+                36.5
+              ],
+              [
+                -24.5,
+                40
+              ],
+              [
+                -31.7,
+                40
+              ],
+              [
+                -31.7,
+                36.5
+              ]
+            ]
+          ]
+        ]
+      }
+    }
+  ],
+  "search": {
+    "provider": "LOCAL",
+    "coverage": {
+      "coordinates": [
+        [
+          [
+            [
+              -9.6,
+              36.9
+            ],
+            [
+              -6.1,
+              36.9
+            ],
+            [
+              -6.1,
+              42.2
+            ],
+            [
+              -9.6,
+              42.2
+            ],
+            [
+              -9.6,
+              36.9
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              -17.5,
+              29.7
+            ],
+            [
+              -15.7,
+              29.7
+            ],
+            [
+              -15.7,
+              33.3
+            ],
+            [
+              -17.5,
+              33.3
+            ],
+            [
+              -17.5,
+              29.7
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              -31.7,
+              36.8
+            ],
+            [
+              -24.7,
+              36.8
+            ],
+            [
+              -24.7,
+              39.9
+            ],
+            [
+              -31.7,
+              39.9
+            ],
+            [
+              -31.7,
+              36.8
+            ]
+          ]
+        ]
+      ],
+      "type": "MultiPolygon"
+    },
+    "dailyLimit": 3000,
+    "requestsPerSecond": 4
+  },
+  "maps": [],
+  "imports": {
+    "osmUrl": "https://download.geofabrik.de/europe/portugal-latest.osm.pbf",
+    "countryCodes": [
+      "PT"
+    ]
+  }
+}

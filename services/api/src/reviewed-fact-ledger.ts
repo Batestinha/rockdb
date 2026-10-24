@@ -1,3 +1,4 @@
+import {geographyDatabaseArea,ScopedFactFeedRequestSchema,ScopedFactFeedSchema,type GeographyScope} from '@topomare/rockdb-contracts';
 import {createHash,randomUUID} from 'node:crypto';
 import {
   ApprovedDeliveryReceiptV2Schema,ReviewedFactRevisionV1Schema,SourceSpatialObservationV1Schema,
@@ -87,7 +88,40 @@ export class ReviewedFactLedger {
     }finally{client.release();}
   }
 
-  async feed(raw:unknown,visibilities:Array<'PUBLIC'|'MEMBERS'|'PRIVATE'>){
+  async scopedFeed(raw:unknown){
+    const q=ScopedFactFeedRequestSchema.parse(raw);
+    if(createHash('sha256').update(JSON.stringify(q.scope)).digest('hex')!==q.scopeRevision)throw new ApprovedFactDeliveryError('invalid_scope_revision',400);
+    const result=await this.feed({after:q.after,...(q.through===undefined?{}:{through:q.through}),limit:q.limit,sourceSystem:'CLIMBING_INGEST'},['PUBLIC','MEMBERS'],q.scope);
+    const subjects=result.items.filter(i=>i.fact).map(i=>({sourceId:i.sourceId,subjectId:i.fact!.sourceSubjectId}));
+    const client=await this.database.connect();try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
+      const rows=(await client.query(`WITH RECURSIVE edges AS (
+        SELECT DISTINCT ON(source_id,observation_id) source_id,source_subject_id,field,operation,visibility,fact
+        FROM catalog.reviewed_fact_revisions WHERE source_system='CLIMBING_INGEST' AND sequence<=$2
+          AND field IN ('subject_relation','spatial_observation')
+        ORDER BY source_id,observation_id,sequence DESC
+      ), subjects(source_id,subject_id) AS (
+        SELECT (x->>'sourceId')::uuid,x->>'subjectId' FROM jsonb_array_elements($1::jsonb) x
+        UNION SELECT r.source_id,CASE WHEN r.field='subject_relation' THEN r.fact#>>'{value,targetSourceSubjectId}'
+          ELSE r.fact#>>'{value,subject,parentSourceSubjectId}' END FROM edges r
+          JOIN subjects s ON s.source_id=r.source_id AND s.subject_id=r.source_subject_id
+          WHERE r.operation='upsert' AND r.visibility IN ('PUBLIC','MEMBERS')
+            AND ((r.field='subject_relation' AND r.fact#>>'{value,relation}'='parent') OR
+              (r.field='spatial_observation' AND r.fact#>>'{value,subject,parentSourceSubjectId}' IS NOT NULL))
+      ), latest AS (SELECT DISTINCT ON(r.source_id,r.observation_id) r.* FROM catalog.reviewed_fact_revisions r
+        JOIN subjects s ON s.source_id=r.source_id AND s.subject_id=r.source_subject_id
+        WHERE r.sequence<=$2 AND r.source_system='CLIMBING_INGEST' ORDER BY r.source_id,r.observation_id,r.sequence DESC)
+      SELECT r.sequence,r.source_system,r.source_id,r.observation_id,r.revision_id,r.received_at,
+        CASE WHEN r.visibility IN ('PUBLIC','MEMBERS') AND h.visibility IN ('PUBLIC','MEMBERS') THEN r.fact ELSE NULL END fact
+      FROM latest r JOIN catalog.current_reviewed_facts h USING(source_system,source_id,observation_id)
+      ORDER BY r.sequence LIMIT 5001`,[JSON.stringify(subjects),result.through])).rows;
+      if(rows.length>5000)throw new ApprovedFactDeliveryError('scope_hydration_too_large',422);
+      const hydration=rows.map(r=>({sequence:Number(r.sequence),sourceSystem:r.source_system,sourceId:r.source_id,observationId:r.observation_id,revisionId:r.revision_id,receivedAt:new Date(r.received_at).toISOString(),unavailable:r.fact===null,fact:r.fact}));
+      await client.query('COMMIT');return ScopedFactFeedSchema.parse({...result,schemaVersion:2,contract:'catalog.spatial-facts.v2',scopeRevision:q.scopeRevision,hydration});
+    }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+  }
+
+  async feed(raw:unknown,visibilities:Array<'PUBLIC'|'MEMBERS'|'PRIVATE'>,scope?:GeographyScope){
     const q=SpatialFactFeedQueryV1Schema.parse(raw),client=await this.database.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -100,14 +134,20 @@ export class ReviewedFactLedger {
       const bbox=q.bbox?.split(',').map(Number)??null;
       const rows=(await client.query(`WITH RECURSIVE relevant(source_system,source_id,source_subject_id) AS (
           SELECT DISTINCT geo.source_system,geo.source_id,geo.source_subject_id FROM catalog.reviewed_fact_revisions geo
-          WHERE $4::float8[] IS NOT NULL AND geo.sequence<=$3 AND geo.visibility=ANY($1::catalog.visibility[])
-            AND geo.geometry && ST_MakeEnvelope(($4::float8[])[1],($4::float8[])[2],($4::float8[])[3],($4::float8[])[4],4326)
+          WHERE ($4::float8[] IS NOT NULL OR $7::jsonb IS NOT NULL) AND geo.sequence<=$3 AND geo.visibility=ANY($1::catalog.visibility[])
+            AND (($7::jsonb IS NOT NULL AND ST_Intersects(geo.geometry,ST_WrapX(ST_SetSRID(ST_GeomFromGeoJSON($7::jsonb),4326),180,-360))) OR ($7::jsonb IS NULL AND geo.geometry && ST_MakeEnvelope(($4::float8[])[1],($4::float8[])[2],($4::float8[])[3],($4::float8[])[4],4326)))
           UNION
           SELECT child.source_system,child.source_id,child.source_subject_id FROM catalog.reviewed_fact_revisions child
           JOIN relevant parent ON parent.source_system=child.source_system AND parent.source_id=child.source_id
             AND parent.source_subject_id=child.fact#>>'{value,targetSourceSubjectId}'
           WHERE child.operation='upsert' AND child.field='subject_relation' AND child.fact#>>'{value,relation}'='parent'
             AND child.sequence<=$3 AND child.visibility=ANY($1::catalog.visibility[])
+            AND NOT EXISTS(SELECT 1 FROM (SELECT DISTINCT ON (own.observation_id) own.geometry,own.operation,own.visibility,own.fact
+              FROM catalog.reviewed_fact_revisions own WHERE own.source_system=child.source_system AND own.source_id=child.source_id
+                AND own.source_subject_id=child.source_subject_id AND own.field='spatial_observation' AND own.sequence<=$3
+              ORDER BY own.observation_id,own.sequence DESC) positioned
+              WHERE positioned.operation='upsert' AND positioned.geometry IS NOT NULL AND positioned.visibility=ANY($1::catalog.visibility[])
+                AND positioned.fact#>>'{value,role}' IN ('subject_position','area_reference'))
         ) SELECT revision.sequence,revision.source_system,revision.source_id,revision.observation_id,revision.revision_id,revision.received_at,
           CASE WHEN revision.visibility=ANY($1::catalog.visibility[]) AND head.visibility=ANY($1::catalog.visibility[])
             THEN revision.fact ELSE NULL END AS fact
@@ -116,9 +156,9 @@ export class ReviewedFactLedger {
         WHERE revision.sequence>$2 AND revision.sequence<=$3
           AND (revision.visibility=ANY($1::catalog.visibility[]) OR revision.previous_visibility=ANY($1::catalog.visibility[]))
           AND ($5::text IS NULL OR revision.source_system=$5)
-          AND ($4::float8[] IS NULL OR EXISTS(SELECT 1 FROM relevant r WHERE r.source_system=revision.source_system
+          AND (($4::float8[] IS NULL AND $7::jsonb IS NULL) OR EXISTS(SELECT 1 FROM relevant r WHERE r.source_system=revision.source_system
             AND r.source_id=revision.source_id AND r.source_subject_id=revision.source_subject_id))
-        ORDER BY revision.sequence LIMIT $6`,[visibilities,q.after,through,bbox,q.sourceSystem??null,q.limit+1])).rows;
+        ORDER BY revision.sequence LIMIT $6`,[visibilities,q.after,through,bbox,q.sourceSystem??null,q.limit+1,scope&&scope!=='WORLD'?JSON.stringify(geographyDatabaseArea(scope)):null])).rows;
       const hasMore=rows.length>q.limit,selected=rows.slice(0,q.limit);
       const items=selected.map(row=>({sequence:Number(row.sequence),sourceSystem:row.source_system,sourceId:row.source_id,
         observationId:row.observation_id,revisionId:row.revision_id,receivedAt:new Date(row.received_at).toISOString(),

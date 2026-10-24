@@ -83,6 +83,9 @@ const ConfigSchema = z
     ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     ROCKDB_ROCKDEV_EVIDENCE_ORIGIN: ServiceOriginSchema,
     ROCKDB_EXPLORER_PROVIDER_ORIGIN: ServiceOriginSchema.optional(),
+    ROCKDB_GEOGRAPHY_PROFILE_FILE:z.string().min(1).optional(),
+    ROCKDB_GEOGRAPHY_MAP_ROOT:z.string().min(1).optional(),
+    ROCKDB_GEOAPIFY_KEY_FILE:z.string().min(1).optional(),
     ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE: z.string().min(1),
     ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN: ServiceOriginSchema.optional(),
     ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_FILE: z.string().min(1).optional(),
@@ -159,6 +162,7 @@ export interface RockdbConfig {
   };
   rockdevEvidenceProvider: { origin: string; token: string };
   explorerProviderOrigin?:string;
+  geographyProfileFile?:string;geographyMapRoot?:string;geoapifyKey?:string;
   rockingestEvidenceProvider?: { origin: string; token: string };
   enabledSourceFamilies: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
   media: { origin: string; token: string; timeoutMs: number };
@@ -245,6 +249,9 @@ export async function loadConfig(
     throw new Error("production provider and media credentials must be pairwise distinct");
   }
   return {
+    ...(parsed.ROCKDB_GEOGRAPHY_PROFILE_FILE?{geographyProfileFile:parsed.ROCKDB_GEOGRAPHY_PROFILE_FILE}:{}),
+    ...(parsed.ROCKDB_GEOGRAPHY_MAP_ROOT?{geographyMapRoot:parsed.ROCKDB_GEOGRAPHY_MAP_ROOT}:{}),
+    ...(parsed.ROCKDB_GEOAPIFY_KEY_FILE?{geoapifyKey:await readSecret(parsed.ROCKDB_GEOAPIFY_KEY_FILE,production)}:{}),
     nodeEnv: parsed.NODE_ENV,
     databaseUrl: parsed.ROCKDB_DATABASE_URL,
     publisherDatabaseUrl: parsed.ROCKDB_PUBLISHER_DATABASE_URL,

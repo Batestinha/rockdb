@@ -461,5 +461,7 @@
   "Measurement details": "Detalhes das medições",
   "Three stars means shorter, less exposed or gentler. Automatic ratings update with the path. Manual overrides need review after its geometry changes.": "Três estrelas indicam menor distância, menor exposição ou menor inclinação. As avaliações automáticas acompanham o percurso. As avaliações manuais precisam de revisão após alterações à geometria.",
   "Exposure is estimated from the highest known SAC grade, not an official SAC star scale. Ungraded sections remain unknown.": "A exposição é estimada pelo grau SAC mais elevado conhecido. A conversão para estrelas não é uma escala oficial SAC. Os troços sem grau mantêm-se desconhecidos.",
-  "Steepness uses the steepest sustained terrain gradient over at least 30 m or three sample intervals. Missing coverage leaves it unknown.": "A inclinação usa o troço mais íngreme ao longo de pelo menos 30 m ou três intervalos de amostragem. Sem cobertura completa, permanece desconhecida."
+  "Steepness uses the steepest sustained terrain gradient over at least 30 m or three sample intervals. Missing coverage leaves it unknown.": "A inclinação usa o troço mais íngreme ao longo de pelo menos 30 m ou três intervalos de amostragem. Sem cobertura completa, permanece desconhecida.",
+  "Unavailable regional data excluded: {0}": "Dados regionais indisponíveis excluídos: {0}",
+  "Offline navigation": "Navegação offline"
 }

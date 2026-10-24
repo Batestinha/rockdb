@@ -27,6 +27,6 @@ export const ExplorerQueryV1Schema=z.object({
   offset:z.coerce.number().int().min(0).max(1000000).default(0),
   bounds:z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/u).optional(),
 }).strict().superRefine((q,c)=>{if(q.bounds){const [w,s,e,n]=q.bounds.split(',').map(Number) as [number,number,number,number];
-  if(![w,s,e,n].every(Number.isFinite)||w< -180||e>180||s< -90||n>90||w>=e||s>=n)c.addIssue({code:'custom',message:'Invalid map bounds'});}});
+  if(![w,s,e,n].every(Number.isFinite)||w< -180||w>180||e< -180||e>180||s< -90||n>90||w===e||s>=n)c.addIssue({code:'custom',message:'Invalid map bounds'});}});
 export type ExplorerItemV1=z.infer<typeof ExplorerItemV1Schema>;
 export type ExplorerPageV1=z.infer<typeof ExplorerPageV1Schema>;

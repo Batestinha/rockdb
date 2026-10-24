@@ -80,7 +80,7 @@ export class ExplorerService {
       AND ($15::text IS NULL OR parent_id=$15 OR kind IN('PARKING','APPROACH') AND EXISTS(
         SELECT 1 FROM items owner,LATERAL jsonb_array_elements_text(owner.body->'rootIds') root
         WHERE owner.id=$15 AND items.body->'rootIds' ? root))
-      AND ($8::float8 IS NULL OR ST_Intersects(coalesce(extent,geometry),ST_MakeEnvelope($8,$9,$10,$11,4326)))
+      AND ($8::float8 IS NULL OR ST_Intersects(coalesce(extent,geometry),CASE WHEN $8<=$10 THEN ST_MakeEnvelope($8,$9,$10,$11,4326) ELSE ST_Collect(ST_MakeEnvelope($8,$9,180,$11,4326),ST_MakeEnvelope(-180,$9,$10,$11,4326)) END))
     ), picked AS (SELECT * FROM filtered ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC, CASE WHEN $12='GRADE' THEN coalesce(body#>>'{details,grade}',body#>>'{details,gradeValue}') END ASC NULLS LAST,
       lower(name) COLLATE "C",id COLLATE "C" LIMIT $13 OFFSET $14)${context?browseContextSql(true):''}
     SELECT (SELECT count(*)::int FROM filtered) total,(SELECT count(*)::int FROM filtered WHERE geometry IS NULL) unlocated,

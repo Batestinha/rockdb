@@ -15,6 +15,7 @@
     "@topomare/rockdb-contracts": "0.1.0",
     "fastify": "^5.8.5",
     "pg": "^8.22.0",
+    "pmtiles": "^4.4.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {

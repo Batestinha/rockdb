@@ -1,8 +1,8 @@
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 
-export function displayedMinimumZoom(source:{id:string;role:string;minzoom:number}):number{
-  return Math.max(source.minzoom,source.id==='portugal-outdoor-detail'?10:
+export function displayedMinimumZoom(source:{id:string;role:string;minzoom:number;outdoorContract?:string}):number{
+  return Math.max(source.minzoom,source.role==='OUTDOOR_DETAIL'||source.outdoorContract?10:
     source.role==='TRAIL_OVERLAY'||source.role==='AUTHORITY_ROUTES'?9:0);
 }
 

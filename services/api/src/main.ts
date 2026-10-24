@@ -1,3 +1,4 @@
+import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
@@ -38,7 +39,9 @@ const catalogMediaObjectImporter = new HttpCatalogMediaObjectImporter(
   config.media.token,
   config.media.timeoutMs,
 );
-const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool);
+const geography=config.geographyProfileFile?new GeographyService(await loadGeographyProfile(config.geographyProfileFile),config.geographyMapRoot??'',config.geoapifyKey,writePool):undefined;
+if(geography)await geography.verify();
+const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool,geography);
 const server = createServer({
   explorerProvider,
   readPool,

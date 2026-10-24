@@ -165,6 +165,7 @@ export function createServer(input: {
     server.get('/v1/rockdev-projections/status',async(request,reply)=>authenticated(request,reply)?projection.status(request.query):reply);
     // Ordinary Rockdev imports share this explicitly scoped machine boundary.
     // Browser identity is never forwarded; private claims remain in Catalog.
+    server.post('/v2/rockdev-projections/source-facts',{bodyLimit:8*1024**2},async(request,reply)=>{if(!authenticated(request,reply))return reply;return new ReviewedFactLedger(input.readPool).scopedFeed(request.body);});
     server.get('/v1/rockdev-projections/source-facts',async(request,reply)=>{
       if(!authenticated(request,reply))return reply;
       const query=z.object({after:z.coerce.number().int().nonnegative().safe().default(0),
