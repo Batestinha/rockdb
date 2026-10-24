@@ -28,7 +28,16 @@ const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 export async function androidUi({command,path,execute,target,output}){
   const screenshot=async name=>writeFile(join(output,'android-'+target.app+'-ui-'+name+'.png'),Buffer.from(await command(path+'/screenshot'),'base64'));
   const visible=(selector)=>execute(selector=>{const e=[...document.querySelectorAll(selector)].find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height);if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};},[selector]);
-  const tap=async selector=>{await poll(()=>visible(selector),'Android control unavailable: '+selector);const p=await visible(selector);await command(path+'/actions',{actions:[{type:'pointer',id:'tap',parameters:{pointerType:'touch'},actions:[{type:'pointerMove',duration:0,x:Math.round(p.x),y:Math.round(p.y)},{type:'pointerDown',button:0},{type:'pointerUp',button:0}]}]});};
+  const tap=async selector=>{
+    let previous;
+    await poll(async()=>{const point=await visible(selector);if(!point)return false;
+      const uncovered=await execute((selector,p)=>{const e=document.elementFromPoint(p.x,p.y);return !!e?.closest(selector);},[selector,point]);
+      const stable=previous&&Math.hypot(point.x-previous.x,point.y-previous.y)<.5;previous=point;return stable&&uncovered;
+    },'Android control did not settle uncovered: '+selector);
+    await command(path+'/actions',{actions:[{type:'pointer',id:'tap',parameters:{pointerType:'touch'},actions:[
+      {type:'pointerMove',duration:0,x:Math.round(previous.x),y:Math.round(previous.y)},
+      {type:'pointerDown',button:0},{type:'pause',duration:100},{type:'pointerUp',button:0}]}]});
+  };
   const fit=async()=>{const m=await execute(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,canvas:document.querySelectorAll('canvas.maplibregl-canvas').length}));assert(m.scroll<=m.width+2,JSON.stringify(m));assert.equal(m.canvas,1);return m;};
   const keyboard={};for(const key of ['enabled_input_methods','default_input_method','show_ime_with_hard_keyboard'])keyboard[key]=await shell('settings get secure '+key);
   const size=await shell('wm size'),override=/Override size: (\d+x\d+)/u.exec(size)?.[1];
@@ -41,6 +50,7 @@ export async function androidUi({command,path,execute,target,output}){
     if(await visible('button[aria-label="Open search"]'))await tap('button[aria-label="Open search"]');
     const input='input[aria-label="Search places, towns, beaches and points of interest"]';
     const before=await execute(()=>visualViewport.height);await tap(input);
+    await poll(()=>execute(selector=>document.activeElement?.matches(selector),[input]),'Native search tap did not focus the input');
     await poll(()=>execute(before=>visualViewport.height<before-80,[before]),'Native Android keyboard did not resize the visual viewport',{timeout:15000});
     report.keyboard=await fit();await screenshot('keyboard');
     await shell('input keyevent KEYCODE_BACK');
@@ -64,6 +74,11 @@ export async function androidUi({command,path,execute,target,output}){
     await poll(()=>visible('.rockexplorer-list-surface'),'Native shared list unavailable');
     report.list=await execute(()=>{const p=document.querySelector('.rockexplorer-list-surface');return {width:p.clientWidth,scroll:p.scrollWidth};});assert(report.list.scroll<=report.list.width+2);await screenshot('list');
     return {...report,passed:true};
+  }catch(error){
+    await screenshot('failure').catch(()=>{});
+    report.failure=await execute(()=>({active:document.activeElement?.outerHTML.slice(0,500),height:innerHeight,visualHeight:visualViewport.height})).catch(()=>null);
+    await writeFile(join(output,'android-'+target.app+'-ui-failure.json'),JSON.stringify({message:error.message,report},null,2)+'\n');
+    throw error;
   }finally{
     await shell('wm size '+(override??'reset'));
     for(const [key,value] of Object.entries(keyboard))await shell(value==='null'?'settings delete secure '+key:'settings put secure '+key+' '+quote(value));
