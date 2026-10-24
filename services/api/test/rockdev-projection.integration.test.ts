@@ -31,6 +31,7 @@ suite('automatic Rockdev projection and explorer',()=>{
     const page=await explorer.page({q:'Same name'},['PUBLIC']);expect(page.total).toBe(2);expect(new Set(page.items.map(i=>i.id)).size).toBe(2);
     expect((await explorer.page({mode:'TREE'},['PUBLIC'])).items.map(i=>i.subjectId)).toEqual([parent]);
     const tree=await explorer.page({mode:'TREE'},['PUBLIC'],true);
+    expect((await explorer.page({mode:'TREE',hideEmptyBoulders:true},['PUBLIC'],true)).items[0]!.hasChildren).toBe(false);
     expect(tree.items[0]).toMatchObject({hasChildren:true,path:[{id:`rockdev:${sourceId}:${parent}`,name:'Shared area',kind:'AREA'}]});
     const children=await explorer.page({mode:'TREE',parent:`rockdev:${sourceId}:${parent}`,limit:1},['PUBLIC'],true);
     expect(children.total).toBe(2);expect(children.items).toHaveLength(1);

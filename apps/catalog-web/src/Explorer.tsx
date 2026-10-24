@@ -178,7 +178,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {selected.kind!=='BOULDER'?<PlaceChildList children={related.items.filter(i=>i.parentId===selected.id).map(i=>({...i,placeId:i.id}))} onSelect={select} onHighlight={setHighlightedChild}/>:null}
         <PlaceSections kind={selected.kind} active={placeTab} onChange={setPlaceTab}/>
         {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
-        <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(`rockdev:${selected.sourceId}:${id}`)}/></section>
+        <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(`rockdev:${selected.sourceId}:${id}`)}/></div></section>
         <ExplorerCharacteristics item={selected}/>
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
