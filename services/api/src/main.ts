@@ -1,3 +1,4 @@
+import {GeographyClient} from '@topomare/geography-client';
 import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
@@ -39,9 +40,11 @@ const catalogMediaObjectImporter = new HttpCatalogMediaObjectImporter(
   config.media.token,
   config.media.timeoutMs,
 );
-const geography=config.geographyProfileFile?new GeographyService(await loadGeographyProfile(config.geographyProfileFile),config.geographyMapRoot??'',config.geoapifyKey,writePool):undefined;
+const sharedGeography=config.sharedGeography?new GeographyClient(config.sharedGeography.origin,config.sharedGeography.token):undefined;
+if(config.nodeEnv==='production'&&!sharedGeography)throw Error('Production geography requires the Rockexplorer service');
+const geography=!sharedGeography&&config.geographyProfileFile?new GeographyService(await loadGeographyProfile(config.geographyProfileFile),config.geographyMapRoot??'',config.geoapifyKey,writePool):undefined;
 if(geography)await geography.verify();
-const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool,geography);
+const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool,geography,sharedGeography);
 const server = createServer({
   explorerProvider,
   readPool,

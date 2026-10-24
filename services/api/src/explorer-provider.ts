@@ -1,3 +1,4 @@
+import {GeographyClient} from '@topomare/geography-client';
 import type {GeographyService} from './geography-service.js';
 import {GlobalGeographicResultSchema,ExplorerGeographicResultSchema,ExplorerGeographicQuerySchema} from '@topomare/rockdb-contracts';
 import {registerExplorerTools} from './explorer-tools.js';
@@ -20,7 +21,7 @@ export class ExplorerProvider {
   private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:2,pending:32,clients:128,bytes:8*1024**2,entries:64});
   private mediaReads=0;
   private readonly mediaWaiters:Array<()=>void>=[];
-  constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool,readonly geography?:GeographyService){}
+  constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool,readonly geography?:GeographyService,readonly sharedGeography?:GeographyClient){}
   private async withMediaSlot<T>(read:()=>Promise<T>):Promise<T>{
     if(this.mediaReads>=2){
       if(this.mediaWaiters.length>=32)throw new ProjectionError('explorer_media_busy',429);
@@ -32,7 +33,7 @@ export class ExplorerProvider {
     }else this.mediaReads++;
     try{return await read();}finally{const next=this.mediaWaiters.shift();if(next)next();else this.mediaReads--;}
   }
-  private async source(path:string,body?:unknown,signal?:AbortSignal){const timeout=AbortSignal.timeout(60000);const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{authorization:`Bearer ${this.token}`,...(body===undefined?{}:{'content-type':'application/json'})},redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
+  private async source(path:string,body?:unknown,signal?:AbortSignal){if(this.sharedGeography&&!path.startsWith('media/')&&!/^tools\/(trails|parkings)(?:\?|$)/u.test(path))return this.sharedGeography.response('/v1/'+path,body,signal);const timeout=AbortSignal.timeout(60000);const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{authorization:`Bearer ${this.token}`,...(body===undefined?{}:{'content-type':'application/json'})},redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
     if(!response.ok){await response.body?.cancel();throw new ProjectionError('explorer_provider_unavailable',[400,401,403,404,422,429].includes(response.status)?response.status:503);}return response;}
   async tool(path:string,body?:unknown){
     const regional=this.geography?.profile.regional;
@@ -62,6 +63,7 @@ export class ExplorerProvider {
     catch{throw new ProjectionError('map_appearance_invalid',503);}
   }
   async manifestV2(){
+    if(this.sharedGeography)return this.sharedGeography.json('/v2/manifest');
     if(!this.geography)return this.manifest();
     const local=this.geography.manifest();
     if(!this.geography.profile.regional?.maps)return local;
@@ -69,6 +71,7 @@ export class ExplorerProvider {
     catch{return local;}
   }
   async searchV2(query:ReturnType<typeof ExplorerGeographicQuerySchema.parse>,signal?:AbortSignal){
+    if(this.sharedGeography){const params=new URLSearchParams();for(const [key,value] of Object.entries(query))if(value!==undefined)params.set(key,String(value));return GlobalGeographicResultSchema.parse(await this.sharedGeography.json('/v2/search?'+params,undefined,signal));}
     if(this.geography?.profile.search.provider==='GEOAPIFY')return this.geography.search(query,signal);
     const q=new URLSearchParams();for(const [key,value] of Object.entries(query))if(value!==undefined)q.set(key,String(value));
     const result=ExplorerGeographicResultSchema.parse(await this.tool('search?'+q));
