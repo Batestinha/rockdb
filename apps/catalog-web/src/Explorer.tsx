@@ -41,7 +41,8 @@ export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerIt
 function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;related:readonly ExplorerItemV1[];snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void}){
   const [retry,setRetry]=useState(0);
   const references=related.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name,number:typeof p.details.number==='number'?p.details.number:undefined}));
-  const media=orderedExplorerMedia(item.media),topos=media.filter(m=>m.kind==='TOPO'),photos=media.filter(m=>m.kind==='PHOTO');
+  const order=Array.isArray(item.details.mediaOrder)?item.details.mediaOrder.filter((id):id is string=>typeof id==='string'):[];
+  const media=orderedExplorerMedia(item.media,order),topos=media.filter(m=>m.kind==='TOPO'),photos=media.filter(m=>m.kind==='PHOTO');
   const render=(m:ExplorerItemV1['media'][number])=>{
     const saved=!snapshot?.savedMediaSha256||snapshot.savedMediaSha256.includes(m.sha256??'');
     const url=saved&&m.status==='READY'&&m.sha256?(snapshot?.mediaUrls?.[m.sha256]??`/api/v1/explorer/media/${m.sha256}`):undefined;
@@ -182,7 +183,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <ExplorerCharacteristics item={selected}/>
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
-        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
+        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
 
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>
