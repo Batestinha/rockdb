@@ -89,7 +89,7 @@ export function ExplorerMap({highlightedPlaceGeometry,items,accessItems=items,ma
   appearance:MapAppearance;onAppearance:(a:MapAppearance)=>void;initialCamera?:{lng:number;lat:number;zoom:number};onCamera:(camera:{lng:number;lat:number;zoom:number})=>void;offline?:boolean;active?:boolean;
   savedTrails?:readonly ExplorerTrail[]|undefined;savedParkings?:readonly ExplorerParking[]|undefined;navigationDatasets?:NavigationDataset[]|undefined;onInspectOpen:(open:boolean)=>void;geographicSelection?:GeographicEntry|undefined;
 }){
-  const [mapBounds,setMapBounds]=useState<number[]>(),[mapZoom,setMapZoom]=useState(14);
+  const [mapBounds,setMapBounds]=useState<number[]>(),[mapZoom,setMapZoom]=useState(initialCamera?.zoom??6);
   const authored=useExplorerTrails(mapBounds,active&&appearance.rockdevTrails!==false,!offline,savedTrails,mapZoom);
   const [geographicZoom,setGeographicZoom]=useState<{location:{type:'Point';coordinates:[number,number]};bounds:{west:number;south:number;east:number;north:number}}>();
   useEffect(()=>setGeographicZoom(undefined),[geographicSelection]);
@@ -110,7 +110,10 @@ export function ExplorerMap({highlightedPlaceGeometry,items,accessItems=items,ma
   const featuresAt=useCallback((zoom:number,bounds:{west:number;south:number;east:number;north:number})=>{return explorerFeatures(items,appearance.access,zoom,selected?.id,bounds);},[items,appearance.access,selected?.id]);
   const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?.sources.filter(s=>s.id==='ortofotos'||s.id==='lneg-geological-sheets').map(s=>({id:s.id,tiles:presentationTileUrl(window.location.origin+tileUrl(s),'raster'),minimumZoom:displayedMinimumZoom(s),maximumZoom:s.maxzoom,availability:'READY',delivery:'IMMUTABLE',sources:[{attribution:s.attribution}]}))??[];
   const places=useMemo(()=>hierarchyPlaces(items),[items]);
-  const footprints=useMemo(()=>hierarchyContext(places,selected?.id,new Set(places.map(p=>p.placeId))).footprints,[places,selected?.id]);
+  const containerContext=useMemo(()=>hierarchyContext(places,selected?.id,new Set(places.map(p=>p.placeId)),mapZoom,
+    mapBounds?{west:mapBounds[0]!,south:mapBounds[1]!,east:mapBounds[2]!,north:mapBounds[3]!}:undefined),[places,selected?.id,mapZoom,mapBounds]);
+  const footprints=containerContext.footprints;
+  const accessRecords=useMemo(()=>[...new Map([...items,...accessItems].map(item=>[item.id,item])).values()],[items,accessItems]);
   const selectionNode=useMemo(()=>{
     if(!selected||!['REGION','AREA','SECTOR'].includes(selected.kind))return undefined;
     const bounds=geometryBounds(selected.extent??selected.geometry);if(!bounds)return undefined;
@@ -120,9 +123,9 @@ export function ExplorerMap({highlightedPlaceGeometry,items,accessItems=items,ma
       bounds:[[bounds[0],bounds[1]],[bounds[2],bounds[3]]],immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[kind])+1};
     return {node,maximumZoom:containerExploreMaximumZoom(kind)};
   },[selected]);
-  const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessItems,selected);
+  const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,undefined,containerContext.accessSectorIds);
     return {parkings:appearance.parking===false?[]:data.parkings,lines:appearance.access?data.lines:[]};
-  },[accessItems,selected,appearance.parking,appearance.access]);
+  },[accessRecords,containerContext.accessSectorIds,appearance.parking,appearance.access]);
   const highlightHit=useCallback((hit:MapHit|undefined)=>setHighlight(hit?.geometry),[]);
   const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
   const patch=(p:Partial<MapAppearance>)=>onAppearance({...appearance,...p});
@@ -142,7 +145,7 @@ export function ExplorerMap({highlightedPlaceGeometry,items,accessItems=items,ma
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
   </>;
   return <div className="explorer-map-shell"><MapView access={access} footprints={footprints} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selected?.id} selectedGeometry={selected?.extent??selected?.geometry} active={active}
-    onSelect={onSelect} onBounds={b=>{setMapBounds(b);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
+    onSelect={onSelect} onZoom={setMapZoom} onBounds={b=>{setMapBounds(b);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}
     navigation={navigation.state} onNavigationPan={()=>navigation.controller.follow(false)} distancePoints={points} highlightedGeometry={highlightedPlaceGeometry??highlight} cursor={measuring||inspecting||routePick?'crosshair':''}

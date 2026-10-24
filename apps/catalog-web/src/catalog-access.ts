@@ -4,7 +4,7 @@ import {readConnectorRanges,type ExplorerAccess} from '@topomare/rockexplorer/ma
 const ids=(value:unknown):string[]=>Array.isArray(value)?value.filter((id):id is string=>typeof id==='string'):[];
 /** Translate producer identities, keeping direct parking links and approach
  * ownership. Shared publication roots are deliberately not sector ownership. */
-export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSelection):ExplorerAccess {
+export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSelection,openSectorIds:readonly string[]=[]):ExplorerAccess {
   const identity=(item:ExplorerItemV1,id:string)=>`${item.source.toLowerCase()}:${item.sourceId}:${id}`;
   const lines=items.flatMap(item=>item.kind==='APPROACH'&&item.geometry?.type==='LineString'?[{
     id:item.id,name:item.name,coordinates:item.geometry.coordinates as [number,number][],
@@ -20,5 +20,5 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
     id:item.id,name:item.name,coordinate:item.geometry.coordinates as [number,number],properties:{...item.details,notes:item.description},
     ownerSectorIds:[...ids(item.details.places).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[]),...(parkingOwners.get(item.id)??[])],
   }]:[]);
-  return sectorAccess({parkings,lines},selection);
+  return sectorAccess({parkings,lines},selection,openSectorIds);
 }
