@@ -5,6 +5,30 @@ import {ProjectionError} from '../src/rockdev-projection-service.js';
 import {createServer} from '../src/server.js';
 afterEach(()=>vi.unstubAllGlobals());
 
+describe('shared container appearance',()=>{
+  const appearance={schemaVersion:1,revision:3,containerColors:{REGION:'#7c3aed',AREA:'#06B6D4',SECTOR:'#E11D48'},updatedAt:'2026-10-24T12:00:00Z',updatedBy:null};
+  it('checks Catalog permission before reading the authenticated Rockdev palette',async()=>{
+    const never=vi.fn(async()=>{throw Error('Unexpected database access');}),pool={query:never,connect:never} as never;
+    const fetcher=vi.fn(async(_input:URL,_init?:RequestInit)=>Response.json(appearance));vi.stubGlobal('fetch',fetcher);
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    let allowed=false;
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:async()=>{if(!allowed)throw new ProjectionError('denied',403);return {catalogVisibilities:['PUBLIC']} as never;}},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
+    try{
+      const request={method:'GET' as const,url:'/v1/explorer/map-appearance',headers:{authorization:'Bearer fixture'}};
+      expect((await server.inject(request)).statusCode).toBe(403);expect(fetcher).not.toHaveBeenCalled();
+      allowed=true;const response=await server.inject(request);
+      expect(response.statusCode).toBe(200);expect(response.headers['cache-control']).toBe('private, no-store');
+      expect(response.json()).toEqual({...appearance,containerColors:{...appearance.containerColors,REGION:'#7C3AED'}});
+      expect(fetcher.mock.calls[0]?.[0]).toEqual(new URL('https://fixture.invalid/api/v1/providers/rockdb-explorer/map-appearance'));
+    }finally{await server.close();expect(never).not.toHaveBeenCalled();}
+  });
+  it('rejects malformed upstream palettes instead of presenting inconsistent colors',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...appearance,containerColors:{...appearance.containerColors,AREA:'red'}})));
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},{} as never);
+    await expect(provider.mapAppearance()).rejects.toMatchObject({code:'map_appearance_invalid'});
+  });
+});
+
 describe('map manifest provider boundary',()=>{
   const manifest=(acquiredAt:string)=>({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:1,sources:[
     {id:'portugal-vector',title:'Topographic',revision:'20261023',kind:'vector',role:'BASEMAP',minzoom:0,maxzoom:14,tileSize:512,attribution:'OSM',coverage:null,offlineAllowed:true},

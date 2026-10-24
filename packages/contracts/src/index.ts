@@ -1,5 +1,6 @@
 export * from './scoped-fact-feed.js';
 export * from './geography.js';
+export * from './explorer-map-appearance.js';
 export * from "./canonical-json.js";
 export * from "./characteristics.js";
 export * from "./catalog.js";

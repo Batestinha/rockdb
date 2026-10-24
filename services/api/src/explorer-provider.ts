@@ -3,7 +3,7 @@ import {GlobalGeographicResultSchema,ExplorerGeographicResultSchema,ExplorerGeog
 import {registerExplorerTools} from './explorer-tools.js';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {ExplorerOverlaySchema,NavigationDatasetSchema} from '@topomare/rockdb-contracts';
+import {ExplorerOverlaySchema,NavigationDatasetSchema,ExplorerMapAppearanceV1Schema} from '@topomare/rockdb-contracts';
 import type {DatabasePool} from './database.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {ProjectionError} from './rockdev-projection-service.js';
@@ -55,6 +55,11 @@ export class ExplorerProvider {
     const response=await this.source('manifest',undefined,signal);
     try{return MapProviderManifest.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(response,1024*1024)).toString('utf8')));}
     catch{throw new ProjectionError('map_manifest_invalid',503);}
+  }
+  async mapAppearance(){
+    const response=await this.source('map-appearance');
+    try{return ExplorerMapAppearanceV1Schema.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(response,4096)).toString('utf8')));}
+    catch{throw new ProjectionError('map_appearance_invalid',503);}
   }
   async manifestV2(){
     if(!this.geography)return this.manifest();
@@ -117,6 +122,7 @@ export class ExplorerProvider {
 export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerProvider,authorize:(request:FastifyRequest)=>Promise<unknown>){
   const tileResponses=new TileResponseBudget();
   registerExplorerTools(server,provider,authorize);
+  server.get('/v1/explorer/map-appearance',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.mapAppearance());});
   server.get('/v2/explorer/maps',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.manifestV2());});
   server.get('/v2/explorer/search',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.searchV2(ExplorerGeographicQuerySchema.parse(request.query)));});
   server.get('/v2/explorer/tools',async(request,reply)=>{await authorize(request);const p=provider.geography?.profile;
