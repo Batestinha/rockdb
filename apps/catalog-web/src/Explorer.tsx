@@ -3,7 +3,7 @@ import {ExplorerCharacteristics,ExplorerRelated,useExplorerRelated} from './Expl
 import {getPreferences} from './workspace-preferences.js';
 import {useGeographicSearch} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,TopoCard,ProblemDetails,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -49,14 +49,15 @@ function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;rel
     const presentations=item.details.topoPresentations as Record<string,unknown>|undefined;
     const states=item.details.topoStates as Record<string,unknown>|undefined;
     const presentation=presentationForMedia(m,presentations?.[m.id]);
-    const problems=presentation?.routes.flatMap(route=>{const problem=related.find(p=>p.kind==='PROBLEM'&&p.subjectId===route.problemId);if(!problem)return [];
+    const problems=related.filter(problem=>problem.kind==='PROBLEM'&&problem.details.topoId===m.id).map(problem=>{
       const characteristics=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
-      return [<ProblemDetails key={problem.id} id={problem.subjectId} name={problem.name} number={route.number} color={route.color}
-        grade={route.grade} description={problem.description} references={references} onReference={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} characteristics={characteristics.success?characteristics.data:[]}
-        onOpen={()=>onSelect(problem.id)}/>];});
-    return <TopoCard key={m.id} attribution={m.attribution} problems={problems?.length?problems:undefined} preview={<>{!saved?<Alert type="info" message={t('This photo was not included in the download.')}/>:
-      m.kind==='TOPO'?<TopoViewer key={`${m.id}:${retry}`} url={url} alt={`${item.name} · ${t('Topo')}`}
-        onProblem={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} presentation={presentation} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
+      return {id:problem.subjectId,name:problem.name,number:typeof problem.details.number==='number'?problem.details.number:undefined,
+        description:problem.description,references,onReference:(id:string)=>onSelect(`rockdev:${item.sourceId}:${id}`),
+        characteristics:characteristics.success?characteristics.data:[],onOpen:()=>onSelect(problem.id)};
+    });
+    return <TopoCard key={m.id} attribution={m.attribution} preview={<>{!saved?<Alert type="info" message={t('This photo was not included in the download.')}/>:null}
+      {m.kind==='TOPO'?<TopoViewer key={`${m.id}:${retry}`} url={url} alt={`${item.name} · ${t('Topo')}`}
+        problems={problems} onProblem={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} presentation={presentation} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
         error={states?.[m.id]==='EMPTY'?t('No route line is visible yet.'):undefined} onRetry={()=>setRetry(n=>n+1)}/>:
       url?<ExplorerPhoto src={url} alt={`${item.name} · ${t('Original photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}</>}/>;
   };
@@ -79,6 +80,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const offlineProblemParents=useMemo(()=>bouldersWithProblems(offlineSnapshot?.items??[]),[offlineSnapshot]);
   const camera=useRef(readCamera()),offline=Boolean(offlineSnapshot);
   const related=useExplorerRelated(selected,offlineSnapshot?.items,hideEmptyBoulders);
+  const [routeRequest,setRouteRequest]=useState<{coordinate:[number,number];id:string}>();
   const [highlightedChild,setHighlightedChild]=useState<ExplorerItemV1>();
   useEffect(()=>setHighlightedChild(undefined),[selected?.id]);
   const [placeTab,setPlaceTab]=useState(()=>new URLSearchParams(location.search).get('tab')??'overview');
@@ -157,7 +159,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
           {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>
       </ListSurface>}
-      map={<><ExplorerMap highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
+      map={<><ExplorerMap routeRequest={routeRequest} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<ExplorerPanelHost open={Boolean(selected||inspectionOpen||searchOpen&&state.view==='map')} onClose={closeSelection}/>} />
     {error?<Alert className="explorer-request-error" type="warning" message={error} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
@@ -190,7 +192,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         </>:null}
         {placeTab==='media'?<>{selected.kind==='BOULDER'?<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>:null}
           {related.items.filter(i=>i.kind==='BOULDER').map(item=><ExplorerMedia key={item.id} item={item} related={mapItems} snapshot={offlineSnapshot} onSelect={select}/>)}</>:null}
-        {placeTab==='access'||placeTab==='overview'?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select}/>:null}
+        {placeTab==='access'||placeTab==='overview'?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>:null}
       </PlaceDetailContent>:null}
     </WorkspacePanel>
     <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline}/>

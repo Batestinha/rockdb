@@ -1,6 +1,6 @@
 import {hierarchyPlaces} from './explorer-hierarchy.js';
 import {hierarchyContext} from '@topomare/rockexplorer/map/container-footprints';
-import {containerExploreMaximumZoom} from '@topomare/rockexplorer/map/selection-camera';
+import {containerExploreMaximumZoom,includeAccessBounds} from '@topomare/rockexplorer/map/selection-camera';
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1} from '@topomare/rockexplorer/map/hierarchy';
 import type {ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
 import {presentationTileUrl,isDisplayTerrain} from '@topomare/rockexplorer/map/tile-presentation';
@@ -84,8 +84,8 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(place.kind as MapMarkerKey,place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({highlightedPlaceGeometry,items,accessItems=items,manifest,selected,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
-  highlightedPlaceGeometry?:GeoJSON.Geometry|undefined;closeInspectionRevision?:number;items:ExplorerItemV1[];accessItems?:readonly ExplorerItemV1[];manifest:MapManifest|null;selected:ExplorerItemV1|null;onSelect:(id:string)=>void;onBounds:(bounds:number[])=>void;
+export function ExplorerMap({routeRequest,highlightedPlaceGeometry,items,accessItems=items,manifest,selected,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+  routeRequest?:{coordinate:[number,number];id:string}|undefined;highlightedPlaceGeometry?:GeoJSON.Geometry|undefined;closeInspectionRevision?:number;items:ExplorerItemV1[];accessItems?:readonly ExplorerItemV1[];manifest:MapManifest|null;selected:ExplorerItemV1|null;onSelect:(id:string)=>void;onBounds:(bounds:number[])=>void;
   appearance:MapAppearance;onAppearance:(a:MapAppearance)=>void;initialCamera?:{lng:number;lat:number;zoom:number};onCamera:(camera:{lng:number;lat:number;zoom:number})=>void;offline?:boolean;active?:boolean;
   savedTrails?:readonly ExplorerTrail[]|undefined;savedParkings?:readonly ExplorerParking[]|undefined;navigationDatasets?:NavigationDataset[]|undefined;onInspectOpen:(open:boolean)=>void;geographicSelection?:GeographicEntry|undefined;
 }){
@@ -113,6 +113,7 @@ export function ExplorerMap({highlightedPlaceGeometry,items,accessItems=items,ma
   const containerContext=useMemo(()=>hierarchyContext(places,selected?.id,new Set(places.map(p=>p.placeId)),mapZoom,
     mapBounds?{west:mapBounds[0]!,south:mapBounds[1]!,east:mapBounds[2]!,north:mapBounds[3]!}:undefined),[places,selected?.id,mapZoom,mapBounds]);
   const footprints=containerContext.footprints;
+  useEffect(()=>{if(routeRequest){navigation.controller.stop();navigation.setDestination(routeRequest.coordinate);setRouteOpen(true);}},[routeRequest?.id]);
   const accessRecords=useMemo(()=>[...new Map([...items,...accessItems].map(item=>[item.id,item])).values()],[items,accessItems]);
   const selectionNode=useMemo(()=>{
     if(!selected||!['REGION','AREA','SECTOR'].includes(selected.kind))return undefined;
@@ -121,13 +122,15 @@ export function ExplorerMap({highlightedPlaceGeometry,items,accessItems=items,ma
     const node:MapNodeV1={kind:'PLACE',key:'place:'+selected.id,placeId:selected.id,
       point:selected.geometry?.type==='Point'?selected.geometry.coordinates as [number,number]:[(bounds[0]+bounds[2])/2,(bounds[1]+bounds[3])/2],
       bounds:[[bounds[0],bounds[1]],[bounds[2],bounds[3]]],immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[kind])+1};
-    return {node,maximumZoom:containerExploreMaximumZoom(kind)};
-  },[selected]);
+    const data=kind==='SECTOR'?catalogAccess(accessRecords,{id:selected.id,kind}):undefined;
+    const framed=data?includeAccessBounds(node,[...data.parkings.map(p=>p.coordinate),...data.lines.flatMap(l=>l.coordinates)]):node;
+    return {node:framed,maximumZoom:containerExploreMaximumZoom(kind)};
+  },[selected,accessRecords]);
   const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,undefined,containerContext.accessSectorIds);
     return {parkings:appearance.parking===false?[]:data.parkings,lines:appearance.access?data.lines:[]};
   },[accessRecords,containerContext.accessSectorIds,appearance.parking,appearance.access]);
   const highlightHit=useCallback((hit:MapHit|undefined)=>setHighlight(hit?.geometry),[]);
-  const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
+  const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'||(hit.kind==='PARKING'||hit.kind==='APPROACH')&&accessRecords.some(item=>item.id===hit.id)){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
   const patch=(p:Partial<MapAppearance>)=>onAppearance({...appearance,...p});
   const tools=<><MapControls toolbar={<MapToolbar routeAvailable={routeAvailable} active={[...(routeOpen?['route' as const]:[]),...(measuring?['measure' as const]:[]),...(inspecting?['inspect' as const]:[])]}
     onTool={tool=>{if(tool==='route'){setRouteOpen(v=>!v);setMeasuring(false);setInspecting(false);setLayersOpen(false);setLegendOpen(false);return;}

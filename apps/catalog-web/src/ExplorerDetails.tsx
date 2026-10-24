@@ -2,7 +2,7 @@ import {bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filt
 import {catalogAccess} from './catalog-access.js';
 import {useEffect,useState} from 'react';
 import {Alert,Button,Space,Tag,Typography} from 'antd';
-import {CharacteristicTags,ProblemDetails} from '@topomare/rockexplorer';
+import {CharacteristicTags,ProblemDetails,AccessCard,AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
 import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {catalogRequest} from './catalog-request.js';
 import {t} from './i18n.js';
@@ -25,8 +25,9 @@ export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readon
  },[item?.id,page,retry,offlineItems,hideEmptyBoulders]);
  return {items:owner===item?.id?items:[],total:owner===item?.id?total:0,error,more:()=>setPage(p=>p+1),retry:()=>setRetry(n=>n+1)};
 }
-export function ExplorerRelated({item,showAccess,items,total,error,more,retry,onSelect}:{item:ExplorerItemV1;showAccess:boolean;items:ExplorerItemV1[];total:number;error:boolean;more:()=>void;retry:()=>void;onSelect:(id:string)=>void}){
+export function ExplorerRelated({item,showAccess,items,total,error,more,retry,onSelect,onRoute}:{item:ExplorerItemV1;showAccess:boolean;items:ExplorerItemV1[];total:number;error:boolean;more:()=>void;retry:()=>void;onSelect:(id:string)=>void;onRoute:(coordinate:[number,number])=>void}){
  const data=catalogAccess(items,item),accessIds=new Set([...data.parkings,...data.lines].map(p=>p.id));
+ const parkingFor=(id:string)=>{const record=items.find(p=>p.id===id);return record&&typeof record.details.parkingId==='string'?`${record.source.toLowerCase()}:${record.sourceId}:${record.details.parkingId}`:undefined;};
  const problems=showAccess?[]:items.filter(i=>i.kind==='PROBLEM'),access=showAccess?items.filter(i=>accessIds.has(i.id)):[];
  return <>{problems.length?<section aria-label={t('Problems')}><Typography.Title level={5}>{t('Problems')}</Typography.Title><Space direction="vertical" style={{width:'100%'}}>
    {problems.map(problem=>{const values=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
@@ -34,8 +35,28 @@ export function ExplorerRelated({item,showAccess,items,total,error,more,retry,on
       grade={typeof problem.details.gradeValue==='string'?problem.details.gradeValue:undefined} description={problem.description} references={items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} characteristics={values.success?values.data:[]}/>;})}
  </Space></section>:null}
  {access.length?<section aria-label={t('Parking & approaches')}><Typography.Title level={5}>{t('Parking & approaches')}</Typography.Title>
-   {access.map(place=><div key={place.id}><Tag>{t(place.kind==='PARKING'?'Parking':'Approach')}</Tag><Button type="link" onClick={()=>onSelect(place.id)}>{place.name}</Button></div>)}
+   {data.parkings.map(parking=><AccessCard key={parking.id} id={`access-parking-${parking.id}`} kind="parking" name={parking.name} onOpen={()=>onSelect(parking.id)} onRoute={()=>onRoute(parking.coordinate)}>
+     <p>{items.find(i=>i.id===parking.id)?.description}</p>
+     {data.lines.filter(line=>parkingFor(line.id)===parking.id).map(line=>{const record=items.find(i=>i.id===line.id)!;return <AccessCard key={line.id} kind="approach" name={line.name} onOpen={()=>onSelect(line.id)}><CatalogApproachRatings item={record}/>{record.description?<p>{record.description}</p>:null}</AccessCard>;})}
+   </AccessCard>)}
+   {data.lines.some(line=>!data.parkings.some(p=>p.id===parkingFor(line.id)))?<AccessCard kind="unassigned" name={t('No parking specified')}>
+     {data.lines.filter(line=>!data.parkings.some(p=>p.id===parkingFor(line.id))).map(line=><AccessCard key={line.id} kind="approach" name={line.name} onOpen={()=>onSelect(line.id)}><CatalogApproachRatings item={items.find(i=>i.id===line.id)!}/></AccessCard>)}
+   </AccessCard>:null}
  </section>:null}
  {items.length<total?<Button onClick={more}>{t('More results')}</Button>:null}
  {error?<Alert type="warning" message={t('Related places are temporarily unavailable.')} action={<Button onClick={retry}>{t('Retry')}</Button>}/>:null}</>;
+}
+
+export function CatalogApproachRatings({item}:{item:ExplorerItemV1}){
+ const distance=typeof item.details.distanceMetres==='number'?item.details.distanceMetres:undefined;
+ const revision=item.details.geometryRevision,over=item.details.distanceRating as {stars?:number;geometryRevision?:number}|null,exposure=item.details.exposure as {rating?:string;geometryRevision?:number}|null;
+ const chars=CatalogCharacteristicV3Schema.array().max(32).safeParse(item.details.characteristics??[]);
+ const steepness=chars.success?chars.data.find(c=>c.key==='APPROACH_STEEPNESS'):undefined;
+ const stars=(value:unknown):1|2|3|undefined=>value===1||value===2||value===3?value:undefined;
+ const manualDistance=over&&revision!==undefined&&over.geometryRevision===revision?stars(over.stars):undefined;
+ const manualExposure=exposure&&revision!==undefined&&exposure.geometryRevision===revision?exposure.rating==='LOW'?3:exposure.rating==='MODERATE'?2:exposure.rating==='HIGH'?1:undefined:undefined;
+ const values:AccessRating[]=[{label:t('Distance'),stars:manualDistance??(distance===undefined?undefined:distance<=500?3:distance<=2000?2:1),basis:manualDistance?'manual':distance===undefined?'unknown':'calculated'},
+   {label:t('Exposure'),stars:manualExposure,basis:manualExposure?'manual':'unknown'},
+   {label:t('Steepness'),stars:steepness&&'stars' in steepness.value?stars(steepness.value.stars):undefined,basis:steepness?'manual':'unknown'}];
+ return <><AccessRatingTags values={values}/>{distance!==undefined?<Typography.Text type="secondary">{Math.round(distance)} m</Typography.Text>:null}</>;
 }
