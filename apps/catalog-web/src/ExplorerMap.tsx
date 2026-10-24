@@ -1,3 +1,4 @@
+import type {MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy';
 import {hierarchyPlaces} from './explorer-hierarchy.js';
 import {hierarchyContext} from '@topomare/rockexplorer/map/container-footprints';
 import {containerExploreMaximumZoom,includeAccessBounds} from '@topomare/rockexplorer/map/selection-camera';
@@ -89,6 +90,7 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,items,accessI
   appearance:MapAppearance;onAppearance:(a:MapAppearance)=>void;initialCamera?:{lng:number;lat:number;zoom:number};onCamera:(camera:{lng:number;lat:number;zoom:number})=>void;offline?:boolean;active?:boolean;
   savedTrails?:readonly ExplorerTrail[]|undefined;savedParkings?:readonly ExplorerParking[]|undefined;navigationDatasets?:NavigationDataset[]|undefined;onInspectOpen:(open:boolean)=>void;geographicSelection?:GeographicEntry|undefined;
 }){
+  const [hierarchyViewport,setHierarchyViewport]=useState<MapNodeViewportBoundsV1>();
   const [mapBounds,setMapBounds]=useState<number[]>(),[mapZoom,setMapZoom]=useState(initialCamera?.zoom??6);
   const authored=useExplorerTrails(mapBounds,active&&appearance.rockdevTrails!==false,!offline,savedTrails,mapZoom);
   const [geographicZoom,setGeographicZoom]=useState<{location:{type:'Point';coordinates:[number,number]};bounds:{west:number;south:number;east:number;north:number}}>();
@@ -111,7 +113,7 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,items,accessI
   const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?.sources.filter(s=>s.id==='ortofotos'||s.id==='lneg-geological-sheets').map(s=>({id:s.id,tiles:presentationTileUrl(window.location.origin+tileUrl(s),'raster'),minimumZoom:displayedMinimumZoom(s),maximumZoom:s.maxzoom,availability:'READY',delivery:'IMMUTABLE',sources:[{attribution:s.attribution}]}))??[];
   const places=useMemo(()=>hierarchyPlaces(items),[items]);
   const containerContext=useMemo(()=>hierarchyContext(places,selected?.id,new Set(places.map(p=>p.placeId)),mapZoom,
-    mapBounds?{west:mapBounds[0]!,south:mapBounds[1]!,east:mapBounds[2]!,north:mapBounds[3]!}:undefined),[places,selected?.id,mapZoom,mapBounds]);
+    hierarchyViewport),[places,selected?.id,mapZoom,hierarchyViewport]);
   const footprints=containerContext.footprints;
   useEffect(()=>{if(routeRequest){navigation.controller.stop();navigation.setDestination(routeRequest.coordinate);setRouteOpen(true);}},[routeRequest?.id]);
   const accessRecords=useMemo(()=>[...new Map([...items,...accessItems].map(item=>[item.id,item])).values()],[items,accessItems]);
@@ -147,8 +149,8 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,items,accessI
     {points.length?<DistanceMeasurePanel points={points} measuring={measuring} onUndo={()=>setPoints(p=>p.slice(0,-1))} onFinish={()=>setMeasuring(false)} onClear={()=>{setPoints([]);setMeasuring(false);}}/>:null}
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
   </>;
-  return <div className="explorer-map-shell"><MapView access={access} footprints={footprints} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selected?.id} selectedGeometry={selected?.extent??selected?.geometry} active={active}
-    onSelect={onSelect} onZoom={setMapZoom} onBounds={b=>{setMapBounds(b);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
+  return <div className="explorer-map-shell"><MapView hierarchyPlaces={places} access={access} footprints={footprints} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selected?.id} selectedGeometry={selected?.extent??selected?.geometry} active={active}
+    onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}
     navigation={navigation.state} onNavigationPan={()=>navigation.controller.follow(false)} distancePoints={points} highlightedGeometry={highlightedPlaceGeometry??highlight} cursor={measuring||inspecting||routePick?'crosshair':''}
