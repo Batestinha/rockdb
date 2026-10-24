@@ -50,7 +50,13 @@ export async function stackParity(ctx){
   await host.evaluate(e=>e.scrollTop=0);await screenshot(ctx,app+'-parity-expanded');
   const cardCount=await cards.count(),problems=await page.locator('.rockexplorer-problem').count();
   await host.getByRole('button',{name:'Close selection',exact:true}).click();await host.waitFor({state:'hidden'});
-  assert.equal(await page.locator('.rockexplorer-parking-marker').count(),0);
+  // Closing a selected boulder at detail zoom retains automatically opened
+  // sector access. Zooming out closes it; zooming back in reveals it again.
+  await poll(()=>page.locator('.rockexplorer-parking-marker').count().then(n=>n>0),'Detail zoom lost automatic sector parking');
+  for(let step=0;step<2;step++)await page.getByRole('button',{name:'Zoom out',exact:true}).click();
+  await poll(()=>page.locator('.rockexplorer-parking-marker').count().then(n=>n===0),'Zoomed-out sectors leaked parking');
+  for(let step=0;step<2;step++)await page.getByRole('button',{name:'Zoom in',exact:true}).click();
+  await poll(()=>page.locator('.rockexplorer-parking-marker').count().then(n=>n>0),'Zooming back in did not restore sector parking');
   await page.locator('.rockexplorer-views-nav:visible').getByRole('button',{name:'List',exact:true}).click();
   const list=page.getByRole('region',{name:'List places, photos, problems and candidates',exact:true}).first();await list.waitFor();
   for(const mode of ['Tree','Flat']){await list.getByText(mode,{exact:true}).click();await poll(()=>list.locator('[data-node-id],.explorer-inventory-mobile-card,.explorer-inventory-desktop-table').count().then(n=>n>0),'List did not render');await screenshot(ctx,app+'-parity-list-'+mode.toLowerCase());}
