@@ -90,8 +90,9 @@ export class ExplorerProvider {
     return {bytes,sha,complete:response.headers.get('x-rockdev-imagery')!=='partial',type:response.headers.get('content-type')?.startsWith('application/x-protobuf')?'application/x-protobuf':'image/png'};
   },signal);}
   async mediaBytes(sha:string){return this.withMediaSlot(()=>this.readMediaBytes(sha));}
-  private async readMediaBytes(sha:string){
-    const row=(await this.pool.query(`SELECT m FROM catalog.rockdev_explorer_nodes n,LATERAL jsonb_array_elements(body->'media') m WHERE m->>'sha256'=$1 AND m->>'status'='READY' LIMIT 1`,[sha])).rows[0]?.m;
+  async frozenMediaBytes(sha:string,expected:{byteSize:number;mimeType:string}){return this.withMediaSlot(()=>this.readMediaBytes(sha,expected));}
+  private async readMediaBytes(sha:string,expected?:{byteSize:number;mimeType:string}){
+    const row=expected??(await this.pool.query(`SELECT m FROM catalog.rockdev_explorer_nodes n,LATERAL jsonb_array_elements(body->'media') m WHERE m->>'sha256'=$1 AND m->>'status'='READY' LIMIT 1`,[sha])).rows[0]?.m;
     if(!row)throw new ProjectionError('media_unavailable',404);
     const target=new URL('/v1/explorer-media/'+sha,this.media.origin),headers={authorization:`Bearer ${this.media.token}`};
     let response=await fetch(target,{headers,redirect:'error',signal:AbortSignal.timeout(60000)});

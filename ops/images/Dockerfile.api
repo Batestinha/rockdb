@@ -34,7 +34,7 @@ COPY ops/operator/package.json ops/operator/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
 COPY vendor/geography-client-*.tgz vendor/
 RUN node -e "const fs = require('node:fs'); const path = 'services/api/package.json'; const manifest = JSON.parse(fs.readFileSync(path)); delete manifest.devDependencies; fs.writeFileSync(path, JSON.stringify(manifest));" \
- && npm ci --omit=dev --workspace @topomare/rockdb-api --include-workspace-root=false
+ && npm ci --omit=dev --omit=peer --workspace @topomare/rockdb-api --include-workspace-root=false
 COPY --from=build /workspace/packages/contracts/dist packages/contracts/dist
 RUN node -e "for (const name of ['fastify','pg','zod','@topomare/rockdb-contracts']) require.resolve(name); for (const name of ['sharp','react','antd','@topomare/rockdb-media']) { try { require.resolve(name); process.exit(1); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; } }"
 
@@ -43,6 +43,7 @@ RUN set -eux; \
     test "$(node --version)" = v22.23.2; \
     apt-get update; \
     apt-get upgrade -y --no-install-recommends; \
+    apt-get install -y --no-install-recommends chromium; \
     dpkg-query -W -f='${binary:Package}\t${Version}\n' > /usr/local/share/rockdb-runtime-packages.tsv; \
     rm -rf /var/lib/apt/lists/* \
       /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-*; \
@@ -55,6 +56,7 @@ COPY --from=build --chown=0:0 /workspace/packages/contracts/package.json ./packa
 COPY --from=build --chown=0:0 /workspace/packages/contracts/dist ./packages/contracts/dist
 COPY --from=build --chown=0:0 /workspace/services/api/package.json ./services/api/package.json
 COPY --from=build --chown=0:0 /workspace/services/api/dist ./services/api/dist
+COPY --from=build --chown=0:0 /workspace/services/api/assets ./services/api/assets
 COPY ops/images/secret-env-entrypoint.sh /usr/local/bin/rockdb-secret-env
 RUN chmod 0555 /usr/local/bin/rockdb-secret-env
 USER 62006:62006

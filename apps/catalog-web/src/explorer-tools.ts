@@ -41,13 +41,13 @@ export function createExplorerNavigationProvider(online:()=>boolean,datasets:Nav
     }finally{if(pending===controller)pending=undefined;}
   }};
 }
-export function useGeographicSearch(query:string,offline:boolean,refresh:number,region?:GeographicOfflineRegion){
+export function useGeographicSearch(query:string,offline:boolean,refresh:number,region?:GeographicOfflineRegion|GeographicOfflineRegion[]){
   const [group,setGroup]=useState<GeographicGroup>(),[loading,setLoading]=useState(false),[revision,setRevision]=useState(0),[cursor,setCursor]=useState<string>();
   useEffect(()=>setCursor(undefined),[query,refresh]);
   useEffect(()=>{
     if(!query.trim()){setGroup(undefined);setLoading(false);return;}
     if(offline){
-      try{setGroup(searchOfflineGeography({q:query,limit:25,...(cursor?{geographicCursor:cursor}:{})},region?[region]:[]));}
+      try{setGroup(searchOfflineGeography({q:query,limit:25,...(cursor?{geographicCursor:cursor}:{})},Array.isArray(region)?region:region?[region]:[]));}
       catch(error){setGroup({state:'UNAVAILABLE',entries:[],message:error instanceof Error?error.message:'Downloaded search unavailable',nextCursor:null,snapshot:null});}
       setLoading(false);return;
     }

@@ -1,4 +1,5 @@
 import {ExplorerQueryV1Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,ExplorerIdSchema} from '@topomare/rockdb-contracts';
+import type {PoolClient} from 'pg';
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
 
@@ -93,6 +94,29 @@ export class ExplorerService {
     const id=ExplorerIdSchema.parse(raw),result=await this.pool.query(`${itemsSql}, picked AS (SELECT * FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$2),$2))${browseContextSql()} SELECT ${browseBody} body FROM picked`,[visibilities,id]);
     if(!result.rows[0])throw new ProjectionError('place_unavailable',404);
     return ExplorerItemV1Schema.parse(result.rows[0].body);
+  }
+  /** Caller owns a repeatable-read transaction. A cursor bounds each database response. */
+  async *collectionItems(client:PoolClient,ids:string[],visibilities:string[]){
+    await client.query(`DECLARE collection_snapshot NO SCROLL CURSOR FOR ${itemsSql}, descendants AS (
+      SELECT id,ARRAY[id] visited FROM items WHERE id=ANY($2::text[])
+      UNION ALL SELECT i.id,d.visited||i.id FROM items i JOIN descendants d ON i.parent_id=d.id
+      WHERE NOT i.id=ANY(d.visited) AND cardinality(d.visited)<35
+    ), ancestors AS (
+      SELECT i.id,i.parent_id,ARRAY[i.id] visited FROM items i WHERE i.id IN(SELECT id FROM descendants)
+      UNION ALL SELECT i.id,i.parent_id,a.visited||i.id FROM items i JOIN ancestors a ON i.id=a.parent_id
+      WHERE NOT i.id=ANY(a.visited) AND cardinality(a.visited)<35
+    ), owners AS (SELECT DISTINCT id FROM ancestors), routes AS (
+      SELECT i.* FROM items i WHERE i.kind='APPROACH' AND (i.parent_id IN(SELECT id FROM owners) OR EXISTS(
+        SELECT 1 FROM jsonb_array_elements_text(coalesce(i.body#>'{details,sectors}','[]'::jsonb)) sector
+        WHERE ('rockdev:'||(i.body->>'sourceId')||':'||sector) IN(SELECT id FROM owners)))
+    ), scoped AS (SELECT id FROM owners UNION SELECT id FROM routes UNION
+      SELECT 'rockdev:'||(body->>'sourceId')||':'||(body#>>'{details,parkingId}') FROM routes UNION
+      SELECT i.id FROM items i WHERE i.kind='PARKING' AND (i.parent_id IN(SELECT id FROM owners) OR EXISTS(
+        SELECT 1 FROM jsonb_array_elements_text(coalesce(i.body#>'{details,places}','[]'::jsonb)) place
+        WHERE ('rockdev:'||(i.body->>'sourceId')||':'||place) IN(SELECT id FROM owners))))
+    SELECT body FROM items WHERE id IN(SELECT id FROM scoped) ORDER BY id COLLATE "C"`,[visibilities,ids]);
+    try{while(true){const page=await client.query("FETCH FORWARD 250 FROM collection_snapshot");if(!page.rows.length)break;yield page.rows.map(row=>ExplorerItemV1Schema.parse(row.body));}}
+    finally{await client.query("CLOSE collection_snapshot");}
   }
   async snapshot(raw:unknown,visibilities:string[]){
     const client=await this.pool.connect();

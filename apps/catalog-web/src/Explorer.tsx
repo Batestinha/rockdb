@@ -6,7 +6,7 @@ import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
 import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
-import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {AppShell,type BrowserSession} from '@topomare/rockdb-web-ui';
 import {Alert,Breadcrumb,Button,Checkbox,Collapse,Descriptions,Drawer,Empty,Input,List,Pagination,Segmented,Select,Space,Tag,Typography} from 'antd';
 import {ChevronRight,Download,FolderTree,List as ListIcon,Map as MapIcon,MapPin,Mountain,Search,X} from 'lucide-react';
@@ -101,7 +101,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       const byId=new Map(offlineSnapshot.items.map(item=>[item.id,item]));
       const values=offlineSnapshot.items.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,offlineProblemParents)&&(!q||i.name.toLowerCase().includes(q.toLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
         (!parentId||q||i.parentId===parentId)&&(!filterBounds||(()=>{const b=geometryBounds(i.extent??i.geometry);return b&&b[0]<=filterBounds[2]!&&b[2]>=filterBounds[0]!&&b[1]<=filterBounds[3]!&&b[3]>=filterBounds[1]!;})()))
-        .sort((a,b)=>sort==='last-edit'?b.updatedAt.localeCompare(a.updatedAt):sort==='grade'?String(a.details.grade??a.details.gradeValue??'~').localeCompare(String(b.details.grade??b.details.gradeValue??'~')):a.name.localeCompare(b.name));
+        .sort((a,b)=>sort==='last-edit'?b.updatedAt.localeCompare(a.updatedAt):sort==='grade'?(fontGradeRank(a.details.gradeValue??a.details.grade)??Infinity)-(fontGradeRank(b.details.gradeValue??b.details.grade)??Infinity)||a.name.localeCompare(b.name):a.name.localeCompare(b.name));
       const nodes=values.slice(offset,offset+100).map(item=>{const chain:ExplorerItemV1[]=[],seen=new Set<string>();let parent=item.parentId;
         while(parent&&chain.length<34&&!seen.has(parent)){seen.add(parent);const p=byId.get(parent);if(!p)break;chain.unshift(p);parent=p.parentId;}
         return explorerListNode(item,chain);});
@@ -144,7 +144,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const panelBack=panelStack.length?{label:panelStack.at(-1)?.search?t('Back to results'):t('Previous object'),onBack:backPanel}:undefined;
 
   const setMobile=(view:'MAP'|'LIST')=>patch({view:view==='MAP'?'map':'list'});
-  const geography=useGeographicSearch(input,offline,refresh,offlineSnapshot?.geography);
+  const geography=useGeographicSearch(input,offline,refresh,offlineSnapshot?.geographyRegions??offlineSnapshot?.geography);
   useEffect(()=>{try{localStorage.setItem('rockdb-map-presentation-v1',JSON.stringify(appearance));}catch{}},[appearance]);
   return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><PanelBackContext.Provider value={panelBack}><div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
     {offline?<Alert className="explorer-request-error" type="info" message={t('Offline · saved places and map coverage')} description={new Date(offlineSnapshot!.savedAt).toLocaleString()}/>:null}
@@ -195,6 +195,6 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {placeTab==='access'||placeTab==='overview'?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>:null}
       </PlaceDetailContent>:null}
     </WorkspacePanel>
-    <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline}/>
+    <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline} onSelect={id=>{setDownloads(false);select(id);}} offlineSnapshot={offlineSnapshot}/>
   </AppShell></div></PanelBackContext.Provider></ExplorerProvider>;
 }

@@ -38,6 +38,8 @@ describe("migration transaction ownership", () => {
   "030_rockdev_explorer_projection.sql",
       "031_rockdev_projection_v2_cutover.sql",
       "032_geographic_search_usage.sql",
+      "033_account_collections.sql",
+      "034_collection_retention.sql",
     ]);
     for (const migration of migrations) {
       expect(sqlForRunnerTransaction(migration.version, migration.sql)).toBe(migration.sql);

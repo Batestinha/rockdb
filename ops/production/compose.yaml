@@ -66,13 +66,15 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=62006,gid=62006
-    pids_limit: 128
-    mem_limit: 512m
+      - /tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700,uid=62006,gid=62006
+    pids_limit: 256
+    mem_limit: 1536m
     cpus: 1.0
     stop_grace_period: 30s
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=1024
+      ROCKDB_GUIDEBOOK_CHROMIUM: /usr/bin/chromium
       ROCKDB_DATABASE_URL_FILE: /run/secrets/rockdb-database-url
       ROCKEXPLORER_PROVIDER_ORIGIN: ${ROCKEXPLORER_PROVIDER_ORIGIN:?set private geography HTTPS origin}
       ROCKEXPLORER_PROVIDER_TOKEN_FILE: /run/secrets/geography-provider-token

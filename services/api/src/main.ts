@@ -1,3 +1,5 @@
+import {GuidebookService,startGuidebooks} from './guidebook-service.js';
+import {CollectionService,startCollectionSnapshots} from './collection-service.js';
 import {GeographyClient} from '@topomare/geography-client';
 import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
@@ -70,11 +72,15 @@ const server = createServer({
     config.rockingestEvidenceProvider.origin, config.rockingestEvidenceProvider.token, config.providerTimeoutMs) } : {}),
 });
 
+const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(writePool,explorerProvider),explorerProvider),error=>server.log.warn({err:error},'Guidebook job retained for retry'));
+const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
 const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
 let shuttingDown = false;
 const shutdown = async (): Promise<void> => {
   if (shuttingDown) return;
   shuttingDown = true;
+  await stopGuidebooks();
+  await stopCollectionSnapshots();
   await stopExplorerMediaCopies();
   await server.close();
   await Promise.all([readPool.end(), writePool.end()]);

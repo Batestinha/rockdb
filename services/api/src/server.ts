@@ -1,3 +1,5 @@
+import {CollectionService} from './collection-service.js';
+import {registerCollectionRoutes} from './collection-routes.js';
 import {registerExplorerAssets,type ExplorerProvider} from './explorer-provider.js';
 import {RockdevProjectionService,ProjectionError} from './rockdev-projection-service.js';
 import {ExplorerService} from './explorer-service.js';
@@ -319,6 +321,7 @@ export function createServer(input: {
   };
 
   if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'));
+  registerCollectionRoutes(server,new CollectionService(input.writePool,input.explorerProvider),request=>authorize(request,'catalog.view'),input.explorerProvider);
   const explorer=new ExplorerService(input.readPool);
   for(const endpoint of ['items','map'] as const)server.get(`/v1/explorer/${endpoint}`,async(request,reply)=>{
     reply.header('cache-control','private, no-store');

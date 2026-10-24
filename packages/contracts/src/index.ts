@@ -38,3 +38,4 @@ export * from './explorer-tools.js';
 export * from './explorer-navigation.js';
 
 export * from './explorer-layers.js';
+export * from './collections.js';
