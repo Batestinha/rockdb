@@ -38,6 +38,18 @@ export async function androidUi({command,path,execute,target,output}){
       {type:'pointerMove',duration:0,x:Math.round(previous.x),y:Math.round(previous.y)},
       {type:'pointerDown',button:0},{type:'pause',duration:100},{type:'pointerUp',button:0}]}]});
   };
+  // Marionette's web-content touch focuses the DOM but does not consistently
+  // engage Android's IME. Enter editable controls through Android's input stack.
+  const nativeInputTap=async selector=>{
+    const point=await visible(selector);assert(point,'Native input is not visible');
+    await shell('uiautomator dump /data/local/tmp/rockexplorer-performance-20261023-window.xml');
+    const xml=await shell('cat /data/local/tmp/rockexplorer-performance-20261023-window.xml');
+    const bounds=/resource-id="org\.mozilla\.firefox:id\/engineView"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/u.exec(xml);
+    assert(bounds,'Firefox native content bounds unavailable');
+    const dpr=await execute(()=>devicePixelRatio),x=Math.round(Number(bounds[1])+point.x*dpr),y=Math.round(Number(bounds[2])+point.y*dpr);
+    assert(x>=Number(bounds[1])&&x<Number(bounds[3])&&y>=Number(bounds[2])&&y<Number(bounds[4]),'Native tap falls outside Firefox content');
+    await shell('input tap '+x+' '+y);
+  };
   const fit=async()=>{const m=await execute(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,canvas:document.querySelectorAll('canvas.maplibregl-canvas').length}));assert(m.scroll<=m.width+2,JSON.stringify(m));assert.equal(m.canvas,1);return m;};
   const keyboard={};for(const key of ['enabled_input_methods','default_input_method','show_ime_with_hard_keyboard'])keyboard[key]=await shell('settings get secure '+key);
   const size=await shell('wm size'),override=/Override size: (\d+x\d+)/u.exec(size)?.[1];
@@ -49,7 +61,7 @@ export async function androidUi({command,path,execute,target,output}){
     await shell('settings put secure show_ime_with_hard_keyboard 1');
     if(await visible('button[aria-label="Open search"]'))await tap('button[aria-label="Open search"]');
     const input='input[aria-label="Search places, towns, beaches and points of interest"]';
-    const before=await execute(()=>visualViewport.height);await tap(input);
+    const before=await execute(()=>visualViewport.height);await nativeInputTap(input);
     await poll(()=>execute(selector=>document.activeElement?.matches(selector),[input]),'Native search tap did not focus the input');
     await poll(()=>execute(before=>visualViewport.height<before-80,[before]),'Native Android keyboard did not resize the visual viewport',{timeout:15000});
     report.keyboard=await fit();await screenshot('keyboard');
