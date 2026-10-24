@@ -22,7 +22,7 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
   FROM catalog.rockdev_explorer_nodes
   WHERE body#>>'{details,sourceBinding,schemaVersion}'='1' AND body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST'
   GROUP BY body#>>'{details,sourceBinding,sourceId}',body#>>'{details,sourceBinding,sourceSubjectId}' HAVING count(*)=1
-), items AS (
+), raw_items AS (
   SELECT 'rockdev:'||n.source_id||':'||n.id id,
     CASE WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END parent_id,n.kind,n.name,n.geometry,n.extent,
     n.body || jsonb_build_object('id','rockdev:'||n.source_id||':'||n.id,
@@ -44,7 +44,11 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
       'description',coalesce(details->>'description',''),'context',false,'geometry',geometry,'extent',extent,
       'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance))
   FROM source_subjects source WHERE NOT EXISTS(SELECT 1 FROM identity_aliases WHERE alias='climbing_ingest:'||source.source_id||':'||source.source_subject_id)
-)`;
+), problem_parents AS (SELECT DISTINCT parent_id FROM raw_items WHERE kind='PROBLEM' AND parent_id IS NOT NULL),
+items AS (SELECT i.id,i.parent_id,i.kind,i.name,i.geometry,i.extent,
+  i.body||jsonb_build_object('hasProblems',p.parent_id IS NOT NULL) body
+  FROM raw_items i LEFT JOIN problem_parents p ON p.parent_id=i.id)
+`;
 // Only picked list/detail records traverse ancestry. Map reads do not pay for
 // paths, and inaccessible ancestors never enter the authorized items relation.
 const browseContextSql=`, ancestor_paths AS (
@@ -70,6 +74,7 @@ export class ExplorerService {
       ($2='' OR strpos(lower(name||' '||coalesce(body->>'description','')),lower($2))>0)
       AND ($3::text IS NULL OR (body->>'source'=$3 OR $3='CLIMBING_INGEST' AND body#>'{provenance,sourceFacts}' IS NOT NULL)) AND ($4::text IS NULL OR kind=$4)
       AND ($5='FLAT' OR (parent_id IS NOT DISTINCT FROM coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$6),$6::text) AND ($6::text IS NOT NULL OR kind NOT IN('PARKING','APPROACH'))))
+      AND (NOT $16::boolean OR kind<>'BOULDER' OR body->>'hasProblems'='true')
       AND ($7::text IS NULL OR id IN(SELECT id FROM descendants))
       AND ($15::text IS NULL OR parent_id=$15 OR kind IN('PARKING','APPROACH') AND EXISTS(
         SELECT 1 FROM items owner,LATERAL jsonb_array_elements_text(owner.body->'rootIds') root
@@ -80,7 +85,7 @@ export class ExplorerService {
     SELECT (SELECT count(*)::int FROM filtered) total,(SELECT count(*)::int FROM filtered WHERE geometry IS NULL) unlocated,
       coalesce((SELECT jsonb_agg(${context?browseBody:'body'} ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC, CASE WHEN $12='GRADE' THEN coalesce(body#>>'{details,grade}',body#>>'{details,gradeValue}') END ASC NULLS LAST,lower(name) COLLATE "C",id COLLATE "C") FROM picked),'[]'::jsonb) items,
       concat(coalesce((SELECT sha256 FROM catalog.rockdev_projection_head WHERE singleton),''),':',coalesce((SELECT max(sequence) FROM visible_facts),0)) revision`,
-      [visibilities,q.q,q.source??null,q.kind??null,q.mode,q.parent??null,q.within??null,...(bounds??[null,null,null,null]),q.sort,q.limit,q.offset,q.related??null]);
+      [visibilities,q.q,q.source??null,q.kind??null,q.mode,q.parent??null,q.within??null,...(bounds??[null,null,null,null]),q.sort,q.limit,q.offset,q.related??null,q.hideEmptyBoulders]);
     return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',...result.rows[0],limit:q.limit,offset:q.offset});
   }
   async detail(raw:unknown,visibilities:string[]){
@@ -99,7 +104,7 @@ export class ExplorerService {
   }
   private async snapshotContent(raw:unknown,visibilities:string[]){
     const {limit:_limit,offset:_offset,mode:_mode,...query}=ExplorerQueryV1Schema.parse(raw);
-    const page=await this.page({...query,mode:'FLAT',limit:5000},visibilities);
+    const page=await this.page({...query,hideEmptyBoulders:false,mode:'FLAT',limit:5000},visibilities);
     if(page.total>5000)throw new ProjectionError('Choose a smaller area for offline download',413);
     // Traverse parents and root-owned access context outside the selected bounds.
     const selected=new Map(page.items.map(i=>[i.id,i]));

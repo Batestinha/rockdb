@@ -21,16 +21,19 @@ an annotated-topo fallback.
 
 ## Source ownership
 
-Rockdev owns working places, field edits and publication. A curator publishes
-a place by explicit, audited approval in Rockdev at any active lifecycle stage
-(potential/unvisited, scouted, development started or advanced); Rockdev then
-projects it to RockDB. RockDB validates and ingests producer-approved content
-and adds no curation gate of its own. The explorer shows each place's stage
-rather than assuming one. Ancestors, problems, photos, verified drawing
-revisions, parking and relevant shared approach paths provide context; a
-context ancestor need not be approved. Unapproved siblings and children are not
-included merely because their parent is published. Shared context is retained
-while any approved root needs it.
+Rockdev owns working places, field edits and publication. The first active,
+usable photo admits a boulder into early development. Boulders in early or
+advanced development publish automatically; their later changes use the same
+durable projection queue. Archiving the last active photo removes eligibility.
+There is no manual sync or approval button under this policy. Former curator
+approvals remain immutable history. Ancestors, problems, photos, verified topos,
+parking and relevant shared approaches provide context. Context is retained
+while any eligible boulder needs it.
+
+“Hide boulders without problems” starts enabled and persists in browser storage.
+It filters map, list and related-place queries consistently. Offline downloads
+retain all authorized records so the same preference can be changed offline.
+Turning the filter off reveals photo-only boulders and their photos.
 
 Rockingest owns review of extracted source facts. RockDB exposes delivered
 current claims with their original visibility, lineage and citation. RockDB
@@ -52,12 +55,13 @@ collapse subjects; a withdrawn native projection exposes the source node again.
 ## Automatic projection
 
 `rockdev.catalog-projection.v2` is a machine contract, separate from approved
-fact envelopes. Every approved root carries its `publication` approval; v1
+fact envelopes. Every eligible root carries immutable `publication` evidence (`STAGE_AUTOMATIC`
+for the photo/stage policy; retained `CURATOR`/`V1_MIGRATION` for older decisions); v1
 (advanced-only, lifecycle-derived) remains historical evidence. Source snapshots and receiver receipts are immutable. A durable
 outbox retries in revision order; the receiver requires the exact predecessor
 and deduplicates identical snapshot retries. One transaction replaces the
 current complete closure. Omitted nodes are withdrawals and remain in history.
-The initial snapshot backfills existing approved places. Relevant source tables
+The initial snapshot backfills existing eligible boulders. Relevant source tables
 mark the projection dirty; the worker runs every 15 seconds, with a five-minute
 full reconciliation. A 10,000-node / 30 MiB bound fails explicitly rather than
 truncating the graph. Delivery errors remain queued with bounded exponential

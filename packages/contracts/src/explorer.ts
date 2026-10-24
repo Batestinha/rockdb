@@ -14,11 +14,13 @@ export const ExplorerItemV1Schema=z.object({
   /** Bounded, authorized ancestry supplied only by list/detail reads. */
   path:z.array(z.object({id:ExplorerIdSchema,name:z.string(),kind:z.string()})).max(35).optional(),
   hasChildren:z.boolean().optional(),
+  hasProblems:z.boolean().optional(),
 });
 export const ExplorerPageV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdb.explorer-page.v1'),
   items:z.array(ExplorerItemV1Schema),total:z.number().int().nonnegative(),offset:z.number().int().nonnegative(),
   limit:z.number().int().positive(),revision:z.string(),unlocated:z.number().int().nonnegative()});
 export const ExplorerQueryV1Schema=z.object({
+  hideEmptyBoulders:z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]).default(false),
   q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST']).optional(),kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),
   parent:ExplorerIdSchema.optional(),within:ExplorerIdSchema.optional(),related:ExplorerIdSchema.optional(),mode:z.enum(['TREE','FLAT']).default('FLAT'),
   sort:z.enum(['NAME','UPDATED','GRADE']).default('NAME'),limit:z.coerce.number().int().min(1).max(5000).default(100),

@@ -166,4 +166,27 @@ suite('automatic Rockdev projection and explorer',()=>{
     expect((await explorer.snapshot({within:alias},['MEMBERS'])).items.filter(item=>item.id===resolved.id)).toHaveLength(1);
   });
 
+  it('accepts stage publication and filters empty boulders consistently without losing offline records',async()=>{
+    await resetReceiver();
+    const sourceId=randomUUID(),cutoverId=randomUUID(),area=randomUUID(),empty=randomUUID(),full=randomUUID(),problem=randomUUID(),now=new Date().toISOString();
+    await receiver.cutover({schemaVersion:1,contract:'rockdb.projection-cutover.v1',sourceId,cutoverId,acceptedContract:'rockdev.catalog-projection.v2'});
+    const make=(id:string,parentId:string|null,kind:ProjectionNodeV2['kind'],context:boolean,rootIds:string[]):ProjectionNodeV2=>({id,parentId,kind,name:'Photo stage '+id,description:'',
+      lifecycle:kind==='PROBLEM'?null:'DEVELOPMENT_STARTED',context,rootIds,geometry:kind==='PROBLEM'?null:{type:'Point',coordinates:[-8.4,40.1]},extent:null,revision:1,updatedAt:now,details:{},
+      media:kind==='BOULDER'?[{id:randomUUID(),kind:'PHOTO',sha256:'a'.repeat(64),byteSize:2048,mimeType:'image/jpeg',status:'READY',revisionId:null,attribution:'Fixture'}]:[],
+      provenance:{source:'DIRECT',scannerDerived:false},publication:context?null:{approvalId:randomUUID(),approvedRevision:1,approvedAt:now,origin:'STAGE_AUTOMATIC'}});
+    const payload:RockdevCatalogProjectionV2={schemaVersion:2,contract:'rockdev.catalog-projection.v2',sourceId,snapshotId:randomUUID(),revision:1,previousSha256:null,createdAt:now,
+      transition:{fromContract:'rockdev.catalog-projection.v1',cutoverId,confirmedRevision:0,confirmedSha256:null,skippedRevisions:[]},
+      nodes:[make(area,null,'AREA',true,[empty,full]),make(empty,area,'BOULDER',false,[empty]),make(full,area,'BOULDER',false,[full]),make(problem,full,'PROBLEM',true,[full])]};
+    await receiver.receiveV2(payload);
+    for(const extra of [{mode:'FLAT'},{mode:'TREE',parent:`rockdev:${sourceId}:${area}`},{related:`rockdev:${sourceId}:${area}`}]){
+      const filtered=await explorer.page({...extra,hideEmptyBoulders:true,source:'ROCKDEV'},['PUBLIC'],true);
+      expect(filtered.items.filter(i=>i.kind==='BOULDER').map(i=>i.subjectId)).toEqual([full]);
+      const all=await explorer.page({...extra,hideEmptyBoulders:false,source:'ROCKDEV'},['PUBLIC'],true);
+      expect(all.items.filter(i=>i.kind==='BOULDER').map(i=>i.subjectId).sort()).toEqual([empty,full].sort());
+    }
+    const snapshot=await explorer.snapshot({within:`rockdev:${sourceId}:${area}`,hideEmptyBoulders:true},['PUBLIC']);
+    expect(snapshot.items.find(i=>i.subjectId===empty)).toMatchObject({hasProblems:false});
+    expect(snapshot.items.find(i=>i.subjectId===full)).toMatchObject({hasProblems:true});
+  });
+
 });

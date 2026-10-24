@@ -441,5 +441,7 @@
   "Scouting areas": "Áreas de prospeção",
   "Boulders": "Blocos",
   "Show fewer": "Mostrar menos",
-  "Show all {count}": "Mostrar todos ({count})"
+  "Show all {count}": "Mostrar todos ({count})",
+  "Hide boulders without problems": "Ocultar blocos sem problemas",
+  "Unavailable problem": "Problema indisponível"
 }

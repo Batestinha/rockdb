@@ -61,7 +61,7 @@ export type ProjectionReceiptV1=z.infer<typeof ProjectionReceiptV1Schema>;
 export const ROCKDEV_CATALOG_PROJECTION_V2='rockdev.catalog-projection.v2' as const;
 export const ProjectionApprovalV2Schema=z.object({
   approvalId:UuidSchema,approvedRevision:z.number().int().positive().safe(),approvedAt:z.string().datetime({offset:true}),
-  origin:z.enum(['CURATOR','V1_MIGRATION']),
+  origin:z.enum(['CURATOR','V1_MIGRATION','STAGE_AUTOMATIC']),
 }).strict();
 export const ProjectionNodeV2Schema=ProjectionNodeV1Schema.extend({publication:ProjectionApprovalV2Schema.nullable()}).strict();
 /** The first v2 snapshot continues from the receiver's confirmed v1 head and names the undelivered v1 revisions it supersedes. */
@@ -89,6 +89,7 @@ export const RockdevCatalogProjectionV2Schema=z.object({
   for(const n of p.nodes){
     if(new Set(n.rootIds).size!==n.rootIds.length)issue('Duplicate root reference');
     for(const id of n.rootIds){const root=ids.get(id);if(!root||root.context||!root.publication)issue('Root must be an included approved place');}
+    if(n.publication?.origin==='STAGE_AUTOMATIC'&&(n.kind!=='BOULDER'||!['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(n.lifecycle??'')))issue('Automatic roots must be boulders in development');
     if(n.context!==(n.publication===null))issue('Only approved roots carry publication approval');
     if(!n.context&&(!n.rootIds.includes(n.id)||n.lifecycle===null))issue('Approved roots must be active places');
     let parent=n.parentId;const seen=new Set([n.id]);
