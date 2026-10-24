@@ -4,6 +4,8 @@ import test from "node:test";
 import { parseEnvironment, productionComposeFiles, sourceEvidenceEnabled, validateSourceEvidenceBoundary, validateReleaseEnvironment, validateExplorerProviderBoundary } from "./validate-deployment.mjs";
 
 const base = parseEnvironment(await readFile(new URL("./.env.example", import.meta.url), "utf8"));
+base.delete("ROCKEXPLORER_PROVIDER_ORIGIN");base.delete("ROCKEXPLORER_PROVIDER_TOKEN_FILE");
+base.set("ROCKDB_EXPLORER_PROVIDER_CA_FILE","/etc/topomare/rockdb/secrets/explorer-provider-ca");
 const flags = ["ROCKDB_ENABLE_ROCKINGEST_TOPO", "ROCKDB_ENABLE_ACCESS_FEATURE", "ROCKDB_ENABLE_ACCESS_MAP", "ROCKDB_ENABLE_PLACE_CONTEXT"];
 test("member pages confine map workers and raster images to local origins", async () => {
   const nginx = await readFile(new URL("../images/nginx.conf", import.meta.url), "utf8");

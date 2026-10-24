@@ -1,22 +1,15 @@
+# Geography is owned by Rockexplorer; applications hold only their own capability.
 services:
   api:
     environment:
-      ROCKDB_GEOGRAPHY_PROFILE_FILE: /run/geography/profile.json
-      ROCKDB_GEOGRAPHY_MAP_ROOT: /geography-maps
-      ROCKDB_GEOAPIFY_KEY_FILE: /run/geography/geoapify-key
-    volumes:
-      - type: bind
-        source: ${ROCKDB_GEOGRAPHY_PROFILE_FILE:?set an absolute profile file}
-        target: /run/geography/profile.json
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${ROCKDB_GEOGRAPHY_MAP_ROOT:?set the retained map archive directory}
-        target: /geography-maps
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${ROCKDB_GEOAPIFY_KEY_FILE:?set a private Geoapify secret file}
-        target: /run/geography/geoapify-key
-        read_only: true
-        bind: {create_host_path: false}
+      ROCKEXPLORER_PROVIDER_ORIGIN: ${ROCKEXPLORER_PROVIDER_ORIGIN:?set private geography HTTPS origin}
+      ROCKEXPLORER_PROVIDER_TOKEN_FILE: /run/secrets/geography-provider-token
+    secrets:
+      - source: geography_provider_token
+        target: geography-provider-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
+secrets:
+  geography_provider_token:
+    file: ${ROCKEXPLORER_PROVIDER_TOKEN_FILE:?set private app-specific geography token}

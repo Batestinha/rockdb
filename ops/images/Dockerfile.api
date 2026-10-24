@@ -12,6 +12,7 @@ COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY ops/operator/package.json ops/operator/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci
 COPY packages/contracts packages/contracts
 COPY services/api services/api
@@ -31,6 +32,7 @@ COPY ops/operator/package.json ops/operator/package.json
 # npm follows the dev-only pixel-decoder workspace link even with --omit=dev.
 # Exclude dev metadata only in this derived production manifest; retain the lock.
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN node -e "const fs = require('node:fs'); const path = 'services/api/package.json'; const manifest = JSON.parse(fs.readFileSync(path)); delete manifest.devDependencies; fs.writeFileSync(path, JSON.stringify(manifest));" \
  && npm ci --omit=dev --workspace @topomare/rockdb-api --include-workspace-root=false
 COPY --from=build /workspace/packages/contracts/dist packages/contracts/dist

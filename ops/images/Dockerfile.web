@@ -12,6 +12,7 @@ COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY ops/operator/package.json ops/operator/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci
 COPY packages/contracts packages/contracts
 COPY packages/web-ui packages/web-ui

@@ -22,6 +22,7 @@ COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY ops/operator/package.json ops/operator/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci
 COPY packages/contracts packages/contracts
 COPY packages/pixel-decoder packages/pixel-decoder
@@ -46,6 +47,7 @@ USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /workspace/packages/contracts /app/packages/contracts
 COPY --from=build --chown=0:0 /workspace/services/api/dist /app/services/api/dist
+COPY --from=build --chown=0:0 /workspace/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 COPY --from=build --chown=0:0 /workspace/node_modules/pmtiles /app/node_modules/pmtiles
 COPY --from=build --chown=0:0 /workspace/node_modules/fflate /app/node_modules/fflate
 ARG ROCKDB_SOURCE_COMMIT

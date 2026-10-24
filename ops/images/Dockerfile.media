@@ -12,6 +12,7 @@ COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY ops/operator/package.json ops/operator/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci
 COPY packages/contracts packages/contracts
 COPY packages/pixel-decoder packages/pixel-decoder
@@ -31,6 +32,7 @@ COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY apps/catalog-web/package.json apps/catalog-web/package.json
 COPY ops/operator/package.json ops/operator/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci --omit=dev --workspace @topomare/rockdb-media --include-workspace-root=false
 COPY --from=build /workspace/packages/contracts/dist packages/contracts/dist
 COPY --from=build /workspace/packages/pixel-decoder/dist packages/pixel-decoder/dist

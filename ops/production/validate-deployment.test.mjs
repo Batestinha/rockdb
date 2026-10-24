@@ -164,14 +164,12 @@ test("activity overlay remains opt-in, private and confined to its owning servic
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
 
-test('geography archives and private key bind only configured paths read-only',()=>{
+test('shared geography keeps datasets and upstream credentials outside the application',()=>{
   const model=renderCompose(environmentPath.pathname);
-  for(const [target,key] of [['/run/geography/profile.json','ROCKDB_GEOGRAPHY_PROFILE_FILE'],['/geography-maps','ROCKDB_GEOGRAPHY_MAP_ROOT'],['/run/geography/geoapify-key','ROCKDB_GEOAPIFY_KEY_FILE']]){
-    const mount=model.services.api.volumes.find(m=>m.target===target);
-    assert.equal(model.services.api.environment[key],target);assert.equal(mount.source,environment.get(key));
-    for(const change of [{read_only:false},{source:'/etc/passwd'},{bind:{create_host_path:true}}]){
-      const altered=structuredClone(model);Object.assign(altered.services.api.volumes.find(m=>m.target===target),change);
-      assert.throws(()=>validateRenderedCompose(altered,environment,{allowExample:true}),/compose_source_bind:api/u);
-    }
+  assert.equal(model.services.api.environment.ROCKEXPLORER_PROVIDER_ORIGIN,'https://rockexplorer:8443');
+  for(const target of ['/run/geography/profile.json','/geography-maps','/run/geography/geoapify-key']){
+    assert(!(model.services.api.volumes??[]).some(m=>m.target===target));
+    const altered=structuredClone(model);altered.services.api.volumes=[{type:'bind',source:'/foreign',target,read_only:true,bind:{create_host_path:false}}];
+    assert.throws(()=>validateRenderedCompose(altered,environment,{allowExample:true}),/geography_foreign_runtime_mount/);
   }
 });

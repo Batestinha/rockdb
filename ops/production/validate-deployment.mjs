@@ -199,11 +199,25 @@ export function validateExplorerProviderBoundary(model,environment){
   invariant(requireEnvironment(environment,"ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN")===origin&&api.environment.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN===origin,"explorer_authorization_origin_invalid");
   invariant(api.environment.NODE_EXTRA_CA_CERTS==="/run/secrets/explorer-provider-ca"&&api.environment.NODE_TLS_REJECT_UNAUTHORIZED===undefined,"explorer_provider_tls_invalid");
   const file=requireEnvironment(environment,"ROCKDB_EXPLORER_PROVIDER_CA_FILE");
-  invariant(file==="/etc/topomare/rockdb/secrets/explorer-provider-ca"&&model.secrets?.explorer_provider_ca?.file===file,"explorer_provider_ca_file_invalid");
+  invariant(file===(sharedGeographyEnabled(environment)?"/etc/topomare/rockdb/secrets/explorer-geography-provider-ca":"/etc/topomare/rockdb/secrets/explorer-provider-ca")&&model.secrets?.explorer_provider_ca?.file===file,"explorer_provider_ca_file_invalid");
   for(const [name,service] of Object.entries(model.services)){
     const bindings=(service.secrets??[]).filter(s=>s.source==="explorer_provider_ca");
     invariant(name==="api"?bindings.length===1&&bindings[0].target==="explorer-provider-ca"&&String(bindings[0].uid)==="0"&&String(bindings[0].gid)==="0"&&[292,"0444"].includes(bindings[0].mode):bindings.length===0,"explorer_provider_ca_scope_invalid");
   }
+}
+export const sharedGeographyEnabled=environment=>environment.has("ROCKEXPLORER_PROVIDER_ORIGIN");
+export function validateSharedGeographyBoundary(model,environment){
+  if(!sharedGeographyEnabled(environment))return;
+  const api=model.services?.api,origin=requireEnvironment(environment,"ROCKEXPLORER_PROVIDER_ORIGIN");
+  invariant(origin==="https://rockexplorer:8443"&&api?.environment?.ROCKEXPLORER_PROVIDER_ORIGIN===origin,"geography_provider_origin_invalid");
+  invariant(api.environment.ROCKEXPLORER_PROVIDER_TOKEN_FILE==="/run/secrets/geography-provider-token","geography_provider_token_target_invalid");
+  invariant(model.secrets?.geography_provider_token?.file===requireEnvironment(environment,"ROCKEXPLORER_PROVIDER_TOKEN_FILE"),"geography_provider_token_file_invalid");
+  for(const [name,service] of Object.entries(model.services)){
+    const bindings=(service.secrets??[]).filter(s=>s.source==="geography_provider_token");
+    invariant(name==="api"?bindings.length===1&&bindings[0].target==="geography-provider-token"&&String(bindings[0].uid)==="62006"&&String(bindings[0].gid)==="62006"&&[256,"0400"].includes(bindings[0].mode):bindings.length===0,"geography_provider_token_scope_invalid");
+    invariant(!(service.volumes??[]).some(v=>["/geography-maps","/run/geography/geoapify-key","/run/geography/profile.json"].includes(v.target)),"geography_foreign_runtime_mount");
+  }
+  invariant(api.environment.NODE_TLS_REJECT_UNAUTHORIZED===undefined&&api.environment.NODE_EXTRA_CA_CERTS==="/run/secrets/explorer-provider-ca","geography_provider_tls_invalid");
 }
 export function productionComposeFiles(environment) {
   return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : []), ...(activityEnabled(environment) ? [resolve(productionDirectory,"compose.activity.yaml")] : [])];
@@ -234,6 +248,7 @@ export function validateMediaCopyBoundary(services) {
 
 export function validateRenderedCompose(model, environment, { allowExample = false } = {}) {
   validateActivityBoundary(model, environment, "media", "activity-catalog");
+  validateSharedGeographyBoundary(model,environment);
   invariant(model?.name === "rockdb", "compose_project_invalid");
   invariant(model?.services && typeof model.services === "object", "compose_services_missing");
   for (const serviceName of allServices) {
@@ -329,7 +344,7 @@ export function renderCompose(environmentPath) {
 }
 
 async function validateSecretFiles(environment) {
-  for (const [key, owner] of [...secretFileOwners, ...(sourceEvidenceEnabled(environment) ? sourceSecrets : []),...(explorerProviderEnabled(environment)?[["ROCKDB_EXPLORER_PROVIDER_CA_FILE",0]]:[])]) {
+  for (const [key, owner] of [...secretFileOwners, ...(sharedGeographyEnabled(environment)?[["ROCKEXPLORER_PROVIDER_TOKEN_FILE",62006]]:[]), ...(sourceEvidenceEnabled(environment) ? sourceSecrets : []),...(explorerProviderEnabled(environment)?[["ROCKDB_EXPLORER_PROVIDER_CA_FILE",0]]:[])]) {
     const path = requireEnvironment(environment, key);
     const metadata = await lstat(path);
     invariant(metadata.isFile() && !metadata.isSymbolicLink(), `secret_file_invalid:${key}`);
