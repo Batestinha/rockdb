@@ -74,6 +74,9 @@ services:
     environment:
       NODE_ENV: production
       ROCKDB_DATABASE_URL_FILE: /run/secrets/rockdb-database-url
+      ROCKDB_GEOGRAPHY_PROFILE_FILE: /run/geography/profile.json
+      ROCKDB_GEOGRAPHY_MAP_ROOT: /geography-maps
+      ROCKDB_GEOAPIFY_KEY_FILE: /run/geography/geoapify-key
       ROCKDB_PUBLISHER_DATABASE_URL_FILE: /run/secrets/rockdb-publisher-database-url
       ROCKDB_HTTP_HOST: 0.0.0.0
       ROCKDB_HTTP_PORT: "3200"
@@ -129,6 +132,22 @@ services:
         uid: "62006"
         gid: "62006"
         mode: 0400
+    volumes:
+      - type: bind
+        source: ${ROCKDB_GEOGRAPHY_PROFILE_FILE:?set an absolute geography profile file}
+        target: /run/geography/profile.json
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${ROCKDB_GEOGRAPHY_MAP_ROOT:?set the retained map archive directory}
+        target: /geography-maps
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${ROCKDB_GEOAPIFY_KEY_FILE:?set a private Geoapify secret file}
+        target: /run/geography/geoapify-key
+        read_only: true
+        bind: { create_host_path: false }
     networks:
       app: {}
       database: {}

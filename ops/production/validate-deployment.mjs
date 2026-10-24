@@ -252,7 +252,11 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
       invariant(typeof mount !== "string" || !mount.includes("docker.sock"),
         `compose_docker_socket:${serviceName}`);
       if (typeof mount === "object" && mount.type === "bind") {
-        invariant(String(mount.source).startsWith("/run/") || String(mount.target).startsWith("/run/"),
+        const geographyKey = {"/run/geography/profile.json":"ROCKDB_GEOGRAPHY_PROFILE_FILE",
+          "/geography-maps":"ROCKDB_GEOGRAPHY_MAP_ROOT","/run/geography/geoapify-key":"ROCKDB_GEOAPIFY_KEY_FILE"}[mount.target];
+        invariant(geographyKey ? serviceName === "api" && mount.source === environment.get(geographyKey) &&
+          mount.read_only === true && mount.bind?.create_host_path === false :
+          String(mount.source).startsWith("/run/") || String(mount.target).startsWith("/run/"),
           `compose_source_bind:${serviceName}`);
       }
     }

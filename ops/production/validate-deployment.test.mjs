@@ -163,3 +163,15 @@ test("activity overlay remains opt-in, private and confined to its owning servic
     assert.throws(()=>validateRenderedCompose(model,environment,{allowExample:true}),/activity_network_invalid/u);
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
+
+test('geography archives and private key bind only configured paths read-only',()=>{
+  const model=renderCompose(environmentPath.pathname);
+  for(const [target,key] of [['/run/geography/profile.json','ROCKDB_GEOGRAPHY_PROFILE_FILE'],['/geography-maps','ROCKDB_GEOGRAPHY_MAP_ROOT'],['/run/geography/geoapify-key','ROCKDB_GEOAPIFY_KEY_FILE']]){
+    const mount=model.services.api.volumes.find(m=>m.target===target);
+    assert.equal(model.services.api.environment[key],target);assert.equal(mount.source,environment.get(key));
+    for(const change of [{read_only:false},{source:'/etc/passwd'},{bind:{create_host_path:true}}]){
+      const altered=structuredClone(model);Object.assign(altered.services.api.volumes.find(m=>m.target===target),change);
+      assert.throws(()=>validateRenderedCompose(altered,environment,{allowExample:true}),/compose_source_bind:api/u);
+    }
+  }
+});
