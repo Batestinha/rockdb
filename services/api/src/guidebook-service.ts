@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
 import {createHash,randomUUID} from 'node:crypto';
-import {chromium,type Browser} from 'playwright-core';
+import type {Browser} from 'playwright-core';
+import {openGuidebookBrowser} from './guidebook-browser.js';
 import {z} from 'zod';
 import {CollectionIndex,type GuidebookJob,type CollectionEditionManifest} from '@topomare/rockdb-contracts';
 import {CollectionService} from './collection-service.js';
@@ -66,7 +67,7 @@ export class GuidebookService{
   await this.pool.query("UPDATE catalog.guidebook_jobs SET state='BUILDING',progress=1,error=NULL WHERE id=$1 AND state IN('QUEUED','BUILDING')",[row.id]);
   try{await this.build(job(row),row.manifest);}catch(e){await this.pool.query("UPDATE catalog.guidebook_jobs SET state='FAILED',error=$2 WHERE id=$1 AND state='BUILDING'",[row.id,e instanceof Error?e.message.slice(0,300):'guidebook_failed']);}
  }finally{await lock.query('SELECT pg_advisory_unlock(73324,1)');lock.release();}}
- private async build(j:GuidebookJob,manifest:CollectionEditionManifest){let browser:Browser|undefined,stopped=false;const expires=Date.now()+15*60000;
+ private async build(j:GuidebookJob,manifest:CollectionEditionManifest){let browser:Browser|undefined,closeBrowser:(()=>Promise<void>)|undefined,stopped=false;const expires=Date.now()+15*60000;
   const check=async()=>{const state=(await this.pool.query('SELECT state FROM catalog.guidebook_jobs WHERE id=$1',[j.id])).rows[0]?.state;if(stopped||state!=='BUILDING'||Date.now()>expires){stopped=true;await browser?.close();throw Error(Date.now()>expires?'Guidebook exceeded 15 minutes':'Guidebook cancelled');}};
   const poll=setInterval(()=>void check().catch(()=>undefined),2000);poll.unref();
   try{await check();const items=await this.collections.items(j.editionId),index=new CollectionIndex(items),matches=index.evaluate(manifest.definition),selected=new Set(matches.matches.flatMap(m=>{const p=index.items.get(m.problemId)!;return [p.id,...index.ancestors(p).map(a=>a.id)];}));
@@ -74,10 +75,10 @@ export class GuidebookService{
    const wanted=[...new Map(items.filter(i=>selected.has(i.id)&&['BOULDER','SECTOR'].includes(i.kind)).flatMap(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize).map(m=>[m.sha256!,m])).values()];
    if(wanted.reduce((sum,m)=>sum+m.byteSize!,0)>192*1024**2)throw Error('Selected print photos exceed 192 MB; narrow the guidebook selection');
    const media=new Map<string,{bytes:Buffer;type:string}>();for(const [i,m] of wanted.entries()){await check();if(!this.provider)throw Error('Media service unavailable');media.set(m.sha256!,await this.provider.frozenMediaBytes(m.sha256!,{byteSize:m.byteSize!,mimeType:m.mimeType!}));await this.pool.query("UPDATE catalog.guidebook_jobs SET progress=$2 WHERE id=$1 AND state='BUILDING'",[j.id,5+Math.round(35*(i+1)/Math.max(1,wanted.length))]);}
-   browser=await chromium.launch({executablePath:process.env.ROCKDB_GUIDEBOOK_CHROMIUM??'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--js-flags=--max-old-space-size=256']});
+   const renderer=await openGuidebookBrowser();browser=renderer.browser;closeBrowser=renderer.close;
    const files=[];for(const [i,format] of (j.format==='BOTH'?['A5','A4'] as const:[j.format]).entries()){await check();const html=await guidebookHtml(manifest,items,media,format,j.language),file=await renderGuidebook(browser,html,format,manifest.definition.name,guideLabel(j.language,'Continued'));files.push({format,...file});await this.pool.query("UPDATE catalog.guidebook_jobs SET progress=$2 WHERE id=$1 AND state='BUILDING'",[j.id,60+i*30]);}
    await check();const client=await this.pool.connect();try{await client.query('BEGIN');const state=(await client.query('SELECT state FROM catalog.guidebook_jobs WHERE id=$1 FOR UPDATE',[j.id])).rows[0]?.state;if(state!=='BUILDING')throw Error('Guidebook cancelled');for(const f of files)await client.query('INSERT INTO catalog.guidebook_files(job_id,format,sha256,bytes) VALUES($1,$2,$3,$4)',[j.id,f.format,createHash('sha256').update(f.bytes).digest('hex'),f.bytes]);await client.query("UPDATE catalog.guidebook_jobs SET state='READY',progress=100,completed_at=clock_timestamp() WHERE id=$1",[j.id]);await client.query('COMMIT');}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
-  }finally{clearInterval(poll);await browser?.close();}
+  }finally{clearInterval(poll);await closeBrowser?.();}
  }
 }
 export function startGuidebooks(service:GuidebookService,onError:(e:unknown)=>void){let pending:Promise<void>|undefined;const timer=setInterval(()=>{if(!pending)pending=service.buildNext().catch(onError).finally(()=>{pending=undefined;});},4000);timer.unref();return async()=>{clearInterval(timer);await pending;};}
