@@ -12,14 +12,15 @@
     "test:integration": "vitest run --no-file-parallelism test/*.integration.test.ts"
   },
   "dependencies": {
+    "@topomare/geography-client": "file:../../vendor/geography-client-0.1.0-a79702ced8510ebb.tgz",
     "@topomare/rockdb-contracts": "0.1.0",
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.5.1-01354bff4530b8e1.tgz",
     "fastify": "^5.8.5",
     "pg": "^8.22.0",
-    "pmtiles": "^4.4.0",
-    "zod": "^3.25.76",
-    "@topomare/geography-client": "file:../../vendor/geography-client-0.1.0-a79702ced8510ebb.tgz",
     "playwright-core": "1.63.0",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.5.1-01354bff4530b8e1.tgz"
+    "pmtiles": "^4.4.0",
+    "sharp": "^0.35.4",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@topomare/rockdb-pixel-decoder": "0.1.0",

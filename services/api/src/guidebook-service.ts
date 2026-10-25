@@ -3,6 +3,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {Browser} from 'playwright-core';
 import {openGuidebookBrowser} from './guidebook-browser.js';
+import {guidebookImage} from './guidebook-images.js';
 import {z} from 'zod';
 import {CollectionIndex,type GuidebookJob,type CollectionEditionManifest} from '@topomare/rockdb-contracts';
 import {CollectionService} from './collection-service.js';
@@ -46,7 +47,7 @@ export async function renderGuidebook(browser:Browser,html:string,format:'A4'|'A
    return count;
   },{title,continued});
   const bytes=await page.pdf({format,preferCSSPageSize:true,printBackground:true,tagged:true,outline:true});if(bytes.length>64*1024**2)throw Error('Guidebook exceeds the 64 MB download limit');return {bytes,pages};
- }finally{await context.close();}
+ }finally{await context.close().catch(()=>{});}
 }
 export class GuidebookService{
  constructor(private readonly collections:CollectionService,private readonly provider?:ExplorerProvider){}
@@ -74,7 +75,11 @@ export class GuidebookService{
    if(matches.problemCount!==manifest.problemCount)throw Error('Frozen selection count differs');
    const wanted=[...new Map(items.filter(i=>selected.has(i.id)&&['BOULDER','SECTOR'].includes(i.kind)).flatMap(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize).map(m=>[m.sha256!,m])).values()];
    if(wanted.reduce((sum,m)=>sum+m.byteSize!,0)>192*1024**2)throw Error('Selected print photos exceed 192 MB; narrow the guidebook selection');
-   const media=new Map<string,{bytes:Buffer;type:string}>();for(const [i,m] of wanted.entries()){await check();if(!this.provider)throw Error('Media service unavailable');media.set(m.sha256!,await this.provider.frozenMediaBytes(m.sha256!,{byteSize:m.byteSize!,mimeType:m.mimeType!}));await this.pool.query("UPDATE catalog.guidebook_jobs SET progress=$2 WHERE id=$1 AND state='BUILDING'",[j.id,5+Math.round(35*(i+1)/Math.max(1,wanted.length))]);}
+   const media=new Map<string,{bytes:Buffer;type:string}>();let printBytes=0;
+   for(const [i,m] of wanted.entries()){await check();if(!this.provider)throw Error('Media service unavailable');
+    const original=await this.provider.frozenMediaBytes(m.sha256!,{byteSize:m.byteSize!,mimeType:m.mimeType!}),print=await guidebookImage(original.bytes);
+    printBytes+=print.bytes.length;if(printBytes>24*1024**2)throw Error('Selected print photos exceed 24 MB; narrow the guidebook selection');media.set(m.sha256!,print);
+    await this.pool.query("UPDATE catalog.guidebook_jobs SET progress=$2 WHERE id=$1 AND state='BUILDING'",[j.id,5+Math.round(35*(i+1)/Math.max(1,wanted.length))]);}
    const renderer=await openGuidebookBrowser();browser=renderer.browser;closeBrowser=renderer.close;
    const files=[];for(const [i,format] of (j.format==='BOTH'?['A5','A4'] as const:[j.format]).entries()){await check();const html=await guidebookHtml(manifest,items,media,format,j.language),file=await renderGuidebook(browser,html,format,manifest.definition.name,guideLabel(j.language,'Continued'));files.push({format,...file});await this.pool.query("UPDATE catalog.guidebook_jobs SET progress=$2 WHERE id=$1 AND state='BUILDING'",[j.id,60+i*30]);}
    await check();const client=await this.pool.connect();try{await client.query('BEGIN');const state=(await client.query('SELECT state FROM catalog.guidebook_jobs WHERE id=$1 FOR UPDATE',[j.id])).rows[0]?.state;if(state!=='BUILDING')throw Error('Guidebook cancelled');for(const f of files)await client.query('INSERT INTO catalog.guidebook_files(job_id,format,sha256,bytes) VALUES($1,$2,$3,$4)',[j.id,f.format,createHash('sha256').update(f.bytes).digest('hex'),f.bytes]);await client.query("UPDATE catalog.guidebook_jobs SET state='READY',progress=100,completed_at=clock_timestamp() WHERE id=$1",[j.id]);await client.query('COMMIT');}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
