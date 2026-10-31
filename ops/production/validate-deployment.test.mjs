@@ -10,6 +10,7 @@ import {
   validateReleaseEnvironment,
   validateRenderedCompose,
   validateMediaCopyBoundary,
+  validateVideoWorkerBoundary,
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./.env.example", import.meta.url);
@@ -41,6 +42,25 @@ test("queued copies require the one-shot shared lock and isolate the 2 GiB budge
   const oversized = structuredClone(services);
   oversized.media.mem_limit = 2147483648;
   assert.throws(() => validateMediaCopyBoundary(oversized), /media_copy_resource_boundary_invalid/u);
+});
+
+test("video worker parses untrusted files without network, secrets or unbounded resources", () => {
+  const image = "registry.invalid/rockdb-media@sha256:" + "a".repeat(64);
+  const services = {
+    media: { image },
+    "video-worker": { image, network_mode: "none", command: ["node", "dist/video-worker.js"], mem_limit: 1073741824, cpus: 2, pids_limit: 64,
+      volumes: [{ type: "volume", source: "catalog_media", target: "/var/lib/rockdb/catalog-media" }] },
+  };
+  assert.doesNotThrow(() => validateVideoWorkerBoundary(services));
+  const networked = structuredClone(services);
+  delete networked["video-worker"].network_mode; networked["video-worker"].networks = { app: {} };
+  assert.throws(() => validateVideoWorkerBoundary(networked), /video_worker_network_invalid/u);
+  const secret = structuredClone(services);
+  secret["video-worker"].secrets = [{ source: "media_copy_token" }];
+  assert.throws(() => validateVideoWorkerBoundary(secret), /video_worker_secrets_forbidden/u);
+  const greedy = structuredClone(services);
+  greedy["video-worker"].mem_limit = 4294967296;
+  assert.throws(() => validateVideoWorkerBoundary(greedy), /video_worker_limits_invalid/u);
 });
 
 test("documentation configuration renders and validates only in explicit example mode", () => {

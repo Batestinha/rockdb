@@ -1,4 +1,5 @@
 import {registerExplorerMediaRoutes} from './explorer-media-routes.js';
+import {registerCommunityUploadRoutes} from './community-upload-routes.js';
 import { startActivityProvider } from "./activity-provider-runtime.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
@@ -57,6 +58,7 @@ export async function createMediaGatewayServer(
   await registerCatalogMediaRoutes({ server, config, catalogStore });
   await registerSourceCopyRoutes(server,config);
   await registerExplorerMediaRoutes(server,config);
+  await registerCommunityUploadRoutes(server,config);
   const activityProvider = await startActivityProvider(query => catalogStore.activity(query));
   server.addHook("onClose", async () => { await activityProvider?.close(); });
   return server;

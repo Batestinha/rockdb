@@ -20,7 +20,7 @@ const sourceSecrets = new Map([
   ["ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE", 62011],
   ["ROCKDB_ROCKINGEST_PROVIDER_CA_FILE", 0],
 ]);
-const steadyServices = ["database", "api", "media", "web"];
+const steadyServices = ["database", "api", "media", "video-worker", "web"];
 const allServices = [...steadyServices, "migration", "media-copy"];
 const writableRootServices = new Set(["database"]);
 const imageKeys = [
@@ -232,6 +232,19 @@ function publishedPorts(service) {
   return service.ports ?? [];
 }
 
+/** Video transcoding parses untrusted files: no network, no secrets, bounded resources. */
+export function validateVideoWorkerBoundary(services) {
+  const worker = services["video-worker"];
+  invariant(worker.network_mode === "none" && worker.networks === undefined, "video_worker_network_invalid");
+  invariant((worker.secrets ?? []).length === 0, "video_worker_secrets_forbidden");
+  invariant(worker.image === services.media.image, "video_worker_image_invalid");
+  invariant(JSON.stringify(worker.command) === JSON.stringify(["node", "dist/video-worker.js"]), "video_worker_command_invalid");
+  invariant(Number(worker.mem_limit) <= 1073741824 && Number(worker.cpus) <= 2 && Number(worker.pids_limit) <= 64, "video_worker_limits_invalid");
+  invariant(JSON.stringify((worker.volumes ?? []).map(v => [v.type, v.source, v.target])) ===
+    JSON.stringify([["volume", "catalog_media", "/var/lib/rockdb/catalog-media"]]), "video_worker_volume_invalid");
+  invariant(publishedPorts(worker).length === 0, "private_service_published");
+}
+
 export function validateMediaCopyBoundary(services) {
   invariant(JSON.stringify(services["media-copy"]?.profiles) === JSON.stringify(["heavy"]) &&
     services["media-copy"].restart === "no" &&
@@ -293,6 +306,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["media", "62011:62011"],
     ["migration", "62012:62012"],
     ["media-copy", "62011:62011"],
+    ["video-worker", "62011:62011"],
   ]) {
     invariant(model.services[serviceName].user === expectedUser,
       `compose_user_invalid:${serviceName}`);
@@ -305,6 +319,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     JSON.stringify(activityEnabled(environment) ? ["activity", "app", "providers"] : ["app", "providers"]), "media_networks_invalid");
   invariant(JSON.stringify(serviceNetworks(model.services.web)) === JSON.stringify(["edge"]),
     "web_networks_invalid");
+  validateVideoWorkerBoundary(model.services);
   invariant(JSON.stringify(serviceNetworks(model.services["media-copy"])) === JSON.stringify(["providers"]),
     "media_copy_networks_invalid");
   invariant(model.networks?.database?.internal === true && model.networks?.database?.external !== true &&
