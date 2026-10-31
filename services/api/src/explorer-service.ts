@@ -47,8 +47,15 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
   FROM source_subjects source WHERE NOT EXISTS(SELECT 1 FROM identity_aliases WHERE alias='climbing_ingest:'||source.source_id||':'||source.source_subject_id)
 ), problem_parents AS (SELECT DISTINCT parent_id FROM raw_items WHERE kind='PROBLEM' AND parent_id IS NOT NULL),
 items AS (SELECT i.id,i.parent_id,i.kind,i.name,i.geometry,i.extent,
-  i.body||jsonb_build_object('hasProblems',p.parent_id IS NOT NULL) body
-  FROM raw_items i LEFT JOIN problem_parents p ON p.parent_id=i.id)
+  i.body||jsonb_build_object('hasProblems',p.parent_id IS NOT NULL)
+    -- The community displayed grade replaces the shown grade everywhere; the
+    -- delivered grade stays recorded and visible as officialGradeValue.
+    ||CASE WHEN g.grade IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('details',coalesce(i.body->'details','{}'::jsonb)
+      ||jsonb_build_object('gradeValue',g.grade,'officialGradeValue',coalesce(i.body#>>'{details,gradeValue}',i.body#>>'{details,grade}'),
+        'gradeSource',g.source,'communityVotes',g.vote_count)
+      ||CASE WHEN jsonb_typeof(i.body#>'{details,grade}')='string' THEN jsonb_build_object('grade',g.grade) ELSE '{}'::jsonb END) END body
+  FROM raw_items i LEFT JOIN problem_parents p ON p.parent_id=i.id
+  LEFT JOIN community.displayed_grades g ON g.climb_id=i.id AND g.source IN('CONSENSUS','LOCKED') AND g.grade IS NOT NULL)
 `;
 // Only picked list/detail records traverse ancestry. Map reads do not pay for
 // paths, and inaccessible ancestors never enter the authorized items relation.
@@ -101,6 +108,13 @@ export class ExplorerService {
     const id=ExplorerIdSchema.parse(raw),result=await this.pool.query(`${itemsSql}, picked AS (SELECT * FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$2),$2))${browseContextSql()} SELECT ${browseBody} body FROM picked`,[visibilities,id]);
     if(!result.rows[0])throw new ProjectionError('place_unavailable',404);
     return ExplorerItemV1Schema.parse(result.rows[0].body);
+  }
+  /** Maps each requested identity (canonical or source alias) to its visible canonical id. Absent = withdrawn or not visible. */
+  async resolveVisible(ids:string[],visibilities:string[]):Promise<Map<string,string>>{
+    if(!ids.length)return new Map();
+    const rows=(await this.pool.query(`${itemsSql}, wanted AS (SELECT w id,coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=w),w) canonical FROM unnest($2::text[]) w)
+      SELECT wanted.id,wanted.canonical FROM wanted JOIN items ON items.id=wanted.canonical`,[visibilities,ids])).rows;
+    return new Map(rows.map(r=>[r.id as string,r.canonical as string]));
   }
   /** Caller owns a repeatable-read transaction. A cursor bounds each database response. */
   async *collectionItems(client:PoolClient,ids:string[],visibilities:string[]){

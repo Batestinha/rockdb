@@ -5,6 +5,8 @@ import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {ExplorerService} from './explorer-service.js';
 import {startImageryWarm} from './imagery-warm.js';
+import {HttpCommunityMediaClient} from './community-media-client.js';
+import {LogbookService,startLogbookWork} from './logbook-service.js';
 import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
 import { loadConfig } from "./config.js";
@@ -49,8 +51,10 @@ if(config.nodeEnv==='production'&&!sharedGeography)throw Error('Production geogr
 const geography=!sharedGeography&&config.geographyProfileFile?new GeographyService(await loadGeographyProfile(config.geographyProfileFile),config.geographyMapRoot??'',config.geoapifyKey,writePool):undefined;
 if(geography)await geography.verify();
 const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool,geography,sharedGeography);
+const communityMedia=new HttpCommunityMediaClient(config.media.origin,config.media.token,config.media.timeoutMs);
 const server = createServer({
   explorerProvider,
+  communityMedia,
   readPool,
   ...(config.projectionToken?{projectionToken:config.projectionToken}:{}),
   writePool,
@@ -76,6 +80,7 @@ const server = createServer({
 
 const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(writePool,explorerProvider),explorerProvider),error=>server.log.warn({err:error},'Guidebook job retained for retry'));
 const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
+const stopLogbookWork=startLogbookWork(new LogbookService(writePool,communityMedia),error=>server.log.warn({err:error},'Logbook background work retained for retry'));
 const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>new ExplorerService(readPool).imageryExtents(),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
@@ -86,6 +91,7 @@ const shutdown = async (): Promise<void> => {
   shuttingDown = true;
   await stopGuidebooks();
   await stopCollectionSnapshots();
+  await stopLogbookWork();
   await stopExplorerMediaCopies();
   await stopImageryWarm();
   await server.close();

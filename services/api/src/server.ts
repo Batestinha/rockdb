@@ -1,5 +1,9 @@
 import {CollectionService} from './collection-service.js';
 import {registerCollectionRoutes} from './collection-routes.js';
+import {registerLogbookRoutes} from './logbook-routes.js';
+import {LogbookService} from './logbook-service.js';
+import type {CommunityMediaClient} from './community-media-client.js';
+import {CommunityMediaError} from './community-media-client.js';
 import {registerExplorerAssets,type ExplorerProvider} from './explorer-provider.js';
 import {RockdevProjectionService,ProjectionError} from './rockdev-projection-service.js';
 import {ExplorerService} from './explorer-service.js';
@@ -150,6 +154,7 @@ export function createServer(input: {
   approvedDelivery?:{token:string;verifier:ApprovedDeliveryVerifier;sourceProof:import('./approved-fact-delivery.js').ApprovedSourceProofVerifier;sourceCopy:SourceCopyVerifier};
   projectionToken?:string;
   explorerProvider?:ExplorerProvider;
+  communityMedia?:CommunityMediaClient;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
   enabledSourceFamilies?: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
@@ -204,7 +209,8 @@ export function createServer(input: {
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDelivery!.token))
         return reply.code(401).send({error:'delivery_service_required'});
       try{return await delivery.receive(request.body);}catch(error){
-        if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
+        if(error instanceof CommunityMediaError){if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','2');return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});}
+    if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
     });
   }
   const proposalReviews = new CatalogProposalReviewService(input.writePool);
@@ -322,6 +328,7 @@ export function createServer(input: {
 
   if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'));
   registerCollectionRoutes(server,new CollectionService(input.writePool,input.explorerProvider),request=>authorize(request,'catalog.view'),input.explorerProvider);
+  registerLogbookRoutes(server,new LogbookService(input.writePool,input.communityMedia),(request,permission)=>authorize(request,permission));
   const explorer=new ExplorerService(input.readPool);
   for(const endpoint of ['items','map'] as const)server.get(`/v1/explorer/${endpoint}`,async(request,reply)=>{
     reply.header('cache-control','private, no-store');
