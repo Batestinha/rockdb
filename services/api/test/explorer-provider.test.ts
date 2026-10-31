@@ -82,9 +82,9 @@ describe('concurrent explorer photo reads',()=>{
       return new Response(bytes,{headers:{'x-content-sha256':sha,'content-type':'image/png'}});
     }));
     const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},{} as never);
-    const photos=Array.from({length:6},(_,i)=>provider.tile('ortofotos/revision/12/'+i+'/1'));
+    const photos=Array.from({length:10},(_,i)=>provider.tile('ortofotos/revision/12/'+i+'/1'));
     await expect(provider.tile('portugal-vector/revision/12/1/1')).resolves.toMatchObject({bytes});
-    expect(calls.filter(path=>path.includes('/ortofotos/'))).toHaveLength(4);release();await Promise.all(photos);
+    expect(calls.filter(path=>path.includes('/ortofotos/'))).toHaveLength(8);release();await Promise.all(photos);
   });
   it('authorizes every cached tile request and never returns cached bytes after access is denied',async()=>{
     const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;

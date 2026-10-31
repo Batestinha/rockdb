@@ -16,11 +16,15 @@ export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z
   sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
     tileSize:z.number(),encoding:z.string().optional(),resolutionClass:z.enum(['BASE','DETAIL','RENDER']).optional(),nativeResolutionMetres:z.number().positive().optional(),terrainPurpose:z.enum(['ANALYSIS','VISUALIZATION','BOTH']).optional(),sourceLayer:z.string().optional(),vectorSchema:z.string().max(200).optional(),outdoorContract:z.string().max(200).optional(),labelSchema:z.string().max(200).optional(),labelMetadata:z.object({name:z.string().max(200),description:z.string().max(100),vector_layers:z.array(z.object({id:z.enum(['label_points','label_lines'])}).strict()).max(2)}).strict().optional(),attribution:z.string().max(2000),coverage:z.unknown(),offlineAllowed:z.boolean(),rights:z.unknown().optional(),overlay:ExplorerOverlaySchema.optional()}).strict()).max(300)}).strict();
 export class ExplorerProvider {
-  private readonly tiles=new ExplorerTileCache({...TILE_LIMITS,bytes:24*1024**2});
+  // A desktop viewport asks for about 40 vector tiles at once. The geography
+  // service answers 32 parallel reads in ~70 ms, so four slots only queued them.
+  private readonly tiles=new ExplorerTileCache({...TILE_LIMITS,active:16,bytes:24*1024**2});
   // A stalled photographic provider must not occupy the basemap's read slots.
-  // Four slots keep a viewport moving without letting photographs take over the
-  // geography service, which renders at most eight tiles at once for both apps.
-  private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:4,pending:64,clients:128,bytes:8*1024**2,entries:64});
+  // Cached photographs return in ~0.1 s; uncached ones wait on the national
+  // provider. Eight slots match the geography service's render limit, so a
+  // cold tile cannot hold back cached ones for long, and basemap reads keep
+  // their own slots.
+  private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:8,pending:96,clients:160,bytes:12*1024**2,entries:96});
   private mediaReads=0;
   private readonly mediaWaiters:Array<()=>void>=[];
   constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool,readonly geography?:GeographyService,readonly sharedGeography?:GeographyClient){}
