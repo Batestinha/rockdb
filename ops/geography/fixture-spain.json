@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "id": "fixture-spain",
+  "revision": "fixture-spain-v1",
+  "title": "Spain fixture",
+  "workingArea": {
+    "type": "MultiPolygon",
+    "coordinates": [
+      [
+        [
+          [
+            -4,
+            39
+          ],
+          [
+            -3,
+            39
+          ],
+          [
+            -3,
+            40
+          ],
+          [
+            -4,
+            40
+          ],
+          [
+            -4,
+            39
+          ]
+        ]
+      ]
+    ]
+  },
+  "initialCamera": {
+    "center": [
+      -3.5,
+      39.5
+    ],
+    "zoom": 8,
+    "bearing": 0,
+    "pitch": 0
+  },
+  "regions": [
+    {
+      "id": "ES-TEST",
+      "label": "Fixture area",
+      "countryCode": "ES",
+      "area": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [
+                -4,
+                39
+              ],
+              [
+                -3,
+                39
+              ],
+              [
+                -3,
+                40
+              ],
+              [
+                -4,
+                40
+              ],
+              [
+                -4,
+                39
+              ]
+            ]
+          ]
+        ]
+      }
+    }
+  ],
+  "search": {
+    "provider": "LOCAL",
+    "coverage": {
+      "type": "MultiPolygon",
+      "coordinates": [
+        [
+          [
+            [
+              -4,
+              39
+            ],
+            [
+              -3,
+              39
+            ],
+            [
+              -3,
+              40
+            ],
+            [
+              -4,
+              40
+            ],
+            [
+              -4,
+              39
+            ]
+          ]
+        ]
+      ]
+    },
+    "dailyLimit": 3000,
+    "requestsPerSecond": 4
+  },
+  "maps": []
+}

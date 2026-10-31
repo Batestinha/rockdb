@@ -6,7 +6,9 @@
     "outDir": "../operator-dist",
     "rootDir": ".",
     "sourceMap": false,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
   "include": [
     "catalog-media-reconciliation.ts",
@@ -14,6 +16,7 @@
     "verify-migrations.ts",
     "migration-files.ts",
     "migration-transaction.ts",
-    "lib/catalog-media-reconciliation.ts"
+    "lib/catalog-media-reconciliation.ts",
+    "export-geography-quota.ts"
   ]
 }

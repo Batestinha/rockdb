@@ -192,7 +192,7 @@ explicitly excluded from downloads.
 Verified map tiles are reused in a process-local LRU capped at 32 MiB and 256
 basemap entries plus 64 imagery entries for five minutes. Every request still obtains current Platform
 authorization before reading the cache. Partial tiles and failures are never
-cached. Duplicate reads coalesce; the basemap admits four upstream reads, 64 unique
+cached. Duplicate reads coalesce; the basemap admits four upstream reads, 128 unique
 pending tiles and 256 subscribers. Imagery has two separate upstream slots, 32
 pending tiles and 128 subscribers so a stalled photo provider cannot block the
 basemap. The 32 MiB budget is split 24/8 MiB between them. Outgoing responses,

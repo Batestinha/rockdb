@@ -1,9 +1,34 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {createHash} from 'node:crypto';
+import {request as httpRequest} from 'node:http';
 import {ExplorerProvider} from '../src/explorer-provider.js';
 import {ProjectionError} from '../src/rockdev-projection-service.js';
 import {createServer} from '../src/server.js';
 afterEach(()=>vi.unstubAllGlobals());
+
+describe('shared container appearance',()=>{
+  const appearance={schemaVersion:1,revision:3,containerColors:{REGION:'#7c3aed',AREA:'#06B6D4',SECTOR:'#E11D48'},updatedAt:'2026-10-24T12:00:00Z',updatedBy:null};
+  it('checks Catalog permission before reading the authenticated Rockdev palette',async()=>{
+    const never=vi.fn(async()=>{throw Error('Unexpected database access');}),pool={query:never,connect:never} as never;
+    const fetcher=vi.fn(async(_input:URL,_init?:RequestInit)=>Response.json(appearance));vi.stubGlobal('fetch',fetcher);
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    let allowed=false;
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:async()=>{if(!allowed)throw new ProjectionError('denied',403);return {catalogVisibilities:['PUBLIC']} as never;}},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
+    try{
+      const request={method:'GET' as const,url:'/v1/explorer/map-appearance',headers:{authorization:'Bearer fixture'}};
+      expect((await server.inject(request)).statusCode).toBe(403);expect(fetcher).not.toHaveBeenCalled();
+      allowed=true;const response=await server.inject(request);
+      expect(response.statusCode).toBe(200);expect(response.headers['cache-control']).toBe('private, no-store');
+      expect(response.json()).toEqual({...appearance,containerColors:{...appearance.containerColors,REGION:'#7C3AED'}});
+      expect(fetcher.mock.calls[0]?.[0]).toEqual(new URL('https://fixture.invalid/api/v1/providers/rockdb-explorer/map-appearance'));
+    }finally{await server.close();expect(never).not.toHaveBeenCalled();}
+  });
+  it('rejects malformed upstream palettes instead of presenting inconsistent colors',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...appearance,containerColors:{...appearance.containerColors,AREA:'red'}})));
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},{} as never);
+    await expect(provider.mapAppearance()).rejects.toMatchObject({code:'map_appearance_invalid'});
+  });
+});
 
 describe('map manifest provider boundary',()=>{
   const manifest=(acquiredAt:string)=>({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:1,sources:[
@@ -31,6 +56,25 @@ describe('map manifest provider boundary',()=>{
 });
 
 describe('concurrent explorer photo reads',()=>{
+  it('does not queue obsolete tiles when the client leaves during authorization',async()=>{
+    const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    const tileRead=vi.spyOn(provider,'tile').mockResolvedValue(null);
+    let authorize!:()=>void,entered!:()=>void,closed!:()=>void;
+    const waiting=new Promise<void>(resolve=>{entered=resolve;});
+    const disconnected=new Promise<void>(resolve=>{closed=resolve;});
+    const permission=new Promise<void>(resolve=>{authorize=resolve;});
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:async()=>{entered();await permission;return {catalogVisibilities:['PUBLIC']} as never;}},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
+    server.addHook('onRequest',async(_request,reply)=>{reply.raw.once('close',closed);});
+    const address=await server.listen({port:0,host:'127.0.0.1'});
+    const request=httpRequest(address+'/v1/explorer/tiles/base/revision/1/0/0',{headers:{authorization:'Bearer fixture'}});
+    request.on('error',()=>{});request.end();
+    try{
+      await waiting;request.destroy();await disconnected;authorize();
+      await new Promise(resolve=>setTimeout(resolve,20));
+      expect(tileRead).not.toHaveBeenCalled();
+    }finally{authorize();request.destroy();await server.close();}
+  });
   it('keeps basemap reads available while the photographic provider is stalled',async()=>{
     const bytes=Buffer.from('tile'),sha=createHash('sha256').update(bytes).digest('hex');let release!:()=>void;
     const held=new Promise<void>(resolve=>{release=resolve;}),calls:string[]=[];

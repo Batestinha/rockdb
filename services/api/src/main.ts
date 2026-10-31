@@ -1,3 +1,7 @@
+import {GuidebookService,startGuidebooks} from './guidebook-service.js';
+import {CollectionService,startCollectionSnapshots} from './collection-service.js';
+import {GeographyClient} from '@topomare/geography-client';
+import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
@@ -38,7 +42,11 @@ const catalogMediaObjectImporter = new HttpCatalogMediaObjectImporter(
   config.media.token,
   config.media.timeoutMs,
 );
-const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool);
+const sharedGeography=config.sharedGeography?new GeographyClient(config.sharedGeography.origin,config.sharedGeography.token):undefined;
+if(config.nodeEnv==='production'&&!sharedGeography)throw Error('Production geography requires the Rockexplorer service');
+const geography=!sharedGeography&&config.geographyProfileFile?new GeographyService(await loadGeographyProfile(config.geographyProfileFile),config.geographyMapRoot??'',config.geoapifyKey,writePool):undefined;
+if(geography)await geography.verify();
+const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool,geography,sharedGeography);
 const server = createServer({
   explorerProvider,
   readPool,
@@ -64,11 +72,15 @@ const server = createServer({
     config.rockingestEvidenceProvider.origin, config.rockingestEvidenceProvider.token, config.providerTimeoutMs) } : {}),
 });
 
+const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(writePool,explorerProvider),explorerProvider),error=>server.log.warn({err:error},'Guidebook job retained for retry'));
+const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
 const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
 let shuttingDown = false;
 const shutdown = async (): Promise<void> => {
   if (shuttingDown) return;
   shuttingDown = true;
+  await stopGuidebooks();
+  await stopCollectionSnapshots();
   await stopExplorerMediaCopies();
   await server.close();
   await Promise.all([readPool.end(), writePool.end()]);

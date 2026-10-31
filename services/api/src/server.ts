@@ -1,3 +1,5 @@
+import {CollectionService} from './collection-service.js';
+import {registerCollectionRoutes} from './collection-routes.js';
 import {registerExplorerAssets,type ExplorerProvider} from './explorer-provider.js';
 import {RockdevProjectionService,ProjectionError} from './rockdev-projection-service.js';
 import {ExplorerService} from './explorer-service.js';
@@ -165,6 +167,7 @@ export function createServer(input: {
     server.get('/v1/rockdev-projections/status',async(request,reply)=>authenticated(request,reply)?projection.status(request.query):reply);
     // Ordinary Rockdev imports share this explicitly scoped machine boundary.
     // Browser identity is never forwarded; private claims remain in Catalog.
+    server.post('/v2/rockdev-projections/source-facts',{bodyLimit:8*1024**2},async(request,reply)=>{if(!authenticated(request,reply))return reply;return new ReviewedFactLedger(input.readPool).scopedFeed(request.body);});
     server.get('/v1/rockdev-projections/source-facts',async(request,reply)=>{
       if(!authenticated(request,reply))return reply;
       const query=z.object({after:z.coerce.number().int().nonnegative().safe().default(0),
@@ -318,6 +321,7 @@ export function createServer(input: {
   };
 
   if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'));
+  registerCollectionRoutes(server,new CollectionService(input.writePool,input.explorerProvider),request=>authorize(request,'catalog.view'),input.explorerProvider);
   const explorer=new ExplorerService(input.readPool);
   for(const endpoint of ['items','map'] as const)server.get(`/v1/explorer/${endpoint}`,async(request,reply)=>{
     reply.header('cache-control','private, no-store');

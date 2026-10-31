@@ -66,14 +66,18 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=62006,gid=62006
-    pids_limit: 128
-    mem_limit: 512m
+      - /tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700,uid=62006,gid=62006
+    pids_limit: 256
+    mem_limit: 1536m
     cpus: 1.0
     stop_grace_period: 30s
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=1024
+      ROCKDB_GUIDEBOOK_CHROMIUM: /usr/bin/chromium
       ROCKDB_DATABASE_URL_FILE: /run/secrets/rockdb-database-url
+      ROCKEXPLORER_PROVIDER_ORIGIN: ${ROCKEXPLORER_PROVIDER_ORIGIN:?set private geography HTTPS origin}
+      ROCKEXPLORER_PROVIDER_TOKEN_FILE: /run/secrets/geography-provider-token
       ROCKDB_PUBLISHER_DATABASE_URL_FILE: /run/secrets/rockdb-publisher-database-url
       ROCKDB_HTTP_HOST: 0.0.0.0
       ROCKDB_HTTP_PORT: "3200"
@@ -94,6 +98,11 @@ services:
       ROCKDB_MEDIA_COPY_TIMEOUT_MS: "${ROCKDB_MEDIA_COPY_TIMEOUT_MS:-60000}"
       ROCKDB_REQUIRE_SOURCE_COPY: "${ROCKDB_REQUIRE_SOURCE_COPY:-false}"
     secrets:
+      - source: geography_provider_token
+        target: geography-provider-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
       - source: explorer_provider_ca
         target: explorer-provider-ca
         uid: "0"
@@ -276,6 +285,8 @@ services:
     command: ["node", "/app/operator/migrate-and-verify.mjs"]
 
 secrets:
+  geography_provider_token:
+    file: ${ROCKEXPLORER_PROVIDER_TOKEN_FILE:?set private app-specific geography token}
   explorer_provider_ca:
     file: ${ROCKDB_EXPLORER_PROVIDER_CA_FILE:?set combined provider trust bundle}
   rockdev_projection_token:

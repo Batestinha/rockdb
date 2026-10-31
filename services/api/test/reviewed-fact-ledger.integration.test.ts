@@ -98,4 +98,24 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(seen.some(i=>i.sourceId===later.sourceId)).toBe(false);
     expect(seen.find(i=>i.sourceId===p.sourceId&&i.fact?.subjectKind==='boulder')?.fact?.value).toMatchObject({relation:'parent'});
   });
+  it('hydrates earlier names and unlocated parents when a subject enters a configured workspace',async()=>{
+    const scope={type:'MultiPolygon' as const,coordinates:[[[[-10,38],[-9,38],[-9,39],[-10,39],[-10,38]]]]},scopeRevision=createHash('sha256').update(JSON.stringify(scope)).digest('hex');
+    const p=fixture(),position=p.facts[0]!;
+    (position.value as any).normalized.geometry.coordinates=[139.7,35.7];seal(position);
+    const name=structuredClone(position);Object.assign(name,{field:'name',value:'A known place',observationId:'name',revisionId:randomUUID()});seal(name);
+    const parent=structuredClone(position);Object.assign(parent,{field:'name',value:'Parent context',sourceSubjectId:'parent-area',subjectKind:'area',observationId:'parent-name',revisionId:randomUUID()});seal(parent);
+    const relation=structuredClone(position);Object.assign(relation,{field:'subject_relation',value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'parent-area'},observationId:'parent',revisionId:randomUUID()});seal(relation);
+    p.facts.push(name,parent,relation);const first=await ledger.receive(p,randomUUID());
+    const moved=next({...p,facts:[position]},f=>{(f.value as any).normalized.geometry.coordinates=[-9.5,38.5];});await ledger.receive(moved,randomUUID());
+    const feed=await ledger.scopedFeed({after:first.through,scope,scopeRevision});
+    expect(feed.items.filter(i=>i.sourceId===p.sourceId)).toHaveLength(1);
+    expect(feed.hydration.some(i=>i.fact?.value==='A known place')).toBe(true);
+    expect(feed.hydration.some(i=>i.fact?.value==='Parent context')).toBe(true);
+    const outside=next(moved,f=>{(f.value as any).normalized.geometry.coordinates=[139.7,35.7];});await ledger.receive(outside,randomUUID());
+    const exits=await ledger.scopedFeed({after:feed.nextAfter,scope,scopeRevision});expect(exits.items.some(i=>i.sourceId===p.sourceId)).toBe(true);
+    const withdrawn=next(outside,f=>{f.operation='retract';f.value=null;f.retractionReason='Withdrawn';});await ledger.receive(withdrawn,randomUUID());
+    expect((await ledger.scopedFeed({after:exits.nextAfter,scope,scopeRevision})).items.some(i=>i.fact?.operation==='retract')).toBe(true);
+    await expect(ledger.scopedFeed({after:0,scope,scopeRevision:'0'.repeat(64)})).rejects.toMatchObject({code:'invalid_scope_revision'});
+  });
+
 });

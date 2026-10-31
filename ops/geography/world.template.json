@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "id": "world",
+  "revision": "world-v1",
+  "title": "Worldwide",
+  "workingArea": "WORLD",
+  "initialCamera": {
+    "center": [
+      0,
+      20
+    ],
+    "zoom": 2,
+    "bearing": 0,
+    "pitch": 0
+  },
+  "regions": [],
+  "search": {
+    "provider": "GEOAPIFY",
+    "coverage": "WORLD",
+    "dailyLimit": 3000,
+    "requestsPerSecond": 4
+  },
+  "maps": [],
+  "regional": {
+    "coverage": {
+      "coordinates": [
+        [
+          [
+            [
+              -9.6,
+              36.9
+            ],
+            [
+              -6.1,
+              36.9
+            ],
+            [
+              -6.1,
+              42.2
+            ],
+            [
+              -9.6,
+              42.2
+            ],
+            [
+              -9.6,
+              36.9
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              -17.5,
+              29.7
+            ],
+            [
+              -15.7,
+              29.7
+            ],
+            [
+              -15.7,
+              33.3
+            ],
+            [
+              -17.5,
+              33.3
+            ],
+            [
+              -17.5,
+              29.7
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              -31.7,
+              36.8
+            ],
+            [
+              -24.7,
+              36.8
+            ],
+            [
+              -24.7,
+              39.9
+            ],
+            [
+              -31.7,
+              39.9
+            ],
+            [
+              -31.7,
+              36.8
+            ]
+          ]
+        ]
+      ],
+      "type": "MultiPolygon"
+    },
+    "maps": true,
+    "searchDownloads": true,
+    "routing": true,
+    "inspection": true,
+    "access": true
+  }
+}

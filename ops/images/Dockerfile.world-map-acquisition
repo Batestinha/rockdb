@@ -1,0 +1,5 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER 0
+COPY scripts/acquire-world-map.mjs /usr/local/bin/acquire-world-map.mjs
+ENTRYPOINT ["node","/usr/local/bin/acquire-world-map.mjs"]

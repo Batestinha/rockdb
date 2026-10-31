@@ -1,7 +1,10 @@
+import {GeographyClient} from '@topomare/geography-client';
+import type {GeographyService} from './geography-service.js';
+import {GlobalGeographicResultSchema,ExplorerGeographicResultSchema,ExplorerGeographicQuerySchema} from '@topomare/rockdb-contracts';
 import {registerExplorerTools} from './explorer-tools.js';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {ExplorerOverlaySchema,NavigationDatasetSchema} from '@topomare/rockdb-contracts';
+import {ExplorerOverlaySchema,NavigationDatasetSchema,ExplorerMapAppearanceV1Schema} from '@topomare/rockdb-contracts';
 import type {DatabasePool} from './database.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {ProjectionError} from './rockdev-projection-service.js';
@@ -18,7 +21,7 @@ export class ExplorerProvider {
   private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:2,pending:32,clients:128,bytes:8*1024**2,entries:64});
   private mediaReads=0;
   private readonly mediaWaiters:Array<()=>void>=[];
-  constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool){}
+  constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool,readonly geography?:GeographyService,readonly sharedGeography?:GeographyClient){}
   private async withMediaSlot<T>(read:()=>Promise<T>):Promise<T>{
     if(this.mediaReads>=2){
       if(this.mediaWaiters.length>=32)throw new ProjectionError('explorer_media_busy',429);
@@ -30,9 +33,17 @@ export class ExplorerProvider {
     }else this.mediaReads++;
     try{return await read();}finally{const next=this.mediaWaiters.shift();if(next)next();else this.mediaReads--;}
   }
-  private async source(path:string,body?:unknown,signal?:AbortSignal){const timeout=AbortSignal.timeout(60000);const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{authorization:`Bearer ${this.token}`,...(body===undefined?{}:{'content-type':'application/json'})},redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
+  private async source(path:string,body?:unknown,signal?:AbortSignal){if(this.sharedGeography&&!path.startsWith('media/')&&!/^tools\/(trails|parkings)(?:\?|$)/u.test(path))return this.sharedGeography.response('/v1/'+path,body,signal);const timeout=AbortSignal.timeout(60000);const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{authorization:`Bearer ${this.token}`,...(body===undefined?{}:{'content-type':'application/json'})},redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
     if(!response.ok){await response.body?.cancel();throw new ProjectionError('explorer_provider_unavailable',[400,401,403,404,422,429].includes(response.status)?response.status:503);}return response;}
-  async tool(path:string,body?:unknown){const response=await this.source('tools/'+path,body);return JSON.parse(Buffer.from(await readBoundedResponseBytes(response,path.startsWith('search-region?')?32*1024**2:path.startsWith('trails?')?8*1024**2:4*1024**2)).toString('utf8')) as unknown;}
+  async tool(path:string,body?:unknown){
+    const regional=this.geography?.profile.regional;
+    if(this.geography){
+      const input=body as {origin?:[number,number];destination?:[number,number];coordinate?:[number,number]}|undefined;
+      if(path==='route'&&(!regional?.routing||!input?.origin||!input.destination||!this.geography.regionalAt(input.origin)||!this.geography.regionalAt(input.destination)))throw new ProjectionError('routing_outside_coverage',422);
+      if(path.startsWith('inspect/')&&(!regional?.inspection||!input?.coordinate||!this.geography.regionalAt(input.coordinate)))throw new ProjectionError('inspection_outside_coverage',422);
+      if(path.startsWith('search-region?')&&!regional?.searchDownloads)throw new ProjectionError('offline_search_unavailable',422);
+    }
+    const response=await this.source('tools/'+path,body);return JSON.parse(Buffer.from(await readBoundedResponseBytes(response,path.startsWith('search-region?')?32*1024**2:path.startsWith('trails?')?8*1024**2:4*1024**2)).toString('utf8')) as unknown;}
   async navigationDatasets(){const response=await this.source('navigation');return NavigationDatasetSchema.array().max(128).parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(response,4*1024**2)).toString('utf8')));}
   async navigationAsset(sha:string,index:number){
     const dataset=(await this.navigationDatasets()).find(d=>d.bundle.sha256===sha),asset=dataset?.assets[index];
@@ -41,12 +52,35 @@ export class ExplorerProvider {
     if(bytes.length!==asset.byteSize||createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw new ProjectionError('navigation_asset_integrity',503);
     return {bytes,sha:asset.sha256};
   }
-  async manifest(){
-    const response=await this.source('manifest');
+  async manifest(signal?:AbortSignal){
+    const response=await this.source('manifest',undefined,signal);
     try{return MapProviderManifest.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(response,1024*1024)).toString('utf8')));}
     catch{throw new ProjectionError('map_manifest_invalid',503);}
   }
-  async tile(path:string,signal?:AbortSignal){return (path.startsWith('ortofotos/')?this.imageryTiles:this.tiles).get(path,async upstreamSignal=>{
+  async mapAppearance(){
+    const response=await this.source('map-appearance');
+    try{return ExplorerMapAppearanceV1Schema.parse(JSON.parse(Buffer.from(await readBoundedResponseBytes(response,4096)).toString('utf8')));}
+    catch{throw new ProjectionError('map_appearance_invalid',503);}
+  }
+  async manifestV2(){
+    if(this.sharedGeography)return this.sharedGeography.json('/v2/manifest');
+    if(!this.geography)return this.manifest();
+    const local=this.geography.manifest();
+    if(!this.geography.profile.regional?.maps)return local;
+    try{const regional=await this.manifest(AbortSignal.timeout(2000));return {...local,sources:[...local.sources,...regional.sources.filter(s=>(s.role!=='VECTOR_BASEMAP'||Boolean(s.outdoorContract))&&!this.geography!.owns(s.id))]};}
+    catch{return local;}
+  }
+  async searchV2(query:ReturnType<typeof ExplorerGeographicQuerySchema.parse>,signal?:AbortSignal){
+    if(this.sharedGeography){const params=new URLSearchParams();for(const [key,value] of Object.entries(query))if(value!==undefined)params.set(key,String(value));return GlobalGeographicResultSchema.parse(await this.sharedGeography.json('/v2/search?'+params,undefined,signal));}
+    if(this.geography?.profile.search.provider==='GEOAPIFY')return this.geography.search(query,signal);
+    const q=new URLSearchParams();for(const [key,value] of Object.entries(query))if(value!==undefined)q.set(key,String(value));
+    const result=ExplorerGeographicResultSchema.parse(await this.tool('search?'+q));
+    return GlobalGeographicResultSchema.parse({...result,schemaVersion:2,contract:'topomare.geographic-search.v2',coverage:this.geography?.profile.search.coverage??'WORLD',
+      snapshot:result.snapshot?{attribution:result.snapshot.attribution,snapshotAt:result.snapshot.snapshotAt}:null,
+      provider:{id:'local',attribution:result.snapshot?.attribution??'',observedAt:new Date().toISOString(),kind:'SNAPSHOT'},
+      entries:result.entries.map(({aliases,importance,sourceSnapshotId,...e})=>({...e,regionLabel:this.geography?.profile.regions.find(r=>r.id===e.territory)?.label??e.territory}))});
+  }
+  async tile(path:string,signal?:AbortSignal){if(this.geography?.owns(path.split('/')[0]!))return this.geography.tile(path,signal);return (path.startsWith('ortofotos/')?this.imageryTiles:this.tiles).get(path,async upstreamSignal=>{
     const response=await this.source('tiles/'+path,undefined,upstreamSignal);if(response.status===204)return null;
     let body:Uint8Array;try{body=await readBoundedResponseBytes(response,8*1024*1024);}catch{
       upstreamSignal.throwIfAborted();throw new ProjectionError('map_tile_invalid',503);
@@ -56,8 +90,9 @@ export class ExplorerProvider {
     return {bytes,sha,complete:response.headers.get('x-rockdev-imagery')!=='partial',type:response.headers.get('content-type')?.startsWith('application/x-protobuf')?'application/x-protobuf':'image/png'};
   },signal);}
   async mediaBytes(sha:string){return this.withMediaSlot(()=>this.readMediaBytes(sha));}
-  private async readMediaBytes(sha:string){
-    const row=(await this.pool.query(`SELECT m FROM catalog.rockdev_explorer_nodes n,LATERAL jsonb_array_elements(body->'media') m WHERE m->>'sha256'=$1 AND m->>'status'='READY' LIMIT 1`,[sha])).rows[0]?.m;
+  async frozenMediaBytes(sha:string,expected:{byteSize:number;mimeType:string}){return this.withMediaSlot(()=>this.readMediaBytes(sha,expected));}
+  private async readMediaBytes(sha:string,expected?:{byteSize:number;mimeType:string}){
+    const row=expected??(await this.pool.query(`SELECT m FROM catalog.rockdev_explorer_nodes n,LATERAL jsonb_array_elements(body->'media') m WHERE m->>'sha256'=$1 AND m->>'status'='READY' LIMIT 1`,[sha])).rows[0]?.m;
     if(!row)throw new ProjectionError('media_unavailable',404);
     const target=new URL('/v1/explorer-media/'+sha,this.media.origin),headers={authorization:`Bearer ${this.media.token}`};
     let response=await fetch(target,{headers,redirect:'error',signal:AbortSignal.timeout(60000)});
@@ -91,16 +126,29 @@ export class ExplorerProvider {
 export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerProvider,authorize:(request:FastifyRequest)=>Promise<unknown>){
   const tileResponses=new TileResponseBudget();
   registerExplorerTools(server,provider,authorize);
+  server.get('/v1/explorer/map-appearance',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.mapAppearance());});
+  server.get('/v2/explorer/maps',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.manifestV2());});
+  server.get('/v2/explorer/search',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.searchV2(ExplorerGeographicQuerySchema.parse(request.query)));});
+  server.get('/v2/explorer/tools',async(request,reply)=>{await authorize(request);const p=provider.geography?.profile;
+    if(!p)return reply.header('cache-control','private, no-store').send(await provider.tool('capabilities'));
+    return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:Boolean(p.regional?.routing),inspect:Boolean(p.regional?.inspection)});});
   server.get('/v1/explorer/maps',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.manifest());});
   server.get('/v1/explorer/tiles/:id/:revision/:z/:x/:y',async(request,reply)=>{
-    await authorize(request);const p=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
-    if(p.x>=2**p.z||p.y>=2**p.z)throw new ProjectionError('invalid_tile',400);
     const controller=new AbortController(),closed=()=>{if(!reply.raw.writableFinished)controller.abort();};reply.raw.on('close',closed);
-    let tile;try{tile=await provider.tile(`${p.id}/${p.revision}/${p.z}/${p.x}/${p.y}`,controller.signal);}finally{reply.raw.off('close',closed);}
-    if(!tile)return reply.header('cache-control','private, no-store').code(204).send();
-    const release=tileResponses.retain(reply.raw,tile.bytes.length);
-    try{return reply.header('cache-control','private, no-store').header('x-rockdev-imagery',tile.complete?'complete':'partial').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);}
-    catch(error){release();throw error;}
+    // A zoom can cancel the browser request while Platform is authorizing it.
+    // Listen before that await so obsolete tiles never consume queue capacity.
+    if(reply.raw.destroyed)closed();
+    try{
+      await authorize(request);controller.signal.throwIfAborted();
+      const p=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
+      if(p.x>=2**p.z||p.y>=2**p.z)throw new ProjectionError('invalid_tile',400);
+      const tile=await provider.tile(`${p.id}/${p.revision}/${p.z}/${p.x}/${p.y}`,controller.signal);
+      if(!tile)return reply.header('cache-control','private, no-store').code(204).send();
+      const release=tileResponses.retain(reply.raw,tile.bytes.length);
+      try{return reply.header('cache-control','private, no-store').header('x-rockdev-imagery',tile.complete?'complete':'partial').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);}
+      catch(error){release();throw error;}
+    }catch(error){if(controller.signal.aborted)return reply;throw error;}
+    finally{reply.raw.off('close',closed);}
   });
   server.get('/v1/explorer/media/:sha256',async(request,reply)=>{await authorize(request);const sha=Hash.parse((request.params as {sha256:string}).sha256),media=await provider.mediaBytes(sha);
     return reply.header('cache-control','private, no-store').header('x-content-sha256',sha).header('content-length',media.bytes.length).type(media.type).send(media.bytes);

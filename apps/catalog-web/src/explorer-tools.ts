@@ -2,13 +2,13 @@ import {searchOfflineGeography} from '@topomare/rockexplorer/map/offline-geograp
 import {routeOffline} from './offline-navigation.js';
 import type {NavigationDataset,GeographicOfflineRegion} from '@topomare/rockdb-contracts';
 import {useEffect,useState} from 'react';
-import {ExplorerGeographicResultSchema,ExplorerToolCapabilitiesSchema,IcnfIdentifyResponseSchema,LandContextResponseSchema,CadastralContextSchema} from '@topomare/rockdb-contracts';
+import {GlobalGeographicResultSchema,ExplorerToolCapabilitiesSchema,IcnfIdentifyResponseSchema,LandContextResponseSchema,CadastralContextSchema} from '@topomare/rockdb-contracts';
 import type {GeographicGroup} from '@topomare/rockexplorer';
 import type {InspectionProvider} from '@topomare/rockexplorer/map/inspection-types';
 import type {NavigationProvider} from '@topomare/rockexplorer/map/navigation-controller';
 import {catalogRequest,CatalogRequestError} from './catalog-request.js';
 const post=(path:string,body:unknown,signal:AbortSignal)=>catalogRequest(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal});
-export const loadToolCapabilities=async(signal:AbortSignal)=>ExplorerToolCapabilitiesSchema.parse(await catalogRequest('/v1/explorer/tools',{signal}));
+export const loadToolCapabilities=async(signal:AbortSignal)=>ExplorerToolCapabilitiesSchema.parse(await catalogRequest('/v2/explorer/tools',{signal}));
 export const inspectionProvider:InspectionProvider={
   icnf:async(input,signal)=>IcnfIdentifyResponseSchema.parse(await post('/v1/explorer/inspect/icnf',input,signal)),
   land:async({coordinate,section},signal)=>LandContextResponseSchema.parse(await post('/v1/explorer/inspect/'+section,{coordinate},signal)),
@@ -41,19 +41,19 @@ export function createExplorerNavigationProvider(online:()=>boolean,datasets:Nav
     }finally{if(pending===controller)pending=undefined;}
   }};
 }
-export function useGeographicSearch(query:string,offline:boolean,refresh:number,region?:GeographicOfflineRegion){
+export function useGeographicSearch(query:string,offline:boolean,refresh:number,region?:GeographicOfflineRegion|GeographicOfflineRegion[]){
   const [group,setGroup]=useState<GeographicGroup>(),[loading,setLoading]=useState(false),[revision,setRevision]=useState(0),[cursor,setCursor]=useState<string>();
   useEffect(()=>setCursor(undefined),[query,refresh]);
   useEffect(()=>{
     if(!query.trim()){setGroup(undefined);setLoading(false);return;}
     if(offline){
-      try{setGroup(searchOfflineGeography({q:query,limit:25,...(cursor?{geographicCursor:cursor}:{})},region?[region]:[]));}
+      try{setGroup(searchOfflineGeography({q:query,limit:25,...(cursor?{geographicCursor:cursor}:{})},Array.isArray(region)?region:region?[region]:[]));}
       catch(error){setGroup({state:'UNAVAILABLE',entries:[],message:error instanceof Error?error.message:'Downloaded search unavailable',nextCursor:null,snapshot:null});}
       setLoading(false);return;
     }
     const c=new AbortController(),timer=setTimeout(()=>{
       setLoading(true);const q=new URLSearchParams({q:query,limit:'25'});if(cursor)q.set('geographicCursor',cursor);
-      void catalogRequest('/v1/explorer/search?'+q,{signal:c.signal}).then(raw=>{if(!c.signal.aborted)setGroup(ExplorerGeographicResultSchema.parse(raw));})
+      void catalogRequest('/v2/explorer/search?'+q,{signal:c.signal}).then(raw=>{if(!c.signal.aborted)setGroup(GlobalGeographicResultSchema.parse(raw));})
         .catch(()=>{if(!c.signal.aborted)setGroup({state:'UNAVAILABLE',entries:[],message:'Geographic search is temporarily unavailable.',nextCursor:null,snapshot:null});})
         .finally(()=>{if(!c.signal.aborted)setLoading(false);});
     },180);return()=>{clearTimeout(timer);c.abort();};

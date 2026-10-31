@@ -3,6 +3,18 @@ import {ExplorerTileCache,TILE_LIMITS,type ExplorerTile} from '../src/explorer-t
 const tile=(size=32,complete=true):ExplorerTile=>({bytes:Buffer.alloc(size),sha:'fixture',complete,type:'image/png'});
 const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
 describe('bounded verified map tile delivery',()=>{
+  it('admits a layered desktop viewport while keeping upstream concurrency bounded',async()=>{
+    const cache=new ExplorerTileCache();let release!:()=>void,active=0,maximum=0;
+    const held=new Promise<void>(resolve=>{release=resolve;});
+    const read=async()=>{active++;maximum=Math.max(maximum,active);await held;active--;return tile();};
+    // Seven by four tiles across four vector/terrain sources, as a desktop
+    // viewport settles after zooming. Queued jobs do not retain tile buffers.
+    const requests=Array.from({length:7*4*4},(_,i)=>cache.get('viewport/'+i,read));
+    const result=Promise.allSettled(requests);await pause();
+    expect(maximum).toBe(4);release();
+    expect((await result).every(r=>r.status==='fulfilled')).toBe(true);
+    expect(cache.stats()).toMatchObject({active:0,pending:0,clients:0});
+  });
   it('coalesces concurrent reads and reuses only complete verified bytes',async()=>{
     const cache=new ExplorerTileCache();let finish!:(v:ExplorerTile)=>void;
     const read=vi.fn(()=>new Promise<ExplorerTile>(resolve=>{finish=resolve;}));

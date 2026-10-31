@@ -6,7 +6,7 @@ import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
 import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
-import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {AppShell,type BrowserSession} from '@topomare/rockdb-web-ui';
 import {Alert,Breadcrumb,Button,Checkbox,Collapse,Descriptions,Drawer,Empty,Input,List,Pagination,Segmented,Select,Space,Tag,Typography} from 'antd';
 import {ChevronRight,Download,FolderTree,List as ListIcon,Map as MapIcon,MapPin,Mountain,Search,X} from 'lucide-react';
@@ -101,7 +101,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       const byId=new Map(offlineSnapshot.items.map(item=>[item.id,item]));
       const values=offlineSnapshot.items.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,offlineProblemParents)&&(!q||i.name.toLowerCase().includes(q.toLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
         (!parentId||q||i.parentId===parentId)&&(!filterBounds||(()=>{const b=geometryBounds(i.extent??i.geometry);return b&&b[0]<=filterBounds[2]!&&b[2]>=filterBounds[0]!&&b[1]<=filterBounds[3]!&&b[3]>=filterBounds[1]!;})()))
-        .sort((a,b)=>sort==='last-edit'?b.updatedAt.localeCompare(a.updatedAt):sort==='grade'?String(a.details.grade??a.details.gradeValue??'~').localeCompare(String(b.details.grade??b.details.gradeValue??'~')):a.name.localeCompare(b.name));
+        .sort((a,b)=>sort==='last-edit'?b.updatedAt.localeCompare(a.updatedAt):sort==='grade'?(fontGradeRank(a.details.gradeValue??a.details.grade)??Infinity)-(fontGradeRank(b.details.gradeValue??b.details.grade)??Infinity)||a.name.localeCompare(b.name):a.name.localeCompare(b.name));
       const nodes=values.slice(offset,offset+100).map(item=>{const chain:ExplorerItemV1[]=[],seen=new Set<string>();let parent=item.parentId;
         while(parent&&chain.length<34&&!seen.has(parent)){seen.add(parent);const p=byId.get(parent);if(!p)break;chain.unshift(p);parent=p.parentId;}
         return explorerListNode(item,chain);});
@@ -125,7 +125,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       setMapError(points.total>points.items.length?t('Zoom in or narrow the filters to show every result on the map.'):'');
     }).catch(()=>{if(!controller.signal.aborted)setMapError(t('Map places are unavailable. You can still browse the list.'));});return()=>controller.abort();
   },[state.q,state.kind,state.source,filterBounds,refresh,offlineSnapshot,hideEmptyBoulders,offlineProblemParents]);
-  useEffect(()=>{if(offline)return;const c=new AbortController();setManifestError('');catalogRequest('/v1/explorer/maps',{signal:c.signal}).then(m=>{if(!c.signal.aborted){setManifest(m as MapManifest);setManifestError('');}}).catch(()=>{if(!c.signal.aborted)setManifestError(t('Map layers are unavailable. You can still browse places.'));});return()=>c.abort();},[offline,refresh]);
+  useEffect(()=>{if(offline)return;const c=new AbortController();setManifestError('');catalogRequest('/v2/explorer/maps',{signal:c.signal}).then(m=>{if(!c.signal.aborted){const next=m as MapManifest;if(!camera.current&&next.geography){const c=next.geography.initialCamera;camera.current={lng:c.center[0],lat:c.center[1],zoom:c.zoom};}setManifest(next);setManifestError('');}}).catch(()=>{if(!c.signal.aborted)setManifestError(t('Map layers are unavailable. You can still browse places.'));});return()=>c.abort();},[offline,refresh]);
   const detail=async(id:string,signal?:AbortSignal)=>offlineSnapshot?offlineSnapshot.items.find(i=>i.id===id)??null:ExplorerItemV1Schema.parse(await catalogRequest('/v1/explorer/detail?'+new URLSearchParams({id}),signal?{signal}:{}));
   useEffect(()=>{const c=new AbortController();if(!state.selected)setSelected(null);if(state.selected)void detail(state.selected,c.signal).then(n=>{if(!c.signal.aborted)setSelected(n);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[state.selected,offlineSnapshot,refresh]);
   useEffect(()=>{if(!state.parent)return;const c=new AbortController();
@@ -144,7 +144,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const panelBack=panelStack.length?{label:panelStack.at(-1)?.search?t('Back to results'):t('Previous object'),onBack:backPanel}:undefined;
 
   const setMobile=(view:'MAP'|'LIST')=>patch({view:view==='MAP'?'map':'list'});
-  const geography=useGeographicSearch(input,offline,refresh,offlineSnapshot?.geography);
+  const geography=useGeographicSearch(input,offline,refresh,offlineSnapshot?.geographyRegions??offlineSnapshot?.geography);
   useEffect(()=>{try{localStorage.setItem('rockdb-map-presentation-v1',JSON.stringify(appearance));}catch{}},[appearance]);
   return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><PanelBackContext.Provider value={panelBack}><div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
     {offline?<Alert className="explorer-request-error" type="info" message={t('Offline · saved places and map coverage')} description={new Date(offlineSnapshot!.savedAt).toLocaleString()}/>:null}
@@ -159,7 +159,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
           {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>
       </ListSurface>}
-      map={<><ExplorerMap routeRequest={routeRequest} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
+      map={<><ExplorerMap routeRequest={routeRequest} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<ExplorerPanelHost open={Boolean(selected||inspectionOpen||searchOpen&&state.view==='map')} onClose={closeSelection}/>} />
     {error?<Alert className="explorer-request-error" type="warning" message={error} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
@@ -195,6 +195,6 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {placeTab==='access'||placeTab==='overview'?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>:null}
       </PlaceDetailContent>:null}
     </WorkspacePanel>
-    <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline}/>
+    <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline} onSelect={id=>{setDownloads(false);select(id);}} offlineSnapshot={offlineSnapshot}/>
   </AppShell></div></PanelBackContext.Provider></ExplorerProvider>;
 }
