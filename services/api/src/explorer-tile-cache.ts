@@ -5,7 +5,9 @@ type Value=ExplorerTile|null;
 type Job={key:string;read:(signal:AbortSignal)=>Promise<Value>;controller:AbortController;
   promise:Promise<Value>;resolve:(value:Value)=>void;reject:(error:unknown)=>void;
   clients:number;started:boolean;timer:ReturnType<typeof setTimeout>};
-export const TILE_LIMITS={active:4,pending:64,clients:256,bytes:32*1024**2,entries:256,ttlMs:300000,queueMs:10000,readMs:20000};
+// A layered desktop viewport can need over 64 unique tiles at once. Waiting
+// jobs hold no tile bytes; upstream concurrency and buffer budgets stay fixed.
+export const TILE_LIMITS={active:4,pending:128,clients:256,bytes:32*1024**2,entries:256,ttlMs:300000,queueMs:10000,readMs:20000};
 
 /** Verified immutable provider bytes only. Authorization stays at the request
  * boundary, including cache hits. Errors and partial imagery are never retained. */

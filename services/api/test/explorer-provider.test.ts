@@ -1,5 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {createHash} from 'node:crypto';
+import {request as httpRequest} from 'node:http';
 import {ExplorerProvider} from '../src/explorer-provider.js';
 import {ProjectionError} from '../src/rockdev-projection-service.js';
 import {createServer} from '../src/server.js';
@@ -55,6 +56,25 @@ describe('map manifest provider boundary',()=>{
 });
 
 describe('concurrent explorer photo reads',()=>{
+  it('does not queue obsolete tiles when the client leaves during authorization',async()=>{
+    const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    const tileRead=vi.spyOn(provider,'tile').mockResolvedValue(null);
+    let authorize!:()=>void,entered!:()=>void,closed!:()=>void;
+    const waiting=new Promise<void>(resolve=>{entered=resolve;});
+    const disconnected=new Promise<void>(resolve=>{closed=resolve;});
+    const permission=new Promise<void>(resolve=>{authorize=resolve;});
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:async()=>{entered();await permission;return {catalogVisibilities:['PUBLIC']} as never;}},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
+    server.addHook('onRequest',async(_request,reply)=>{reply.raw.once('close',closed);});
+    const address=await server.listen({port:0,host:'127.0.0.1'});
+    const request=httpRequest(address+'/v1/explorer/tiles/base/revision/1/0/0',{headers:{authorization:'Bearer fixture'}});
+    request.on('error',()=>{});request.end();
+    try{
+      await waiting;request.destroy();await disconnected;authorize();
+      await new Promise(resolve=>setTimeout(resolve,20));
+      expect(tileRead).not.toHaveBeenCalled();
+    }finally{authorize();request.destroy();await server.close();}
+  });
   it('keeps basemap reads available while the photographic provider is stalled',async()=>{
     const bytes=Buffer.from('tile'),sha=createHash('sha256').update(bytes).digest('hex');let release!:()=>void;
     const held=new Promise<void>(resolve=>{release=resolve;}),calls:string[]=[];

@@ -134,14 +134,21 @@ export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerP
     return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:Boolean(p.regional?.routing),inspect:Boolean(p.regional?.inspection)});});
   server.get('/v1/explorer/maps',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.manifest());});
   server.get('/v1/explorer/tiles/:id/:revision/:z/:x/:y',async(request,reply)=>{
-    await authorize(request);const p=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
-    if(p.x>=2**p.z||p.y>=2**p.z)throw new ProjectionError('invalid_tile',400);
     const controller=new AbortController(),closed=()=>{if(!reply.raw.writableFinished)controller.abort();};reply.raw.on('close',closed);
-    let tile;try{tile=await provider.tile(`${p.id}/${p.revision}/${p.z}/${p.x}/${p.y}`,controller.signal);}finally{reply.raw.off('close',closed);}
-    if(!tile)return reply.header('cache-control','private, no-store').code(204).send();
-    const release=tileResponses.retain(reply.raw,tile.bytes.length);
-    try{return reply.header('cache-control','private, no-store').header('x-rockdev-imagery',tile.complete?'complete':'partial').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);}
-    catch(error){release();throw error;}
+    // A zoom can cancel the browser request while Platform is authorizing it.
+    // Listen before that await so obsolete tiles never consume queue capacity.
+    if(reply.raw.destroyed)closed();
+    try{
+      await authorize(request);controller.signal.throwIfAborted();
+      const p=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
+      if(p.x>=2**p.z||p.y>=2**p.z)throw new ProjectionError('invalid_tile',400);
+      const tile=await provider.tile(`${p.id}/${p.revision}/${p.z}/${p.x}/${p.y}`,controller.signal);
+      if(!tile)return reply.header('cache-control','private, no-store').code(204).send();
+      const release=tileResponses.retain(reply.raw,tile.bytes.length);
+      try{return reply.header('cache-control','private, no-store').header('x-rockdev-imagery',tile.complete?'complete':'partial').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);}
+      catch(error){release();throw error;}
+    }catch(error){if(controller.signal.aborted)return reply;throw error;}
+    finally{reply.raw.off('close',closed);}
   });
   server.get('/v1/explorer/media/:sha256',async(request,reply)=>{await authorize(request);const sha=Hash.parse((request.params as {sha256:string}).sha256),media=await provider.mediaBytes(sha);
     return reply.header('cache-control','private, no-store').header('x-content-sha256',sha).header('content-length',media.bytes.length).type(media.type).send(media.bytes);
