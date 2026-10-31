@@ -120,7 +120,7 @@ export function mergeQueued(entries:readonly LogbookEntry[],ops:readonly QueuedO
     if(op.op==='DELETE'){byId.delete(op.id);continue;}
     if(climbId&&op.entry.climbId!==climbId&&byId.get(op.id)?.climbId!==climbId)continue;
     const base=byId.get(op.id),e=op.entry;
-    byId.set(op.id,{id:op.id,climbId:base?.climbId??e.climbId,climbRef:base?.climbRef??e.climbId,climbName:base?.climbName??op.climbName,climbPath:base?.climbPath??[],climbListed:base?.climbListed??true,
+    byId.set(op.id,{id:op.id,climbId:base?.climbId??e.climbId,climbRef:base?.climbRef??e.climbId,climbName:base?.climbName??op.climbName,climbPath:base?.climbPath??[],climbListed:base?.climbListed??true,climbGrade:base?.climbGrade??null,climbGradeScale:base?.climbGradeScale??null,
       kind:e.kind,style:e.style,climbedOn:e.climbedOn,attempts:e.attempts,highPoint:e.highPoint,suggestedGrade:e.suggestedGrade,gradeFeel:e.gradeFeel,stars:e.stars,comment:e.comment,
       tags:e.tags,visibility:e.visibility,countPrivateVote:e.countPrivateVote,owner:base?.owner??owner,mine:true,voteIgnored:base?.voteIgnored??false,
       version:base?.version??Math.max(1,op.version),createdAt:base?.createdAt??op.queuedAt,updatedAt:op.queuedAt,videos:base?.videos??[],pending:op});

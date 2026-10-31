@@ -122,7 +122,8 @@ export class LogbookService{
     const rows=(await this.pool.query(`SELECT e.*,coalesce((SELECT display_name FROM catalog.actor_snapshots s WHERE s.topomare_user_id=e.owner_id ORDER BY observed_at DESC LIMIT 1),'Climber') owner_name,
       coalesce((SELECT jsonb_agg(to_jsonb(v) ORDER BY v.created_at) FROM community.entry_videos v WHERE v.entry_id=e.id AND v.deleted_at IS NULL),'[]') videos
       FROM community.logbook_entries e WHERE e.id=ANY($1::uuid[]) AND e.deleted_at IS NULL`,[ids])).rows;
-    const resolved=await new ExplorerService(this.pool).resolveVisible([...new Set(rows.map(r=>r.climb_id as string))],auth.catalogVisibilities);
+    const details=await new ExplorerService(this.pool).resolveVisibleDetails([...new Set(rows.map(r=>r.climb_id as string))],auth.catalogVisibilities);
+    const resolved=new Map([...details].map(([k,v])=>[k,v.canonical]));
     const official=new Set((await this.pool.query(`SELECT DISTINCT ON(climb_id) climb_id,video_id FROM community.official_beta_selections WHERE climb_id=ANY($1::text[]) ORDER BY climb_id,revision DESC`,
       [[...new Set(resolved.values())]])).rows.filter(r=>r.video_id).map(r=>r.video_id as string));
     const order=new Map(ids.map((id,i)=>[id,i]));
@@ -130,6 +131,8 @@ export class LogbookService{
       const mine=r.owner_id===auth.actor.topomareUserId;
       return {
         id:r.id,climbId:resolved.get(r.climb_id)??r.climb_id,climbRef:r.climb_ref,climbName:r.climb_name,climbPath:r.climb_path,climbListed:resolved.has(r.climb_id),
+        climbGrade:details.get(r.climb_id)?.grade??null,
+        climbGradeScale:details.has(r.climb_id)?gradeScaleOf(details.get(r.climb_id)!.gradeSystem,details.get(r.climb_id)!.kind):null,
         kind:r.kind,style:r.style,climbedOn:day(r.climbed_on),attempts:r.attempts,highPoint:r.high_point,suggestedGrade:r.suggested_grade,
         gradeFeel:r.grade_feel,stars:r.stars,comment:r.comment,tags:r.tags,visibility:r.visibility,countPrivateVote:r.count_private_vote,
         owner:{id:r.owner_id,displayName:r.owner_name},mine,voteIgnored:r.vote_ignored_at!==null&&(mine||curator),version:r.version,
@@ -246,9 +249,11 @@ export class LogbookService{
       const existing=(await client.query('SELECT * FROM community.entry_videos WHERE id=$1',[body.id])).rows[0];
       if(existing){if(existing.owner_id!==owner||existing.entry_id!==entry.id||existing.declared_bytes!=body.byteSize)throw new ProjectionError('video_changed',409);return uploadView(existing);}
       if(rank(body.visibility)>rank(entry.visibility))throw new ProjectionError('A video cannot be more visible than its logbook entry',400);
-      const usage=(await client.query(`SELECT count(*) FILTER(WHERE state IN('UPLOADING','PROCESSING'))::int pending,count(*) FILTER(WHERE entry_id=$2)::int on_entry,
+      // Sending is limited to two at once; transcoding videos only count toward a wider bound.
+      const usage=(await client.query(`SELECT count(*) FILTER(WHERE state='UPLOADING')::int pending,count(*) FILTER(WHERE state='PROCESSING')::int processing,count(*) FILTER(WHERE entry_id=$2)::int on_entry,
         coalesce(sum(coalesce(video_bytes,declared_bytes)) FILTER(WHERE state<>'FAILED'),0)::bigint bytes FROM community.entry_videos WHERE owner_id=$1 AND deleted_at IS NULL`,[owner,entry.id])).rows[0];
       if(usage.pending>=2)throw new ProjectionError('Finish your current uploads first',429);
+      if(usage.processing>=6)throw new ProjectionError('Wait for your videos to finish processing',429);
       if(usage.on_entry>=6)throw new ProjectionError('An entry holds at most six videos',400);
       if(Number(usage.bytes)+body.byteSize>8*1024**3)throw new ProjectionError('Video storage is full: delete older videos first',413);
       const row=(await client.query(`INSERT INTO community.entry_videos(id,entry_id,owner_id,visibility,featurable,state,declared_bytes,declared_mime) VALUES($1,$2,$3,$4,$5,'UPLOADING',$6,$7) RETURNING *`,

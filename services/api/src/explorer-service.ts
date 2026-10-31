@@ -111,10 +111,15 @@ export class ExplorerService {
   }
   /** Maps each requested identity (canonical or source alias) to its visible canonical id. Absent = withdrawn or not visible. */
   async resolveVisible(ids:string[],visibilities:string[]):Promise<Map<string,string>>{
+    return new Map([...(await this.resolveVisibleDetails(ids,visibilities))].map(([id,v])=>[id,v.canonical]));
+  }
+  /** As resolveVisible, with the displayed grade, grade system and kind of each climb. */
+  async resolveVisibleDetails(ids:string[],visibilities:string[]):Promise<Map<string,{canonical:string;grade:string|null;gradeSystem:string|null;kind:string}>>{
     if(!ids.length)return new Map();
     const rows=(await this.pool.query(`${itemsSql}, wanted AS (SELECT w id,coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=w),w) canonical FROM unnest($2::text[]) w)
-      SELECT wanted.id,wanted.canonical FROM wanted JOIN items ON items.id=wanted.canonical`,[visibilities,ids])).rows;
-    return new Map(rows.map(r=>[r.id as string,r.canonical as string]));
+      SELECT wanted.id,wanted.canonical,items.kind,coalesce(items.body#>>'{details,gradeValue}',CASE WHEN jsonb_typeof(items.body#>'{details,grade}')='string' THEN items.body#>>'{details,grade}' END) grade,
+        items.body#>>'{details,gradeSystem}' grade_system FROM wanted JOIN items ON items.id=wanted.canonical`,[visibilities,ids])).rows;
+    return new Map(rows.map(r=>[r.id as string,{canonical:r.canonical as string,grade:r.grade??null,gradeSystem:r.grade_system??null,kind:r.kind as string}]));
   }
   /** Caller owns a repeatable-read transaction. A cursor bounds each database response. */
   async *collectionItems(client:PoolClient,ids:string[],visibilities:string[]){

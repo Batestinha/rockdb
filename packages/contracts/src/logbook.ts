@@ -82,6 +82,8 @@ export const LogbookEntrySchema=z.object({
   id:Uuid,climbId:ExplorerIdSchema,climbRef:ExplorerIdSchema,climbName:z.string(),climbPath:z.array(z.string()),
   /** False when the climb is withdrawn or no longer visible to the reader. */
   climbListed:z.boolean(),
+  /** The climb's displayed grade and scale, for the logbook pyramid; null when not listed. */
+  climbGrade:z.string().nullable().default(null),climbGradeScale:z.enum(['FONT','FRENCH']).nullable().default(null),
   kind:z.enum(LOGBOOK_ENTRY_KINDS),style:z.enum(ASCENT_STYLES).nullable(),climbedOn:z.string(),
   attempts:z.number().int().nullable(),highPoint:z.string().nullable(),suggestedGrade:z.string().nullable(),
   gradeFeel:z.enum(GRADE_FEELS).nullable(),stars:z.number().int().nullable(),comment:z.string(),

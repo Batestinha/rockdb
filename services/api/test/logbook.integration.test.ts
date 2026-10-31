@@ -46,7 +46,7 @@ suite('personal logbook, entry videos, official beta and community grades',()=>{
   it('records idempotent offline creates and rejects divergent replays and grades outside the scale',async()=>{
     const a=climbers[0]!,id=randomUUID(),body=ascent('7A+');
     const first=await service.putEntry(id,body,a);
-    expect(first).toMatchObject({kind:'ASCENT',climbName:expect.stringContaining('PROBLEM'),climbListed:true,mine:true,version:1});
+    expect(first).toMatchObject({kind:'ASCENT',climbName:expect.stringContaining('PROBLEM'),climbListed:true,climbGrade:'7A',climbGradeScale:'FONT',mine:true,version:1});
     expect((await service.putEntry(id,body,refresh(a))).version).toBe(1);
     await expect(service.putEntry(id,{...body,entry:{...body.entry,comment:'changed'}},a)).rejects.toMatchObject({statusCode:409});
     await expect(service.putEntry(id,body,climbers[1]!)).rejects.toMatchObject({statusCode:404});
@@ -103,7 +103,11 @@ suite('personal logbook, entry videos, official beta and community grades',()=>{
       return id;
     };
     const declined=await make(false),consented=await make(true);
+    // Transcoding videos do not block new uploads; only two may be sending at once.
+    const sending=[randomUUID(),randomUUID()];
+    for(const id of sending)await service.createUpload(entry.id,{id,byteSize:10,mimeType:'video/mp4',visibility:'MEMBERS',featurable:false},owner);
     await expect(service.createUpload(entry.id,{id:randomUUID(),byteSize:10,mimeType:'video/mp4',visibility:'MEMBERS',featurable:false},owner)).rejects.toMatchObject({statusCode:429});
+    for(const id of sending)await service.deleteVideo(id,owner);
     await service.syncProcessing();
     expect((await service.getVideo(consented,owner)).state).toBe('READY');
     const viewer=climbers[3]!,community=await service.climbCommunity(climb,viewer,false);
