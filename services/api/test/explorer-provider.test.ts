@@ -84,7 +84,7 @@ describe('concurrent explorer photo reads',()=>{
     const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},{} as never);
     const photos=Array.from({length:6},(_,i)=>provider.tile('ortofotos/revision/12/'+i+'/1'));
     await expect(provider.tile('portugal-vector/revision/12/1/1')).resolves.toMatchObject({bytes});
-    expect(calls.filter(path=>path.includes('/ortofotos/'))).toHaveLength(2);release();await Promise.all(photos);
+    expect(calls.filter(path=>path.includes('/ortofotos/'))).toHaveLength(4);release();await Promise.all(photos);
   });
   it('authorizes every cached tile request and never returns cached bytes after access is denied',async()=>{
     const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;
@@ -95,9 +95,23 @@ describe('concurrent explorer photo reads',()=>{
     const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
     try{
       const request={method:'GET' as const,url:'/v1/explorer/tiles/base/revision/1/0/0',headers:{authorization:'Bearer fixture'}};
-      expect((await server.inject(request)).statusCode).toBe(200);expect((await server.inject(request)).statusCode).toBe(200);expect(fetcher).toHaveBeenCalledOnce();
+      const first=await server.inject(request);expect(first.statusCode).toBe(200);
+      // Revision-bound complete tiles may stay in the viewer's private browser cache.
+      expect(first.headers['cache-control']).toBe('private, max-age=86400');
+      expect((await server.inject(request)).statusCode).toBe(200);expect(fetcher).toHaveBeenCalledOnce();
       authorize.mockRejectedValueOnce(new ProjectionError('access_denied',403));const denied=await server.inject(request);
       expect(denied.statusCode).toBe(403);expect(denied.body).not.toContain('verified tile');expect(authorize).toHaveBeenCalledTimes(3);expect(fetcher).toHaveBeenCalledOnce();
+    }finally{await server.close();}
+  });
+  it('never lets the browser keep partial photographic tiles',async()=>{
+    const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;
+    const bytes=Buffer.from('partial tile'),sha=createHash('sha256').update(bytes).digest('hex');
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(bytes,{headers:{'x-content-sha256':sha,'content-type':'image/png','x-rockdev-imagery':'partial'}})));
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:vi.fn().mockResolvedValue({catalogVisibilities:['PUBLIC']})},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
+    try{
+      const response=await server.inject({method:'GET',url:'/v1/explorer/tiles/ortofotos/revision/16/1/1',headers:{authorization:'Bearer fixture'}});
+      expect(response.statusCode).toBe(200);expect(response.headers['x-rockdev-imagery']).toBe('partial');expect(response.headers['cache-control']).toBe('private, no-store');
     }finally{await server.close();}
   });
   it.each([404,429,503])('preserves expected provider failures at the HTTP boundary: %s',async status=>{

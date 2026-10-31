@@ -18,7 +18,9 @@ export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z
 export class ExplorerProvider {
   private readonly tiles=new ExplorerTileCache({...TILE_LIMITS,bytes:24*1024**2});
   // A stalled photographic provider must not occupy the basemap's read slots.
-  private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:2,pending:32,clients:128,bytes:8*1024**2,entries:64});
+  // Four slots keep a viewport moving without letting photographs take over the
+  // geography service, which renders at most eight tiles at once for both apps.
+  private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:4,pending:64,clients:128,bytes:8*1024**2,entries:64});
   private mediaReads=0;
   private readonly mediaWaiters:Array<()=>void>=[];
   constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool,readonly geography?:GeographyService,readonly sharedGeography?:GeographyClient){}
@@ -145,7 +147,9 @@ export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerP
       const tile=await provider.tile(`${p.id}/${p.revision}/${p.z}/${p.x}/${p.y}`,controller.signal);
       if(!tile)return reply.header('cache-control','private, no-store').code(204).send();
       const release=tileResponses.retain(reply.raw,tile.bytes.length);
-      try{return reply.header('cache-control','private, no-store').header('x-rockdev-imagery',tile.complete?'complete':'partial').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);}
+      // Tile URLs carry the source revision, so complete bytes never change: let the
+      // browser keep them, as Rockdev does. Partial imagery must be retried.
+      try{return reply.header('cache-control',tile.complete?'private, max-age=86400':'private, no-store').header('x-rockdev-imagery',tile.complete?'complete':'partial').header('x-content-sha256',tile.sha).type(tile.type).send(tile.bytes);}
       catch(error){release();throw error;}
     }catch(error){if(controller.signal.aborted)return reply;throw error;}
     finally{reply.raw.off('close',closed);}
