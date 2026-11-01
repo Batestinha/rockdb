@@ -27,7 +27,7 @@ describe('frozen guidebook presentation',()=>{
   const photos=new Map([[media.sha256,{bytes,type:'image/png'}]]),html=await guidebookHtml(manifest,items,photos,'A5','en');expect(html).toContain('Not selected');expect(html).toContain('No verified topo or reference photo available');expect(html).toContain('font-size:10pt');expect(html).not.toContain('<h3 id="'+p2.id);
   if(!process.env.ROCKDB_GUIDEBOOK_TEST_CHROMIUM)return;
   const browser=await chromium.launch({executablePath:process.env.ROCKDB_GUIDEBOOK_TEST_CHROMIUM,headless:true,args:['--no-sandbox']});
-  try{for(const format of ['A5','A4'] as const){const rendered=await renderGuidebook(browser,await guidebookHtml(manifest,items,photos,format,'en'),format,manifest.definition.name,'Continued');expect(rendered.pages).toBeGreaterThan(3);expect(rendered.bytes.subarray(0,4).toString()).toBe('%PDF');if(process.env.ROCKDB_GUIDEBOOK_TEST_OUTPUT)await writeFile(process.env.ROCKDB_GUIDEBOOK_TEST_OUTPUT+'/guidebook-'+format+'.pdf',rendered.bytes);}}
+  try{for(const format of ['A5','A4'] as const){const rendered=await renderGuidebook(browser,await guidebookHtml(manifest,items,photos,format,'en'),format,manifest.definition.name,'Continued',photos);expect(rendered.pages).toBeGreaterThan(3);expect(rendered.bytes.subarray(0,4).toString()).toBe('%PDF');if(process.env.ROCKDB_GUIDEBOOK_TEST_OUTPUT)await writeFile(process.env.ROCKDB_GUIDEBOOK_TEST_OUTPUT+'/guidebook-'+format+'.pdf',rendered.bytes);}}
   finally{await browser.close();}
  },120000);
 });

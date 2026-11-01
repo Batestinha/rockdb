@@ -10,6 +10,5 @@ export async function guidebookImage(original:Buffer){
  if(!['jpeg','png','webp'].includes(metadata.format??'')||(metadata.pages??1)!==1)throw Error('Unsupported guidebook photo');
  const bytes=await sharp(original,options).autoOrient().resize({width:2400,height:2400,fit:'inside',withoutEnlargement:true})
   .toColourspace('srgb').flatten({background:'#ffffff'}).jpeg({quality:88,chromaSubsampling:'4:4:4'}).toBuffer();
- if(bytes.length>8*1024**2)throw Error('A print photo exceeds 8 MB');
  return {bytes,type:'image/jpeg'};
 }
