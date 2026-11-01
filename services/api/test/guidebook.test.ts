@@ -3,8 +3,8 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {describe,it,expect} from 'vitest';
 import {chromium} from 'playwright-core';
 import {CollectionIndex,collectionCoverage,type ExplorerItemV1,type CollectionEditionManifest} from '@topomare/rockdb-contracts';
-import {verifiedGuideTopo,guidebookHtml,escapeHtml} from '../src/guidebook-template.js';
-import {renderGuidebook} from '../src/guidebook-service.js';
+import {verifiedGuideTopo,guidebookHtml,escapeHtml,guideDistance,guideGradeRank,unnamedPlace} from '../src/guidebook-template.js';
+import {renderGuidebook,guidebookFilename,guidebookDisposition} from '../src/guidebook-service.js';
 const source=randomUUID(),id=(v:string)=>`rockdev:${source}:${v}`,now='2026-10-24T12:00:00.000Z';
 const node=(kind:string,name:string,parent:ExplorerItemV1|null,details:Record<string,unknown>={}):ExplorerItemV1=>{const subjectId=randomUUID();return {id:id(subjectId),subjectId,sourceId:source,source:'ROCKDEV',kind,name,parentId:parent?.id??null,description:'',details,media:[],context:false,revision:1,updatedAt:now,rootIds:[],provenance:{},geometry:{type:'Point',coordinates:[-9,38]},extent:null};};
 const region=node('REGION','Recorded region',null),sector=node('SECTOR','Sector with access',region),boulder=node('BOULDER','First boulder',sector),p1=node('PROBLEM','Selected 7A',boulder,{gradeValue:'7A',number:1}),p2=node('PROBLEM','Unselected 6A',boulder,{gradeValue:'6A',number:2});
@@ -27,7 +27,29 @@ describe('frozen guidebook presentation',()=>{
   const photos=new Map([[media.sha256,{bytes,type:'image/png'}]]),html=await guidebookHtml(manifest,items,photos,'A5','en');expect(html).toContain('Not selected');expect(html).toContain('No verified topo or reference photo available');expect(html).toContain('font-size:10pt');expect(html).not.toContain('<h3 id="'+p2.id);
   if(!process.env.ROCKDB_GUIDEBOOK_TEST_CHROMIUM)return;
   const browser=await chromium.launch({executablePath:process.env.ROCKDB_GUIDEBOOK_TEST_CHROMIUM,headless:true,args:['--no-sandbox']});
-  try{for(const format of ['A5','A4'] as const){const rendered=await renderGuidebook(browser,await guidebookHtml(manifest,items,photos,format,'en'),format,manifest.definition.name,'Continued');expect(rendered.pages).toBeGreaterThan(3);expect(rendered.bytes.subarray(0,4).toString()).toBe('%PDF');if(process.env.ROCKDB_GUIDEBOOK_TEST_OUTPUT)await writeFile(process.env.ROCKDB_GUIDEBOOK_TEST_OUTPUT+'/guidebook-'+format+'.pdf',rendered.bytes);}}
+  try{for(const format of ['A5','A4'] as const){const rendered=await renderGuidebook(browser,await guidebookHtml(manifest,items,photos,format,'en'),format,manifest.definition.name,'Continued',photos);expect(rendered.pages).toBeGreaterThan(3);expect(rendered.bytes.subarray(0,4).toString()).toBe('%PDF');if(process.env.ROCKDB_GUIDEBOOK_TEST_OUTPUT)await writeFile(process.env.ROCKDB_GUIDEBOOK_TEST_OUTPUT+'/guidebook-'+format+'.pdf',rendered.bytes);}}
   finally{await browser.close();}
  },120000);
+ it('formats distances, orders older grades below 6A and ungraded last',()=>{
+  expect(guideDistance(153.07918065403516)).toBe('153 m');expect(guideDistance(1234)).toBe('1.2 km');
+  const order=['?','6A','V+','7A','V','IV'].sort((a,b)=>{const x=guideGradeRank(a),y=guideGradeRank(b);return x===y?0:x<y?-1:1;});
+  expect(order).toEqual(['IV','V','V+','6A','7A','?']);
+ });
+ it('names the PDF after the collection, format and edition date',()=>{
+  const name=guidebookFilename('Praia da Califórnia - Test #1','A5','2026-11-01T13:16:23.002Z');
+  expect(name).toBe('Praia da Califórnia - Test #1 · A5 · 2026-11-01.pdf');expect(guidebookFilename('a/b:c','A4',null)).toBe('a b c · A4.pdf');
+  const header=guidebookDisposition(name);expect(header).toContain('filename="Praia da California - Test #1 - A5 - 2026-11-01.pdf"');expect(header).toContain("filename*=UTF-8''Praia%20da%20Calif%C3%B3rnia");
+ });
+ it('states the tide once, resolves problem mentions, labels index entries with their boulder and numbers only named places',async()=>{
+  const r=node('REGION','Region',null),b=node('BOULDER','High Tide',r,{characteristics:[{key:'TIDE_DEPENDENT',value:{}}]}),unnamed=node('BOULDER','Boulder 38.440000, -9.090118',r);
+  const a=node('PROBLEM','Problem 1',b,{gradeValue:'6A',characteristics:[{key:'TIDE_DEPENDENT',value:{}}]}),c=node('PROBLEM','Problem 1',unnamed,{gradeValue:'V'});
+  c.description=`Same start as [[problem:${a.subjectId}]], exit left`;
+  const items=[r,b,unnamed,a,c],definition={schemaVersion:1 as const,contract:'rockdb.collection.v1' as const,name:'Mentions',places:[r.id],filter:{type:'ALL' as const,children:[]}},index=new CollectionIndex(items),selection=index.evaluate(definition);
+  const manifest:CollectionEditionManifest={schemaVersion:1,contract:'rockdb.collection-edition.v1',id:randomUUID(),definition,createdAt:now,revision:'a'.repeat(64),chunks:[],itemCount:items.length,problemCount:selection.problemCount,matches:selection.matches,coverageParts:collectionCoverage(index,[r.id]),media:[],byteSize:0};
+  const html=await guidebookHtml(manifest,items,new Map(),'A5','en');
+  expect(html).not.toContain('Tide dependent · Tide dependent');expect(html).not.toContain('[[problem:');expect(html).toContain('Same start as <a href=');
+  expect(html).toContain('— High Tide');expect(html).toContain('— Boulder 38.440000, -9.090118');
+  expect(unnamedPlace(unnamed.name)).toBe(true);expect(unnamedPlace('High Tide')).toBe(false);
+  expect(html).toContain('data-section="Problem index"');
+ });
 });

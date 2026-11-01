@@ -1,4 +1,4 @@
-import {GuidebookService} from './guidebook-service.js';
+import {GuidebookService,guidebookDisposition} from './guidebook-service.js';
 import type {ExplorerProvider} from './explorer-provider.js';
 import {z} from 'zod';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
@@ -23,6 +23,6 @@ export function registerCollectionRoutes(server:FastifyInstance,service:Collecti
  server.post('/v1/collection-editions/:id/guidebooks',async(r,p)=>{const a=await auth(r,p);p.code(202);return guidebooks.create(id(r),r.body,a);});
  server.post('/v1/guidebooks/:id/cancel',async(r,p)=>guidebooks.cancel(id(r),await auth(r,p)));
  server.delete('/v1/guidebooks/:id',async(r,p)=>guidebooks.cancel(id(r),await auth(r,p),true));
- server.get('/v1/guidebooks/:id/files/:format',async(r,p)=>{const a=await auth(r,p),format=z.enum(['A4','A5']).parse((r.params as {format:string}).format),f=await guidebooks.file(id(r),format,a);return p.header('x-content-sha256',f.sha256).header('content-disposition',`attachment; filename="RockDB-${id(r)}-${format}.pdf"`).type('application/pdf').send(f.bytes);});
+ server.get('/v1/guidebooks/:id/files/:format',async(r,p)=>{const a=await auth(r,p),format=z.enum(['A4','A5']).parse((r.params as {format:string}).format),f=await guidebooks.file(id(r),format,a);return p.header('x-content-sha256',f.sha256).header('content-disposition',guidebookDisposition(f.filename)).type('application/pdf').send(f.bytes);});
 
 }
