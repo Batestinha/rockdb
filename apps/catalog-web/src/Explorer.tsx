@@ -173,7 +173,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     </Drawer>
     <WorkspacePanel title={t('Search results')} open={searchOpen&&state.view==='map'} onClose={()=>setSearchOpen(false)}>
       <ListView nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry} mode="flat" sort="path" onMode={()=>{}} onSort={()=>{}} onOpen={node=>select(node.id)} onShowMap={select} onShowMedia={id=>{setPlaceTab('media');select(id);}}/>
-      <GeographicResults group={geography.group} loading={geography.loading} onRetry={geography.retry} onSelect={entry=>{patch({selected:''});setGeographicSelection(entry);setSearchOpen(false);}} footer={geography.next?<Button onClick={geography.more}>{t('More results')}</Button>:null}/>
+      <GeographicResults query={input} group={geography.group} loading={geography.loading} onRetry={geography.retry} onSelect={entry=>{patch({selected:''});setGeographicSelection(entry);setSearchOpen(false);}} footer={geography.next?<Button onClick={geography.more}>{t('More results')}</Button>:null}/>
     </WorkspacePanel>
     <WorkspacePanel title={selected?.name??t('Place details')} open={Boolean(selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
       {selected?<PlaceDetailContent>

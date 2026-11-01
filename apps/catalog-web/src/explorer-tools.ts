@@ -1,4 +1,5 @@
 import {searchOfflineGeography} from '@topomare/rockexplorer/map/offline-geography';
+import {parseCoordinateQuery} from '@topomare/rockexplorer/map/coordinate-search';
 import {routeOffline} from './offline-navigation.js';
 import type {NavigationDataset,GeographicOfflineRegion} from '@topomare/rockdb-contracts';
 import {useEffect,useState} from 'react';
@@ -46,6 +47,9 @@ export function useGeographicSearch(query:string,offline:boolean,refresh:number,
   useEffect(()=>setCursor(undefined),[query,refresh]);
   useEffect(()=>{
     if(!query.trim()){setGroup(undefined);setLoading(false);return;}
+    // A typed coordinate is answered locally by GeographicResults. Do not
+    // spend the paid provider's quota on text it cannot match.
+    if(parseCoordinateQuery(query)){setGroup({state:'READY',entries:[],message:null,nextCursor:null,snapshot:null});setLoading(false);return;}
     if(offline){
       try{setGroup(searchOfflineGeography({q:query,limit:25,...(cursor?{geographicCursor:cursor}:{})},Array.isArray(region)?region:region?[region]:[]));}
       catch(error){setGroup({state:'UNAVAILABLE',entries:[],message:error instanceof Error?error.message:'Downloaded search unavailable',nextCursor:null,snapshot:null});}
