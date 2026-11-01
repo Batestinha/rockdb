@@ -30,3 +30,6 @@
 .logbook-day { margin: 16px 0 4px; }
 .logbook-story { font-size: 12px; }
 .logbook-section { display: grid; gap: 12px; }
+.logbook-entry { flex-wrap: wrap; align-items: flex-start; }
+.logbook-entry > * { min-width: 0; max-width: 100%; }
+.logbook-section .ant-list-item { min-width: 0; }

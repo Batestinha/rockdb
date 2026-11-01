@@ -146,12 +146,12 @@ export function ClimbCommunitySection({item,community,communityError,user,offlin
           {e.videos.some(v=>v.state==='READY')?<div className="logbook-video-grid">{e.videos.filter(v=>v.state==='READY').map(v=><VideoCard key={v.id} video={v} entry={e} climbId={item.id} canCurate={curate} ask={ask} onChanged={changed} showClimber={false}/>)}</div>:null}
         </div>)}</Space>:<Typography.Text type="secondary">{t('No shared attempts yet.')}</Typography.Text>}]}/>
       <List size="small" header={<Typography.Text strong>{community.ascentCount===1?t('1 climber has logged an ascent'):t('{count} climbers have logged an ascent',{count:community.ascentCount})}</Typography.Text>}
-        dataSource={community.ascents} locale={{emptyText:t('No ascents logged yet.')}} renderItem={e=><List.Item key={e.id} actions={curate&&!e.mine?[
-          <Button key="vote" size="small" icon={<Ban size={14}/>} onClick={async()=>{const reason=await ask(e.voteIgnored?t('Count vote again'):t('Ignore vote'),e.voteIgnored?t('Count vote again'):t('Ignore vote'),!e.voteIgnored);
-            if(reason)await run(()=>logbookApi.ignoreVote(e.id,!e.voteIgnored,reason),t('Vote updated.'));}}>{e.voteIgnored?t('Count vote again'):t('Ignore vote')}</Button>]:[]}>
+        dataSource={community.ascents} locale={{emptyText:t('No ascents logged yet.')}} renderItem={e=><List.Item key={e.id} className="logbook-entry">
           <Space wrap size={4}>{e.videos.some(v=>v.state==='READY')?<Video size={14} aria-label={t('Has video')}/>:null}
             <Typography.Text strong>{e.owner.displayName}</Typography.Text><Typography.Text type="secondary">{formatDay(e.climbedOn)} · {entrySummary(e)}</Typography.Text>
             {e.voteIgnored?<Tag>{t('Vote ignored')}</Tag>:null}</Space>
+        {curate&&!e.mine?<div><Button key="vote" size="small" icon={<Ban size={14}/>} onClick={async()=>{const reason=await ask(e.voteIgnored?t('Count vote again'):t('Ignore vote'),e.voteIgnored?t('Count vote again'):t('Ignore vote'),!e.voteIgnored);
+            if(reason)await run(()=>logbookApi.ignoreVote(e.id,!e.voteIgnored,reason),t('Vote updated.'));}}>{e.voteIgnored?t('Count vote again'):t('Ignore vote')}</Button></div>:null}
         </List.Item>}/>
     </>:null}
     {form?<LogbookEntryForm open userId={user.id} climb={climb} entry={form.entry} defaultKind={form.kind} onClose={()=>setForm(null)} onSaved={changed}/>:null}
@@ -161,16 +161,19 @@ export function ClimbCommunitySection({item,community,communityError,user,offlin
 
 function OwnEntry({entry,climbId,offline,ask,onEdit,onDelete,onChanged}:{entry:DisplayEntry;climbId:string;offline:boolean;ask:(title:string,okText:string,danger?:boolean)=>Promise<string|null>;
   onEdit:()=>void;onDelete:()=>void;onChanged:()=>void}){
-  return <List.Item actions={[<Button key="edit" size="small" icon={<Pencil size={14}/>} aria-label={t('Edit entry')} onClick={onEdit}>{t('Edit')}</Button>,
+  // Actions sit under the content and wrap: beside it they squeeze the text in the narrow details panel.
+  const actions=[<Button key="edit" size="small" icon={<Pencil size={14}/>} aria-label={t('Edit entry')} onClick={onEdit}>{t('Edit')}</Button>,
     <Popconfirm key="delete" title={t('Delete this entry and its videos?')} okText={t('Delete')} cancelText={t('Cancel')} onConfirm={onDelete}>
       <Button size="small" danger icon={<Trash2 size={14}/>} aria-label={t('Delete entry')}>{t('Delete')}</Button></Popconfirm>,
-    ...(offline?[]:[<VideoUploadButton key="video" entry={entry} pending={Boolean(entry.pending)} onUploaded={onChanged}/>])]}>
+    ...(offline?[]:[<VideoUploadButton key="video" entry={entry} pending={Boolean(entry.pending)} onUploaded={onChanged}/>])];
+  return <List.Item className="logbook-entry">
     <Space direction="vertical" size={4} style={{width:'100%'}}>
       <Space wrap size={4}><Typography.Text>{formatDay(entry.climbedOn)} · {entrySummary(entry)}</Typography.Text>
         {entry.pending?<Tag color={entry.pending.error?'red':'orange'}>{entry.pending.error?t('Not synced'):t('Waiting to sync')}</Tag>:null}
         {entry.voteIgnored?<Tag>{t('Vote ignored by RockDB')}</Tag>:null}</Space>
       {entry.comment?<Typography.Text type="secondary" style={{whiteSpace:'pre-wrap'}}>{entry.comment}</Typography.Text>:null}
       {entry.videos.length?<div className="logbook-video-grid">{entry.videos.map(v=><VideoCard key={v.id} video={v} entry={entry} climbId={climbId} canCurate={false} ask={ask} onChanged={onChanged} showClimber={false}/>)}</div>:null}
+      <Space wrap size={4}>{actions}</Space>
     </Space>
   </List.Item>;
 }
