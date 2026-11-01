@@ -1,0 +1,35 @@
+:root {
+  --logbook-bar: #326c56;
+  --logbook-track: #e7ece7;
+  --logbook-border: #dfe5df;
+  --logbook-official: #8a5a00;
+  --logbook-official-bg: #fff6e0;
+}
+:root[data-theme="dark"] {
+  --logbook-bar: #7fbfa3;
+  --logbook-track: #23332c;
+  --logbook-border: #2a3a33;
+  --logbook-official: #f2c46d;
+  --logbook-official-bg: #2c2414;
+}
+.logbook-bars { width: 100%; border-collapse: separate; border-spacing: 0 4px; }
+.logbook-bars th { text-align: left; font-weight: 500; white-space: nowrap; padding-right: 10px; width: 1%; }
+.logbook-bars td { padding: 0; }
+.logbook-bar-track { display: block; height: 12px; border-radius: 4px; background: var(--logbook-track); }
+.logbook-bar { display: block; height: 12px; border-radius: 0 4px 4px 0; background: var(--logbook-bar); }
+.logbook-bar-value { width: 1%; padding-left: 10px !important; text-align: right; font-variant-numeric: tabular-nums; }
+.logbook-field { display: grid; gap: 4px; margin-bottom: 12px; }
+.logbook-field > span:first-child { font-weight: 500; }
+.logbook-video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.logbook-video-card { border: 1px solid var(--logbook-border); border-radius: 10px; padding: 8px; display: grid; gap: 6px; min-width: 0; }
+.logbook-video-card video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; object-fit: contain; }
+.logbook-video-placeholder { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background: var(--logbook-track); display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px; }
+.logbook-official { border: 2px solid var(--logbook-official); background: var(--logbook-official-bg); border-radius: 12px; padding: 10px; display: grid; gap: 8px; }
+.logbook-official-badge { color: var(--logbook-official); font-weight: 600; }
+.logbook-grade-line { padding: 0; height: auto; white-space: normal; text-align: left; }
+.logbook-day { margin: 16px 0 4px; }
+.logbook-story { font-size: 12px; }
+.logbook-section { display: grid; gap: 12px; }
+.logbook-entry { flex-wrap: wrap; align-items: flex-start; }
+.logbook-entry > * { min-width: 0; max-width: 100%; }
+.logbook-section .ant-list-item { min-width: 0; }

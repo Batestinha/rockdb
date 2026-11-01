@@ -9,15 +9,21 @@ import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {AppShell,type BrowserSession} from '@topomare/rockdb-web-ui';
 import {Alert,Breadcrumb,Button,Checkbox,Collapse,Descriptions,Drawer,Empty,Input,List,Pagination,Segmented,Select,Space,Tag,Typography} from 'antd';
-import {ChevronRight,Download,FolderTree,List as ListIcon,Map as MapIcon,MapPin,Mountain,Search,X} from 'lucide-react';
+import {BookOpen,ChevronRight,Download,ShieldCheck,FolderTree,List as ListIcon,Map as MapIcon,MapPin,Mountain,Search,X} from 'lucide-react';
 import {catalogRequest} from './catalog-request.js';
 import {WorkspacePreferences} from './WorkspacePreferences.js';
 import {t} from './i18n.js';
 import {ExplorerMap,readAppearance,defaultAppearance,type MapAppearance,type MapManifest} from './ExplorerMap.js';
 import {OfflineDownloads,type OfflineSnapshot} from './OfflineDownloads.js';
+import {ClimbCommunitySection,GradeSummary,isClimb,useClimbCommunity} from './ClimbCommunity.js';
+import {Logbook} from './Logbook.js';
+import {Curation,useCuratorAccess} from './Curation.js';
+import {useLogbookQueue,useLogbookSync} from './logbook-store.js';
 type State={view:'map'|'list';q:string;kind:string;source:string;mode:'TREE'|'FLAT';parent:string;selected:string;sort:'NAME'|'UPDATED'|'GRADE';offset:number};
 function readState():State{const q=new URLSearchParams(location.search);return {view:q.get('view')==='list'?'list':'map',q:q.get('q')??'',kind:q.get('kind')??'',source:q.get('source')??'',mode:q.get('mode')==='FLAT'?'FLAT':'TREE',
   parent:q.get('parent')??'',selected:q.get('selected')??'',sort:q.get('sort')==='UPDATED'?'UPDATED':q.get('sort')==='GRADE'?'GRADE':'NAME',offset:Math.max(0,Number(q.get('offset'))||0)};}
+/** Shown by GradeSummary with its source, so the raw fields are not repeated. */
+const GRADE_DETAIL_KEYS=new Set(['grade','gradeValue','officialGradeValue','gradeSource','communityVotes']);
 const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':'Rockingest';
 const stages={POTENTIAL_UNVISITED:'Potential, unvisited',SCOUTED:'Scouted',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development'} as const;
 /** Rockdev publishes explicitly approved places at any active stage; show the stage rather than assuming one. */
@@ -77,9 +83,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     [error,setError]=useState(''),[filtersOpen,setFiltersOpen]=useState(false),[inspectionOpen,setInspectionOpen]=useState(false),[searchOpen,setSearchOpen]=useState(Boolean(state.q)),[geographicSelection,setGeographicSelection]=useState<GeographicEntry>(),[mapError,setMapError]=useState(''),[manifestError,setManifestError]=useState(''),[appearance,setAppearance]=useState<MapAppearance>(offlineSnapshot?.appearance??readAppearance()),
     [bounds,setBounds]=useState<number[]>([]),[filterBounds,setFilterBounds]=useState<number[]|null>(()=>{const q=new URLSearchParams(location.search).get('bounds')?.split(',').map(Number);return q?.length===4&&q.every(Number.isFinite)&&q[0]!<q[2]!&&q[1]!<q[3]!?q:null;}),[downloads,setDownloads]=useState(false),[refresh,setRefresh]=useState(0);
   const [hideEmptyBoulders,setHideEmptyBoulders]=useState(readProblemFilter);
+  const [logbookOpen,setLogbookOpen]=useState(false),[curationOpen,setCurationOpen]=useState(false);
+  useLogbookSync(session.user.id);
+  const waitingToSync=useLogbookQueue(session.user.id).length;
   const offlineProblemParents=useMemo(()=>bouldersWithProblems(offlineSnapshot?.items??[]),[offlineSnapshot]);
   const camera=useRef(readCamera()),offline=Boolean(offlineSnapshot);
   const related=useExplorerRelated(selected,offlineSnapshot?.items,hideEmptyBoulders);
+  const community=useClimbCommunity(selected,offline),curator=useCuratorAccess(offline);
   const [routeRequest,setRouteRequest]=useState<{coordinate:[number,number];id:string}>();
   const [highlightedChild,setHighlightedChild]=useState<ExplorerItemV1>();
   useEffect(()=>setHighlightedChild(undefined),[selected?.id]);
@@ -146,7 +156,8 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const setMobile=(view:'MAP'|'LIST')=>patch({view:view==='MAP'?'map':'list'});
   const geography=useGeographicSearch(input,offline,refresh,offlineSnapshot?.geographyRegions??offlineSnapshot?.geography);
   useEffect(()=>{try{localStorage.setItem('rockdb-map-presentation-v1',JSON.stringify(appearance));}catch{}},[appearance]);
-  return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><PanelBackContext.Provider value={panelBack}><div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
+  return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><PanelBackContext.Provider value={panelBack}><div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button aria-label={waitingToSync?`${t('Logbook')} · ${t('Waiting to sync')}`:t('Logbook')} icon={<BookOpen size={17}/>} onClick={()=>setLogbookOpen(true)}>{t('Logbook')}{waitingToSync?<Tag color="orange" style={{marginInlineStart:6,marginInlineEnd:0}}>{waitingToSync}</Tag>:null}</Button>
+      {curator?<Button aria-label={t('Curation queue')} icon={<ShieldCheck size={17}/>} onClick={()=>setCurationOpen(true)}>{t('Curation')}</Button>:null}<Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
     {offline?<Alert className="explorer-request-error" type="info" message={t('Offline · saved places and map coverage')} description={new Date(offlineSnapshot!.savedAt).toLocaleString()}/>:null}
     <ExplorerWorkspace view={state.view} onView={view=>patch({view})} query={input} onQuery={value=>{setInput(value);setSearchOpen(Boolean(value));}}
       loading={loading} onRefresh={()=>setRefresh(n=>n+1)} filtersOpen={filtersOpen} onFilters={()=>setFiltersOpen(v=>!v)}
@@ -181,11 +192,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {selected.kind!=='BOULDER'?<PlaceChildList children={related.items.filter(i=>i.parentId===selected.id).map(i=>({...i,placeId:i.id}))} onSelect={select} onHighlight={setHighlightedChild}/>:null}
         <PlaceSections kind={selected.kind} active={placeTab} onChange={setPlaceTab}/>
         {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag><Tag>{sourceLabel(selected.source)}</Tag>{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
+        {isClimb(selected)?<GradeSummary item={selected} community={community.data} onChanged={()=>{community.reload();setRefresh(n=>n+1);}}/>:null}
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(`rockdev:${selected.sourceId}:${id}`)}/></div></section>
         {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:<ExplorerCharacteristics item={selected}/>}
+        {isClimb(selected)?<ClimbCommunitySection item={selected} community={community.data} communityError={community.error} user={session.user} offline={offline} onChanged={community.reload}/>:null}
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
-        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
+        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!(isClimb(selected)&&GRADE_DETAIL_KEYS.has(key))&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
 
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>
@@ -195,6 +208,8 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {placeTab==='access'||placeTab==='overview'?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>:null}
       </PlaceDetailContent>:null}
     </WorkspacePanel>
+    {logbookOpen?<Logbook open onClose={()=>setLogbookOpen(false)} user={session.user} offline={offline} onSelect={select}/>:null}
+    {curationOpen?<Curation open onClose={()=>setCurationOpen(false)} onSelect={select}/>:null}
     <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline} onSelect={id=>{setDownloads(false);select(id);}} offlineSnapshot={offlineSnapshot}/>
   </AppShell></div></PanelBackContext.Provider></ExplorerProvider>;
 }

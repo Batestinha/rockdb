@@ -5,6 +5,7 @@ import {Alert,Button,Space,Tag,Typography} from 'antd';
 import {CharacteristicTags,ProblemDetails,AccessCard,AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
 import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {catalogRequest} from './catalog-request.js';
+import {GradeSourceTag} from './ClimbCommunity.js';
 import {t} from './i18n.js';
 export function ExplorerCharacteristics({item}:{item:ExplorerItemV1}){
  const parsed=CatalogCharacteristicV3Schema.array().max(32).safeParse(item.details.characteristics??[]);
@@ -32,7 +33,7 @@ export function ExplorerRelated({item,showAccess,items,total,error,more,retry,on
  return <>{problems.length?<section aria-label={t('Problems')}><Typography.Title level={5}>{t('Problems')}</Typography.Title><Space direction="vertical" style={{width:'100%'}}>
    {problems.map(problem=>{const values=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
     return <ProblemDetails key={problem.id} id={problem.id} name={problem.name} onOpen={()=>onSelect(problem.id)}
-      grade={typeof problem.details.gradeValue==='string'?problem.details.gradeValue:undefined} description={problem.description} references={items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} characteristics={values.success?values.data:[]}/>;})}
+      grade={typeof problem.details.gradeValue==='string'?problem.details.gradeValue:undefined} description={problem.description} references={items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} characteristics={values.success?values.data:[]} badges={<GradeSourceTag item={problem}/>}/>;})}
  </Space></section>:null}
  {access.length?<section aria-label={t('Parking & approaches')}><Typography.Title level={5}>{t('Parking & approaches')}</Typography.Title>
    {data.parkings.map(parking=><AccessCard key={parking.id} id={`access-parking-${parking.id}`} kind="parking" name={parking.name} onOpen={()=>onSelect(parking.id)} onRoute={()=>onRoute(parking.coordinate)}>

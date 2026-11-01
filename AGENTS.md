@@ -7,8 +7,14 @@ read model, source facts, Rockdev projections of curator-approved places,
 provenance,
 revision history, copied media and offline read snapshots. Producers own their
 working state and fact review. RockDB does not add an acceptance or publication
-step. See `docs/explorer.md` for the active workflow. Historical contracts and
-receipts remain compatibility evidence.
+step for catalog facts. See `docs/explorer.md` for the active workflow. Historical
+contracts and receipts remain compatibility evidence.
+
+RockDB also owns account-scoped community data (`community` schema, see
+`docs/logbook.md`): personal logbook entries, entry videos, the official RockDB
+beta selection and community grades. This data never changes delivered
+catalog facts. The displayed grade is a derived RockDB value that always
+carries its source, and the delivered grade stays recorded and visible.
 It does not implement Topomare IAM, grants, sessions, the application hub,
 Rockdev working state, Mergin projects, protected working media, Drawpile,
 Piwigo, WhatsApp, or source extraction. Cross-domain input is accepted only

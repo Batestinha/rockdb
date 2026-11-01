@@ -48,6 +48,8 @@ RockDB-owned PostGIS database and catalog-media volume; neither is shared with
 Platform, Rockdev, or Rockingest. Development is intentionally separate and
 may use the host Node toolchain, local images, and bind mounts.
 
+Personal logbooks, entry videos, official beta and community grades are described in [docs/logbook.md](docs/logbook.md).
+
 See [the architecture](docs/architecture.md) for domain boundaries and deployment checks. Repository
 completion is determined by automated build, strict typecheck, tests, migration verification, and
 production-policy validation. Runtime cutover still uses immutable images and verifies the Platform

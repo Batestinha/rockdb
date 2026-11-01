@@ -228,6 +228,37 @@ services:
       retries: 4
       start_period: 20s
 
+
+  # Community video transcoding: same media image, no network, no secrets.
+  # Reads staged uploads from and writes processed outputs to the media volume.
+  video-worker:
+    image: "${ROCKDB_MEDIA_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
+    pull_policy: never
+    user: "62011:62011"
+    read_only: true
+    init: true
+    restart: on-failure
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=0700,uid=62011,gid=62011
+    pids_limit: 64
+    mem_limit: 1g
+    cpus: 2.0
+    stop_grace_period: 30s
+    command: ["node", "dist/video-worker.js"]
+    environment:
+      NODE_ENV: production
+      ROCKDB_MEDIA_DATA_ROOT: /var/lib/rockdb/catalog-media
+      ROCKDB_VIDEO_WORKER_THREADS: "2"
+    volumes:
+      - type: volume
+        source: catalog_media
+        target: /var/lib/rockdb/catalog-media
+        volume:
+          nocopy: true
+
   web:
     image: "${ROCKDB_WEB_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
     pull_policy: never

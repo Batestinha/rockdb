@@ -43,6 +43,8 @@ RUN set -eux; \
     test "$(node --version)" = v22.23.2; \
     apt-get update; \
     apt-get upgrade -y --no-install-recommends; \
+    apt-get install -y --no-install-recommends ffmpeg; \
+    ffmpeg -hide_banner -encoders | grep -q libx264; \
     dpkg-query -W -f='${binary:Package}\t${Version}\n' > /usr/local/share/rockdb-runtime-packages.tsv; \
     rm -rf /var/lib/apt/lists/* \
       /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-*; \
