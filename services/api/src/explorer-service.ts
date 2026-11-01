@@ -2,6 +2,9 @@ import {ExplorerQueryV1Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,Explorer
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
+import {approachSectorArrival,clipLineAtArrival,lineMetres,type SectorPolygon} from '@topomare/rockexplorer/map/approach-clip';
+import type {z} from 'zod';
+type ExplorerItem=z.infer<typeof ExplorerItemV1Schema>;
 
 // Visibility is applied to individual source claims before aggregation, spatial
 // filtering, ranking and counts. Similar names/coordinates never establish identity.
@@ -75,6 +78,32 @@ const browseBody=`body||jsonb_build_object('path',(SELECT path FROM browse_paths
 export class ExplorerService {
   constructor(private readonly pool:DatabasePool){}
   /** Bounding boxes of every mapped place, for warming shared imagery. Bounds only; no names or details. */
+  /** Approaches keep their authored line; readers see it stop where it first reaches its owning sector's
+   * current footprint, so republished sector borders move the arrival without republishing the approach. */
+  private async clipApproaches(items:ExplorerItem[]):Promise<ExplorerItem[]>{
+    const sectorIds=(item:ExplorerItem)=>(Array.isArray(item.details.sectors)?item.details.sectors:[]).filter((id):id is string=>typeof id==='string');
+    const approaches=items.filter(item=>item.kind==='APPROACH'&&item.source==='ROCKDEV'&&item.geometry?.type==='LineString'&&sectorIds(item).length);
+    if(!approaches.length)return items;
+    const footprints=new Map<string,SectorPolygon>((await this.pool.query<{key:string;footprint:SectorPolygon}>(
+      `SELECT source_id||':'||id key,ST_AsGeoJSON(CASE WHEN GeometryType(extent)='POLYGON' THEN extent ELSE ST_GeometryN(extent,1) END,15)::jsonb footprint
+       FROM catalog.rockdev_explorer_nodes WHERE kind='SECTOR' AND (GeometryType(extent)='POLYGON' OR GeometryType(extent)='MULTIPOLYGON' AND ST_NumGeometries(extent)=1)
+         AND source_id||':'||id=ANY($1::text[])`,
+      [[...new Set(approaches.flatMap(item=>sectorIds(item).map(id=>`${item.sourceId}:${id}`)))]])).rows.map(row=>[row.key,row.footprint]));
+    return items.map(item=>{
+      if(!approaches.includes(item))return item;
+      const line=(item.geometry as {coordinates:[number,number][]}).coordinates;
+      // A shared path is drawn until it has reached every owning sector it reaches.
+      const arrival=sectorIds(item).map(id=>footprints.get(`${item.sourceId}:${id}`)).flatMap(polygon=>polygon?[approachSectorArrival(polygon,line)]:[])
+        .flatMap(value=>value?[value]:[]).sort((a,b)=>b.edge+b.fraction-(a.edge+a.fraction))[0];
+      if(!arrival)return item;
+      const clipped=clipLineAtArrival(line,arrival.coordinate);if(!clipped.reached||clipped.coordinates.length<2)return item;
+      const ranges=(Array.isArray(item.details.connectorRanges)?item.details.connectorRanges:[]).flatMap((range):[number,number][]=>
+        Array.isArray(range)&&typeof range[0]==='number'&&typeof range[1]==='number'&&range[0]<clipped.lastVertex?[[range[0],Math.min(range[1],clipped.lastVertex)]]:[]);
+      return ExplorerItemV1Schema.parse({...item,geometry:{type:'LineString',coordinates:clipped.coordinates},
+        details:{...item.details,arrival:arrival.coordinate,distanceMetres:lineMetres(clipped.coordinates),
+          ...(Array.isArray(item.details.connectorRanges)?{connectorRanges:ranges}:{})}});
+    });
+  }
   async imageryExtents(){
     const result=await this.pool.query<{kind:string;west:number;south:number;east:number;north:number}>(`${itemsSql}
       SELECT kind,ST_XMin(g) west,ST_YMin(g) south,ST_XMax(g) east,ST_YMax(g) north
@@ -102,12 +131,13 @@ export class ExplorerService {
       coalesce((SELECT jsonb_agg(${context?browseBody:'body'} ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC, CASE WHEN $12='GRADE' THEN coalesce(body#>>'{details,grade}',body#>>'{details,gradeValue}') END ASC NULLS LAST,lower(name) COLLATE "C",id COLLATE "C") FROM picked),'[]'::jsonb) items,
       concat(coalesce((SELECT sha256 FROM catalog.rockdev_projection_head WHERE singleton),''),':',coalesce((SELECT max(sequence) FROM visible_facts),0)) revision`,
       [visibilities,q.q,q.source??null,q.kind??null,q.mode,q.parent??null,q.within??null,...(bounds??[null,null,null,null]),q.sort,q.limit,q.offset,q.related??null,q.hideEmptyBoulders]);
-    return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',...result.rows[0],limit:q.limit,offset:q.offset});
+    const page=ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',...result.rows[0],limit:q.limit,offset:q.offset});
+    return {...page,items:await this.clipApproaches(page.items)};
   }
   async detail(raw:unknown,visibilities:string[]){
     const id=ExplorerIdSchema.parse(raw),result=await this.pool.query(`${itemsSql}, picked AS (SELECT * FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$2),$2))${browseContextSql()} SELECT ${browseBody} body FROM picked`,[visibilities,id]);
     if(!result.rows[0])throw new ProjectionError('place_unavailable',404);
-    return ExplorerItemV1Schema.parse(result.rows[0].body);
+    return (await this.clipApproaches([ExplorerItemV1Schema.parse(result.rows[0].body)]))[0]!;
   }
   /** Maps each requested identity (canonical or source alias) to its visible canonical id. Absent = withdrawn or not visible. */
   async resolveVisible(ids:string[],visibilities:string[]):Promise<Map<string,string>>{
@@ -141,7 +171,7 @@ export class ExplorerService {
         SELECT 1 FROM jsonb_array_elements_text(coalesce(i.body#>'{details,places}','[]'::jsonb)) place
         WHERE ('rockdev:'||(i.body->>'sourceId')||':'||place) IN(SELECT id FROM owners))))
     SELECT body FROM items WHERE id IN(SELECT id FROM scoped) ORDER BY id COLLATE "C"`,[visibilities,ids]);
-    try{while(true){const page=await client.query("FETCH FORWARD 250 FROM collection_snapshot");if(!page.rows.length)break;yield page.rows.map(row=>ExplorerItemV1Schema.parse(row.body));}}
+    try{while(true){const page=await client.query("FETCH FORWARD 250 FROM collection_snapshot");if(!page.rows.length)break;yield await this.clipApproaches(page.rows.map(row=>ExplorerItemV1Schema.parse(row.body)));}}
     finally{await client.query("CLOSE collection_snapshot");}
   }
   async snapshot(raw:unknown,visibilities:string[]){
@@ -166,7 +196,7 @@ export class ExplorerService {
     const sources=[...selected.values()].filter(i=>i.source==='ROCKDEV');
     if(sources.length){const access=await this.pool.query(`${itemsSql} SELECT body FROM items WHERE kind IN('PARKING','APPROACH') AND
       EXISTS(SELECT 1 FROM jsonb_array_elements_text(body->'rootIds') root WHERE root=ANY($2::text[]))`,[visibilities,[...new Set(sources.flatMap(i=>[i.id,...i.rootIds]))]]);
-      for(const row of access.rows){const n=ExplorerItemV1Schema.parse(row.body);selected.set(n.id,n);}}
+      for(const n of await this.clipApproaches(access.rows.map(row=>ExplorerItemV1Schema.parse(row.body))))selected.set(n.id,n);}
     return {schemaVersion:1,contract:'rockdb.offline-manifest.v1',revision:page.revision,createdAt:new Date().toISOString(),items:[...selected.values()],coverage:query};
   }
 }
