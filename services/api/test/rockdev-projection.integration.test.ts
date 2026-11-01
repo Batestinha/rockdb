@@ -55,6 +55,33 @@ suite('automatic Rockdev projection and explorer',()=>{
     expect(Number((await pool.query('SELECT count(*) count FROM catalog.rockdev_projection_snapshots WHERE source_id=$1',[sourceId])).rows[0].count)).toBe(3);
     await expect(pool.query('DELETE FROM catalog.rockdev_projection_snapshots WHERE source_id=$1',[sourceId])).rejects.toThrow('immutable');
   });
+  it('presents approaches up to their owning sector border and follows republished borders',async()=>{
+    await resetReceiver();
+    const sourceId=randomUUID(),sector=randomUUID(),approach=randomUUID(),at=new Date().toISOString();
+    const square=(west:number):NonNullable<ProjectionNodeV1['extent']>=>({type:'MultiPolygon',coordinates:[[[[west,38],[-8.99,38],[-8.99,38.01],[west,38.01],[west,38]]]]});
+    const line:[number,number][]=[[-9.002,38.005],[-9.0005,38.005],[-8.998,38.005],[-8.995,38.006]];
+    const nodes=(west:number):ProjectionNodeV1[]=>[
+      {id:sector,name:'Clip sector',parentId:null,kind:'SECTOR',description:'',lifecycle:'DEVELOPMENT_ADVANCED',rootIds:[sector],context:false,
+        geometry:{type:'Point',coordinates:[-8.995,38.005]},extent:square(west),revision:1,updatedAt:at,details:{},media:[],provenance:{source:'DIRECT',scannerDerived:false}},
+      {id:approach,name:'Clip approach',parentId:sector,kind:'APPROACH',description:'',lifecycle:null,rootIds:[sector],context:true,
+        geometry:{type:'LineString',coordinates:line},extent:null,revision:1,updatedAt:at,
+        details:{sectors:[sector],distanceMetres:700,connectorRanges:[[0,1]]},media:[],provenance:{source:'DIRECT',scannerDerived:false}}];
+    const first:RockdevCatalogProjectionV1={schemaVersion:1,contract:'rockdev.catalog-projection.v1',sourceId,snapshotId:randomUUID(),revision:1,
+      previousSha256:null,createdAt:at,nodes:nodes(-8.999)};
+    const receipt=await receiver.receive(first);
+    let item=await explorer.detail(`rockdev:${sourceId}:${approach}`,['PUBLIC']);
+    let coordinates=(item.geometry as {coordinates:[number,number][]}).coordinates;
+    expect(coordinates.slice(0,2)).toEqual(line.slice(0,2));
+    expect(coordinates.at(-1)![0]).toBeCloseTo(-8.999,9);expect(coordinates.at(-1)![1]).toBeCloseTo(38.005,9);
+    expect(item.details.distanceMetres as number).toBeLessThan(300);expect(item.details.connectorRanges).toEqual([[0,1]]);
+    // Only the sector is republished with a wider border; the approach now stops at the new border.
+    await receiver.receive({...first,snapshotId:randomUUID(),revision:2,previousSha256:receipt.sha256,nodes:nodes(-9.001)});
+    item=await explorer.detail(`rockdev:${sourceId}:${approach}`,['PUBLIC']);
+    coordinates=(item.geometry as {coordinates:[number,number][]}).coordinates;
+    expect(coordinates.at(-1)![0]).toBeCloseTo(-9.001,9);expect(coordinates).toHaveLength(2);
+    const page=await explorer.page({bounds:'-9.01,37.99,-8.98,38.02'},['PUBLIC']);
+    expect((page.items.find(i=>i.id===item.id)!.geometry as {coordinates:[number,number][]}).coordinates.at(-1)![0]).toBeCloseTo(-9.001,9);
+  });
   it('fences v1 at cutover, accepts approved places at any stage over v2 and chains strictly',async()=>{
     await resetReceiver();
     const sourceId=randomUUID(),area=randomUUID(),scouted=randomUUID(),started=randomUUID(),cutoverId=randomUUID(),now=new Date().toISOString();
