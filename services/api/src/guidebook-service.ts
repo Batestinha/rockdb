@@ -13,6 +13,17 @@ import {ProjectionError} from './rockdev-projection-service.js';
 import {GUIDEBOOK_MEDIA_ORIGIN,guidebookHtml,guideLabel} from './guidebook-template.js';
 const requestSchema=z.object({format:z.enum(['A4','A5','BOTH']),language:z.enum(['en','pt'])}).strict();
 const job=(row:Record<string,any>):GuidebookJob=>({id:row.id,editionId:row.edition_id,format:row.format,language:row.language,state:row.state,progress:row.progress,error:row.error,createdAt:new Date(row.created_at).toISOString()});
+/** "<collection> · A5 · 2026-11-01.pdf": characters that are unsafe in file names are dropped. */
+export function guidebookFilename(name:unknown,format:string,createdAt:unknown){
+ const title=String(name??'').normalize('NFC').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/gu,' ').replace(/\s+/gu,' ').trim().slice(0,120)||'RockDB guidebook';
+ const date=typeof createdAt==='string'&&/^\d{4}-\d{2}-\d{2}/u.test(createdAt)?createdAt.slice(0,10):undefined;
+ return `${title} · ${format}${date?' · '+date:''}.pdf`;
+}
+/** RFC 6266 header: an ASCII fallback plus the exact UTF-8 name. */
+export function guidebookDisposition(filename:string){
+ const ascii=filename.normalize('NFD').replace(/[\u0300-\u036f]/gu,'').replace(/·/gu,'-').replace(/[^\x20-\x7e]/gu,'_').replace(/["\\]/gu,'_');
+ return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/gu,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())}`;
+}
 export async function renderGuidebook(browser:Browser,html:string,format:'A4'|'A5',title:string,continued:string,media:ReadonlyMap<string,{bytes:Buffer;type:string}>=new Map()){
  const context=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block'});
  // Every request is answered locally: guidebook photos from memory, anything else aborted.
@@ -63,7 +74,9 @@ export class GuidebookService{
  }
  async owned(id:string,auth:CatalogAuthorization){const row=(await this.pool.query('SELECT * FROM catalog.guidebook_jobs WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL',[z.string().uuid().parse(id),auth.actor.topomareUserId])).rows[0];if(!row)throw new ProjectionError('guidebook_unavailable',404);await this.collections.getEdition(row.edition_id,auth,true);return job(row);}
  async cancel(id:string,auth:CatalogAuthorization,remove=false){await this.owned(id,auth);const client=await this.pool.connect();try{await client.query('BEGIN');await client.query(`UPDATE catalog.guidebook_jobs SET state=CASE WHEN state IN('QUEUED','BUILDING') THEN 'CANCELLED' ELSE state END,deleted_at=CASE WHEN $2 THEN clock_timestamp() ELSE deleted_at END,quarantine_after=CASE WHEN $2 THEN clock_timestamp()+interval '30 days' ELSE quarantine_after END WHERE id=$1`,[id,remove]);await this.collections.audit(client,auth.actor,remove?'guidebook_deleted':'guidebook_cancelled',id,{retentionDays:remove?30:null});await client.query('COMMIT');return {ok:true};}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
- async file(id:string,format:string,auth:CatalogAuthorization){const j=await this.owned(id,auth);if(j.state!=='READY')throw new ProjectionError('guidebook_not_ready',409);const row=(await this.pool.query('SELECT bytes,sha256 FROM catalog.guidebook_files WHERE job_id=$1 AND format=$2',[id,z.enum(['A4','A5']).parse(format)])).rows[0];if(!row)throw new ProjectionError('guidebook_unavailable',404);if(createHash('sha256').update(row.bytes).digest('hex')!==row.sha256)throw new ProjectionError('guidebook_integrity',503);return row as {bytes:Buffer;sha256:string};}
+ async file(id:string,format:string,auth:CatalogAuthorization){const j=await this.owned(id,auth);if(j.state!=='READY')throw new ProjectionError('guidebook_not_ready',409);const row=(await this.pool.query(`SELECT f.bytes,f.sha256,e.manifest->'definition'->>'name' AS name,e.manifest->>'createdAt' AS created_at
+   FROM catalog.guidebook_files f JOIN catalog.guidebook_jobs j ON j.id=f.job_id JOIN catalog.collection_editions e ON e.id=j.edition_id WHERE f.job_id=$1 AND f.format=$2`,[id,z.enum(['A4','A5']).parse(format)])).rows[0];if(!row)throw new ProjectionError('guidebook_unavailable',404);if(createHash('sha256').update(row.bytes).digest('hex')!==row.sha256)throw new ProjectionError('guidebook_integrity',503);
+  return {bytes:row.bytes as Buffer,sha256:row.sha256 as string,filename:guidebookFilename(row.name,format,row.created_at)};}
  async buildNext(){const lock=await this.pool.connect();try{if(!(await lock.query('SELECT pg_try_advisory_lock(73324,1) locked')).rows[0].locked)return;
   const row=(await this.pool.query(`SELECT j.*,e.manifest FROM catalog.guidebook_jobs j JOIN catalog.collection_editions e ON e.id=j.edition_id JOIN catalog.collections c ON c.id=e.collection_id WHERE j.state IN('QUEUED','BUILDING') AND j.deleted_at IS NULL AND e.state='READY' AND e.deleted_at IS NULL AND c.deleted_at IS NULL ORDER BY j.created_at LIMIT 1`)).rows[0];if(!row)return;
   await this.pool.query("UPDATE catalog.guidebook_jobs SET state='BUILDING',progress=1,error=NULL WHERE id=$1 AND state IN('QUEUED','BUILDING')",[row.id]);
@@ -77,7 +90,7 @@ export class GuidebookService{
    const wanted=[...new Map(items.filter(i=>selected.has(i.id)&&['BOULDER','SECTOR'].includes(i.kind)).flatMap(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize).map(m=>[m.sha256!,m])).values()];
    const media=new Map<string,{bytes:Buffer;type:string}>();
    for(const [i,m] of wanted.entries()){await check();if(!this.provider)throw Error('Media service unavailable');
-    const original=await this.provider.frozenMediaBytes(m.sha256!,{byteSize:m.byteSize!,mimeType:m.mimeType!}),print=await guidebookImage(original.bytes);
+    const original=await this.provider.frozenMediaBytes(m.sha256!,{byteSize:m.byteSize!,mimeType:m.mimeType!}),print=await guidebookImage(original.bytes,j.format==='A5'?1800:2400);
     media.set(m.sha256!,print);
     await this.pool.query("UPDATE catalog.guidebook_jobs SET progress=$2 WHERE id=$1 AND state='BUILDING'",[j.id,5+Math.round(35*(i+1)/Math.max(1,wanted.length))]);}
    const renderer=await openGuidebookBrowser();browser=renderer.browser;closeBrowser=renderer.close;
