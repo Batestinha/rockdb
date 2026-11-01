@@ -67,6 +67,13 @@ const browseBody=`body||jsonb_build_object('path',(SELECT path FROM browse_paths
   'hasChildren',EXISTS(SELECT 1 FROM browse_parents WHERE parent_id=picked.id))`;
 export class ExplorerService {
   constructor(private readonly pool:DatabasePool){}
+  /** Bounding boxes of every mapped place, for warming shared imagery. Bounds only; no names or details. */
+  async imageryExtents(){
+    const result=await this.pool.query<{kind:string;west:number;south:number;east:number;north:number}>(`${itemsSql}
+      SELECT kind,ST_XMin(g) west,ST_YMin(g) south,ST_XMax(g) east,ST_YMax(g) north
+      FROM (SELECT kind,coalesce(extent,geometry) g FROM items WHERE kind<>'PROBLEM') placed WHERE g IS NOT NULL`,[['PRIVATE','MEMBERS','PUBLIC']]);
+    return result.rows.map(r=>({kind:r.kind,west:Number(r.west),south:Number(r.south),east:Number(r.east),north:Number(r.north)}));
+  }
   async page(raw:unknown,visibilities:string[],context=false){
     const q=ExplorerQueryV1Schema.parse(raw),bounds=q.bounds?.split(',').map(Number);
     const result=await this.pool.query(`${itemsSql}, descendants AS (

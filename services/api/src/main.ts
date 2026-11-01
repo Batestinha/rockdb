@@ -3,6 +3,8 @@ import {CollectionService,startCollectionSnapshots} from './collection-service.j
 import {GeographyClient} from '@topomare/geography-client';
 import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
+import {ExplorerService} from './explorer-service.js';
+import {startImageryWarm} from './imagery-warm.js';
 import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
 import { loadConfig } from "./config.js";
@@ -75,6 +77,9 @@ const server = createServer({
 const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(writePool,explorerProvider),explorerProvider),error=>server.log.warn({err:error},'Guidebook job retained for retry'));
 const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
 const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
+const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>new ExplorerService(readPool).imageryExtents(),geography:sharedGeography,
+  onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
+  onRequested:summary=>server.log.info(summary,'Requested shared imagery warming')}):async()=>{};
 let shuttingDown = false;
 const shutdown = async (): Promise<void> => {
   if (shuttingDown) return;
@@ -82,6 +87,7 @@ const shutdown = async (): Promise<void> => {
   await stopGuidebooks();
   await stopCollectionSnapshots();
   await stopExplorerMediaCopies();
+  await stopImageryWarm();
   await server.close();
   await Promise.all([readPool.end(), writePool.end()]);
 };
