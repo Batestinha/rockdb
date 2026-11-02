@@ -10,7 +10,7 @@ export async function openGuidebookBrowser(){
  try{
   const browser=await chromium.launch({executablePath:process.env.ROCKDB_GUIDEBOOK_CHROMIUM??'/usr/bin/chromium',headless:true,
    env:{PATH:process.env.PATH??'/usr/local/bin:/usr/bin:/bin',LANG:process.env.LANG??'C.UTF-8',XDG_CONFIG_HOME:join(directory,'config'),XDG_CACHE_HOME:join(directory,'cache')},
-   args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--js-flags=--max-old-space-size=384']});
+   args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--js-flags=--max-old-space-size=384','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
   return {browser,close:async()=>{try{await browser.close();}finally{await rm(directory,{recursive:true,force:true});}}};
  }catch(error){await rm(directory,{recursive:true,force:true});throw error;}
 }

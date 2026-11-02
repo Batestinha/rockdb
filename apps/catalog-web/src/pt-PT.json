@@ -541,7 +541,6 @@
   "Include imagery": "Incluir imagens aéreas",
   "Resume": "Retomar",
   "Printable guidebook": "Guia para imprimir",
-  "Portrait, low-ink field guide with verified topos, access details and indexes. A4 and A5 use the same frozen edition.": "Guia de campo vertical, com baixo consumo de tinta, croquis verificados, acessos e índices. A4 e A5 usam a mesma edição guardada.",
   "Paper size": "Tamanho do papel",
   "A5 and A4": "A5 e A4",
   "Generate PDF": "Gerar PDF",
@@ -744,5 +743,9 @@
   "{count} reports": "{count} denúncias",
   "{count} tries": "{count} tentativas",
   "{count} videos": "{count} vídeos",
-  "{count} votes": "{count} votos"
+  "{count} votes": "{count} votos",
+  "Portrait field guide with verified topos, maps, access details and indexes. A4 and A5 use the same frozen edition.": "Guia de campo em formato vertical com croquis verificados, mapas, acessos e índices. A4 e A5 usam a mesma edição congelada.",
+  "Map style": "Estilo dos mapas",
+  "Vector maps": "Mapas vetoriais",
+  "Orthophoto maps": "Mapas com ortofotos"
 }
