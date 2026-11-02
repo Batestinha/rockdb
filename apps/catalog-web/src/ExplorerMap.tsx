@@ -4,14 +4,14 @@ import {hierarchyContext,containerFootprintStyle} from '@topomare/rockexplorer/m
 import {containerSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useContainerColors} from './use-container-colors.js';
 import type {ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
-import {presentationTileUrl,isDisplayTerrain} from '@topomare/rockexplorer/map/tile-presentation';
 import {catalogAccess} from './catalog-access.js';
 import {useExplorerTrails} from './useExplorerTrails.js';
+import {defaultAppearance,explorerRasters,explorerStyle,presentationSources,tileUrl,underlays,type MapAppearance,type MapManifest,type MapSource} from './explorer-map-style.js';
+export {defaultAppearance,explorerStyle,tileUrl};export type {MapAppearance,MapManifest,MapSource};
 import {updateThematicLayers} from '@topomare/rockexplorer/map/map-thematic-layers';
 import {useExplorerLayers} from './useExplorerLayers.js';
 import {z} from 'zod';
 import {mapHitBounds,type MapHit,type MapHitCollection} from '@topomare/rockexplorer/map/map-hits';
-import {rememberOsmLabelCapabilities} from '@topomare/rockexplorer/map/osm-label-capability';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {StyleSpecification} from 'maplibre-gl';
@@ -31,14 +31,9 @@ import {useExplorerNavigation} from '@topomare/rockexplorer/map/use-explorer-nav
 import '@topomare/rockexplorer/styles.css';
 import {Alert,Button,Radio,Slider,Switch,Typography} from 'antd';
 import {t} from './i18n.js';
-import {displayedMinimumZoom} from './offline-coverage.js';
 import {createExplorerNavigationProvider,inspectionProvider,loadToolCapabilities} from './explorer-tools.js';
 import {loadFerrostar} from './ferrostar-loader.js';
 import {ExplorerGeology} from './ExplorerGeology.js';
-export type MapSource={overlay?:ExplorerOverlay;id:string;title:string;revision:string;kind:'vector'|'raster'|'dem';role:string;minzoom:number;maxzoom:number;tileSize:number;encoding?:string;sourceLayer?:string;attribution:string;offlineAllowed:boolean;coverage?:unknown;vectorSchema?:string;outdoorContract?:string;labelSchema?:string;labelMetadata?:{name:string;description:string;vector_layers:{id:string}[]};resolutionClass?:string;nativeResolutionMetres?:number;terrainPurpose?:string};
-export type MapManifest={geography?:{initialCamera:GeographyProfile['initialCamera'];regional:GeographyProfile['regional']|null};schemaVersion:1|2;contract:'topomare.maps-2d-provider.v1'|'topomare.maps-2d-provider.v2';revision:string|number;sources:MapSource[]};
-export type MapAppearance={rockdevTrails?:boolean;parking?:boolean;overlays?:Record<string,{visible:boolean;opacity:number;categories?:string[]|undefined}>;rockTypes?:string[];basemap:'TOPOGRAPHIC'|'PLAIN';imagery:boolean;geology:boolean;roads:boolean;trails:boolean;pois:boolean;access:boolean;names?:boolean;viaFerratas?:boolean;officialRoutes?:boolean;poiCategories?:PoiCategory[];imageryOpacity?:number;geologyOpacity?:number};
-export const defaultAppearance:MapAppearance={rockdevTrails:true,parking:true,basemap:'TOPOGRAPHIC',imagery:true,geology:false,roads:true,trails:true,pois:true,access:true,names:true,viaFerratas:true,officialRoutes:true,poiCategories:['OUTDOORS','TRANSPORT','FACILITIES','FOOD','STAY','OTHER'],imageryOpacity:1,geologyOpacity:.65};
 export function readAppearance():MapAppearance{
   const result={...defaultAppearance};
   try{
@@ -58,29 +53,10 @@ export function readAppearance():MapAppearance{
   }catch{/* Use defaults when the browser preference is unavailable or corrupt. */}
   return result;
 }
-export const tileUrl=(s:MapSource,z:string|number='{z}',x:string|number='{x}',y:string|number='{y}')=>`/api/v1/explorer/tiles/${s.id}/${s.revision}/${z}/${x}/${y}`;
 export function selectedMapSources(manifest:MapManifest,a:MapAppearance){return manifest.sources.filter(s=>
   s.role==='VECTOR_BASEMAP'||Boolean(s.outdoorContract)||s.role==='TRAIL_OVERLAY'&&(a.trails||a.viaFerratas)||s.role==='AUTHORITY_ROUTES'&&a.officialRoutes!==false||
   s.role==='LIDAR_DEM'&&a.basemap==='TOPOGRAPHIC'&&s.terrainPurpose!=='ANALYSIS'&&s.resolutionClass!=='DETAIL'||s.role==='LIDAR_CONTOURS'&&a.basemap==='TOPOGRAPHIC'||
   s.role==='IMAGERY_BASEMAP'&&a.imagery||s.role==='GEOLOGY_OVERLAY'&&a.geology||s.role==='THEMATIC_OVERLAY'&&a.overlays?.[s.id]?.visible); }
-const world:GeoJSON.Polygon={type:'Polygon',coordinates:[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]};
-function presentationSources(manifest:MapManifest):PresentationSource[]{return manifest.sources.filter(s=>s.role!=='THEMATIC_OVERLAY').map(s=>({sourceId:s.id,sourceVersion:s.revision,
-  kind:s.kind==='dem'?'RASTER_DEM_PMTILES':s.role==='GEOLOGY_OVERLAY'?'GEOLOGY_RASTER_PMTILES':s.role==='TRAIL_OVERLAY'?'VECTOR_TRAILS_PMTILES':s.kind==='vector'?'VECTOR_PMTILES':'XYZ_RASTER',
-  role:s.role,minimumZoom:displayedMinimumZoom(s),maximumZoom:s.maxzoom,tileSize:s.tileSize,coverage:s.coverage&&typeof s.coverage==='object'&&'coordinates' in s.coverage?s.coverage as GeoJSON.Polygon|GeoJSON.MultiPolygon:world,
-  initialOpacity:s.role==='GEOLOGY_OVERLAY'?.65:1,...(s.sourceLayer?{sourceLayer:s.sourceLayer}:{}),...(s.vectorSchema?{vectorSchema:s.vectorSchema}:{}),
-  ...(s.outdoorContract?{outdoorContract:s.outdoorContract}:{}),...(s.labelSchema?{labelSchema:s.labelSchema}:{}),...(s.resolutionClass?{resolutionClass:s.resolutionClass}:{}),...(s.nativeResolutionMetres?{nativeResolutionMetres:s.nativeResolutionMetres}:{}),...(s.terrainPurpose?{terrainPurpose:s.terrainPurpose}:{})}));}
-function underlays(a:MapAppearance){return [{id:'lneg-geological-sheets',visible:a.geology,opacity:a.geologyOpacity??.65},{id:'ortofotos',visible:a.imagery,opacity:a.imageryOpacity??1}];}
-export function explorerStyle(manifest:MapManifest,a:MapAppearance):StyleSpecification{
-  const sources=presentationSources(manifest),byId=new Map(manifest.sources.map(s=>[s.id,s])),presentation=twoDPresentation(sources,a.basemap,underlays(a),a.trails,a.viaFerratas??a.trails);
-  for(const source of sources){const metadata=byId.get(source.sourceId)?.labelMetadata;if(metadata)rememberOsmLabelCapabilities(source,metadata);}
-  const overlays=[...presentation.overlaySourceIds,...(a.officialRoutes!==false?sources.filter(s=>s.role==='AUTHORITY_ROUTES').map(s=>s.sourceId):[])];
-  return buildCatalogStyle({sources},sources.find(s=>s.role==='VECTOR_BASEMAP'&&!s.outdoorContract)?.sourceId,overlays,{
-    glyphs:`${location.origin}/map-assets/fonts/{fontstack}/{range}.pbf`,
-    source:descriptor=>{const s=byId.get(descriptor.sourceId)!,bounds=geometryBounds(s.coverage);
-      const common={tiles:[presentationTileUrl(window.location.origin+tileUrl(s),isDisplayTerrain(s)?'display-terrain':s.kind==='vector'?'vector':'raster')],minzoom:displayedMinimumZoom(s),maxzoom:s.maxzoom,attribution:s.attribution,...(bounds?{bounds}:{})};
-      return s.kind==='vector'?{...common,type:'vector'}:s.kind==='raster'?{...common,type:'raster',tileSize:s.tileSize}:{...common,type:'raster-dem',tileSize:s.tileSize,encoding:s.encoding==='terrarium'?'terrarium':'mapbox'};
-    }},{...DEFAULT_MAP_ANNOTATIONS,namesEnabled:a.names!==false,roadsEnabled:a.roads,trailsEnabled:a.trails,viaFerratasEnabled:a.viaFerratas??a.trails,poisEnabled:a.pois,poiCategories:a.poiCategories??defaultAppearance.poiCategories!},presentation.hillshadeEnabled);
-}
 export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true):GeoJSON.FeatureCollection{
   const places=hierarchyPlaces(items),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(place.kind as MapMarkerKey,place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
@@ -112,7 +88,7 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,highlightedPl
   const renderRevision=useMemo(()=>({appearance,retry:thematic.retry,trails:authored.features}),[appearance,thematic.retry,authored.features]);
   const features=useMemo(()=>{return explorerFeatures(items,appearance.access,6,selected?.id);},[items,appearance.access,selected?.id]);
   const featuresAt=useCallback((zoom:number,bounds:{west:number;south:number;east:number;north:number})=>{return explorerFeatures(items,appearance.access,zoom,selected?.id,bounds);},[items,appearance.access,selected?.id]);
-  const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?.sources.filter(s=>s.id==='ortofotos'||s.id==='lneg-geological-sheets').map(s=>({id:s.id,tiles:presentationTileUrl(window.location.origin+tileUrl(s),'raster'),minimumZoom:displayedMinimumZoom(s),maximumZoom:s.maxzoom,availability:'READY',delivery:'IMMUTABLE',sources:[{attribution:s.attribution}]}))??[];
+  const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?explorerRasters(manifest):[];
   const places=useMemo(()=>hierarchyPlaces(items),[items]);
   const containerContext=useMemo(()=>hierarchyContext(places,selected?.id,new Set(places.map(p=>p.placeId)),mapZoom,
     hierarchyViewport),[places,selected?.id,mapZoom,hierarchyViewport]);

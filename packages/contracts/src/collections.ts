@@ -165,7 +165,14 @@ export type CollectionEditionManifest={schemaVersion:1;contract:'rockdb.collecti
   chunks:CollectionChunk[];itemCount:number;problemCount:number;matches:Array<{problemId:string;approachIds:string[]}>;
   coverageParts:Array<[number,number,number,number]>;media:Array<{sha256:string;byteSize:number;mimeType:string}>;byteSize:number};
 export type CollectionEdition={id:string;collectionId:string;state:'QUEUED'|'BUILDING'|'READY'|'FAILED'|'CANCELLED';progress:number;error:string|null;createdAt:string;manifest:CollectionEditionManifest|null};
-export type GuidebookJob={id:string;editionId:string;format:'A4'|'A5'|'BOTH';language:'en'|'pt';state:CollectionEdition['state'];progress:number;error:string|null;createdAt:string};
+export type GuidebookMapStyle='VECTOR'|'IMAGERY';
+/** One map drawn from RockDB's own style for a printed guidebook. */
+export type GuidebookMapRender={bounds:[number,number,number,number];width:number;height:number;pixelRatio:number;padding:number;mapStyle:GuidebookMapStyle;manifest:unknown;timeoutMs:number;
+ colors?:{REGION:string;AREA:string;SECTOR:string};
+ footprints:{id:string;name:string;kind:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon;active:boolean;faded:boolean}[];
+ lines:{id:string;name:string;coordinates:[number,number][];connectorRanges:unknown;preferred:boolean}[];
+ parkings:{name:string;coordinate:[number,number]}[];markers:{label?:string;coordinate:[number,number]}[]};
+export type GuidebookJob={id:string;editionId:string;format:'A4'|'A5'|'BOTH';mapStyle:GuidebookMapStyle;language:'en'|'pt';state:CollectionEdition['state'];progress:number;error:string|null;createdAt:string};
 /** Separate places stay separate: never download the rectangle between distant selections. */
 export function collectionCoverage(index:CollectionIndex,places:string[]):Array<[number,number,number,number]>{
   const bounds=(geometry:unknown):[number,number,number,number]|null=>{

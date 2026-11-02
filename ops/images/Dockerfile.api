@@ -16,8 +16,10 @@ COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci
 COPY packages/contracts packages/contracts
 COPY services/api services/api
+COPY apps/catalog-web apps/catalog-web
 RUN npm --workspace @topomare/rockdb-contracts run build \
- && npm --workspace @topomare/rockdb-api run build
+ && npm --workspace @topomare/rockdb-api run build \
+ && (cd apps/catalog-web && npx vite build --config vite.guidebook-map.config.ts)
 
 FROM ${ROCKDB_NODE_BUILD_IMAGE} AS production-dependencies
 WORKDIR /workspace
@@ -57,6 +59,7 @@ COPY --from=build --chown=0:0 /workspace/packages/contracts/dist ./packages/cont
 COPY --from=build --chown=0:0 /workspace/services/api/package.json ./services/api/package.json
 COPY --from=build --chown=0:0 /workspace/services/api/dist ./services/api/dist
 COPY --from=build --chown=0:0 /workspace/services/api/assets ./services/api/assets
+COPY --from=build --chown=0:0 /workspace/services/api/guidebook-map ./services/api/guidebook-map
 COPY ops/images/secret-env-entrypoint.sh /usr/local/bin/rockdb-secret-env
 RUN chmod 0555 /usr/local/bin/rockdb-secret-env
 USER 62006:62006
