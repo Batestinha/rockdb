@@ -5,7 +5,7 @@ const shell=createOfflineShell({assets:ASSETS,cacheName:SHELL,retainedCachePrefi
   canPrepareBackground:async()=>(await self.clients.matchAll({type:'window',includeUncontrolled:true}))
     .some(client=>client.visibilityState==='visible'&&client.url.startsWith(self.registration.scope))});
 self.addEventListener('install',event=>event.waitUntil(shell.install().then(()=>self.skipWaiting())));
-self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+self.addEventListener('activate',event=>event.waitUntil(self.clients.claim().then(()=>shell.cleanup())));
 self.addEventListener('message',event=>{if(!event.source?.id)return;
   if(event.data?.type==='ROCKEXPLORER_SHELL_BUSY')shell.pause(Number(event.data.milliseconds)||0);
   if(event.data?.type==='ROCKEXPLORER_PREPARE_SHELL')event.waitUntil((event.data.explicit?shell.prepare():shell.prepareBackground()).then(()=>event.ports[0]?.postMessage({ready:true}),()=>event.ports[0]?.postMessage({ready:false})));
