@@ -13,7 +13,7 @@ export default defineConfig({
     await walk('');const html=await readFile(join(root,'index.html'),'utf8'),helper=await readFile('../../node_modules/@topomare/rockexplorer/dist/map/offline-shell.js'),version=createHash('sha256').update(html).update(helper).digest('hex').slice(0,16);
     const core=coreOfflineAssets(JSON.parse(await readFile(join(root,'.vite/manifest.json'),'utf8')));
     const module='offline-shell-'+version+'.js';await writeFile(join(root,module),helper);
-    const assets=paths.map(url=>({url,core:core.has(url.replace(/^\//u,''))||/display-terrain-worker-/.test(url)}));
+    const assets:{url:string;revision?:string;core:boolean}[]=await Promise.all(paths.map(async url=>({url,revision:createHash('sha256').update(await readFile(join(root,url))).digest('hex').slice(0,16),core:core.has(url.replace(/^\//u,''))||/display-terrain-worker-/.test(url)})));
     assets.push({url:'/'+module,core:true},{url:'/',core:true});
     const source=await readFile('public/service-worker.js','utf8');await writeFile(join(root,'service-worker.js'),source.replace('__BUILD__',version).replace('__ASSETS__',JSON.stringify(assets)).replace('__SHELL_MODULE__',module));
   }}],
