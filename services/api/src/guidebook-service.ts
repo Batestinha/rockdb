@@ -3,7 +3,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {Browser} from 'playwright-core';
 import {openGuidebookBrowser} from './guidebook-browser.js';
-import {guidebookImage} from './guidebook-images.js';
+import {guidebookImage,withViewerSafeJpegColor} from './guidebook-images.js';
 import {z} from 'zod';
 import {CollectionIndex,type GuidebookJob,type CollectionEditionManifest} from '@topomare/rockdb-contracts';
 import {CollectionService} from './collection-service.js';
@@ -58,7 +58,7 @@ export async function renderGuidebook(browser:Browser,html:string,format:'A4'|'A
    source.remove();for(const ref of document.querySelectorAll<HTMLElement>('.page-ref')){const target=document.getElementById(ref.dataset.target??'');ref.dataset.page=target?.closest<HTMLElement>('.page')?.dataset.number??'—';}
    return count;
   },{title,continued});
-  const bytes=await page.pdf({format,preferCSSPageSize:true,printBackground:true,tagged:true,outline:true});return {bytes,pages};
+  const bytes=withViewerSafeJpegColor(await page.pdf({format,preferCSSPageSize:true,printBackground:true,tagged:true,outline:true}));return {bytes,pages};
  }finally{await context.close().catch(()=>{});}
 }
 export class GuidebookService{
