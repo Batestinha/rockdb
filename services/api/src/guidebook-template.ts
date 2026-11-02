@@ -56,7 +56,7 @@ export const GUIDEBOOK_MEDIA_ORIGIN='https://guidebook-media.invalid/';
 const pointOf=(item:ExplorerItemV1):[number,number]|null=>{const c=coordinate(item);return c&&Number.isFinite(c[0])&&Number.isFinite(c[1])?[c[0]!,c[1]!]:null;};
 const approachLines=(item:ExplorerItemV1):[number,number][][]=>{const g=object(item.geometry),lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
  return (Array.isArray(lines)?lines:[]).map(line=>(Array.isArray(line)?line:[]).flatMap((p:unknown)=>Array.isArray(p)&&p.length>=2&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1]))?[[Number(p[0]),Number(p[1])] as [number,number]]:[])).filter(line=>line.length>1);};
-const extentOf=(item:ExplorerItemV1)=>{const e=object(item.extent);return e.type==='Polygon'||e.type==='MultiPolygon'?e as unknown as GeoJSON.Polygon|GeoJSON.MultiPolygon:undefined;};
+const extentOf=(item:ExplorerItemV1)=>{const e=object(item.extent);return e.type==='Polygon'||e.type==='MultiPolygon'?e as unknown as GuideMapPlan['footprints'][number]['geometry']:undefined;};
 function walk(value:unknown,visit:(point:[number,number])=>void){if(!Array.isArray(value))return;if(typeof value[0]==='number'){visit([Number(value[0]),Number(value[1])]);return;}for(const child of value)walk(child,visit);}
 /** Which maps a guidebook carries: one per opened sector and one per larger selected place. A map's
  * frame covers everything it shows, the same rule as opening that sector in the app. */
