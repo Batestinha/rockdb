@@ -5,7 +5,7 @@ import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 describe('offline coverage',()=>{
   it('downloads trail tiles only where their layers are displayed, preserving coarse basemap coverage',()=>{
     const bounds:[number,number,number,number]=[-9.1,38.43,-9.08,38.45];
-    for(const source of [{id:'portugal-outdoor-detail',role:'OUTDOOR_DETAIL',minzoom:0,expected:10},{id:'portugal-trails',role:'TRAIL_OVERLAY',minzoom:0,expected:9},{id:'authority-routes-icnf',role:'AUTHORITY_ROUTES',minzoom:6,expected:9}]){
+    for(const source of [{id:'portugal-outdoor-detail',role:'OUTDOOR_DETAIL',minzoom:0,expected:10},{id:'portugal-trails',role:'TRAIL_OVERLAY',minzoom:0,expected:10},{id:'authority-routes-icnf',role:'AUTHORITY_ROUTES',minzoom:6,expected:10}]){
       const tiles=planTiles(bounds,displayedMinimumZoom(source),12);expect(tiles.length).toBeGreaterThan(0);expect(Math.min(...tiles.map(t=>t.z))).toBe(source.expected);
     }
     expect(planTiles(bounds,displayedMinimumZoom({id:'portugal-vector',role:'BASEMAP',minzoom:0}),12).some(t=>t.z===0)).toBe(true);
