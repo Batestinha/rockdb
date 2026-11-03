@@ -10,13 +10,14 @@ import {defaultAppearance,explorerRasters,explorerStyle,presentationSources,tile
 export {defaultAppearance,explorerStyle,tileUrl};export type {MapAppearance,MapManifest,MapSource};
 import {updateThematicLayers} from '@topomare/rockexplorer/map/map-thematic-layers';
 import {useExplorerLayers} from './useExplorerLayers.js';
+import {ROCK_TYPE_LEAVES} from '@topomare/rockexplorer/map/rock-types';
 import {z} from 'zod';
 import {mapHitBounds,type MapHit,type MapHitCollection} from '@topomare/rockexplorer/map/map-hits';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {StyleSpecification} from 'maplibre-gl';
 import type {GeographyProfile,ExplorerParking,ExplorerTrail,ExplorerOverlay,NavigationDataset,ExplorerItemV1} from '@topomare/rockdb-contracts';
-import {PlaceSymbol,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,CoordinateDetailsPanel,type GeographicEntry,type RoutePickTarget} from '@topomare/rockexplorer';
+import {LegendToggleRow,OfficialRouteSwatch,RockTypeTree,PlaceSymbol,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,CoordinateDetailsPanel,type GeographicEntry,type RoutePickTarget} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
 import {mapMarkerImageId,lifecyclePresentation,type MapMarkerKey} from '@topomare/rockexplorer/map/presentation-registry';
 import type {MapSource as PresentationSource,PlaceLifecycle,PoiCategory} from '@topomare/rockexplorer/map/presentation-types';
@@ -29,7 +30,7 @@ import {updateRasterLayers} from '@topomare/rockexplorer/map/map-raster-layers';
 import {useMapLocation} from '@topomare/rockexplorer/map/use-map-location';
 import {useExplorerNavigation} from '@topomare/rockexplorer/map/use-explorer-navigation';
 import '@topomare/rockexplorer/styles.css';
-import {Alert,Button,Radio,Slider,Switch,Typography} from 'antd';
+import {Alert,Button,Segmented,Slider,Switch,Typography} from 'antd';
 import {t} from './i18n.js';
 import {createExplorerNavigationProvider,inspectionProvider,loadToolCapabilities} from './explorer-tools.js';
 import {loadFerrostar} from './ferrostar-loader.js';
@@ -49,6 +50,7 @@ export function readAppearance():MapAppearance{
     }
     const overlays=z.record(z.object({visible:z.boolean(),opacity:z.number().min(0).max(1),categories:z.array(z.string().max(100)).max(100).optional()}).strip()).refine(o=>Object.keys(o).length<=200).safeParse(value.overlays);if(overlays.success)result.overlays=overlays.data;
     const rockTypes=z.array(z.string().max(100)).max(96).safeParse(value.rockTypes);if(rockTypes.success)result.rockTypes=rockTypes.data;
+    for(const key of ['geologyRockTypes','icnfDatasets','hiddenKinds'] as const){const list=z.array(z.string().max(100)).max(96).safeParse(value[key]);if(list.success)result[key]=list.data;}
     if(Array.isArray(value.poiCategories))result.poiCategories=defaultAppearance.poiCategories!.filter(c=>(value.poiCategories as unknown[]).includes(c));
   }catch{/* Use defaults when the browser preference is unavailable or corrupt. */}
   return result;
@@ -57,6 +59,7 @@ export function selectedMapSources(manifest:MapManifest,a:MapAppearance){return 
   s.role==='VECTOR_BASEMAP'||Boolean(s.outdoorContract)||s.role==='TRAIL_OVERLAY'&&(a.trails||a.viaFerratas)||s.role==='AUTHORITY_ROUTES'&&a.officialRoutes!==false||
   s.role==='LIDAR_DEM'&&a.basemap==='TOPOGRAPHIC'&&s.terrainPurpose!=='ANALYSIS'&&s.resolutionClass!=='DETAIL'||s.role==='LIDAR_CONTOURS'&&a.basemap==='TOPOGRAPHIC'||
   s.role==='IMAGERY_BASEMAP'&&a.imagery||s.role==='GEOLOGY_OVERLAY'&&a.geology||s.role==='THEMATIC_OVERLAY'&&a.overlays?.[s.id]?.visible); }
+const EMPTY_KINDS:readonly string[]=[];
 export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true):GeoJSON.FeatureCollection{
   const places=hierarchyPlaces(items),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(place.kind as MapMarkerKey,place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
@@ -86,10 +89,11 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,highlightedPl
   const styleKey=JSON.stringify([appearance.basemap,appearance.roads,appearance.trails,appearance.viaFerratas,appearance.officialRoutes,appearance.names,appearance.pois,appearance.poiCategories]);
   const style=useMemo(()=>manifest?explorerStyle(manifest,appearance):buildCatalogStyle(undefined,undefined,[],{source:()=>{throw Error('No sources');}}),[manifest,styleKey]);
   const renderRevision=useMemo(()=>({appearance,retry:thematic.retry,trails:authored.features}),[appearance,thematic.retry,authored.features]);
-  const features=useMemo(()=>{return explorerFeatures(items,appearance.access,6,selected?.id);},[items,appearance.access,selected?.id]);
-  const featuresAt=useCallback((zoom:number,bounds:{west:number;south:number;east:number;north:number})=>{return explorerFeatures(items,appearance.access,zoom,selected?.id,bounds);},[items,appearance.access,selected?.id]);
-  const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?explorerRasters(manifest):[];
-  const places=useMemo(()=>hierarchyPlaces(items),[items]);
+  const shownItems=useMemo(()=>appearance.hiddenKinds?.length?items.filter(item=>!appearance.hiddenKinds!.includes(item.kind)):items,[items,appearance.hiddenKinds]);
+  const features=useMemo(()=>{return explorerFeatures(shownItems,appearance.access,6,selected?.id);},[shownItems,appearance.access,selected?.id]);
+  const featuresAt=useCallback((zoom:number,bounds:{west:number;south:number;east:number;north:number})=>{return explorerFeatures(shownItems,appearance.access,zoom,selected?.id,bounds);},[shownItems,appearance.access,selected?.id]);
+  const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?explorerRasters(manifest,!offline,appearance.geologyRockTypes&&appearance.geologyRockTypes.length<ROCK_TYPE_LEAVES.length?appearance.geologyRockTypes:undefined):[];
+  const places=useMemo(()=>hierarchyPlaces(shownItems),[shownItems]);
   const containerContext=useMemo(()=>hierarchyContext(places,selected?.id,new Set(places.map(p=>p.placeId)),mapZoom,
     hierarchyViewport),[places,selected?.id,mapZoom,hierarchyViewport]);
   const footprints=containerContext.footprints;
@@ -107,17 +111,24 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,highlightedPl
   const highlightHit=useCallback((hit:MapHit|undefined)=>{setHighlight(hit?.geometry);setHighlightKind(hit?.kind==='PLACE'?hit.objectType:undefined);},[]);
   const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'||(hit.kind==='PARKING'||hit.kind==='APPROACH')&&accessRecords.some(item=>item.id===hit.id)){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlightKind(undefined);setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
   const patch=(p:Partial<MapAppearance>)=>onAppearance({...appearance,...p});
+  const placeKinds=(['BOULDER','SECTOR','AREA','REGION'] as const),hiddenKinds=appearance.hiddenKinds??EMPTY_KINDS;
   const tools=<><MapControls toolbar={<MapToolbar routeAvailable={routeAvailable} active={[...(routeOpen?['route' as const]:[]),...(measuring?['measure' as const]:[]),...(inspecting?['inspect' as const]:[])]}
     onTool={tool=>{if(tool==='route'){setRouteOpen(v=>!v);setMeasuring(false);setInspecting(false);setLayersOpen(false);setLegendOpen(false);return;}
       setRouteOpen(false);setRoutePick(undefined);if(tool==='measure'){setInspecting(false);if(!measuring)setPoints([]);setMeasuring(v=>!v);}else{setMeasuring(false);setInspecting(v=>!v);}}}/>}
-    legend={<MapLegend open={legendOpen} onOpenChange={open=>{setLegendOpen(open);if(open){setLayersOpen(false);setRouteOpen(false);}}} content={{trailsToggle:{checked:appearance.trails,onChange:trails=>patch({trails})},roadsToggle:{checked:appearance.roads,onChange:roads=>patch({roads})},objects:<>{['REGION','AREA','SECTOR','BOULDER'].filter(kind=>items.some(i=>i.kind===kind)).map(kind=><span className="legend-row" key={kind}><PlaceSymbol kind={kind as 'REGION'|'AREA'|'SECTOR'|'BOULDER'} badge={false}/>{t(kind.charAt(0)+kind.slice(1).toLowerCase())}{kind in containerColors?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:containerColors[kind as keyof typeof containerColors]}}/>:null}</span>)}<p>{t('Opening a container reveals its immediate children. Neighboring containers remain available at each level.')}</p></>,approaches:appearance.access,osmTrails:appearance.trails,rockdevTrails:appearance.rockdevTrails!==false,roads:appearance.roads,viaFerratas:appearance.viaFerratas??appearance.trails,officialRoutes:appearance.officialRoutes!==false,outdoor:sources.some(s=>s.outdoorContract),pois:appearance.pois,rasters:[]}}/>}
+    legend={<MapLegend open={legendOpen} onOpenChange={open=>{setLegendOpen(open);if(open){setLayersOpen(false);setRouteOpen(false);}}} content={{trailsToggle:{checked:appearance.trails,onChange:trails=>patch({trails})},roadsToggle:{checked:appearance.roads,onChange:roads=>patch({roads})},groups:[{key:'places',title:'Places',toggle:{checked:placeKinds.some(kind=>!hiddenKinds.includes(kind)),onChange:on=>patch({hiddenKinds:on?[]:[...placeKinds]})},body:<>
+      <Typography.Paragraph type="secondary">{t('Boulders and the sectors, areas and regions that organise them.')}</Typography.Paragraph>
+      {placeKinds.map(kind=><LegendToggleRow key={kind} symbol={<><PlaceSymbol kind={kind} badge={false}/>{kind in containerColors?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:containerColors[kind as keyof typeof containerColors]}}/>:null}</>} label={t(kind.charAt(0)+kind.slice(1).toLowerCase())} checked={!hiddenKinds.includes(kind)} onChange={on=>patch({hiddenKinds:on?hiddenKinds.filter(value=>value!==kind):[...hiddenKinds,kind]})}/>)}
+      <details><summary>{t('Container marker behavior')}</summary><p>{t('Opening a container reveals its immediate children. Neighboring containers remain available at each level.')}</p></details></>}],approaches:appearance.access,osmTrails:appearance.trails,rockdevTrails:appearance.rockdevTrails!==false,roads:appearance.roads,viaFerratas:appearance.viaFerratas??appearance.trails,officialRoutes:appearance.officialRoutes!==false,outdoor:sources.some(s=>s.outdoorContract),pois:appearance.pois,rasters:[]}}/>}
     layers={<MapLayers controls={{open:layersOpen,onOpenChange:open=>{setLayersOpen(open);if(open){setLegendOpen(false);setRouteOpen(false);}},
-      view:<Radio.Group value={appearance.basemap} onChange={e=>patch({basemap:e.target.value})} options={[{value:'TOPOGRAPHIC',label:t('Topographic')},{value:'PLAIN',label:t('Plain')}]}/>,
+      view:<Segmented block aria-label={t('Basemap')} value={appearance.basemap} onChange={basemap=>patch({basemap:basemap as MapAppearance['basemap']})} options={[{value:'TOPOGRAPHIC',label:t('Topographic')},{value:'PLAIN',label:t('Plain')}]}/>,
       namesEnabled:appearance.names!==false,onNamesEnabled:names=>patch({names}),roadsEnabled:appearance.roads,roadsAvailable:true,onRoadsEnabled:roads=>patch({roads}),
       trailsEnabled:appearance.trails,trailsAvailable:true,onTrailsEnabled:trails=>patch({trails}),viaFerratasEnabled:appearance.viaFerratas??appearance.trails,onViaFerratasEnabled:viaFerratas=>patch({viaFerratas}),
-      officialRoutes:<><div className="map-tool-toggle"><Typography.Text>{t('Trails · Rockdev')}</Typography.Text><Switch aria-label={t('Show Rockdev trails')} checked={appearance.rockdevTrails!==false} onChange={rockdevTrails=>patch({rockdevTrails})}/></div><div className="map-tool-toggle"><Typography.Text>{t('Official routes')}</Typography.Text><Switch aria-label={t('Official routes')} checked={appearance.officialRoutes!==false} onChange={officialRoutes=>patch({officialRoutes})}/></div></>,
+      officialRoutes:<><div className="map-tool-toggle"><Typography.Text>{t('Trails · Rockdev')}</Typography.Text><Switch size="small" aria-label={t('Show Rockdev trails')} checked={appearance.rockdevTrails!==false} onChange={rockdevTrails=>patch({rockdevTrails})}/></div><div className="map-tool-toggle"><Typography.Text><OfficialRouteSwatch/>{t('Official routes')}</Typography.Text><Switch size="small" aria-label={t('Official routes')} checked={appearance.officialRoutes!==false} onChange={officialRoutes=>patch({officialRoutes})}/></div></>,
       poisEnabled:appearance.pois,poisAvailable:true,onPoisEnabled:pois=>patch({pois}),poiCategories:appearance.poiCategories??defaultAppearance.poiCategories!,onPoiCategoryChange:(category,enabled)=>patch({poiCategories:enabled?[...new Set([...(appearance.poiCategories??defaultAppearance.poiCategories!),category])]:(appearance.poiCategories??defaultAppearance.poiCategories!).filter(c=>c!==category)}),
-      parkingEnabled:appearance.parking!==false,onParkingEnabled:parking=>patch({parking}),approachesEnabled:appearance.access,onApproachesEnabled:access=>patch({access}),datasets:thematic.panel,rasters:<>{([{key:'imagery',opacity:'imageryOpacity',label:'Imagery'},{key:'geology',opacity:'geologyOpacity',label:'Geology'}] as const).map(({key,opacity,label})=><section key={key}><div className="map-tool-toggle"><Typography.Text>{t(label)}</Typography.Text><Switch aria-label={t(label)} checked={appearance[key]} onChange={value=>patch({[key]:value})}/></div>{appearance[key]?<Slider ariaLabelForHandle={t(label+' opacity')} value={Math.round((appearance[opacity]??(key==='imagery'?1:.65))*100)} onChange={v=>patch({[opacity]:v/100})}/>:null}</section>)}</>,credits:<small>{[...new Set(selectedMapSources(manifest??{schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:'',sources:[]},appearance).map(s=>s.attribution))].join(' · ')}</small>}}/>}/>
+      parkingEnabled:appearance.parking!==false,onParkingEnabled:parking=>patch({parking}),approachesEnabled:appearance.access,onApproachesEnabled:access=>patch({access}),datasets:thematic.panel,rasters:<>{([{key:'geology',opacity:'geologyOpacity',id:'lneg-geological-sheets',label:'LNEG · Cartas geológicas'},{key:'imagery',opacity:'imageryOpacity',id:'ortofotos',label:'Orthophotos'}] as const).map(({key,opacity,id,label})=><section key={key} className="raster-layer-row"><div className="map-tool-toggle"><Typography.Text strong>{key==='geology'?manifest?.sources.find(s=>s.id===id)?.title??t(label):t(label)}</Typography.Text><Switch size="small" aria-label={t('Show {layer}',{layer:t(label)})} checked={appearance[key]} onChange={value=>patch({[key]:value})}/></div>
+        {key==='geology'&&appearance.geology&&!offline?<div className="geology-rock-toggles"><Typography.Text strong>{t('Rock types')}</Typography.Text>
+          <RockTypeTree selection={appearance.geologyRockTypes??ROCK_TYPE_LEAVES.map(leaf=>leaf.id)} onChange={geologyRockTypes=>patch({geologyRockTypes})} note={'Turning off a type removes its units from the map. Units with mixed rocks stay while any of their types is on.'}/></div>:null}
+        {appearance[key]?<Slider ariaLabelForHandle={t(label+' opacity')} value={Math.round((appearance[opacity]??(key==='imagery'?1:.65))*100)} onChange={v=>patch({[opacity]:v/100})}/>:null}</section>)}</>,credits:<small>{[...new Set(selectedMapSources(manifest??{schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:'',sources:[]},appearance).map(s=>s.attribution))].join(' · ')}</small>}}/>}/>
     <NavigationPanel navigation={navigation} searchSelection={geographicSelection} open={routeOpen} onOpenChange={setRouteOpen} picking={routePick} onPick={setRoutePick}/>
     {points.length?<DistanceMeasurePanel points={points} measuring={measuring} onUndo={()=>setPoints(p=>p.slice(0,-1))} onFinish={()=>setMeasuring(false)} onClear={()=>{setPoints([]);setMeasuring(false);}}/>:null}
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
