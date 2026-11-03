@@ -24,7 +24,7 @@ export const ProjectionNodeV1Schema=z.object({
   geometry:SpatialGeometryV1Schema.nullable(),extent:DisplayExtentV1Schema.nullable(),
   revision:z.number().int().positive().safe(),updatedAt:z.string().datetime({offset:true}),
   details:z.record(z.unknown()),media:z.array(ProjectionMediaV1Schema).max(1000),
-  provenance:z.object({source:z.string().max(100),scannerDerived:z.boolean()}).strict(),
+  provenance:z.object({source:z.string().max(100),scannerDerived:z.boolean(),humanEdited:z.boolean().optional()}).strict(),
 }).strict();
 export const RockdevCatalogProjectionV1Schema=z.object({
   schemaVersion:z.literal(1),contract:z.literal(ROCKDEV_CATALOG_PROJECTION_V1),

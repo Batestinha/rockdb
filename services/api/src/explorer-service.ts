@@ -37,7 +37,7 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
       'parentId',CASE WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END,
       'source','ROCKDEV','sourceId',n.source_id,'subjectId',n.id,
       'rootIds',(SELECT jsonb_agg('rockdev:'||n.source_id||':'||root) FROM unnest(n.root_ids) root),
-      'provenance',n.body->'provenance'||CASE WHEN source.provenance IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('sourceFacts',source.provenance) END) body
+      'provenance',n.body->'provenance'||jsonb_build_object('documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=n.body#>>'{details,sourceBinding,sourceId}'),'[]'::jsonb))||CASE WHEN source.provenance IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('sourceFacts',source.provenance) END) body
   FROM catalog.rockdev_explorer_nodes n
   LEFT JOIN source_subjects source ON n.body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST'
     AND n.body#>>'{details,sourceBinding,sourceId}'=source.source_id::text AND n.body#>>'{details,sourceBinding,sourceSubjectId}'=source.source_subject_id
@@ -54,7 +54,7 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
             WHERE place.source_id=source.source_id AND place.source_subject_id=source.source_subject_id AND place.region_id IS NOT NULL) END,
       'source','CLIMBING_INGEST','sourceId',source_id,'subjectId',source_subject_id,'kind',upper(subject_kind),'name',name,
       'description',coalesce(details->>'description',''),'context',false,'geometry',geometry,'extent',extent,
-      'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance))
+      'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance,'documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=source.source_id::text),'[]'::jsonb)))
   FROM source_subjects source WHERE NOT EXISTS(SELECT 1 FROM identity_aliases WHERE alias='climbing_ingest:'||source.source_id||':'||source.source_subject_id)
   UNION ALL
   -- A region Rockdev has not published on its own, shown only as the parent of source areas.
