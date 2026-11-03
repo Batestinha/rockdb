@@ -747,5 +747,7 @@
   "Portrait field guide with verified topos, maps, access details and indexes. A4 and A5 use the same frozen edition.": "Guia de campo em formato vertical com croquis verificados, mapas, acessos e índices. A4 e A5 usam a mesma edição congelada.",
   "Map style": "Estilo dos mapas",
   "Vector maps": "Mapas vetoriais",
-  "Orthophoto maps": "Mapas com ortofotos"
+  "Orthophoto maps": "Mapas com ortofotos",
+  "Update RockDB": "Atualizar o RockDB",
+  "An update is ready for this page. Finish anything unsaved, then update. Downloaded maps and saved data are kept.": "Há uma atualização pronta para esta página. Termine o que estiver por guardar e depois atualize. Os mapas descarregados e os dados guardados são mantidos."
 }
