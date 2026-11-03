@@ -18,6 +18,7 @@ export class ReviewedFactLedger {
     const payloadSha256=factDigest(payload);
     for(const fact of payload.facts){
       ReviewedFactRevisionV1Schema.parse(fact);
+      if(fact.visibility==='PRIVATE')throw new ApprovedFactDeliveryError('private_facts_removed',400);
       if(factDigest(reviewedFactHashInput(fact))!==fact.factSha256)
         throw new ApprovedFactDeliveryError('fact_hash_mismatch',400);
     }

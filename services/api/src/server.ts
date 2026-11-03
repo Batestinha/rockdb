@@ -93,7 +93,7 @@ import {CatalogPhotoReplacementError,CatalogPhotoReplacementService} from "./pho
 import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAuthenticated,type ApprovedDeliveryVerifier} from './approved-fact-delivery.js';
 import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
-import {ApprovedFactDeliveryV2Service,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
+import {ApprovedFactDeliveryV2Service,SystemFactDeliveryService,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
 import {ReviewedFactLedger} from './reviewed-fact-ledger.js';
 
 import { CatalogSearchQuerySchema, CatalogTreeQuerySchema } from "@topomare/rockdb-contracts";
@@ -195,6 +195,13 @@ export function createServer(input: {
   }
   if(input.approvedDeliveryV2){
     const delivery=new ApprovedFactDeliveryV2Service(input.writePool,input.approvedDeliveryV2.verifier,input.approvedDeliveryV2.sourceProof,input.approvedDeliveryV2.sourceCopy);
+    const systemDelivery=new SystemFactDeliveryService(input.writePool);
+    server.post('/v2/catalog/system-deliveries',async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
+        return reply.code(401).send({error:'delivery_service_required'});
+      return systemDelivery.receive(request.body);
+    });
     server.post('/v2/catalog/approved-deliveries',async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
