@@ -37,5 +37,5 @@ export function explorerStyle(manifest:MapManifest,a:MapAppearance):StyleSpecifi
 export function explorerRasters(manifest:MapManifest,online=true,rockTypes?:readonly string[]):ExplorerRasterLayer[]{return manifest.sources.filter(s=>s.id==='ortofotos'||s.id==='lneg-geological-sheets').map(s=>{
   // Online the map draws geology itself, as Rockdev does. Saved areas keep the images they downloaded.
   const vector=online&&s.id==='lneg-geological-sheets'&&s.revision.startsWith('vector-');
-  return {id:s.id,tiles:vector?presentationTileUrl(window.location.origin+tileUrl({...s,revision:s.revision.replace(/^vector-/u,'mvt-')}),'vector'):presentationTileUrl(window.location.origin+tileUrl(s),'raster'),
+  return {id:s.id,tiles:vector?presentationTileUrl(window.location.origin+tileUrl({...s,revision:s.revision.replace(/^vector-/u,'mvt2-')}),'vector'):presentationTileUrl(window.location.origin+tileUrl(s),'raster'),
     ...(vector?{vectorSourceLayer:'units',...(rockTypes?{visibleRockTypes:rockTypes}:{})}:{}),minimumZoom:displayedMinimumZoom(s),maximumZoom:s.maxzoom,availability:'READY',delivery:'IMMUTABLE',sources:[{attribution:s.attribution}]};});}
