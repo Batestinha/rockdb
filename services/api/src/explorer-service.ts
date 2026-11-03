@@ -64,6 +64,8 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
       'revision',0,'updatedAt',place.updated_at,'details','{}'::jsonb,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('source','ROCKDEV_GROUPING'))
   FROM catalog.source_area_places place WHERE place.region_id IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM catalog.rockdev_explorer_nodes node WHERE node.source_id=place.rockdev_source_id AND node.id=place.region_id)
+    -- Only for readers who can see an area inside it; otherwise it would be an empty region.
+    AND EXISTS(SELECT 1 FROM visible_facts fact WHERE fact.source_id=place.source_id AND fact.source_subject_id=place.source_subject_id)
 ), problem_parents AS (SELECT DISTINCT parent_id FROM raw_items WHERE kind='PROBLEM' AND parent_id IS NOT NULL),
 items AS (SELECT i.id,i.parent_id,i.kind,i.name,i.geometry,i.extent,
   i.body||jsonb_build_object('hasProblems',p.parent_id IS NOT NULL)
