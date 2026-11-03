@@ -24,7 +24,7 @@ export class ExplorerProvider {
   // provider. Eight slots match the geography service's render limit, so a
   // cold tile cannot hold back cached ones for long, and basemap reads keep
   // their own slots.
-  private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:8,pending:96,clients:160,bytes:12*1024**2,entries:96});
+  private readonly imageryTiles=new ExplorerTileCache({...TILE_LIMITS,active:8,pending:96,clients:160,bytes:12*1024**2,entries:96,queueMs:30000,readMs:55000});
   private mediaReads=0;
   private readonly mediaWaiters:Array<()=>void>=[];
   constructor(private readonly origin:string,private readonly token:string,private readonly media:{origin:string;token:string},private readonly pool:DatabasePool,readonly geography?:GeographyService,readonly sharedGeography?:GeographyClient){}

@@ -5,6 +5,7 @@ import {LogbookService} from './logbook-service.js';
 import type {CommunityMediaClient} from './community-media-client.js';
 import {CommunityMediaError} from './community-media-client.js';
 import {registerExplorerAssets,type ExplorerProvider} from './explorer-provider.js';
+import {GeographyProviderError} from '@topomare/geography-client';
 import {RockdevProjectionService,ProjectionError} from './rockdev-projection-service.js';
 import {ExplorerService} from './explorer-service.js';
 import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
@@ -375,6 +376,10 @@ export function createServer(input: {
 
   server.setErrorHandler((error, _request, reply) => {
     if(error instanceof ProjectionError){
+      if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','1');
+      return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});
+    }
+    if(error instanceof GeographyProviderError){
       if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','1');
       return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});
     }
