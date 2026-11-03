@@ -93,6 +93,7 @@ import {CatalogPhotoReplacementError,CatalogPhotoReplacementService} from "./pho
 import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAuthenticated,type ApprovedDeliveryVerifier} from './approved-fact-delivery.js';
 import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
+import {SourceTopoService} from './source-topos.js';
 import {ApprovedFactDeliveryV2Service,SystemFactDeliveryService,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
 import {ReviewedFactLedger} from './reviewed-fact-ledger.js';
 
@@ -173,6 +174,11 @@ export function createServer(input: {
     // Ordinary Rockdev imports share this explicitly scoped machine boundary.
     // Browser identity is never forwarded; private claims remain in Catalog.
     server.post('/v2/rockdev-projections/source-facts',{bodyLimit:8*1024**2},async(request,reply)=>{if(!authenticated(request,reply))return reply;return new ReviewedFactLedger(input.readPool).scopedFeed(request.body);});
+    server.get('/v1/rockdev-projections/source-topos',async(request,reply)=>{
+      if(!authenticated(request,reply))return reply;
+      const query=z.object({after:z.coerce.number().int().nonnegative().safe().default(0),limit:z.coerce.number().int().min(1).max(5).default(1)}).strict().parse(request.query);
+      return new SourceTopoService(input.writePool,input.readPool).feed(query.after,query.limit);
+    });
     server.get('/v1/rockdev-projections/source-facts',async(request,reply)=>{
       if(!authenticated(request,reply))return reply;
       const query=z.object({after:z.coerce.number().int().nonnegative().safe().default(0),
@@ -196,6 +202,13 @@ export function createServer(input: {
   if(input.approvedDeliveryV2){
     const delivery=new ApprovedFactDeliveryV2Service(input.writePool,input.approvedDeliveryV2.verifier,input.approvedDeliveryV2.sourceProof,input.approvedDeliveryV2.sourceCopy);
     const systemDelivery=new SystemFactDeliveryService(input.writePool);
+    const sourceTopos=new SourceTopoService(input.writePool,input.readPool);
+    server.post('/v2/catalog/source-topos',{bodyLimit:48*1024*1024},async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
+        return reply.code(401).send({error:'delivery_service_required'});
+      return sourceTopos.receive(request.body);
+    });
     server.post('/v2/catalog/system-deliveries',async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
