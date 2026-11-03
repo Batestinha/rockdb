@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {startImageryWarm,warmAreas,WARM_MARGIN_METRES} from '../src/imagery-warm.js';
+import {claimImageryWarm,startImageryWarm,warmAreas,WARM_MARGIN_METRES} from '../src/imagery-warm.js';
 
 afterEach(()=>{vi.useRealTimers();});
 
@@ -40,3 +40,20 @@ describe('startImageryWarm',()=>{
     await stop();
   });
 });
+
+describe('imagery warm claim',()=>{
+  it('does nothing on a pass the claim refuses, and warms on one it allows',async()=>{
+    vi.useFakeTimers();
+    const rpc=vi.fn(async()=>({accepted:1}));let allowed=false;
+    const stop=startImageryWarm({extents:async()=>[{kind:'BOULDER',west:-8,south:38,east:-8,north:38}],geography:{rpc} as never,onError:e=>{throw e;},
+      initialDelayMs:1000,intervalMs:10_000,claim:async()=>allowed});
+    await vi.advanceTimersByTimeAsync(1000);expect(rpc).not.toHaveBeenCalled();
+    allowed=true;await vi.advanceTimersByTimeAsync(10_000);expect(rpc).toHaveBeenCalledTimes(1);
+    await stop();
+  });
+  it('claims only when one row was updated',async()=>{
+    expect(await claimImageryWarm({query:async()=>({rowCount:1})})).toBe(true);
+    expect(await claimImageryWarm({query:async()=>({rowCount:0})})).toBe(false);
+  });
+});
+

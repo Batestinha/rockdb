@@ -28,9 +28,11 @@ export function warmAreas(places:readonly PlaceExtent[]):WarmArea[]{
 
 /** Ask the shared geography service to keep imagery for every mapped place warm. Repeats daily. */
 export function startImageryWarm(input:{extents:()=>Promise<PlaceExtent[]>;geography:Pick<GeographyClient,'rpc'>;onError:(e:unknown)=>void;
-  onRequested?:(summary:{areas:number;accepted:number})=>void;initialDelayMs?:number;intervalMs?:number}){
+  onRequested?:(summary:{areas:number;accepted:number})=>void;initialDelayMs?:number;intervalMs?:number;
+  /** Decides whether this pass may warm. Without it, every pass does. */claim?:()=>Promise<boolean>}){
   let pending:Promise<void>|undefined;
   const run=()=>{if(pending)return;pending=(async()=>{
+    if(input.claim&&!await input.claim())return;
     const areas=warmAreas(await input.extents());let accepted=0;
     for(let i=0;i<areas.length;i+=AREAS_PER_REQUEST){
       const result=await input.geography.rpc<{accepted:number}>('national.warm',[{areas:areas.slice(i,i+AREAS_PER_REQUEST)}]);accepted+=result.accepted;
@@ -41,3 +43,12 @@ export function startImageryWarm(input:{extents:()=>Promise<PlaceExtent[]>;geogr
   const timer=setInterval(run,input.intervalMs??86_400_000);timer.unref();
   return async()=>{clearTimeout(first);clearInterval(timer);await pending;};
 }
+
+/** Warming is daily, not per restart: a pass only proceeds if the last one was about a day ago and it isn't paused.
+ * The claim is recorded before the run, so several starts can't all warm, and a failed run waits for the next day. */
+export async function claimImageryWarm(pool:{query:(text:string)=>Promise<{rowCount:number|null}>}){
+  const claimed=await pool.query(`UPDATE catalog.imagery_warm_state SET last_run_at=clock_timestamp()
+    WHERE singleton AND NOT paused AND last_run_at<=clock_timestamp()-interval '23 hours 30 minutes'`);
+  return claimed.rowCount===1;
+}
+export const IMAGERY_WARM_CHECK_MS=3_600_000;
