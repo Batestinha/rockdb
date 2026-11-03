@@ -41,6 +41,17 @@ export class HttpApprovedSourceV2Verifier implements ApprovedSourceV2Verifier{
     return proof;
   }
 }
+/** Calculated positions and migrations from Climbing Ingest: no person approved these exact revisions. */
+export class SystemFactDeliveryService{
+  private readonly ledger:ReviewedFactLedger;
+  constructor(database:DatabasePool){this.ledger=new ReviewedFactLedger(database);}
+  async receive(raw:unknown){
+    const {authorizationId,payload}=ApprovedFactsDeliveryV2Schema.parse(raw);
+    if(payload.sourceSystem!=='CLIMBING_INGEST'||payload.facts.some(fact=>fact.approval.kind!=='system_derivation'))
+      throw new ApprovedFactDeliveryError('system_delivery_requires_system_derivation',400);
+    return this.ledger.receive(payload,authorizationId);
+  }
+}
 export class ApprovedFactDeliveryV2Service{
   private readonly ledger:ReviewedFactLedger;
   constructor(database:DatabasePool,private readonly verifier:ApprovedDeliveryV2Verifier,
