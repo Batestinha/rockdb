@@ -16,7 +16,7 @@ export function useExplorerLayers(manifest:MapManifest|null,appearance:MapAppear
  // The composite draws every dataset at once; a subset draws each chosen dataset with the composite's opacity.
  const shown=(l:ThematicLayer)=>l.key==='geology.rock-types'&&!offline?false:l.key==='icnf.composite'?!!compositeState?.visible&&selectedDatasets.length===datasets.length:
    composite&&l.key.startsWith('icnf.')?!!compositeState?.visible&&selectedDatasets.length<datasets.length&&selectedDatasets.includes(l.key):!!states.find(s=>s.id===l.id)?.visible;
- const native=layers.filter(shown).map(layer=>({layer,state:composite&&layer.key.startsWith('icnf.')&&compositeState?{...compositeState,id:layer.id}:states.find(s=>s.id===layer.id)!,categories:categories(layer),rockTypes:appearance.rockTypes??DEFAULT_ROCK_TYPE_SELECTION}));
+ const native=layers.filter(shown).map(layer=>({layer:composite&&layer.key.startsWith('icnf.')?{...layer,color:composite.color}:layer,state:composite&&layer.key.startsWith('icnf.')&&compositeState?{...compositeState,id:layer.id}:states.find(s=>s.id===layer.id)!,categories:categories(layer),rockTypes:appearance.rockTypes??DEFAULT_ROCK_TYPE_SELECTION}));
  const attach=useCallback((map:LibreMap)=>{const instance=new NativeThematicLayers(map,window.location.origin,layer=>layer.tiles!);renderer.current=instance;return()=>{instance.dispose();renderer.current=undefined;};},[]);
  const panel=<ThematicLayersPanel online={!offline} canAdmin={false} model={{layers,states,statuses:report.statuses,filteredEmpty:report.filteredEmpty,limited:false,
    rockTypes:{selection:appearance.rockTypes??DEFAULT_ROCK_TYPE_SELECTION,setSelection:rockTypes=>onAppearance({...appearance,rockTypes})},rockTypesOnGeologicalMap:!offline,
