@@ -1,7 +1,7 @@
 {
-  "version": "1.5.24",
-  "artifact": "rockexplorer-1.5.24-347e57b75252b5aa.tgz",
-  "sha256": "347e57b75252b5aa5f62ca18894320193524bc96b4c561969e8c51be55fa1de5",
+  "version": "1.5.25",
+  "artifact": "rockexplorer-1.5.25-5643bc127e146161.tgz",
+  "sha256": "5643bc127e146161d4e7aeab225dc6621498ff4915b563b014a03b8b2e4c57b9",
   "repository": "https://github.com/Batestinha/rockexplorer",
-  "commit": "ff42eee33477f1af0fd31739d8a16bd399fc0d9e"
+  "commit": "46f920e4323414a76cdd14bf16dd20ddf98902c4"
 }
