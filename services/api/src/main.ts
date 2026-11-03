@@ -4,7 +4,7 @@ import {GeographyClient} from '@topomare/geography-client';
 import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {ExplorerService} from './explorer-service.js';
-import {startImageryWarm} from './imagery-warm.js';
+import {IMAGERY_WARM_CHECK_MS,claimImageryWarm,startImageryWarm} from './imagery-warm.js';
 import {HttpCommunityMediaClient} from './community-media-client.js';
 import {LogbookService,startLogbookWork} from './logbook-service.js';
 import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
@@ -84,7 +84,7 @@ const stopLogbookWork=startLogbookWork(new LogbookService(writePool,communityMed
 const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>new ExplorerService(readPool).imageryExtents(),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
-  onRequested:summary=>server.log.info(summary,'Requested shared imagery warming')}):async()=>{};
+  onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(writePool)}):async()=>{};
 let shuttingDown = false;
 const shutdown = async (): Promise<void> => {
   if (shuttingDown) return;

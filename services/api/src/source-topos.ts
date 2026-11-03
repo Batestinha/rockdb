@@ -36,7 +36,7 @@ export class SourceTopoService{
   async feed(after:number,limit:number){
     const rows=(await this.read.query<{sequence:string;source_id:string;source_document_id:string;image_sha256:string;mime_type:string;width:number;height:number;
       page:number;citation:string;lines:unknown;image_bytes:Buffer}>(`SELECT sequence::text,source_id,source_document_id,image_sha256,mime_type,width,height,page,citation,lines,image_bytes
-      FROM catalog.source_topo_deliveries WHERE sequence>$1 ORDER BY sequence LIMIT $2`,[after,limit])).rows;
+      FROM catalog.source_topo_deliveries delivery WHERE delivery.sequence>$1 ORDER BY delivery.sequence LIMIT $2`,[after,limit])).rows;
     return {items:rows.map(row=>({sequence:Number(row.sequence),sourceId:row.source_id,sourceDocumentId:row.source_document_id,imageSha256:row.image_sha256,
       mimeType:row.mime_type,width:row.width,height:row.height,page:row.page,citation:row.citation,lines:row.lines,imageBase64:row.image_bytes.toString('base64')}))};
   }

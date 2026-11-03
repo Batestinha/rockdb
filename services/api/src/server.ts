@@ -95,6 +95,7 @@ import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAut
 import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
 import {SourceTopoService} from './source-topos.js';
+import {SourceLabelService} from './source-labels.js';
 import {SourceAreaPlacesService} from './source-area-places.js';
 import {ApprovedFactDeliveryV2Service,SystemFactDeliveryService,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
 import {ReviewedFactLedger} from './reviewed-fact-ledger.js';
@@ -211,6 +212,12 @@ export function createServer(input: {
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
       return sourceTopos.receive(request.body);
+    });
+    server.put('/v2/catalog/source-labels',{bodyLimit:4*1024*1024},async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
+        return reply.code(401).send({error:'delivery_service_required'});
+      return new SourceLabelService(input.writePool).receive(request.body);
     });
     server.post('/v2/catalog/system-deliveries',async(request,reply)=>{
       reply.header('cache-control','no-store');
