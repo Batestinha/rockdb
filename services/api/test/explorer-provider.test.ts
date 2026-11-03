@@ -1,3 +1,4 @@
+import {GeographyProviderError} from '@topomare/geography-client';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {createHash} from 'node:crypto';
 import {request as httpRequest} from 'node:http';
@@ -112,6 +113,16 @@ describe('concurrent explorer photo reads',()=>{
     try{
       const response=await server.inject({method:'GET',url:'/v1/explorer/tiles/ortofotos/revision/16/1/1',headers:{authorization:'Bearer fixture'}});
       expect(response.statusCode).toBe(200);expect(response.headers['x-rockdev-imagery']).toBe('partial');expect(response.headers['cache-control']).toBe('private, no-store');
+    }finally{await server.close();}
+  });
+  it.each([429,503])('answers geography service failures as retryable, not as a server error: %s',async status=>{
+    const never=vi.fn(async()=>{throw Error('Unexpected dependency call');}),pool={query:never,connect:never} as never;
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    vi.spyOn(provider,'manifest').mockRejectedValue(new GeographyProviderError('geography_provider_unavailable',status));
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:vi.fn().mockResolvedValue({catalogVisibilities:['PUBLIC']})},rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider});
+    try{const response=await server.inject({method:'GET',url:'/v1/explorer/maps',headers:{authorization:'Bearer fixture'}});
+      expect(response.statusCode).toBe(status);expect(response.json()).toEqual({error:'geography_provider_unavailable'});
+      expect(response.headers['retry-after']).toBe('1');expect(response.headers['cache-control']).toBe('no-store');
     }finally{await server.close();}
   });
   it.each([404,429,503])('preserves expected provider failures at the HTTP boundary: %s',async status=>{
