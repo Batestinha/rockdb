@@ -109,6 +109,17 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(map.provenance.documents).toBeDefined();
     expect(map.geometry).toEqual(full.geometry);expect(map.name).toBe(full.name);
   });
+  it('names a place by what is printed and never by its identifier',async()=>{
+    const p=fixture(),position=p.facts[0]!;
+    const fact=(subject:string,field:string,value:string)=>{const f=structuredClone(position);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:'boulder',observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
+    const kind=(subject:string)=>{const f=structuredClone(position);Object.assign(f,{field:'subject_relation',value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:position.sourceSubjectId},sourceSubjectId:subject,subjectKind:'boulder',observationId:subject+'-parent',revisionId:randomUUID()});seal(f);return f;};
+    p.facts.push(fact('named','name','Printed Name'),fact('source-named','source_name','Source Name'),fact('labelled','source_label','C'),kind('bare'));
+    await ledger.receive(p,randomUUID());
+    const page=await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC']);
+    const name=(subject:string)=>page.items.find(i=>i.sourceId===p.sourceId&&i.subjectId===subject)?.name;
+    expect(name('named')).toBe('Printed Name');expect(name('source-named')).toBe('Source Name');
+    expect(name('labelled')).toBe('Boulder C');expect(name('bare')).toBe('Unnamed boulder');
+  });
   it('brings a newly located place the children that appear at it, and stops at children with their own position',async()=>{
     const scope={type:'MultiPolygon' as const,coordinates:[[[[-10,38],[-9,38],[-9,39],[-10,39],[-10,38]]]]},scopeRevision=createHash('sha256').update(JSON.stringify(scope)).digest('hex');
     const p=fixture(),position=p.facts[0]!;

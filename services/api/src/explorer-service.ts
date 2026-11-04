@@ -13,7 +13,11 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     AND visibility=ANY($1::catalog.visibility[]) AND operation='upsert'
 ), source_subjects AS (
   SELECT source_system,source_id,source_subject_id,(array_agg(subject_kind ORDER BY sequence DESC))[1] subject_kind,max(sequence) revision,max(received_at) updated_at,
-    coalesce((array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='name'))[1],source_subject_id) name,
+    -- A person reads this, so never an identifier: what is printed, or what kind of thing it is.
+    coalesce((array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='name'))[1],
+      (array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='source_name'))[1],
+      initcap((array_agg(subject_kind ORDER BY sequence DESC))[1])||' '||(array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='source_label'))[1],
+      'Unnamed '||(array_agg(subject_kind ORDER BY sequence DESC))[1]) name,
     max(fact#>>'{value,targetSourceSubjectId}') FILTER(WHERE field='subject_relation' AND fact#>>'{value,relation}'='parent') parent_id,
     coalesce(jsonb_object_agg(field,fact->'value'),'{}'::jsonb) details,
     (array_agg(fact#>'{value,normalized,geometry}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN('region','area','sector','crag','wall','place') AND fact#>>'{value,role}' IN('area_reference','boundary')) AND fact#>'{value,normalized,geometry}'<>'null'::jsonb))[1] geometry,
