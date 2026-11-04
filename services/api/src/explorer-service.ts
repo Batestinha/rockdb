@@ -3,6 +3,7 @@ import type {PoolClient} from 'pg';
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
 import {approachSectorArrival,clipLineAtArrival,lineMetres,type SectorPolygon} from '@topomare/rockexplorer/map/approach-clip';
+import {sourceSubjectSql} from '@topomare/rockexplorer/source-subject';
 import type {z} from 'zod';
 type ExplorerItem=z.infer<typeof ExplorerItemV1Schema>;
 
@@ -13,23 +14,30 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     AND visibility=ANY($1::catalog.visibility[]) AND operation='upsert'
 ), source_subjects AS (
   SELECT source_system,source_id,source_subject_id,(array_agg(subject_kind ORDER BY sequence DESC))[1] subject_kind,max(sequence) revision,max(received_at) updated_at,
-    -- A person reads this, so never an identifier: what is printed, or what kind of thing it is.
-    coalesce((array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='name'))[1],
-      (array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='source_name'))[1],
-      initcap((array_agg(subject_kind ORDER BY sequence DESC))[1])||' '||(array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='source_label'))[1],
-      'Unnamed '||(array_agg(subject_kind ORDER BY sequence DESC))[1]) name,
-    max(fact#>>'{value,targetSourceSubjectId}') FILTER(WHERE field='subject_relation' AND fact#>>'{value,relation}'='parent') parent_id,
+    -- Rockexplorer's rule, which Rockdev also follows: a person reads the name, so never an identifier.
+    ${sourceSubjectSql.name} name,
+    ${sourceSubjectSql.parentId} parent_id,
     coalesce(jsonb_object_agg(field,fact->'value'),'{}'::jsonb) details,
-    (array_agg(fact#>'{value,normalized,geometry}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN('region','area','sector','crag','wall','place') AND fact#>>'{value,role}' IN('area_reference','boundary')) AND fact#>'{value,normalized,geometry}'<>'null'::jsonb))[1] geometry,
-    (array_agg(fact#>'{value,extent}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>'{value,extent}'<>'null'::jsonb))[1] extent,
+    ${sourceSubjectSql.position} geometry,
+    ${sourceSubjectSql.footprint} extent,
     jsonb_agg(jsonb_build_object('revisionId',revision_id,'field',field,'value',fact->'value','citation',fact->'citation','derivation',fact->'derivation','visibility',visibility)) provenance
   FROM visible_facts GROUP BY source_system,source_id,source_subject_id
-), identity_aliases AS (
+), published AS (
   SELECT 'climbing_ingest:'||(body#>>'{details,sourceBinding,sourceId}')||':'||(body#>>'{details,sourceBinding,sourceSubjectId}') alias,
     min('rockdev:'||source_id||':'||id) canonical_id
   FROM catalog.rockdev_explorer_nodes
   WHERE body#>>'{details,sourceBinding,schemaVersion}'='1' AND body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST'
   GROUP BY body#>>'{details,sourceBinding,sourceId}',body#>>'{details,sourceBinding,sourceSubjectId}' HAVING count(*)=1
+), same_region AS (
+  -- Sources that name one region share it. This works anywhere, so it can't rely on Rockdev.
+  SELECT 'climbing_ingest:'||source_id||':'||source_subject_id alias,
+    min('climbing_ingest:'||source_id||':'||source_subject_id) OVER (PARTITION BY lower(name)) canonical_id
+  FROM source_subjects WHERE subject_kind='region'
+), identity_aliases AS (
+  SELECT alias,canonical_id FROM published
+  UNION ALL
+  SELECT region.alias,coalesce(first.canonical_id,region.canonical_id) FROM same_region region LEFT JOIN published first ON first.alias=region.canonical_id
+  WHERE region.alias<>region.canonical_id AND NOT EXISTS(SELECT 1 FROM published own WHERE own.alias=region.alias)
   UNION ALL
   -- Separate files of one guide state one area: show it once, under the first file.
   SELECT 'climbing_ingest:'||source_id||':'||source_subject_id,'climbing_ingest:'||same_as_source_id||':'||same_as_subject_id
