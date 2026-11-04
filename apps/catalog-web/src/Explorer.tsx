@@ -2,9 +2,9 @@ import {placeCredits} from './placeCredits.js';
 import {readProblemFilter,saveProblemFilter,bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
 import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplorerRelated} from './ExplorerDetails.js';
 import {getPreferences} from './workspace-preferences.js';
-import {useGeographicSearch} from './explorer-tools.js';
+import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -155,7 +155,10 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const panelBack=panelStack.length?{label:panelStack.at(-1)?.search?t('Back to results'):t('Previous object'),onBack:backPanel}:undefined;
 
   const setMobile=(view:'MAP'|'LIST')=>patch({view:view==='MAP'?'map':'list'});
-  const geography=useGeographicSearch(input,offline,refresh,offlineSnapshot?.geographyRegions??offlineSnapshot?.geography);
+  const savedRegions=offlineSnapshot?.geographyRegions??offlineSnapshot?.geography;
+  const geographySource=useMemo<GeographicSearchSource>(()=>({...geographicSearchSource,regions:()=>Array.isArray(savedRegions)?savedRegions:savedRegions?[savedRegions]:[]}),[savedRegions]);
+  // The map centre when the query changes ranks nearby places first, as in Rockdev.
+  const geography=useGeographicSearch(geographySource,{q:input,offline,refresh,...(camera.current?{proximity:{longitude:camera.current.lng,latitude:camera.current.lat}}:{})});
   useEffect(()=>{try{localStorage.setItem('rockdb-map-presentation-v1',JSON.stringify(appearance));}catch{}},[appearance]);
   return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><PanelBackContext.Provider value={panelBack}><div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button aria-label={waitingToSync?`${t('Logbook')} · ${t('Waiting to sync')}`:t('Logbook')} icon={<BookOpen size={17}/>} onClick={()=>setLogbookOpen(true)}>{t('Logbook')}{waitingToSync?<Tag color="orange" style={{marginInlineStart:6,marginInlineEnd:0}}>{waitingToSync}</Tag>:null}</Button>
       {curator?<Button aria-label={t('Curation queue')} icon={<ShieldCheck size={17}/>} onClick={()=>setCurationOpen(true)}>{t('Curation')}</Button>:null}<Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
@@ -185,7 +188,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     </Drawer>
     <WorkspacePanel title={t('Search results')} open={searchOpen&&state.view==='map'} onClose={()=>setSearchOpen(false)}>
       <ListView nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry} mode="flat" sort="path" onMode={()=>{}} onSort={()=>{}} onOpen={node=>select(node.id)} onShowMap={select} onShowMedia={id=>{setPlaceTab('media');select(id);}}/>
-      <GeographicResults query={input} group={geography.group} loading={geography.loading} onRetry={geography.retry} onSelect={entry=>{patch({selected:''});setGeographicSelection(entry);setSearchOpen(false);}} footer={geography.next?<Button onClick={geography.more}>{t('More results')}</Button>:null}/>
+      <GeographicResults query={input} group={geography.group} loading={geography.loading} onRetry={geography.retry} onSelect={entry=>{patch({selected:''});setGeographicSelection(entry);setSearchOpen(false);}} footer={geography.canNext?<Button onClick={geography.next}>{t('More results')}</Button>:null}/>
     </WorkspacePanel>
     <WorkspacePanel title={selected?.name??t('Place details')} open={Boolean(selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
       {selected?<PlaceDetailContent>
