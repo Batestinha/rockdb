@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {afterAll,beforeAll,describe,it,expect,vi} from 'vitest';
 import {ApprovedFactsEnvelopeV2Schema,reviewedFactHashInput,type ApprovedFactsEnvelopeV2,type ReviewedFactRevisionV1} from '@topomare/rockdb-contracts';
 import {createDatabasePool,type DatabasePool} from '../src/database.js';
+import {ExplorerService} from '../src/explorer-service.js';
 import {ReviewedFactLedger,factDigest} from '../src/reviewed-fact-ledger.js';
 import {ApprovedFactDeliveryV2Service,HttpApprovedSourceV2Verifier} from '../src/approved-fact-delivery-v2.js';
 import {createHash} from 'node:crypto';
@@ -97,6 +98,16 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(page.hasMore).toBe(false);expect(new Set(seen.map(i=>i.sequence)).size).toBe(seen.length);
     expect(seen.some(i=>i.sourceId===later.sourceId)).toBe(false);
     expect(seen.find(i=>i.sourceId===p.sourceId&&i.fact?.subjectKind==='boulder')?.fact?.value).toMatchObject({relation:'parent'});
+  });
+  it('leaves fact-by-fact evidence out of the map, keeping it for details and offline',async()=>{
+    const p=fixture();await ledger.receive(p,randomUUID());
+    const explorer=new ExplorerService(pool),found=(page:{items:Array<{sourceId:string;provenance:Record<string,unknown>;geometry:unknown;name:string}>})=>page.items.find(i=>i.sourceId===p.sourceId)!;
+    const query={mode:'FLAT',limit:5000};
+    const full=found(await explorer.page(query,['PUBLIC'])),map=found(await explorer.page(query,['PUBLIC'],false,true));
+    expect(full.provenance.facts).toBeDefined();
+    expect(map.provenance.facts).toBeUndefined();expect(map.provenance.sourceFacts).toBeUndefined();
+    expect(map.provenance.documents).toBeDefined();
+    expect(map.geometry).toEqual(full.geometry);expect(map.name).toBe(full.name);
   });
   it('brings a newly located place the children that appear at it, and stops at children with their own position',async()=>{
     const scope={type:'MultiPolygon' as const,coordinates:[[[[-10,38],[-9,38],[-9,39],[-10,39],[-10,38]]]]},scopeRevision=createHash('sha256').update(JSON.stringify(scope)).digest('hex');

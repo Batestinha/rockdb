@@ -91,6 +91,10 @@ const browseContextSql=(filterEmptyBoulders=false)=>`, ancestor_paths AS (
   SELECT DISTINCT ON(start_id) start_id,path FROM ancestor_paths ORDER BY start_id,cardinality(visited) DESC
 ), browse_parents AS (SELECT DISTINCT parent_id FROM items WHERE parent_id IS NOT NULL
   ${filterEmptyBoulders?"AND (NOT $16::boolean OR kind<>'BOULDER' OR body->>'hasProblems'='true')":''})`;
+// Every place is on the map at once, and selecting one loads its details. Fact-by-fact evidence
+// took 53 of 58 MB for 2,246 places, over the 32 MB a page accepts, so the map showed nothing.
+const mapBody=`body #- '{provenance,facts}' #- '{provenance,sourceFacts}'
+  #- '{details,spatial_observation}' #- '{details,map_position}' #- '{details,subject_relation}'`;
 const browseBody=`body||jsonb_build_object('path',(SELECT path FROM browse_paths WHERE start_id=picked.id),
   'hasChildren',EXISTS(SELECT 1 FROM browse_parents WHERE parent_id=picked.id))`;
 export class ExplorerService {
@@ -128,7 +132,7 @@ export class ExplorerService {
       FROM (SELECT kind,coalesce(extent,geometry) g FROM items WHERE kind<>'PROBLEM') placed WHERE g IS NOT NULL`,[['PRIVATE','MEMBERS','PUBLIC']]);
     return result.rows.map(r=>({kind:r.kind,west:Number(r.west),south:Number(r.south),east:Number(r.east),north:Number(r.north)}));
   }
-  async page(raw:unknown,visibilities:string[],context=false){
+  async page(raw:unknown,visibilities:string[],context=false,forMap=false){
     const q=ExplorerQueryV1Schema.parse(raw),bounds=q.bounds?.split(',').map(Number);
     const result=await this.pool.query(`${itemsSql}, descendants AS (
       SELECT id,ARRAY[id] path FROM items WHERE id=coalesce((SELECT canonical_id FROM identity_aliases WHERE alias=$7),$7) UNION ALL
@@ -146,7 +150,7 @@ export class ExplorerService {
     ), picked AS (SELECT * FROM filtered ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC, CASE WHEN $12='GRADE' THEN coalesce(body#>>'{details,grade}',body#>>'{details,gradeValue}') END ASC NULLS LAST,
       lower(name) COLLATE "C",id COLLATE "C" LIMIT $13 OFFSET $14)${context?browseContextSql(true):''}
     SELECT (SELECT count(*)::int FROM filtered) total,(SELECT count(*)::int FROM filtered WHERE geometry IS NULL) unlocated,
-      coalesce((SELECT jsonb_agg(${context?browseBody:'body'} ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC, CASE WHEN $12='GRADE' THEN coalesce(body#>>'{details,grade}',body#>>'{details,gradeValue}') END ASC NULLS LAST,lower(name) COLLATE "C",id COLLATE "C") FROM picked),'[]'::jsonb) items,
+      coalesce((SELECT jsonb_agg(${context?browseBody:forMap?mapBody:'body'} ORDER BY CASE WHEN $12='UPDATED' THEN body->>'updatedAt' END DESC, CASE WHEN $12='GRADE' THEN coalesce(body#>>'{details,grade}',body#>>'{details,gradeValue}') END ASC NULLS LAST,lower(name) COLLATE "C",id COLLATE "C") FROM picked),'[]'::jsonb) items,
       concat(coalesce((SELECT sha256 FROM catalog.rockdev_projection_head WHERE singleton),''),':',coalesce((SELECT max(sequence) FROM visible_facts),0)) revision`,
       [visibilities,q.q,q.source??null,q.kind??null,q.mode,q.parent??null,q.within??null,...(bounds??[null,null,null,null]),q.sort,q.limit,q.offset,q.related??null,q.hideEmptyBoulders]);
     const page=ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',...result.rows[0],limit:q.limit,offset:q.offset});
