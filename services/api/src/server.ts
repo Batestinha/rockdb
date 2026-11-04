@@ -363,7 +363,7 @@ export function createServer(input: {
   for(const endpoint of ['items','map'] as const)server.get(`/v1/explorer/${endpoint}`,async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
-    return explorer.page(request.query,authorization.catalogVisibilities,endpoint==='items');
+    return explorer.page(request.query,authorization.catalogVisibilities,endpoint==='items',endpoint==='map');
   });
   server.get('/v1/explorer/detail',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
