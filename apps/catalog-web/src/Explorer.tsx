@@ -4,7 +4,7 @@ import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplor
 import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -79,9 +79,9 @@ function readCamera(){
 }
 
 export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offlineSnapshot?:OfflineSnapshot}){
-  const [state,setState]=useState(readState),[input,setInput]=useState(state.q),[mapItems,setMapItems]=useState<ExplorerItemV1[]>([]),
+  const [state,setState]=useState(readState),[input,setInput]=useState(state.q),
     [manifest,setManifest]=useState<MapManifest|null>(offlineSnapshot?.maps??null),[selected,setSelected]=useState<ExplorerItemV1|null>(null),
-    [error,setError]=useState(''),[filtersOpen,setFiltersOpen]=useState(false),[inspectionOpen,setInspectionOpen]=useState(false),[searchOpen,setSearchOpen]=useState(Boolean(state.q)),[geographicSelection,setGeographicSelection]=useState<GeographicEntry>(),[mapError,setMapError]=useState(''),[manifestError,setManifestError]=useState(''),[appearance,setAppearance]=useState<MapAppearance>(offlineSnapshot?.appearance??readAppearance()),
+    [error,setError]=useState(''),[filtersOpen,setFiltersOpen]=useState(false),[inspectionOpen,setInspectionOpen]=useState(false),[searchOpen,setSearchOpen]=useState(Boolean(state.q)),[geographicSelection,setGeographicSelection]=useState<GeographicEntry>(),[manifestError,setManifestError]=useState(''),[appearance,setAppearance]=useState<MapAppearance>(offlineSnapshot?.appearance??readAppearance()),
     [bounds,setBounds]=useState<number[]>([]),[filterBounds,setFilterBounds]=useState<number[]|null>(()=>{const q=new URLSearchParams(location.search).get('bounds')?.split(',').map(Number);return q?.length===4&&q.every(Number.isFinite)&&q[0]!<q[2]!&&q[1]!<q[3]!?q:null;}),[downloads,setDownloads]=useState(false),[refresh,setRefresh]=useState(0);
   const [hideEmptyBoulders,setHideEmptyBoulders]=useState(readProblemFilter);
   const [logbookOpen,setLogbookOpen]=useState(false),[curationOpen,setCurationOpen]=useState(false);
@@ -103,7 +103,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   },[state,filterBounds]);
   useEffect(()=>{const cb=()=>{setState(readState());setInput(new URLSearchParams(location.search).get('q')??'');};window.addEventListener('popstate',cb);return()=>window.removeEventListener('popstate',cb);},[]);
   useEffect(()=>{const timer=setTimeout(()=>{if(state.q!==input)patch({q:input});},250);return()=>clearTimeout(timer);},[input]);
-  const offlineFilter=(items:ExplorerItemV1[],tree=true)=>items.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,offlineProblemParents)&&(!state.q||i.name.toLocaleLowerCase().includes(state.q.toLocaleLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
+  const offlineFilter=(items:ExplorerItemV1[],tree=true,withQuery=true)=>items.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,offlineProblemParents)&&(!withQuery||!state.q||i.name.toLocaleLowerCase().includes(state.q.toLocaleLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
     (!tree||state.mode==='FLAT'||i.parentId===(state.parent||null))&&(!filterBounds||(()=>{const b=geometryBounds(i.extent??i.geometry);return b&&b[0]<=filterBounds[2]!&&b[2]>=filterBounds[0]!&&b[1]<=filterBounds[3]!&&b[3]>=filterBounds[1]!;})()))
     .sort((a,b)=>state.sort==='UPDATED'?b.updatedAt.localeCompare(a.updatedAt):a.name.localeCompare(b.name));
   const dataSource=useMemo<ExplorerDataSource>(()=>({browse:async({query:q,mode,sort,parentId,cursor,signal})=>{
@@ -127,15 +127,17 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const loading=browse.loading;
   const [pendingChildren,setPendingChildren]=useState<ExplorerNode>();
   useEffect(()=>{if(pendingChildren&&state.mode==='TREE'&&state.view==='list'){browse.loadChildren(pendingChildren);setPendingChildren(undefined);}},[pendingChildren,state.mode,state.view]);
-  useEffect(()=>{const controller=new AbortController();
-    if(offlineSnapshot){setMapItems(offlineFilter(offlineSnapshot.items,false));return;}
-    const mq=new URLSearchParams({hideEmptyBoulders:String(hideEmptyBoulders),q:state.q,mode:'FLAT',sort:'NAME',limit:'5000',offset:'0'});
-    if(state.kind)mq.set('kind',state.kind);if(state.source)mq.set('source',state.source);if(filterBounds)mq.set('bounds',filterBounds.join(','));
-    catalogRequest('/v1/explorer/map?'+mq,{signal:controller.signal}).then(map=>{
-      if(controller.signal.aborted)return;const points=ExplorerPageV1Schema.parse(map);setMapItems(points.items);
-      setMapError(points.total>points.items.length?t('Zoom in or narrow the filters to show every result on the map.'):'');
-    }).catch(()=>{if(!controller.signal.aborted)setMapError(t('Map places are unavailable. You can still browse the list.'));});return()=>controller.abort();
-  },[state.q,state.kind,state.source,filterBounds,refresh,offlineSnapshot,hideEmptyBoulders,offlineProblemParents]);
+  // The map follows the kind, source and bounds filters, never the search text: searching narrows the
+  // list and the results panel while every place stays on the map (Rockexplorer's useExplorerMapItems).
+  const mapLoad=useMemo(()=>offlineSnapshot
+    ?async()=>{const items=offlineFilter(offlineSnapshot.items,false,false);return {items,total:items.length};}
+    :async({signal}:{signal:AbortSignal})=>{
+      const mq=new URLSearchParams({hideEmptyBoulders:String(hideEmptyBoulders),mode:'FLAT',sort:'NAME',limit:'5000',offset:'0'});
+      if(state.kind)mq.set('kind',state.kind);if(state.source)mq.set('source',state.source);if(filterBounds)mq.set('bounds',filterBounds.join(','));
+      const points=ExplorerPageV1Schema.parse(await catalogRequest('/v1/explorer/map?'+mq,{signal}));return {items:points.items,total:points.total};
+    },[state.kind,state.source,filterBounds,refresh,offlineSnapshot,hideEmptyBoulders,offlineProblemParents]);
+  const mapFeed=useExplorerMapItems(mapLoad,[mapLoad],{partial:t('Zoom in or narrow the filters to show every result on the map.'),unavailable:t('Map places are unavailable. You can still browse the list.')});
+  const mapItems=useMemo(()=>[...mapFeed.items],[mapFeed.items]),mapError=mapFeed.notice;
   useEffect(()=>{if(offline)return;const c=new AbortController();setManifestError('');catalogRequest('/v2/explorer/maps',{signal:c.signal}).then(m=>{if(!c.signal.aborted){const next=m as MapManifest;if(!camera.current&&next.geography){const c=next.geography.initialCamera;camera.current={lng:c.center[0],lat:c.center[1],zoom:c.zoom};}setManifest(next);setManifestError('');}}).catch(()=>{if(!c.signal.aborted)setManifestError(t('Map layers are unavailable. You can still browse places.'));});return()=>c.abort();},[offline,refresh]);
   const detail=async(id:string,signal?:AbortSignal)=>offlineSnapshot?offlineSnapshot.items.find(i=>i.id===id)??null:ExplorerItemV1Schema.parse(await catalogRequest('/v1/explorer/detail?'+new URLSearchParams({id}),signal?{signal}:{}));
   useEffect(()=>{const c=new AbortController();if(!state.selected)setSelected(null);if(state.selected)void detail(state.selected,c.signal).then(n=>{if(!c.signal.aborted)setSelected(n);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[state.selected,offlineSnapshot,refresh]);
