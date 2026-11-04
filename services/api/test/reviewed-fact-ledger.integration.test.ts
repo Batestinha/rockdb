@@ -152,6 +152,19 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(find('area one')[0]!.parentId).toBe(region.id);expect(find('area two')[0]!.parentId).toBe(region.id);
     expect(find('area three')[0]!.parentId).toBe(find('outra costa')[0]!.id);
   });
+  it('keeps a sector inside a sector at the area above it',async()=>{
+    const p=fixture(),base=p.facts[0]!;
+    const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
+    const parent=(target:string)=>({schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target});
+    p.facts=[make('nest-area','area','name','Nest Area'),make('nest-top','sector','name','Nest Top'),make('nest-top','sector','subject_relation',parent('nest-area')),
+      make('nest-inner','sector','name','Nest Inner'),make('nest-inner','sector','subject_relation',parent('nest-top')),
+      make('nest-deep','sector','name','Nest Deep'),make('nest-deep','sector','subject_relation',parent('nest-inner')),
+      make('nest-boulder','boulder','name','Nest Boulder'),make('nest-boulder','boulder','subject_relation',parent('nest-inner'))];
+    await ledger.receive(p,randomUUID());
+    const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,find=(name:string)=>items.find(item=>item.name===name)!;
+    for(const name of ['Nest Top','Nest Inner','Nest Deep'])expect(find(name).parentId).toBe(find('Nest Area').id);
+    expect(find('Nest Boulder').parentId).toBe(find('Nest Inner').id);
+  });
   it('brings a newly located place the children that appear at it, and stops at children with their own position',async()=>{
     const scope={type:'MultiPolygon' as const,coordinates:[[[[-10,38],[-9,38],[-9,39],[-10,39],[-10,38]]]]},scopeRevision=createHash('sha256').update(JSON.stringify(scope)).digest('hex');
     const p=fixture(),position=p.facts[0]!;

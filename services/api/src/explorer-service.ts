@@ -12,7 +12,7 @@ type ExplorerItem=z.infer<typeof ExplorerItemV1Schema>;
 const itemsSql=`WITH RECURSIVE visible_facts AS (
   SELECT * FROM catalog.current_reviewed_facts WHERE source_system='CLIMBING_INGEST'
     AND visibility=ANY($1::catalog.visibility[]) AND operation='upsert'
-), source_subjects AS (
+), subject_facts AS (
   SELECT source_system,source_id,source_subject_id,(array_agg(subject_kind ORDER BY sequence DESC))[1] subject_kind,max(sequence) revision,max(received_at) updated_at,
     -- Rockexplorer's rule, which Rockdev also follows: a person reads the name, so never an identifier.
     ${sourceSubjectSql.name} name,
@@ -22,6 +22,17 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     ${sourceSubjectSql.footprint} extent,
     jsonb_agg(jsonb_build_object('revisionId',revision_id,'field',field,'value',fact->'value','citation',fact->'citation','derivation',fact->'derivation','visibility',visibility)) provenance
   FROM visible_facts GROUP BY source_system,source_id,source_subject_id
+), sector_chain AS (
+  SELECT source_id,source_subject_id,parent_id,0 hops FROM subject_facts WHERE subject_kind='sector' AND parent_id IS NOT NULL
+  UNION ALL SELECT chain.source_id,chain.source_subject_id,up.parent_id,chain.hops+1 FROM sector_chain chain
+  JOIN subject_facts up ON up.source_id=chain.source_id AND up.source_subject_id=chain.parent_id
+  WHERE up.subject_kind='sector' AND up.parent_id IS NOT NULL AND chain.hops<8
+), source_subjects AS (
+  -- A sector never sits inside a sector, here or in Rockdev: it belongs to the area above it.
+  SELECT subject.source_system,subject.source_id,subject.source_subject_id,subject.subject_kind,subject.revision,subject.updated_at,subject.name,
+    coalesce((SELECT chain.parent_id FROM sector_chain chain WHERE chain.source_id=subject.source_id AND chain.source_subject_id=subject.source_subject_id
+      ORDER BY chain.hops DESC LIMIT 1),subject.parent_id) parent_id,subject.details,subject.geometry,subject.extent,subject.provenance
+  FROM subject_facts subject
 ), published AS (
   SELECT 'climbing_ingest:'||(body#>>'{details,sourceBinding,sourceId}')||':'||(body#>>'{details,sourceBinding,sourceSubjectId}') alias,
     min('rockdev:'||source_id||':'||id) canonical_id
