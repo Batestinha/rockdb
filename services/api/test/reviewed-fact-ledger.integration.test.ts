@@ -151,6 +151,15 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,x=(name:string)=>(items.find(item=>item.name===name)!.geometry as {coordinates:number[]}).coordinates[0]!;
     expect(x('Middle Sector')).toBeCloseTo(-9.1,6);expect(x('Middle Area')).toBeCloseTo(-9.1,6);expect(x('Middle A')).toBeCloseTo(-9.0,6);
   });
+  it('takes a correction of what a subject is, and shows it as corrected',async()=>{
+    const p=fixture(),base=p.facts[0]!;
+    const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
+    p.facts=[make('lettered-rock','sector','name','Lettered Rock')];
+    await ledger.receive(p,randomUUID());
+    await ledger.receive(next(p,fact=>{fact.subjectKind='boulder';}),randomUUID());
+    const found=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items.find(item=>item.name==='Lettered Rock')!;
+    expect(found.kind).toBe('BOULDER');
+  });
   it('shows one region when several sources name it, with every area under it',async()=>{
     const book=(region:string,regionName:string,area:string)=>{const p=fixture(),base=p.facts[0]!;
       const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};

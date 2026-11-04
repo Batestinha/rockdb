@@ -48,7 +48,7 @@ export class ReviewedFactLedger {
           if(fact.revision>previous.revision+1)fail('fact_predecessor_missing');
           fail('fact_revision_conflict');
         }
-        if(previous&&(previous.source_subject_id!==fact.sourceSubjectId||previous.subject_kind!==fact.subjectKind||previous.field!==fact.field))
+        if(previous&&(previous.source_subject_id!==fact.sourceSubjectId||previous.field!==fact.field))
           fail('fact_identity_conflict');
         if(previous?.scanner_derived&&!fact.derivation.scannerDerived)fail('fact_lineage_conflict');
         for(const input of fact.derivation.inputs){
