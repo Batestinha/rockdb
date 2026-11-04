@@ -120,6 +120,18 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(name('named')).toBe('Printed Name');expect(name('source-named')).toBe('Source Name');
     expect(name('labelled')).toBe('Boulder C');expect(name('bare')).toBe('Unnamed boulder');
   });
+  it('shows one region when several sources name it, with every area under it',async()=>{
+    const book=(region:string,regionName:string,area:string)=>{const p=fixture(),base=p.facts[0]!;
+      const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
+      p.facts=[make(region,'region','name',regionName),make(area,'area','name',area),make(area,'area','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:region})];return p;};
+    const first=book('range-a','Serra Partilhada','Area One'),second=book('range-b','serra partilhada','Area Two'),other=book('range-c','Outra Costa','Area Three');
+    for(const p of [first,second,other])await ledger.receive(p,randomUUID());
+    const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,find=(name:string)=>items.filter(item=>item.name.toLowerCase()===name);
+    expect(find('serra partilhada')).toHaveLength(1);
+    const region=find('serra partilhada')[0]!;
+    expect(find('area one')[0]!.parentId).toBe(region.id);expect(find('area two')[0]!.parentId).toBe(region.id);
+    expect(find('area three')[0]!.parentId).toBe(find('outra costa')[0]!.id);
+  });
   it('brings a newly located place the children that appear at it, and stops at children with their own position',async()=>{
     const scope={type:'MultiPolygon' as const,coordinates:[[[[-10,38],[-9,38],[-9,39],[-10,39],[-10,38]]]]},scopeRevision=createHash('sha256').update(JSON.stringify(scope)).digest('hex');
     const p=fixture(),position=p.facts[0]!;
