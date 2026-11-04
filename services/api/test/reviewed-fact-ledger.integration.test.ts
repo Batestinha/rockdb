@@ -140,6 +140,17 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(name('named')).toBe('Printed Name');expect(name('source-named')).toBe('Source Name');
     expect(name('labelled')).toBe('Boulder C');expect(name('bare')).toBe('Unnamed boulder');
   });
+  it('puts a place from a source at the centre of its boulders, not where a source point says',async()=>{
+    const p=fixture(),base=p.facts[0]!;
+    const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
+    const at=(subject:string,kind:string,x:number)=>{const value=structuredClone(base.value) as any;value.role='subject_position';value.subject={...value.subject,sourceSubjectId:subject,kind};value.normalized.geometry={type:'Point',coordinates:[x,38.5]};return make(subject,kind,'spatial_observation',value);};
+    const within=(subject:string,kind:string,parent:string)=>make(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent});
+    p.facts=[make('middle-area','area','name','Middle Area'),at('middle-area','area',-9.9),make('middle-sector','sector','name','Middle Sector'),at('middle-sector','sector',-9.8),within('middle-sector','sector','middle-area'),
+      make('middle-a','boulder','name','Middle A'),at('middle-a','boulder',-9.0),within('middle-a','boulder','middle-sector'),make('middle-b','boulder','name','Middle B'),at('middle-b','boulder',-9.2),within('middle-b','boulder','middle-sector')];
+    await ledger.receive(p,randomUUID());
+    const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,x=(name:string)=>(items.find(item=>item.name===name)!.geometry as {coordinates:number[]}).coordinates[0]!;
+    expect(x('Middle Sector')).toBeCloseTo(-9.1,6);expect(x('Middle Area')).toBeCloseTo(-9.1,6);expect(x('Middle A')).toBeCloseTo(-9.0,6);
+  });
   it('shows one region when several sources name it, with every area under it',async()=>{
     const book=(region:string,regionName:string,area:string)=>{const p=fixture(),base=p.facts[0]!;
       const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
