@@ -94,8 +94,15 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     -- Only for readers who can see an area inside it; otherwise it would be an empty region.
     AND EXISTS(SELECT 1 FROM visible_facts fact WHERE fact.source_id=place.source_id AND fact.source_subject_id=place.source_subject_id)
 ), problem_parents AS (SELECT DISTINCT parent_id FROM raw_items WHERE kind='PROBLEM' AND parent_id IS NOT NULL),
-items AS (SELECT i.id,i.parent_id,i.kind,i.name,i.geometry,i.extent,
+-- A place from a source sits at the centre of the boulders inside it, as it does in Rockdev.
+boulders_within(place,geometry,hops) AS (
+  SELECT parent_id,geometry,0 FROM raw_items WHERE kind='BOULDER' AND parent_id IS NOT NULL AND geometry IS NOT NULL AND ST_GeometryType(geometry)='ST_Point'
+  UNION ALL SELECT up.parent_id,within.geometry,within.hops+1 FROM boulders_within within JOIN raw_items up ON up.id=within.place
+  WHERE up.parent_id IS NOT NULL AND within.hops<8
+), centres AS (SELECT place,ST_Centroid(ST_Collect(geometry)) centre FROM boulders_within GROUP BY place),
+items AS (SELECT i.id,i.parent_id,i.kind,i.name,coalesce(c.centre,i.geometry) geometry,i.extent,
   i.body||jsonb_build_object('hasProblems',p.parent_id IS NOT NULL)
+    ||CASE WHEN c.centre IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('geometry',ST_AsGeoJSON(c.centre)::jsonb) END
     -- The community displayed grade replaces the shown grade everywhere; the
     -- delivered grade stays recorded and visible as officialGradeValue.
     ||CASE WHEN g.grade IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('details',coalesce(i.body->'details','{}'::jsonb)
@@ -103,6 +110,7 @@ items AS (SELECT i.id,i.parent_id,i.kind,i.name,i.geometry,i.extent,
         'gradeSource',g.source,'communityVotes',g.vote_count)
       ||CASE WHEN jsonb_typeof(i.body#>'{details,grade}')='string' THEN jsonb_build_object('grade',g.grade) ELSE '{}'::jsonb END) END body
   FROM raw_items i LEFT JOIN problem_parents p ON p.parent_id=i.id
+  LEFT JOIN centres c ON c.place=i.id AND i.kind IN('REGION','AREA','SECTOR')
   LEFT JOIN community.displayed_grades g ON g.climb_id=i.id AND g.source IN('CONSENSUS','LOCKED') AND g.grade IS NOT NULL)
 `;
 // Only picked list/detail records traverse ancestry. Map reads do not pay for
