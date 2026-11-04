@@ -89,11 +89,14 @@ export class ReviewedFactLedger {
     }finally{client.release();}
   }
 
-  async scopedFeed(raw:unknown){
+  async scopedFeed(raw:unknown):Promise<ReturnType<typeof ScopedFactFeedSchema.parse>>{
     const q=ScopedFactFeedRequestSchema.parse(raw);
     if(createHash('sha256').update(JSON.stringify(q.scope)).digest('hex')!==q.scopeRevision)throw new ApprovedFactDeliveryError('invalid_scope_revision',400);
     const result=await this.feed({after:q.after,...(q.through===undefined?{}:{through:q.through}),limit:q.limit,sourceSystem:'CLIMBING_INGEST'},['PUBLIC','MEMBERS'],q.scope);
     const subjects=result.items.filter(i=>i.fact).map(i=>({sourceId:i.sourceId,subjectId:i.fact!.sourceSubjectId}));
+    // A place that has just been located brings along its children that appear at it. They were out of
+    // scope when they were published, so the cursor has already passed them and they would never arrive.
+    const located=result.items.filter(i=>i.fact?.field==='spatial_observation'&&i.fact.operation==='upsert').map(i=>({sourceId:i.sourceId,subjectId:i.fact!.sourceSubjectId}));
     const client=await this.database.connect();try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
       const rows=(await client.query(`WITH RECURSIVE edges AS (
@@ -109,13 +112,27 @@ export class ReviewedFactLedger {
           WHERE r.operation='upsert' AND r.visibility IN ('PUBLIC','MEMBERS')
             AND ((r.field='subject_relation' AND r.fact#>>'{value,relation}'='parent') OR
               (r.field='spatial_observation' AND r.fact#>>'{value,subject,parentSourceSubjectId}' IS NOT NULL))
+      ), followers(source_id,subject_id) AS (
+        SELECT (x->>'sourceId')::uuid,x->>'subjectId' FROM jsonb_array_elements($3::jsonb) x
+        UNION SELECT child.source_id,child.source_subject_id FROM edges child
+          JOIN followers parent ON parent.source_id=child.source_id AND parent.subject_id=child.fact#>>'{value,targetSourceSubjectId}'
+          WHERE child.field='subject_relation' AND child.operation='upsert' AND child.visibility IN ('PUBLIC','MEMBERS')
+            AND child.fact#>>'{value,relation}'='parent'
+            -- A child with its own position brings its own children when that position arrives.
+            AND NOT EXISTS(SELECT 1 FROM edges own WHERE own.source_id=child.source_id AND own.source_subject_id=child.source_subject_id
+              AND own.field='spatial_observation' AND own.operation='upsert' AND own.visibility IN ('PUBLIC','MEMBERS')
+              AND own.fact#>'{value,normalized,geometry}' IS NOT NULL AND own.fact#>'{value,normalized,geometry}'<>'null'::jsonb
+              AND own.fact#>>'{value,role}' IN ('subject_position','area_reference'))
+      ), wanted AS (SELECT source_id,subject_id FROM subjects UNION SELECT source_id,subject_id FROM followers
       ), latest AS (SELECT DISTINCT ON(r.source_id,r.observation_id) r.* FROM catalog.reviewed_fact_revisions r
-        JOIN subjects s ON s.source_id=r.source_id AND s.subject_id=r.source_subject_id
+        JOIN wanted s ON s.source_id=r.source_id AND s.subject_id=r.source_subject_id
         WHERE r.sequence<=$2 AND r.source_system='CLIMBING_INGEST' ORDER BY r.source_id,r.observation_id,r.sequence DESC)
       SELECT r.sequence,r.source_system,r.source_id,r.observation_id,r.revision_id,r.received_at,
         CASE WHEN r.visibility IN ('PUBLIC','MEMBERS') AND h.visibility IN ('PUBLIC','MEMBERS') THEN r.fact ELSE NULL END fact
       FROM latest r JOIN catalog.current_reviewed_facts h USING(source_system,source_id,observation_id)
-      ORDER BY r.sequence LIMIT 5001`,[JSON.stringify(subjects),result.through])).rows;
+      ORDER BY r.sequence LIMIT 5001`,[JSON.stringify(subjects),result.through,JSON.stringify(located)])).rows;
+      // A smaller page brings fewer children, so one large place cannot stop the feed.
+      if(rows.length>5000&&q.limit>1){await client.query('ROLLBACK');return this.scopedFeed({...q,limit:Math.floor(q.limit/2)});}
       if(rows.length>5000)throw new ApprovedFactDeliveryError('scope_hydration_too_large',422);
       const hydration=rows.map(r=>({sequence:Number(r.sequence),sourceSystem:r.source_system,sourceId:r.source_id,observationId:r.observation_id,revisionId:r.revision_id,receivedAt:new Date(r.received_at).toISOString(),unavailable:r.fact===null,fact:r.fact}));
       await client.query('COMMIT');return ScopedFactFeedSchema.parse({...result,schemaVersion:2,contract:'catalog.spatial-facts.v2',scopeRevision:q.scopeRevision,hydration});

@@ -17,7 +17,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {StyleSpecification} from 'maplibre-gl';
 import type {GeographyProfile,ExplorerParking,ExplorerTrail,ExplorerOverlay,NavigationDataset,ExplorerItemV1} from '@topomare/rockdb-contracts';
-import {LegendToggleRow,OfficialRouteSwatch,RockTypeTree,PlaceSymbol,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
+import {LegendToggleRow,OfficialRouteSwatch,RockTypeTree,PlaceSymbol,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,NavigationView,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
 import {mapMarkerImageId,lifecyclePresentation,type MapMarkerKey} from '@topomare/rockexplorer/map/presentation-registry';
 import type {MapSource as PresentationSource,PlaceLifecycle,PoiCategory} from '@topomare/rockexplorer/map/presentation-types';
@@ -64,10 +64,11 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(place.kind as MapMarkerKey,place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({routeRequest,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
   routeRequest?:{coordinate:[number,number];id:string}|undefined;highlightedPlaceGeometry?:GeoJSON.Geometry|undefined;highlightedPlaceKind?:string|undefined;closeInspectionRevision?:number;items:ExplorerItemV1[];accessItems?:readonly ExplorerItemV1[];manifest:MapManifest|null;selected:ExplorerItemV1|null;onSelect:(id:string)=>void;onBounds:(bounds:number[])=>void;
   appearance:MapAppearance;onAppearance:(a:MapAppearance)=>void;initialCamera?:{lng:number;lat:number;zoom:number};onCamera:(camera:{lng:number;lat:number;zoom:number})=>void;offline?:boolean;active?:boolean;
   savedTrails?:readonly ExplorerTrail[]|undefined;savedParkings?:readonly ExplorerParking[]|undefined;navigationDatasets?:NavigationDataset[]|undefined;onInspectOpen:(open:boolean)=>void;geographicSelection?:GeographicEntry|undefined;
+  /** Turn-by-turn guidance is showing; the workspace hides its chrome around it on phones. */onNavigating?:((value:boolean)=>void)|undefined;
 }){
   const [hierarchyViewport,setHierarchyViewport]=useState<MapNodeViewportBoundsV1>();
   const [mapBounds,setMapBounds]=useState<number[]>(),[mapZoom,setMapZoom]=useState(initialCamera?.zoom??6);
@@ -80,6 +81,7 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,highlightedPl
   const [highlightKind,setHighlightKind]=useState<string>();
   const location=useMapLocation(active,undefined),provider=useMemo(()=>createExplorerNavigationProvider(()=>!offline,navigationDatasets??[]),[offline,navigationDatasets]),navigation=useExplorerNavigation(provider,loadFerrostar,undefined,location.source);
   const route=useRouteTool(navigation,{available:routeAvailable,active});
+  useEffect(()=>{onNavigating?.(route.navigating);},[route.navigating]);
   useEffect(()=>{if(offline)return;const c=new AbortController();void loadToolCapabilities(c.signal).then(value=>setRouteAvailable(value.route)).catch(()=>setRouteAvailable(true));return()=>c.abort();},[offline]);
   useEffect(()=>{onInspectOpen(Boolean(coordinate||mapHits||object));},[coordinate,mapHits,object]);
   useEffect(()=>{setCoordinate(undefined);setMapHits(undefined);setObject(undefined);setHighlight(undefined);},[selected?.id,closeInspectionRevision]);
@@ -132,6 +134,7 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,highlightedPl
         {appearance[key]?<Slider ariaLabelForHandle={t(label+' opacity')} value={Math.round((appearance[opacity]??(key==='imagery'?1:.65))*100)} onChange={v=>patch({[opacity]:v/100})}/>:null}
         <Collapse size="small" ghost items={[{key:'source',label:t('Legend & source'),children:<>{key==='geology'?<p><a href="https://ogcapi.lneg.pt/collections" target="_blank" rel="noreferrer">{t('LNEG mapped lithology')}</a></p>:null}<small>{manifest?.sources.find(s=>s.id===id)?.attribution}</small></>}]}/></section>)}</>,credits:<small>{[...new Set(selectedMapSources(manifest??{schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:'',sources:[]},appearance).map(s=>s.attribution))].join(' · ')}</small>}}/>}/>
     <NavigationPanel {...route.panel} searchSelection={geographicSelection}/>
+    <NavigationView {...route.view}/>
     {points.length?<DistanceMeasurePanel points={points} measuring={measuring} onUndo={()=>setPoints(p=>p.slice(0,-1))} onFinish={()=>setMeasuring(false)} onClear={()=>{setPoints([]);setMeasuring(false);}}/>:null}
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
   </>;
@@ -140,7 +143,7 @@ export function ExplorerMap({routeRequest,highlightedPlaceGeometry,highlightedPl
     onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}
-    navigation={navigation.state} onNavigationPan={()=>navigation.controller.follow(false)} distancePoints={points} highlightedGeometry={highlightedPlaceGeometry??highlight} highlightedColor={containerFootprintStyle((highlightedPlaceGeometry?highlightedPlaceKind:highlightKind)??'',true,containerColors).color} cursor={measuring||inspecting||route.picking?'crosshair':''}
+    navigation={navigation.state} navigationMode={navigation.mode} allowPitch={route.navigating} onNavigationPan={()=>navigation.controller.follow(false)} distancePoints={points} highlightedGeometry={highlightedPlaceGeometry??highlight} highlightedColor={containerFootprintStyle((highlightedPlaceGeometry?highlightedPlaceKind:highlightKind)??'',true,containerColors).color} cursor={measuring||inspecting||route.picking?'crosshair':''}
     onContextPoint={setContext} onMapHits={collection=>{if(collection.hits.length===1)selectHit(collection.hits[0]!);else{setHighlight(undefined);setObject(undefined);setCoordinate(undefined);setMapHits(collection);}}}
     onMapPoint={point=>{if(route.consumeMapPoint(point))return true;
       if(measuring){setPoints(p=>p.length<200?[...p,point]:p);return true;}if(inspecting){setCoordinate(point);setInspecting(false);return true;}return false;}}
