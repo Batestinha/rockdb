@@ -41,9 +41,12 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
   GROUP BY body#>>'{details,sourceBinding,sourceId}',body#>>'{details,sourceBinding,sourceSubjectId}' HAVING count(*)=1
 ), same_region AS (
   -- Sources that name one region share it. This works anywhere, so it can't rely on Rockdev.
-  SELECT 'climbing_ingest:'||source_id||':'||source_subject_id alias,
+  SELECT 'climbing_ingest:'||source_id||':'||source_subject_id alias,lower(name) lower_name,
     min('climbing_ingest:'||source_id||':'||source_subject_id) OVER (PARTITION BY lower(name)) canonical_id
   FROM source_subjects WHERE subject_kind='region'
+), named_regions AS (
+  -- The one place shown for a region a source names, so Rockdev's grouping never adds a second.
+  SELECT DISTINCT region.lower_name,coalesce(first.canonical_id,region.canonical_id) id FROM same_region region LEFT JOIN published first ON first.alias=region.canonical_id
 ), identity_aliases AS (
   SELECT alias,canonical_id FROM published
   UNION ALL
@@ -67,13 +70,13 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
   UNION ALL
   SELECT 'climbing_ingest:'||source_id||':'||source_subject_id,
     CASE WHEN parent_id IS NOT NULL THEN coalesce((SELECT canonical_id FROM identity_aliases WHERE alias='climbing_ingest:'||source_id||':'||parent_id),'climbing_ingest:'||source_id||':'||parent_id)
-      ELSE (SELECT 'rockdev:'||place.rockdev_source_id||':'||place.region_id FROM catalog.source_area_places place
+      ELSE (SELECT coalesce((SELECT named.id FROM named_regions named WHERE named.lower_name=lower(place.region_name)),'rockdev:'||place.rockdev_source_id||':'||place.region_id) FROM catalog.source_area_places place
             WHERE place.source_id=source.source_id AND place.source_subject_id=source.source_subject_id AND place.region_id IS NOT NULL) END,upper(subject_kind),name,
     CASE WHEN geometry IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(geometry::text),4326) END,
     CASE WHEN extent IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(extent::text),4326) END,
     jsonb_build_object('id','climbing_ingest:'||source_id||':'||source_subject_id,
       'parentId',CASE WHEN parent_id IS NOT NULL THEN coalesce((SELECT canonical_id FROM identity_aliases WHERE alias='climbing_ingest:'||source_id||':'||parent_id),'climbing_ingest:'||source_id||':'||parent_id)
-      ELSE (SELECT 'rockdev:'||place.rockdev_source_id||':'||place.region_id FROM catalog.source_area_places place
+      ELSE (SELECT coalesce((SELECT named.id FROM named_regions named WHERE named.lower_name=lower(place.region_name)),'rockdev:'||place.rockdev_source_id||':'||place.region_id) FROM catalog.source_area_places place
             WHERE place.source_id=source.source_id AND place.source_subject_id=source.source_subject_id AND place.region_id IS NOT NULL) END,
       'source','CLIMBING_INGEST','sourceId',source_id,'subjectId',source_subject_id,'kind',upper(subject_kind),'name',name,
       'description',coalesce(details->>'description',''),'context',false,'geometry',geometry,'extent',extent,
@@ -87,6 +90,7 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
       'revision',0,'updatedAt',place.updated_at,'details','{}'::jsonb,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('source','ROCKDEV_GROUPING'))
   FROM catalog.source_area_places place WHERE place.region_id IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM catalog.rockdev_explorer_nodes node WHERE node.source_id=place.rockdev_source_id AND node.id=place.region_id)
+    AND NOT EXISTS(SELECT 1 FROM named_regions named WHERE named.lower_name=lower(place.region_name))
     -- Only for readers who can see an area inside it; otherwise it would be an empty region.
     AND EXISTS(SELECT 1 FROM visible_facts fact WHERE fact.source_id=place.source_id AND fact.source_subject_id=place.source_subject_id)
 ), problem_parents AS (SELECT DISTINCT parent_id FROM raw_items WHERE kind='PROBLEM' AND parent_id IS NOT NULL),
