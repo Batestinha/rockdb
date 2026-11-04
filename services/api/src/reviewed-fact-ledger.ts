@@ -102,7 +102,7 @@ export class ReviewedFactLedger {
       const rows=(await client.query(`WITH RECURSIVE edges AS (
         SELECT DISTINCT ON(source_id,observation_id) source_id,source_subject_id,field,operation,visibility,fact
         FROM catalog.reviewed_fact_revisions WHERE source_system='CLIMBING_INGEST' AND sequence<=$2
-          AND field IN ('subject_relation','spatial_observation')
+          AND source_id=ANY($4::uuid[]) AND field IN ('subject_relation','spatial_observation')
         ORDER BY source_id,observation_id,sequence DESC
       ), subjects(source_id,subject_id) AS (
         SELECT (x->>'sourceId')::uuid,x->>'subjectId' FROM jsonb_array_elements($1::jsonb) x
@@ -130,13 +130,18 @@ export class ReviewedFactLedger {
       SELECT r.sequence,r.source_system,r.source_id,r.observation_id,r.revision_id,r.received_at,
         CASE WHEN r.visibility IN ('PUBLIC','MEMBERS') AND h.visibility IN ('PUBLIC','MEMBERS') THEN r.fact ELSE NULL END fact
       FROM latest r JOIN catalog.current_reviewed_facts h USING(source_system,source_id,observation_id)
-      ORDER BY r.sequence LIMIT 5001`,[JSON.stringify(subjects),result.through,JSON.stringify(located)])).rows;
+      ORDER BY r.sequence LIMIT 5001`,[JSON.stringify(subjects),result.through,JSON.stringify(located),[...new Set(subjects.map(s=>s.sourceId))]])).rows;
       // A smaller page brings fewer children, so one large place cannot stop the feed.
       if(rows.length>5000&&q.limit>1){await client.query('ROLLBACK');return this.scopedFeed({...q,limit:Math.floor(q.limit/2)});}
       if(rows.length>5000)throw new ApprovedFactDeliveryError('scope_hydration_too_large',422);
       const hydration=rows.map(r=>({sequence:Number(r.sequence),sourceSystem:r.source_system,sourceId:r.source_id,observationId:r.observation_id,revisionId:r.revision_id,receivedAt:new Date(r.received_at).toISOString(),unavailable:r.fact===null,fact:r.fact}));
       await client.query('COMMIT');return ScopedFactFeedSchema.parse({...result,schemaVersion:2,contract:'catalog.spatial-facts.v2',scopeRevision:q.scopeRevision,hydration});
-    }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+    }catch(e){
+      await client.query('ROLLBACK');
+      // A page that takes too long is tried smaller, so a slow one cannot stop the feed.
+      if((e as {code?:string}).code==='57014'&&q.limit>1)return this.scopedFeed({...q,limit:Math.floor(q.limit/2)});
+      throw e;
+    }finally{client.release();}
   }
 
   async feed(raw:unknown,visibilities:Array<'PUBLIC'|'MEMBERS'|'PRIVATE'>,scope?:GeographyScope){

@@ -137,6 +137,10 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     const names=feed.hydration.map(i=>i.fact?.value);
     expect(names).toContain('climb-a name');expect(names).toContain('climb-b name');
     expect(names).not.toContain('placed-climb name');
+    // Only the sources on this page are read.
+    const other=fixture();other.facts[0]!.sourceSubjectId='other-source-subject';(other.facts[0]!.value as any).subject.sourceSubjectId='other-source-subject';(other.facts[0]!.value as any).normalized.geometry.coordinates=[139.7,35.7];seal(other.facts[0]!);
+    await ledger.receive(other,randomUUID());
+    expect(feed.hydration.some(i=>i.sourceId===other.sourceId)).toBe(false);
   });
   it('hydrates earlier names and unlocated parents when a subject enters a configured workspace',async()=>{
     const scope={type:'MultiPolygon' as const,coordinates:[[[[-10,38],[-9,38],[-9,39],[-10,39],[-10,38]]]]},scopeRevision=createHash('sha256').update(JSON.stringify(scope)).digest('hex');
