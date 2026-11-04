@@ -99,7 +99,10 @@ export class ReviewedFactLedger {
     const located=result.items.filter(i=>i.fact?.field==='spatial_observation'&&i.fact.operation==='upsert').map(i=>({sourceId:i.sourceId,subjectId:i.fact!.sourceSubjectId}));
     const client=await this.database.connect();try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
-      const rows=(await client.query(`WITH RECURSIVE edges AS (
+      // One source at a time: fourteen sources together took over a minute, and one takes half a second.
+      const rows:any[]=[];
+      for(const sourceId of new Set(subjects.map(item=>item.sourceId))){
+      rows.push(...(await client.query(`WITH RECURSIVE edges AS (
         SELECT DISTINCT ON(source_id,observation_id) source_id,source_subject_id,field,operation,visibility,fact
         FROM catalog.reviewed_fact_revisions WHERE source_system='CLIMBING_INGEST' AND sequence<=$2
           AND source_id=ANY($4::uuid[]) AND field IN ('subject_relation','spatial_observation')
@@ -130,7 +133,9 @@ export class ReviewedFactLedger {
       SELECT r.sequence,r.source_system,r.source_id,r.observation_id,r.revision_id,r.received_at,
         CASE WHEN r.visibility IN ('PUBLIC','MEMBERS') AND h.visibility IN ('PUBLIC','MEMBERS') THEN r.fact ELSE NULL END fact
       FROM latest r JOIN catalog.current_reviewed_facts h USING(source_system,source_id,observation_id)
-      ORDER BY r.sequence LIMIT 5001`,[JSON.stringify(subjects),result.through,JSON.stringify(located),[...new Set(subjects.map(s=>s.sourceId))]])).rows;
+      ORDER BY r.sequence LIMIT 5001`,[JSON.stringify(subjects.filter(item=>item.sourceId===sourceId)),result.through,JSON.stringify(located.filter(item=>item.sourceId===sourceId)),[sourceId]])).rows);
+      }
+      rows.sort((a,b)=>Number(a.sequence)-Number(b.sequence));
       // A smaller page brings fewer children, so one large place cannot stop the feed.
       if(rows.length>5000&&q.limit>1){await client.query('ROLLBACK');return this.scopedFeed({...q,limit:Math.floor(q.limit/2)});}
       if(rows.length>5000)throw new ApprovedFactDeliveryError('scope_hydration_too_large',422);
