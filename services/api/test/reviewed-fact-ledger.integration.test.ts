@@ -98,6 +98,24 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(seen.some(i=>i.sourceId===later.sourceId)).toBe(false);
     expect(seen.find(i=>i.sourceId===p.sourceId&&i.fact?.subjectKind==='boulder')?.fact?.value).toMatchObject({relation:'parent'});
   });
+  it('brings a newly located place the children that appear at it, and stops at children with their own position',async()=>{
+    const scope={type:'MultiPolygon' as const,coordinates:[[[[-10,38],[-9,38],[-9,39],[-10,39],[-10,38]]]]},scopeRevision=createHash('sha256').update(JSON.stringify(scope)).digest('hex');
+    const p=fixture(),position=p.facts[0]!;
+    (position.value as any).normalized.geometry.coordinates=[139.7,35.7];seal(position);
+    const child=(subject:string,kind:string,parent:string)=>{
+      const name=structuredClone(position);Object.assign(name,{field:'name',value:subject+' name',sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-name',revisionId:randomUUID()});seal(name);
+      const relation=structuredClone(position);Object.assign(relation,{field:'subject_relation',value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent},sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-parent',revisionId:randomUUID()});seal(relation);
+      return [name,relation];};
+    const placed=structuredClone(position);Object.assign(placed,{sourceSubjectId:'placed-child',subjectKind:'boulder',observationId:'placed-position',revisionId:randomUUID()});
+    (placed.value as any).subject={...(placed.value as any).subject,sourceSubjectId:'placed-child',kind:'boulder'};(placed.value as any).normalized.geometry.coordinates=[139.8,35.8];seal(placed);
+    p.facts.push(...child('climb-a','problem',position.sourceSubjectId),...child('climb-b','problem','climb-a'),...child('placed-child','boulder',position.sourceSubjectId),...child('placed-climb','problem','placed-child'),placed);
+    const first=await ledger.receive(p,randomUUID());
+    const moved=next({...p,facts:[position]},f=>{(f.value as any).normalized.geometry.coordinates=[-9.5,38.5];});await ledger.receive(moved,randomUUID());
+    const feed=await ledger.scopedFeed({after:first.through,scope,scopeRevision});
+    const names=feed.hydration.map(i=>i.fact?.value);
+    expect(names).toContain('climb-a name');expect(names).toContain('climb-b name');
+    expect(names).not.toContain('placed-climb name');
+  });
   it('hydrates earlier names and unlocated parents when a subject enters a configured workspace',async()=>{
     const scope={type:'MultiPolygon' as const,coordinates:[[[[-10,38],[-9,38],[-9,39],[-10,39],[-10,38]]]]},scopeRevision=createHash('sha256').update(JSON.stringify(scope)).digest('hex');
     const p=fixture(),position=p.facts[0]!;
