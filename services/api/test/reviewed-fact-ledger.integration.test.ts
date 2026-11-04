@@ -1,3 +1,4 @@
+import {sourceSubjectPlace,sourceSubjectSql} from '@topomare/rockexplorer/source-subject';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {afterAll,beforeAll,describe,it,expect,vi} from 'vitest';
@@ -18,6 +19,25 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
   let pool:DatabasePool,ledger:ReviewedFactLedger;
   beforeAll(()=>{if(!new URL(url!).pathname.includes('unattended'))throw new Error('Use an isolated unattended test database');pool=createDatabasePool(url!);ledger=new ReviewedFactLedger(pool);});
   afterAll(async()=>{if(pool)await pool.end();});
+  it('reaches the same name, position and parent as the rule Rockdev follows',async()=>{
+    const at=(x:number,metres:number|null,sequence:number,extra:Record<string,unknown>={},subjectKind='boulder')=>({sequence,subjectKind,field:'spatial_observation',
+      value:{role:'subject_position',normalized:{geometry:{type:'Point',coordinates:[x,38]}},positionalUncertainty:metres===null?null:{horizontalMetres:metres},raw:{basis:'source_geometry'},extent:null,...extra}});
+    const plain=(field:string,value:unknown,sequence:number,subjectKind='boulder')=>({sequence,subjectKind,field,value});
+    const polygon={type:'Polygon',coordinates:[[[0,0],[1,0],[1,1],[0,0]]]};
+    const cases=[[at(1,10,1),at(2,73.5,2),at(3,3000,3)],[at(1,10,1),at(2,10,2)],[at(1,null,1,{raw:{basis:'printed_coordinates'}}),at(2,10,2)],[at(1,null,1),at(2,3000,2)],
+      [at(9,1,5,{role:'area_reference'})],[at(9,1,5,{role:'area_reference'},'sector')],[at(9,1,5,{role:'area_reference'},'sector'),at(1,3000,1,{},'sector')],
+      [plain('name','Bikini',2),plain('source_label','J',1)],[plain('source_name','Printed',1)],[plain('source_label','A',1)],[plain('map_position',{},1)],
+      [plain('name',{type:'source_alternatives',value:null},1)],[plain('source_label','N',1,'sector')],
+      [plain('subject_relation',{relation:'parent',targetSourceSubjectId:'a'},2),plain('subject_relation',{relation:'parent',targetSourceSubjectId:'z'},1)],
+      [at(1,1,1,{subject:{parentSourceSubjectId:'s'}})],[at(1,1,1,{extent:polygon})],[at(1,1,1,{extent:polygon}),plain('spatial_observation',{role:'boundary',normalized:{geometry:polygon}},2)]];
+    for(const facts of cases){
+      const rows=facts.map(item=>({subject_kind:item.subjectKind,field:item.field,sequence:item.sequence,fact:{value:item.value}}));
+      const sql=(await pool.query(`SELECT ${sourceSubjectSql.name} name,${sourceSubjectSql.parentId} parent,${sourceSubjectSql.position} position,${sourceSubjectSql.footprint} footprint
+        FROM jsonb_to_recordset($1::jsonb) AS t(subject_kind text,field text,sequence bigint,fact jsonb)`,[JSON.stringify(rows)])).rows[0];
+      const rule=sourceSubjectPlace(facts);
+      expect({name:sql.name,parent:sql.parent,position:sql.position,footprint:sql.footprint}).toEqual({name:rule.name,parent:rule.parentId,position:rule.position,footprint:rule.footprint});
+    }
+  });
   it('accepts the actual synthetic Rockingest approval output and keeps sector evidence private',async()=>{
     const producer=JSON.parse(readFileSync(new URL('./fixtures/rockingest-reviewed-sector.json',import.meta.url),'utf8'));
     const payload=ApprovedFactsEnvelopeV2Schema.parse(producer.payload);
