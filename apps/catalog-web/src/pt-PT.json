@@ -749,5 +749,20 @@
   "Vector maps": "Mapas vetoriais",
   "Orthophoto maps": "Mapas com ortofotos",
   "Update RockDB": "Atualizar o RockDB",
-  "An update is ready for this page. Finish anything unsaved, then update. Downloaded maps and saved data are kept.": "Há uma atualização pronta para esta página. Termine o que estiver por guardar e depois atualize. Os mapas descarregados e os dados guardados são mantidos."
+  "An update is ready for this page. Finish anything unsaved, then update. Downloaded maps and saved data are kept.": "Há uma atualização pronta para esta página. Termine o que estiver por guardar e depois atualize. Os mapas descarregados e os dados guardados são mantidos.",
+  "Save places, their access information and selected map layers for this device. Saved data opens on this device without a PIN; you can require one. Offline access lasts up to 30 days.": "Guarde locais, informações de acesso e as camadas de mapa selecionadas para este dispositivo. Os dados guardados abrem neste dispositivo sem PIN; pode exigir um. O acesso sem ligação dura até 30 dias.",
+  "Require a PIN": "Exigir um PIN",
+  "Remove PIN": "Remover o PIN",
+  "Open saved area": "Abrir área guardada",
+  "This device asks for its PIN before opening saved data.": "Este dispositivo pede o PIN antes de abrir os dados guardados.",
+  "Saved data opens on this device without a PIN.": "Os dados guardados abrem neste dispositivo sem PIN.",
+  "This device needs its PIN": "Este dispositivo precisa do PIN",
+  "Use a device PIN with 6 to 12 digits": "Use um PIN de dispositivo com 6 a 12 dígitos",
+  "Incorrect device PIN": "PIN do dispositivo incorreto",
+  "Unlock this device once more before choosing a PIN": "Desbloqueie este dispositivo mais uma vez antes de escolher um PIN",
+  "Saved offline data is damaged; enable offline access again": "Os dados guardados estão danificados; ative o acesso sem ligação novamente",
+  "Guidebooks": "Guias",
+  "Prepared edition": "Edição preparada",
+  "Map area": "Área do mapa",
+  "Combine places into a collection, prepare a frozen edition and download its PDF guidebook. Saving places and maps for offline use is separate, under Downloads.": "Combine locais numa coleção, prepare uma edição fixa e transfira o seu guia em PDF. Guardar locais e mapas para uso sem ligação é um processo separado, em Transferências."
 }

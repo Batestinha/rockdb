@@ -10,12 +10,13 @@ import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {AppShell,type BrowserSession} from '@topomare/rockdb-web-ui';
 import {Alert,Breadcrumb,Button,Checkbox,Collapse,Descriptions,Drawer,Empty,Input,List,Pagination,Segmented,Select,Space,Tag,Typography} from 'antd';
-import {BookOpen,ChevronRight,Download,ShieldCheck,FolderTree,List as ListIcon,Map as MapIcon,MapPin,Mountain,Search,X} from 'lucide-react';
+import {BookOpen,ChevronRight,Download,FileText,ShieldCheck,FolderTree,List as ListIcon,Map as MapIcon,MapPin,Mountain,Search,X} from 'lucide-react';
 import {catalogRequest} from './catalog-request.js';
 import {WorkspacePreferences} from './WorkspacePreferences.js';
 import {t} from './i18n.js';
 import {ExplorerMap,readAppearance,defaultAppearance,type MapAppearance,type MapManifest} from './ExplorerMap.js';
 import {OfflineDownloads,type OfflineSnapshot} from './OfflineDownloads.js';
+import {GuidebookPanel} from './GuidebookPanel.js';
 import {ClimbCommunitySection,GradeSummary,isClimb,useClimbCommunity} from './ClimbCommunity.js';
 import {Logbook} from './Logbook.js';
 import {Curation,useCuratorAccess} from './Curation.js';
@@ -157,14 +158,14 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const panelBack=panelStack.length?{label:panelStack.at(-1)?.search?t('Back to results'):t('Previous object'),onBack:backPanel}:undefined;
 
   const setMobile=(view:'MAP'|'LIST')=>patch({view:view==='MAP'?'map':'list'});
-  const [navigating,setNavigating]=useState(false);
+  const [navigating,setNavigating]=useState(false),[guidebooksOpen,setGuidebooksOpen]=useState(false);
   const savedRegions=offlineSnapshot?.geographyRegions??offlineSnapshot?.geography;
   const geographySource=useMemo<GeographicSearchSource>(()=>({...geographicSearchSource,regions:()=>Array.isArray(savedRegions)?savedRegions:savedRegions?[savedRegions]:[]}),[savedRegions]);
   // The map centre when the query changes ranks nearby places first, as in Rockdev.
   const geography=useGeographicSearch(geographySource,{q:input,offline,refresh,...(camera.current?{proximity:{longitude:camera.current.lng,latitude:camera.current.lat}}:{})});
   useEffect(()=>{try{localStorage.setItem('rockdb-map-presentation-v1',JSON.stringify(appearance));}catch{}},[appearance]);
   return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><PanelBackContext.Provider value={panelBack}><div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button aria-label={waitingToSync?`${t('Logbook')} · ${t('Waiting to sync')}`:t('Logbook')} icon={<BookOpen size={17}/>} onClick={()=>setLogbookOpen(true)}>{t('Logbook')}{waitingToSync?<Tag color="orange" style={{marginInlineStart:6,marginInlineEnd:0}}>{waitingToSync}</Tag>:null}</Button>
-      {curator?<Button aria-label={t('Curation queue')} icon={<ShieldCheck size={17}/>} onClick={()=>setCurationOpen(true)}>{t('Curation')}</Button>:null}<Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
+      {curator?<Button aria-label={t('Curation queue')} icon={<ShieldCheck size={17}/>} onClick={()=>setCurationOpen(true)}>{t('Curation')}</Button>:null}<Button aria-label={t('Guidebooks')} icon={<FileText size={17}/>} onClick={()=>setGuidebooksOpen(true)}>{t('Guidebooks')}</Button><Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
     {offline?<Alert className="explorer-request-error" type="info" message={t('Offline · saved places and map coverage')} description={new Date(offlineSnapshot!.savedAt).toLocaleString()}/>:null}
     <ExplorerWorkspace navigating={navigating} view={state.view} onView={view=>patch({view})} query={input} onQuery={value=>{setInput(value);setSearchOpen(Boolean(value));}}
       loading={loading} onRefresh={()=>setRefresh(n=>n+1)} filtersOpen={filtersOpen} onFilters={()=>setFiltersOpen(v=>!v)}
@@ -217,6 +218,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     </WorkspacePanel>
     {logbookOpen?<Logbook open onClose={()=>setLogbookOpen(false)} user={session.user} offline={offline} onSelect={select}/>:null}
     {curationOpen?<Curation open onClose={()=>setCurationOpen(false)} onSelect={select}/>:null}
+    {guidebooksOpen?<GuidebookPanel open onClose={()=>setGuidebooksOpen(false)} selected={selected} onSelect={id=>{setGuidebooksOpen(false);select(id);}} offlineSnapshot={offlineSnapshot}/>:null}
     <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline} onSelect={id=>{setDownloads(false);select(id);}} offlineSnapshot={offlineSnapshot}/>
   </AppShell></div></PanelBackContext.Provider></ExplorerProvider>;
 }
