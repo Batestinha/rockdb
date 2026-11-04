@@ -24,12 +24,22 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     (array_agg(fact#>'{value,extent}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>'{value,extent}'<>'null'::jsonb))[1] extent,
     jsonb_agg(jsonb_build_object('revisionId',revision_id,'field',field,'value',fact->'value','citation',fact->'citation','derivation',fact->'derivation','visibility',visibility)) provenance
   FROM visible_facts GROUP BY source_system,source_id,source_subject_id
-), identity_aliases AS (
+), published AS (
   SELECT 'climbing_ingest:'||(body#>>'{details,sourceBinding,sourceId}')||':'||(body#>>'{details,sourceBinding,sourceSubjectId}') alias,
     min('rockdev:'||source_id||':'||id) canonical_id
   FROM catalog.rockdev_explorer_nodes
   WHERE body#>>'{details,sourceBinding,schemaVersion}'='1' AND body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST'
   GROUP BY body#>>'{details,sourceBinding,sourceId}',body#>>'{details,sourceBinding,sourceSubjectId}' HAVING count(*)=1
+), same_region AS (
+  -- Sources that name one region share it. This works anywhere, so it can't rely on Rockdev.
+  SELECT 'climbing_ingest:'||source_id||':'||source_subject_id alias,
+    min('climbing_ingest:'||source_id||':'||source_subject_id) OVER (PARTITION BY lower(name)) canonical_id
+  FROM source_subjects WHERE subject_kind='region'
+), identity_aliases AS (
+  SELECT alias,canonical_id FROM published
+  UNION ALL
+  SELECT region.alias,coalesce(first.canonical_id,region.canonical_id) FROM same_region region LEFT JOIN published first ON first.alias=region.canonical_id
+  WHERE region.alias<>region.canonical_id AND NOT EXISTS(SELECT 1 FROM published own WHERE own.alias=region.alias)
   UNION ALL
   -- Separate files of one guide state one area: show it once, under the first file.
   SELECT 'climbing_ingest:'||source_id||':'||source_subject_id,'climbing_ingest:'||same_as_source_id||':'||same_as_subject_id
