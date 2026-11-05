@@ -5,6 +5,7 @@ import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {ExplorerService} from './explorer-service.js';
 import {IMAGERY_WARM_CHECK_MS,claimImageryWarm,startImageryWarm} from './imagery-warm.js';
+import {startSourcePlaceTree} from './source-place-tree.js';
 import {HttpCommunityMediaClient} from './community-media-client.js';
 import {LogbookService,startLogbookWork} from './logbook-service.js';
 import {HttpReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
@@ -82,6 +83,7 @@ const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(
 const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
 const stopLogbookWork=startLogbookWork(new LogbookService(writePool,communityMedia),error=>server.log.warn({err:error},'Logbook background work retained for retry'));
 const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
+const sourcePlaceTree=startSourcePlaceTree(writePool,error=>server.log.error({err:error},'Source place tree rebuild failed'));
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>new ExplorerService(readPool).imageryExtents(),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
   onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(writePool)}):async()=>{};
@@ -94,6 +96,7 @@ const shutdown = async (): Promise<void> => {
   await stopLogbookWork();
   await stopExplorerMediaCopies();
   await stopImageryWarm();
+  await sourcePlaceTree.stop();
   await server.close();
   await Promise.all([readPool.end(), writePool.end()]);
 };
@@ -101,4 +104,5 @@ const shutdown = async (): Promise<void> => {
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
 
+await sourcePlaceTree.ready;
 await server.listen({ host: config.httpHost, port: config.httpPort });
