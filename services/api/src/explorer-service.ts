@@ -17,7 +17,8 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     -- Rockexplorer's rule, which Rockdev also follows: a person reads the name, so never an identifier.
     ${sourceSubjectSql.name} name,
     ${sourceSubjectSql.parentId} parent_id,
-    coalesce(jsonb_object_agg(field,fact->'value'),'{}'::jsonb) details,
+    coalesce(jsonb_object_agg(field,fact->'value' ORDER BY sequence),'{}'::jsonb)
+      || jsonb_build_object('description',${sourceSubjectSql.description},'grade',${sourceSubjectSql.grade}) details,
     ${sourceSubjectSql.position} geometry,
     ${sourceSubjectSql.footprint} extent,
     jsonb_agg(jsonb_build_object('revisionId',revision_id,'field',field,'value',fact->'value','citation',fact->'citation','derivation',fact->'derivation','visibility',visibility)) provenance

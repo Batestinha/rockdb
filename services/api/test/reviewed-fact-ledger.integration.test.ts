@@ -29,14 +29,19 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
       [at(9,1,5,{role:'area_reference'})],[at(9,1,5,{role:'area_reference'},'sector')],[at(9,1,5,{role:'area_reference'},'sector'),at(1,3000,1,{},'sector')],
       [plain('name','Bikini',2),plain('source_label','J',1)],[plain('source_name','Printed',1)],[plain('source_label','A',1)],[plain('map_position',{},1)],
       [plain('name',{type:'source_alternatives',value:null},1)],[plain('source_label','N',1,'sector')],
+      [plain('grade','7a+',2),plain('grade','6b+',4),plain('grade',{type:'source_alternatives',values:['6c','7a']},5)],
+      [plain('description',{type:'not_available'},6),plain('description',' Stand start ',3),plain('notes','Fallback',7)],
+      [plain('description',{type:'not_available'},6),plain('notes',' Note ',7)],
       [plain('subject_relation',{relation:'parent',targetSourceSubjectId:'a'},2),plain('subject_relation',{relation:'parent',targetSourceSubjectId:'z'},1)],
       [at(1,1,1,{subject:{parentSourceSubjectId:'s'}})],[at(1,1,1,{extent:polygon})],[at(1,1,1,{extent:polygon}),plain('spatial_observation',{role:'boundary',normalized:{geometry:polygon}},2)]];
     for(const facts of cases){
       const rows=facts.map(item=>({subject_kind:item.subjectKind,field:item.field,sequence:item.sequence,fact:{value:item.value}}));
-      const sql=(await pool.query(`SELECT ${sourceSubjectSql.name} name,${sourceSubjectSql.parentId} parent,${sourceSubjectSql.position} position,${sourceSubjectSql.footprint} footprint
+      const sql=(await pool.query(`SELECT ${sourceSubjectSql.name} name,${sourceSubjectSql.parentId} parent,${sourceSubjectSql.position} position,${sourceSubjectSql.footprint} footprint,
+        ${sourceSubjectSql.grade} grade,${sourceSubjectSql.description} description
         FROM jsonb_to_recordset($1::jsonb) AS t(subject_kind text,field text,sequence bigint,fact jsonb)`,[JSON.stringify(rows)])).rows[0];
       const rule=sourceSubjectPlace(facts);
       expect({name:sql.name,parent:sql.parent,position:sql.position,footprint:sql.footprint}).toEqual({name:rule.name,parent:rule.parentId,position:rule.position,footprint:rule.footprint});
+      expect({grade:sql.grade,description:sql.description}).toEqual({grade:rule.grade,description:rule.description});
     }
   });
   it('accepts the actual synthetic Rockingest approval output and keeps sector evidence for members',async()=>{
@@ -67,6 +72,24 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
       expect(fact?.value).toMatchObject({subject:{kind:'sector'},role:'area_reference',extent:null,positionalUncertainty:null});
       expect((await ledger.feed({},['PUBLIC'])).items.some(i=>i.sourceId===payload.sourceId)).toBe(false);
     }finally{vi.unstubAllGlobals();}
+  });
+  it('shows the same latest scalar text as the editor while retaining competing approved claims',async()=>{
+    const p=fixture(),base=p.facts[0]!,subject='conflicting-climb';
+    const claim=(field:string,value:unknown,suffix:string)=>{
+      const f=structuredClone(base);Object.assign(f,{subjectKind:'problem',sourceSubjectId:subject,field,value,
+        observationId:subject+':'+suffix,revisionId:randomUUID()});return seal(f);
+    };
+    p.facts.push(claim('name','Conflicting climb','name'),
+      claim('subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:base.sourceSubjectId},'parent'),
+      claim('grade','7a+','grade-01'),claim('grade','6b+','grade-02'),
+      claim('grade',{type:'source_alternatives',values:['6c','7a']},'grade-03'),
+      claim('description','Readable source description','description-01'),
+      claim('description',{type:'not_available'},'description-02'));
+    await ledger.receive(p,randomUUID());
+    const shown=await new ExplorerService(pool).detail(`climbing_ingest:${p.sourceId}:${subject}`,['PUBLIC']);
+    expect(shown.description).toBe('Readable source description');expect(shown.details.grade).toBe('6b+');
+    const evidence=shown.provenance.facts as Array<{field:string;value:unknown}>;
+    expect(evidence.filter(f=>f.field==='grade').map(f=>f.value)).toEqual(expect.arrayContaining(['7a+','6b+',{type:'source_alternatives',values:['6c','7a']}]));
   });
   it('accepts sector-only geography and exposes it immediately without source curation',async()=>{
     const p=fixture(),authorization=randomUUID(),receipt=await ledger.receive(p,authorization);
