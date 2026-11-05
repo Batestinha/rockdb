@@ -7,6 +7,7 @@ import {
 } from '@topomare/rockdb-contracts';
 import type {DatabasePool} from './database.js';
 import {ApprovedFactDeliveryError} from './approved-fact-delivery.js';
+import {rebuildSourcePlaceTree} from './source-place-tree.js';
 
 export const factDigest=(value:unknown)=>createHash('sha256').update(canonicalFactsJson(value)).digest('hex');
 const fail=(code:string):never=>{throw new ApprovedFactDeliveryError(code,409);};
@@ -15,6 +16,7 @@ export class ReviewedFactLedger {
   constructor(private readonly database:DatabasePool){}
 
   async receive(payload:ReviewedFactsEnvelope,authorizationId:string){
+    let committed=false;
     const payloadSha256=factDigest(payload);
     for(const fact of payload.facts){
       ReviewedFactRevisionV1Schema.parse(fact);
@@ -82,11 +84,16 @@ export class ReviewedFactLedger {
         VALUES('catalog.reviewed-facts','catalog.reviewed_facts.received','catalog.fact-delivery',$1,$2::jsonb)`,
         [receipt.id,JSON.stringify({authorizationId,sourceSystem:payload.sourceSystem,sourceId:payload.sourceId,
           approvingUserId:payload.submittedByUserId,payloadSha256,revisionIds:receipt.revisionIds})]);
-      await client.query('COMMIT');return receipt;
+      await client.query('COMMIT');
+      committed=true;
+      return receipt;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);
       if((error as {code?:string}).code==='23514')throw new ApprovedFactDeliveryError('invalid_fact_geometry',400);
       throw error;
-    }finally{client.release();}
+    }finally{client.release();
+      // The facts are safe by now, and the periodic check picks up a rebuild that fails here.
+      if(committed)await rebuildSourcePlaceTree(this.database).catch(error=>console.error('Source place tree rebuild failed',error));
+    }
   }
 
   async scopedFeed(raw:unknown):Promise<ReturnType<typeof ScopedFactFeedSchema.parse>>{

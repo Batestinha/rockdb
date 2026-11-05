@@ -22,90 +22,60 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     ${sourceSubjectSql.footprint} extent,
     jsonb_agg(jsonb_build_object('revisionId',revision_id,'field',field,'value',fact->'value','citation',fact->'citation','derivation',fact->'derivation','visibility',visibility)) provenance
   FROM visible_facts GROUP BY source_system,source_id,source_subject_id
-), sector_chain AS (
-  SELECT source_id,source_subject_id,parent_id,0 hops FROM subject_facts WHERE subject_kind='sector' AND parent_id IS NOT NULL
-  UNION ALL SELECT chain.source_id,chain.source_subject_id,up.parent_id,chain.hops+1 FROM sector_chain chain
-  JOIN subject_facts up ON up.source_id=chain.source_id AND up.source_subject_id=chain.parent_id
-  WHERE up.subject_kind='sector' AND up.parent_id IS NOT NULL AND chain.hops<8
-), source_subjects AS (
-  -- A sector never sits inside a sector, here or in Rockdev: it belongs to the area above it.
-  SELECT subject.source_system,subject.source_id,subject.source_subject_id,subject.subject_kind,subject.revision,subject.updated_at,subject.name,
-    coalesce((SELECT chain.parent_id FROM sector_chain chain WHERE chain.source_id=subject.source_id AND chain.source_subject_id=subject.source_subject_id
-      ORDER BY chain.hops DESC LIMIT 1),subject.parent_id) parent_id,subject.details,subject.geometry,subject.extent,subject.provenance
-  FROM subject_facts subject
+), source_subjects AS (SELECT * FROM subject_facts
+), tree AS (
+  -- Rockexplorer's one tree of places from sources, built from these same facts for this audience.
+  SELECT * FROM catalog.source_places WHERE audience=CASE WHEN 'MEMBERS'::catalog.visibility=ANY($1::catalog.visibility[]) THEN 'MEMBERS' ELSE 'PUBLIC' END
 ), published AS (
   SELECT 'climbing_ingest:'||(body#>>'{details,sourceBinding,sourceId}')||':'||(body#>>'{details,sourceBinding,sourceSubjectId}') alias,
     min('rockdev:'||source_id||':'||id) canonical_id
   FROM catalog.rockdev_explorer_nodes
   WHERE body#>>'{details,sourceBinding,schemaVersion}'='1' AND body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST'
   GROUP BY body#>>'{details,sourceBinding,sourceId}',body#>>'{details,sourceBinding,sourceSubjectId}' HAVING count(*)=1
-), same_region AS (
-  -- Sources that name one region share it. This works anywhere, so it can't rely on Rockdev.
-  -- Once Rockdev publishes the region, every source's areas sit under that one, whichever source it came from.
-  SELECT 'climbing_ingest:'||source_id||':'||source_subject_id alias,lower(name) lower_name,
-    coalesce((SELECT min('rockdev:'||node.source_id||':'||node.id) FROM catalog.rockdev_explorer_nodes node WHERE node.kind='REGION' AND lower(node.name)=lower(subject.name)),
-      min('climbing_ingest:'||source_id||':'||source_subject_id) OVER (PARTITION BY lower(name))) canonical_id
-  FROM source_subjects subject WHERE subject_kind='region'
-), named_regions AS (
-  -- The one place shown for a region a source names, so Rockdev's grouping never adds a second.
-  SELECT DISTINCT region.lower_name,coalesce(first.canonical_id,region.canonical_id) id FROM same_region region LEFT JOIN published first ON first.alias=region.canonical_id
+), tree_subjects AS (
+  SELECT tree.id place,'climbing_ingest:'||(subject->>'sourceId')||':'||(subject->>'subjectId') alias FROM tree CROSS JOIN LATERAL jsonb_array_elements(tree.subjects) subject
+), place_identity AS (
+  -- One place has one identity: the node Rockdev published for it, whichever of its subjects that came from.
+  SELECT subject.place,coalesce(min(first.canonical_id),'climbing_ingest:'||subject.place) canonical_id
+  FROM tree_subjects subject LEFT JOIN published first ON first.alias=subject.alias GROUP BY subject.place
 ), identity_aliases AS (
-  SELECT alias,canonical_id FROM published
+  SELECT alias,canonical_id FROM published WHERE NOT EXISTS(SELECT 1 FROM tree_subjects subject WHERE subject.alias=published.alias)
   UNION ALL
-  SELECT region.alias,coalesce(first.canonical_id,region.canonical_id) FROM same_region region LEFT JOIN published first ON first.alias=region.canonical_id
-  WHERE region.alias<>region.canonical_id AND NOT EXISTS(SELECT 1 FROM published own WHERE own.alias=region.alias)
-  UNION ALL
-  -- Separate files of one guide state one area: show it once, under the first file.
-  SELECT 'climbing_ingest:'||source_id||':'||source_subject_id,'climbing_ingest:'||same_as_source_id||':'||same_as_subject_id
-  FROM catalog.source_area_places WHERE same_as_source_id IS NOT NULL
+  SELECT subject.alias,identity.canonical_id FROM tree_subjects subject JOIN place_identity identity ON identity.place=subject.place WHERE subject.alias<>identity.canonical_id
 ), raw_items AS (
+  -- What Rockdev published for a place from a source stands on the tree: same place, same parent, same shape.
   SELECT 'rockdev:'||n.source_id||':'||n.id id,
-    CASE WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END parent_id,n.kind,n.name,n.geometry,n.extent,
-    n.body || jsonb_build_object('id','rockdev:'||n.source_id||':'||n.id,
-      'parentId',CASE WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END,
+    CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id) WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END parent_id,n.kind,n.name,
+    CASE WHEN place.position IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN ST_SetSRID(ST_GeomFromGeoJSON(place.position::text),4326) ELSE n.geometry END,
+    CASE WHEN place.footprint IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN ST_SetSRID(ST_GeomFromGeoJSON(place.footprint::text),4326) ELSE n.extent END,
+    n.body || CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN jsonb_strip_nulls(jsonb_build_object('geometry',place.position,'extent',place.footprint)) ELSE '{}'::jsonb END || jsonb_build_object('id','rockdev:'||n.source_id||':'||n.id,
+      'parentId',CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id) WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END,
       'source','ROCKDEV','sourceId',n.source_id,'subjectId',n.id,
       'rootIds',(SELECT jsonb_agg('rockdev:'||n.source_id||':'||root) FROM unnest(n.root_ids) root),
       'provenance',n.body->'provenance'||jsonb_build_object('documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=n.body#>>'{details,sourceBinding,sourceId}'),'[]'::jsonb))||CASE WHEN source.provenance IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('sourceFacts',source.provenance) END) body
   FROM catalog.rockdev_explorer_nodes n
   LEFT JOIN source_subjects source ON n.body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST'
     AND n.body#>>'{details,sourceBinding,sourceId}'=source.source_id::text AND n.body#>>'{details,sourceBinding,sourceSubjectId}'=source.source_subject_id
+  LEFT JOIN tree_subjects bound ON n.body#>>'{details,sourceBinding,sourceSystem}'='CLIMBING_INGEST' AND bound.alias='climbing_ingest:'||(n.body#>>'{details,sourceBinding,sourceId}')||':'||(n.body#>>'{details,sourceBinding,sourceSubjectId}')
+  LEFT JOIN tree place ON place.id=bound.place
+  LEFT JOIN place_identity shown ON shown.place=bound.place
+  -- A second node for a place is never a second place.
+  WHERE shown.canonical_id IS NULL OR shown.canonical_id='rockdev:'||n.source_id||':'||n.id
   UNION ALL
-  SELECT 'climbing_ingest:'||source_id||':'||source_subject_id,
-    CASE WHEN parent_id IS NOT NULL THEN coalesce((SELECT canonical_id FROM identity_aliases WHERE alias='climbing_ingest:'||source_id||':'||parent_id),'climbing_ingest:'||source_id||':'||parent_id)
-      ELSE (SELECT coalesce((SELECT named.id FROM named_regions named WHERE named.lower_name=lower(place.region_name)),'rockdev:'||place.rockdev_source_id||':'||place.region_id) FROM catalog.source_area_places place
-            WHERE place.source_id=source.source_id AND place.source_subject_id=source.source_subject_id AND place.region_id IS NOT NULL) END,upper(subject_kind),name,
-    CASE WHEN geometry IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(geometry::text),4326) END,
-    CASE WHEN extent IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(extent::text),4326) END,
-    jsonb_build_object('id','climbing_ingest:'||source_id||':'||source_subject_id,
-      'parentId',CASE WHEN parent_id IS NOT NULL THEN coalesce((SELECT canonical_id FROM identity_aliases WHERE alias='climbing_ingest:'||source_id||':'||parent_id),'climbing_ingest:'||source_id||':'||parent_id)
-      ELSE (SELECT coalesce((SELECT named.id FROM named_regions named WHERE named.lower_name=lower(place.region_name)),'rockdev:'||place.rockdev_source_id||':'||place.region_id) FROM catalog.source_area_places place
-            WHERE place.source_id=source.source_id AND place.source_subject_id=source.source_subject_id AND place.region_id IS NOT NULL) END,
-      'source','CLIMBING_INGEST','sourceId',source_id,'subjectId',source_subject_id,'kind',upper(subject_kind),'name',name,
-      'description',coalesce(details->>'description',''),'context',false,'geometry',geometry,'extent',extent,
+  SELECT 'climbing_ingest:'||source.source_id||':'||source.source_subject_id,
+    (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id),upper(place.kind),place.name,
+    CASE WHEN place.position IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(place.position::text),4326) END,
+    CASE WHEN place.footprint IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(place.footprint::text),4326) END,
+    jsonb_build_object('id','climbing_ingest:'||source.source_id||':'||source.source_subject_id,
+      'parentId',(SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id),
+      'source','CLIMBING_INGEST','sourceId',source.source_id,'subjectId',source.source_subject_id,'kind',upper(place.kind),'name',place.name,
+      'description',coalesce(details->>'description',''),'context',false,'geometry',place.position,'extent',place.footprint,
       'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance,'documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=source.source_id::text),'[]'::jsonb)))
-  FROM source_subjects source WHERE NOT EXISTS(SELECT 1 FROM identity_aliases WHERE alias='climbing_ingest:'||source.source_id||':'||source.source_subject_id)
-  UNION ALL
-  -- A region Rockdev has not published on its own, shown only as the parent of source areas.
-  SELECT DISTINCT ON(place.rockdev_source_id,place.region_id) 'rockdev:'||place.rockdev_source_id||':'||place.region_id,NULL,'REGION',place.region_name,place.region_geometry,place.region_extent,
-    jsonb_build_object('id','rockdev:'||place.rockdev_source_id||':'||place.region_id,'parentId',NULL,'source','ROCKDEV','sourceId',place.rockdev_source_id,'subjectId',place.region_id,
-      'kind','REGION','name',place.region_name,'description','','context',true,'geometry',ST_AsGeoJSON(place.region_geometry)::jsonb,'extent',ST_AsGeoJSON(place.region_extent)::jsonb,
-      'revision',0,'updatedAt',place.updated_at,'details','{}'::jsonb,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('source','ROCKDEV_GROUPING'))
-  FROM catalog.source_area_places place WHERE place.region_id IS NOT NULL
-    AND NOT EXISTS(SELECT 1 FROM catalog.rockdev_explorer_nodes node WHERE node.source_id=place.rockdev_source_id AND node.id=place.region_id)
-    AND NOT EXISTS(SELECT 1 FROM named_regions named WHERE named.lower_name=lower(place.region_name))
-    -- Only for readers who can see an area inside it; otherwise it would be an empty region.
-    AND EXISTS(SELECT 1 FROM visible_facts fact WHERE fact.source_id=place.source_id AND fact.source_subject_id=place.source_subject_id)
+  FROM source_subjects source JOIN tree place ON place.id=source.source_id||':'||source.source_subject_id
+  JOIN place_identity shown ON shown.place=place.id WHERE shown.canonical_id='climbing_ingest:'||place.id
 ), problem_parents AS (SELECT DISTINCT parent_id FROM raw_items WHERE kind='PROBLEM' AND parent_id IS NOT NULL),
--- A place from a source sits at the centre of the boulders inside it and is drawn around them, as in Rockdev.
-boulders_within(place,geometry,hops) AS (
-  SELECT parent_id,geometry,0 FROM raw_items WHERE kind='BOULDER' AND parent_id IS NOT NULL AND geometry IS NOT NULL AND ST_GeometryType(geometry)='ST_Point'
-  UNION ALL SELECT up.parent_id,within.geometry,within.hops+1 FROM boulders_within within JOIN raw_items up ON up.id=within.place
-  WHERE up.parent_id IS NOT NULL AND within.hops<8
-), centres AS (SELECT place,ST_Centroid(ST_Collect(geometry)) centre,
-    ST_Buffer(ST_ConvexHull(ST_Collect(geometry))::geography,2)::geometry shape FROM boulders_within GROUP BY place),
-items AS (SELECT i.id,i.parent_id,i.kind,i.name,coalesce(c.centre,i.geometry) geometry,coalesce(c.shape,i.extent) extent,
+items AS (SELECT i.id,i.parent_id,i.kind,i.name,i.geometry,i.extent,
   i.body||jsonb_build_object('hasProblems',p.parent_id IS NOT NULL)
-    ||CASE WHEN c.centre IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('geometry',ST_AsGeoJSON(c.centre)::jsonb,'extent',ST_AsGeoJSON(c.shape)::jsonb) END
     -- The community displayed grade replaces the shown grade everywhere; the
     -- delivered grade stays recorded and visible as officialGradeValue.
     ||CASE WHEN g.grade IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('details',coalesce(i.body->'details','{}'::jsonb)
@@ -113,7 +83,6 @@ items AS (SELECT i.id,i.parent_id,i.kind,i.name,coalesce(c.centre,i.geometry) ge
         'gradeSource',g.source,'communityVotes',g.vote_count)
       ||CASE WHEN jsonb_typeof(i.body#>'{details,grade}')='string' THEN jsonb_build_object('grade',g.grade) ELSE '{}'::jsonb END) END body
   FROM raw_items i LEFT JOIN problem_parents p ON p.parent_id=i.id
-  LEFT JOIN centres c ON c.place=i.id AND i.kind IN('REGION','AREA','SECTOR')
   LEFT JOIN community.displayed_grades g ON g.climb_id=i.id AND g.source IN('CONSENSUS','LOCKED') AND g.grade IS NOT NULL)
 `;
 // Only picked list/detail records traverse ancestry. Map reads do not pay for

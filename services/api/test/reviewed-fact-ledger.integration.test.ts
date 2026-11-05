@@ -174,7 +174,7 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(find('area one')[0]!.parentId).toBe(region.id);expect(find('area two')[0]!.parentId).toBe(region.id);
     expect(find('area three')[0]!.parentId).toBe(find('outra costa')[0]!.id);
   });
-  it('never adds a second marker for a region a source names, whatever Rockdev grouped',async()=>{
+  it('takes a region only from what the facts state, whatever Rockdev grouped',async()=>{
     const p=fixture(),base=p.facts[0]!;
     const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
     p.facts=[make('marker-region','region','name','Serra Marcada'),make('marker-area','area','name','Marker Area'),
@@ -185,7 +185,8 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
       VALUES($1,$2,$3,$4,'Serra Marcada',ST_SetSRID(ST_Point(-9,38),4326))`,[p.sourceId,subject,randomUUID(),randomUUID()]);
     const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,regions=items.filter(item=>item.name==='Serra Marcada');
     expect(regions).toHaveLength(1);
-    for(const name of ['Marker Area','Loose Area'])expect(items.find(item=>item.name===name)!.parentId).toBe(regions[0]!.id);
+    expect(items.find(item=>item.name==='Marker Area')!.parentId).toBe(regions[0]!.id);
+    expect(items.find(item=>item.name==='Loose Area')!.parentId).toBeNull();
     await pool.query('DELETE FROM catalog.source_area_places WHERE source_id=$1',[p.sourceId]);
   });
   it('keeps one region once Rockdev publishes it for only one of the sources naming it',async()=>{
