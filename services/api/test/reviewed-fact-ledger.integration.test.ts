@@ -153,6 +153,7 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     await ledger.receive(p,randomUUID());
     const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,x=(name:string)=>(items.find(item=>item.name===name)!.geometry as {coordinates:number[]}).coordinates[0]!;
     const west=(name:string)=>Math.min(...(items.find(item=>item.name===name)!.extent as {coordinates:number[][][]}).coordinates[0]!.map(point=>point[0]!));
+    for(const name of ['Middle Sector','Middle Area','Middle A'])expect(items.find(item=>item.name===name)!.lifecycle).toBe('DEVELOPMENT_ADVANCED');
     expect(west('Middle Sector')).toBeLessThan(-9.2);expect(west('Middle Sector')).toBeGreaterThan(-9.2001);
     expect(x('Middle Sector')).toBeCloseTo(-9.1,6);expect(x('Middle Area')).toBeCloseTo(-9.1,6);expect(x('Middle A')).toBeCloseTo(-9.0,6);
   });
