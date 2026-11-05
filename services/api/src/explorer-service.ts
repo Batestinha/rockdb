@@ -74,6 +74,16 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
       'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance,'documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=source.source_id::text),'[]'::jsonb)))
   FROM source_subjects source JOIN tree place ON place.id=source.source_id||':'||source.source_subject_id
   JOIN place_identity shown ON shown.place=place.id WHERE shown.canonical_id='climbing_ingest:'||place.id
+  UNION ALL
+  -- A place the tree created has no facts of its own: it exists so that a boulder belongs somewhere.
+  SELECT 'climbing_ingest:'||place.id,(SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id),upper(place.kind),place.name,
+    CASE WHEN place.position IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(place.position::text),4326) END,
+    CASE WHEN place.footprint IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(place.footprint::text),4326) END,
+    jsonb_build_object('id','climbing_ingest:'||place.id,'parentId',(SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id),
+      'source','CLIMBING_INGEST','sourceId',place.source_id,'subjectId',place.subject_id,'kind',upper(place.kind),'lifecycle',place.stage,'name',place.name,
+      'description','','context',false,'geometry',place.position,'extent',place.footprint,'revision',0,'updatedAt',(SELECT built_at FROM catalog.source_place_tree_state),
+      'details','{}'::jsonb,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts','[]'::jsonb,'documents','[]'::jsonb))
+  FROM tree place JOIN place_identity shown ON shown.place=place.id WHERE place.auto AND shown.canonical_id='climbing_ingest:'||place.id
 ), problem_parents AS (SELECT DISTINCT parent_id FROM raw_items WHERE kind='PROBLEM' AND parent_id IS NOT NULL),
 items AS (SELECT i.id,i.parent_id,i.kind,i.name,i.geometry,i.extent,
   i.body||jsonb_build_object('hasProblems',p.parent_id IS NOT NULL)

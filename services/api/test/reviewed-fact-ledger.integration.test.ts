@@ -6,6 +6,7 @@ import {ApprovedFactsEnvelopeV2Schema,reviewedFactHashInput,type ApprovedFactsEn
 import {createDatabasePool,type DatabasePool} from '../src/database.js';
 import {ExplorerService} from '../src/explorer-service.js';
 import {ReviewedFactLedger,factDigest} from '../src/reviewed-fact-ledger.js';
+import {nameCreatedPlaces,rebuildSourcePlaceTree} from '../src/source-place-tree.js';
 import {ApprovedFactDeliveryV2Service,HttpApprovedSourceV2Verifier} from '../src/approved-fact-delivery-v2.js';
 import {createHash} from 'node:crypto';
 const example=JSON.parse(readFileSync(new URL('../../../packages/contracts/schemas/spatial-facts.fixtures.v1.json',import.meta.url),'utf8')).wire.payload;
@@ -178,17 +179,23 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(find('area one')[0]!.parentId).toBe(region.id);expect(find('area two')[0]!.parentId).toBe(region.id);
     expect(find('area three')[0]!.parentId).toBe(find('outra costa')[0]!.id);
   });
-  it('leaves an area with no region near it outside any region',async()=>{
+  it('gives a stray boulder a created sector, area and region on the map, with a name from the map once known',async()=>{
     const p=fixture(),base=p.facts[0]!;
     const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
-    p.facts=[make('marker-region','region','name','Serra Marcada'),make('marker-area','area','name','Marker Area'),
-      make('marker-area','area','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'marker-region'}),
-      make('loose-area','area','name','Loose Area')];
+    const at=structuredClone(base.value) as any;at.role='subject_position';at.subject={...at.subject,sourceSubjectId:'stray-boulder',kind:'boulder'};at.normalized.geometry={type:'Point',coordinates:[-6.5,41.5]};
+    p.facts=[make('stray-boulder','boulder','name','Stray Rock'),make('stray-boulder','boulder','spatial_observation',at)];
     await ledger.receive(p,randomUUID());
-    const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,regions=items.filter(item=>item.name==='Serra Marcada');
-    expect(regions).toHaveLength(1);
-    expect(items.find(item=>item.name==='Marker Area')!.parentId).toBe(regions[0]!.id);
-    expect(items.find(item=>item.name==='Loose Area')!.parentId).toBeNull();
+    const service=new ExplorerService(pool),chain=async()=>{const items=(await service.page({mode:'FLAT',limit:5000},['PUBLIC'])).items,up=(item:typeof items[number])=>items.find(other=>other.id===item.parentId)!;
+      const boulder=items.find(item=>item.name==='Stray Rock')!,sector=up(boulder),area=up(sector),region=up(area);return {boulder,sector,area,region};};
+    const first=await chain();
+    expect([first.sector.kind,first.area.kind,first.region.kind]).toEqual(['SECTOR','AREA','REGION']);
+    expect(first.sector.lifecycle).toBe('DEVELOPMENT_ADVANCED');
+    const asked:unknown[][]=[];
+    expect(await nameCreatedPlaces(pool,{rpc:async(_operation:string,args:unknown[]=[])=>{asked.push(args);return {name:args[3]===30000?'Cidade':'Aldeia'} as any;}} as any)).toBe(true);
+    await rebuildSourcePlaceTree(pool);
+    const named=await chain();
+    expect(named.area.name).toBe('Aldeia');expect(named.region.name).toBe('Cidade');expect(named.area.id).toBe(first.area.id);
+    expect(asked.length).toBeGreaterThan(1);
   });
   it('keeps one region once Rockdev publishes it for only one of the sources naming it',async()=>{
     const make=(p:ApprovedFactsEnvelopeV2,subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(p.facts[0]!);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
