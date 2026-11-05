@@ -43,13 +43,14 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
   UNION ALL
   SELECT subject.alias,identity.canonical_id FROM tree_subjects subject JOIN place_identity identity ON identity.place=subject.place WHERE subject.alias<>identity.canonical_id
 ), raw_items AS (
-  -- What Rockdev published for a place from a source stands on the tree: same place, same parent, same shape.
+  -- What Rockdev published for a place from a source stands on the tree: same place, same parent, same
+  -- shape. What a person changed there is published as theirs and stays on top.
   SELECT 'rockdev:'||n.source_id||':'||n.id id,
-    CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id) WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END parent_id,n.kind,n.name,
-    CASE WHEN place.position IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN ST_SetSRID(ST_GeomFromGeoJSON(place.position::text),4326) ELSE n.geometry END,
-    CASE WHEN place.footprint IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN ST_SetSRID(ST_GeomFromGeoJSON(place.footprint::text),4326) ELSE n.extent END,
-    n.body || CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN jsonb_strip_nulls(jsonb_build_object('geometry',place.position,'extent',place.footprint)) ELSE '{}'::jsonb END || jsonb_build_object('id','rockdev:'||n.source_id||':'||n.id,
-      'parentId',CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') THEN (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id) WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END,
+    CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id) WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END parent_id,n.kind,n.name,
+    CASE WHEN place.position IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN ST_SetSRID(ST_GeomFromGeoJSON(place.position::text),4326) ELSE n.geometry END,
+    CASE WHEN place.footprint IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN ST_SetSRID(ST_GeomFromGeoJSON(place.footprint::text),4326) ELSE n.extent END,
+    n.body || CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN jsonb_strip_nulls(jsonb_build_object('geometry',place.position,'extent',place.footprint)) ELSE '{}'::jsonb END || jsonb_build_object('id','rockdev:'||n.source_id||':'||n.id,
+      'parentId',CASE WHEN place.id IS NOT NULL AND n.kind IN('REGION','AREA','SECTOR') AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id) WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END,
       'source','ROCKDEV','sourceId',n.source_id,'subjectId',n.id,
       'rootIds',(SELECT jsonb_agg('rockdev:'||n.source_id||':'||root) FROM unnest(n.root_ids) root),
       'provenance',n.body->'provenance'||jsonb_build_object('documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=n.body#>>'{details,sourceBinding,sourceId}'),'[]'::jsonb))||CASE WHEN source.provenance IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('sourceFacts',source.provenance) END) body

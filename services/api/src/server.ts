@@ -97,6 +97,7 @@ import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
 import {SourceTopoService} from './source-topos.js';
 import {SourceLabelService} from './source-labels.js';
 import {SourceAreaPlacesService} from './source-area-places.js';
+import {readSourcePlaces} from './source-place-tree.js';
 import {ApprovedFactDeliveryV2Service,SystemFactDeliveryService,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
 import {ReviewedFactLedger} from './reviewed-fact-ledger.js';
 
@@ -190,6 +191,8 @@ export function createServer(input: {
         limit:z.coerce.number().int().min(1).max(25).default(25)}).strict().parse(request.query);
       return new ReviewedFactLedger(input.readPool).feed({...query,sourceSystem:'CLIMBING_INGEST'},['PUBLIC','MEMBERS']);
     });
+    // The one tree of places from sources, for an application to place its records on.
+    server.get('/v1/rockdev-projections/source-places',async(request,reply)=>authenticated(request,reply)?readSourcePlaces(input.readPool):reply);
   }
   const proposals = new CatalogProposalService(input.writePool);
   const sourceReviews=new ApprovedSourceReviewService(input.writePool);
