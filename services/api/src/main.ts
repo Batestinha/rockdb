@@ -83,7 +83,7 @@ const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(
 const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
 const stopLogbookWork=startLogbookWork(new LogbookService(writePool,communityMedia),error=>server.log.warn({err:error},'Logbook background work retained for retry'));
 const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
-const sourcePlaceTree=startSourcePlaceTree(writePool,error=>server.log.error({err:error},'Source place tree rebuild failed'));
+const sourcePlaceTree=startSourcePlaceTree(writePool,error=>server.log.error({err:error},'Source place tree rebuild failed'),sharedGeography);
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>new ExplorerService(readPool).imageryExtents(),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
   onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(writePool)}):async()=>{};
