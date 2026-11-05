@@ -2,11 +2,13 @@
 
 ## Purpose and boundaries
 
-RockDB is the read-only climbing exploration application. It owns the map/list
-read model, source facts, Rockdev projections of curator-approved places,
-provenance,
-revision history, copied media and offline read snapshots. Producers own their
-working state and fact review. RockDB does not add an acceptance or publication
+RockDB is the viewer of Rockexplorer climbing records. Rockexplorer owns shared
+identity, source claims, corrections, hierarchy, lifecycle, access, characteristics,
+media/topo references and learning eligibility. RockDB owns viewer workflows and
+offline read caches. Existing catalog tables and projections remain migration
+compatibility until their checked authority cutover; do not add independent
+shared-record rules here. Producers own source capture and fact review.
+RockDB does not add an acceptance or publication
 step for catalog facts. See `docs/explorer.md` for the active workflow. Historical
 contracts and receipts remain compatibility evidence.
 

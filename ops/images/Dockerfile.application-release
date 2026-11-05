@@ -46,6 +46,8 @@ FROM ${ROCKDB_API_BASE_IMAGE} AS api
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /workspace/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /workspace/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /workspace/services/api/dist /app/services/api/dist
 COPY --from=build --chown=0:0 /workspace/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 COPY --from=build --chown=0:0 /workspace/node_modules/pmtiles /app/node_modules/pmtiles
@@ -71,6 +73,8 @@ FROM ${ROCKDB_OPERATOR_BASE_IMAGE} AS operator
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/operator /app/db/migrations
 COPY --from=build --chown=0:0 /workspace/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /workspace/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /workspace/operator-dist /app/operator
 COPY --from=build --chown=0:0 /workspace/ops/images/migrate-and-verify.mjs /app/operator/migrate-and-verify.mjs
 COPY --from=build --chown=0:0 /workspace/db/migrations /app/db/migrations
@@ -85,6 +89,8 @@ FROM ${ROCKDB_MEDIA_BASE_IMAGE} AS media
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/media-gateway/dist
 COPY --from=build --chown=0:0 /workspace/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /workspace/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /workspace/services/media-gateway/dist /app/services/media-gateway/dist
 ARG ROCKDB_SOURCE_COMMIT
 ARG ROCKDB_SOURCE_TREE
