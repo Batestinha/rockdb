@@ -14,9 +14,11 @@ const writer=new pg.Pool({connectionString:url,options:'-c role=rockdb_api_write
 const reader=new pg.Pool({connectionString:url,options:'-c role=rockdb_api_read'});
 const receiver=new RockdevProjectionService(writer),explorer=new ExplorerService(reader);
 afterAll(async()=>{await reader.end();await writer.end();await pool.end();});
-const resetReceiver=async()=>{await pool.query('DELETE FROM catalog.rockdev_explorer_nodes');await pool.query('DELETE FROM catalog.rockdev_projection_head');};
+// Sources delivered by other test files stay in the ledger; only this file's own tree is looked at.
+const resetReceiver=async()=>{await pool.query('DELETE FROM catalog.rockdev_explorer_nodes');await pool.query('DELETE FROM catalog.rockdev_projection_head');await pool.query('DELETE FROM catalog.source_places');await pool.query('DELETE FROM catalog.source_place_tree_state');};
 suite('automatic Rockdev projection and explorer',()=>{
   it('applies a complete closure atomically, deduplicates retries, preserves identity and withdraws omitted roots',async()=>{
+    await resetReceiver();
     const sourceId=randomUUID(),parent=randomUUID(),root=randomUUID(),root2=randomUUID(),parking=randomUUID();
     const node=(id:string,name:string,parentId:string|null,context=false,kind:ProjectionNodeV1['kind']='BOULDER'):ProjectionNodeV1=>({id,name,parentId,kind,description:'',
       lifecycle:context?'DEVELOPMENT_STARTED':'DEVELOPMENT_ADVANCED',rootIds:context?[root,root2]:[id],context,geometry:context?null:{type:'Point',coordinates:[-8.5,40]},extent:null,revision:1,
@@ -155,17 +157,18 @@ suite('automatic Rockdev projection and explorer',()=>{
   it('filters Rockingest claims before search, spatial counts and offline snapshots',async()=>{
     const example=JSON.parse(readFileSync(new URL('../../../packages/contracts/schemas/spatial-facts.fixtures.v1.json',import.meta.url),'utf8')).wire.payload;
     const ledger=new ReviewedFactLedger(writer),sourceIds:string[]=[];
-    for(const visibility of ['PUBLIC','PRIVATE']){
+    for(const visibility of ['PUBLIC','MEMBERS']){
       const p=structuredClone(example);p.sourceId=randomUUID();p.idempotencyKey=randomUUID();
       const fact=p.facts[0];fact.revisionId=randomUUID();fact.visibility=visibility;
       fact.factSha256=factDigest(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;
       await ledger.receive(ApprovedFactsEnvelopeV2Schema.parse(p),randomUUID());sourceIds.push(p.sourceId);
     }
-    const page=await explorer.page({source:'CLIMBING_INGEST'},['PUBLIC']);
-    expect(page.total).toBe(1);expect(page.items[0]?.sourceId).toBe(sourceIds[0]);
-    const all=await explorer.page({source:'CLIMBING_INGEST'},['PUBLIC','PRIVATE']);expect(all.total).toBe(2);
-    expect(new Set(all.items.map(i=>i.id)).size).toBe(2);
-    expect((await explorer.page({source:'CLIMBING_INGEST',bounds:'-180,-85,180,85'},['PUBLIC'])).total).toBe(1);
+    const mine=<T extends {sourceId:string}>(items:T[])=>items.filter(item=>sourceIds.includes(item.sourceId));
+    const page=await explorer.page({source:'CLIMBING_INGEST',limit:5000},['PUBLIC']),shown=mine(page.items);
+    expect(shown).toHaveLength(1);expect(shown[0]?.sourceId).toBe(sourceIds[0]);
+    const all=await explorer.page({source:'CLIMBING_INGEST',limit:5000},['PUBLIC','MEMBERS']);expect(mine(all.items)).toHaveLength(2);
+    expect(new Set(mine(all.items).map(i=>i.id)).size).toBe(2);
+    expect(mine((await explorer.page({source:'CLIMBING_INGEST',bounds:'-180,-85,180,85',limit:5000},['PUBLIC'])).items)).toHaveLength(1);
     const hidden=all.items.find(i=>i.sourceId===sourceIds[1])!;
     await expect(explorer.detail(hidden.id,['PUBLIC'])).rejects.toMatchObject({statusCode:404});
     expect((await explorer.snapshot({within:hidden.id},['PUBLIC'])).items).toEqual([]);

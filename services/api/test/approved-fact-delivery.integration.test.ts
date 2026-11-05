@@ -9,7 +9,7 @@ const url=process.env.ROCKDB_TEST_DATABASE_URL;
 describe.skipIf(!url)('approved facts against migrated PostgreSQL',()=>{
   let pool:DatabasePool;
   beforeAll(()=>{
-    if(!new URL(url!).pathname.includes('unattended'))throw new Error('Use the isolated unattended test database.');
+    if(!/unattended|rockdb_test/.test(new URL(url!).pathname))throw new Error('Use the isolated unattended test database.');
     pool=createDatabasePool(url!);
   });
   afterAll(async()=>{if(pool)await pool.end();});
