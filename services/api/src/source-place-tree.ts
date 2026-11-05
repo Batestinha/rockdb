@@ -49,3 +49,11 @@ export function startSourcePlaceTree(database:DatabasePool,onError:(error:unknow
   const timer=setInterval(run,REBUILD_CHECK_MS);timer.unref();
   return {ready:run(),stop:async()=>{clearInterval(timer);await pending;}};
 }
+
+/** What an application reads. Places other than the ones that hold boulders stay with their facts. */
+export async function readSourcePlaces(database:DatabasePool){
+  const state=(await database.query<{digest:string}>('SELECT digest FROM catalog.source_place_tree_state WHERE singleton')).rows[0];
+  const places=(await database.query(`SELECT id,source_id "sourceId",subject_id "subjectId",kind,name,parent_id "parentId",position,footprint,boulder_count "boulderCount",subjects
+    FROM catalog.source_places WHERE audience='MEMBERS' AND kind IN('region','area','sector','boulder') ORDER BY id`)).rows;
+  return {schemaVersion:1,contract:'catalog.source-places.v1',digest:state?.digest??'',places};
+}
