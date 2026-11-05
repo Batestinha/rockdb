@@ -96,7 +96,6 @@ import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
 import {SourceTopoService} from './source-topos.js';
 import {SourceLabelService} from './source-labels.js';
-import {SourceAreaPlacesService} from './source-area-places.js';
 import {readSourcePlaces} from './source-place-tree.js';
 import {ApprovedFactDeliveryV2Service,SystemFactDeliveryService,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
 import {ReviewedFactLedger} from './reviewed-fact-ledger.js';
@@ -178,7 +177,6 @@ export function createServer(input: {
     // Ordinary Rockdev imports share this explicitly scoped machine boundary.
     // Browser identity is never forwarded; private claims remain in Catalog.
     server.post('/v2/rockdev-projections/source-facts',{bodyLimit:8*1024**2},async(request,reply)=>{if(!authenticated(request,reply))return reply;return new ReviewedFactLedger(input.readPool).scopedFeed(request.body);});
-    server.put('/v1/rockdev-projections/source-area-places',{bodyLimit:32*1024*1024},async(request,reply)=>authenticated(request,reply)?new SourceAreaPlacesService(input.writePool).replace(request.body):reply);
     server.get('/v1/rockdev-projections/source-topos',async(request,reply)=>{
       if(!authenticated(request,reply))return reply;
       const query=z.object({after:z.coerce.number().int().nonnegative().safe().default(0),limit:z.coerce.number().int().min(1).max(5).default(1)}).strict().parse(request.query);

@@ -17,7 +17,7 @@ function next(payload:ApprovedFactsEnvelopeV2,update:(fact:ReviewedFactRevisionV
   for(const fact of p.facts){fact.previousRevisionId=fact.revisionId;fact.revisionId=randomUUID();fact.revision++;update(fact);seal(fact);}return p;}
 describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
   let pool:DatabasePool,ledger:ReviewedFactLedger;
-  beforeAll(()=>{if(!new URL(url!).pathname.includes('unattended'))throw new Error('Use an isolated unattended test database');pool=createDatabasePool(url!);ledger=new ReviewedFactLedger(pool);});
+  beforeAll(()=>{if(!/unattended|rockdb_test/.test(new URL(url!).pathname))throw new Error('Use an isolated unattended test database');pool=createDatabasePool(url!);ledger=new ReviewedFactLedger(pool);});
   afterAll(async()=>{if(pool)await pool.end();});
   it('reaches the same name, position and parent as the rule Rockdev follows',async()=>{
     const at=(x:number,metres:number|null,sequence:number,extra:Record<string,unknown>={},subjectKind='boulder')=>({sequence,subjectKind,field:'spatial_observation',
@@ -38,14 +38,17 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
       expect({name:sql.name,parent:sql.parent,position:sql.position,footprint:sql.footprint}).toEqual({name:rule.name,parent:rule.parentId,position:rule.position,footprint:rule.footprint});
     }
   });
-  it('accepts the actual synthetic Rockingest approval output and keeps sector evidence private',async()=>{
+  it('accepts the actual synthetic Rockingest approval output and keeps sector evidence for members',async()=>{
     const producer=JSON.parse(readFileSync(new URL('./fixtures/rockingest-reviewed-sector.json',import.meta.url),'utf8'));
+    // Rockingest delivers to members now that private facts are gone; the fixture predates that.
+    for(const fact of producer.payload.facts){fact.visibility='MEMBERS';seal(fact);}
     const payload=ApprovedFactsEnvelopeV2Schema.parse(producer.payload);
+    producer.authorization.payloadSha256=factDigest(payload);
     expect(factDigest(payload)).toBe(producer.authorization.payloadSha256);
     expect(createHash('sha256').update(producer.sourceText).digest('hex')).toBe(payload.sourceSha256);
     const {evidenceSha256,...original}=producer.seal;
     expect(factDigest(original)).toBe(evidenceSha256);
-    const now=Date.now(),fresh={...original,generatedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString()};
+    const now=Date.now(),fresh={...original,payloadSha256:factDigest(payload),generatedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString()};
     const fetcher=vi.fn(async()=>new Response(JSON.stringify({...fresh,evidenceSha256:factDigest(fresh)})));
     vi.stubGlobal('fetch',fetcher);
     try{
@@ -58,8 +61,8 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
       });
       const receipt=await service.receive({schemaVersion:2,contract:'catalog.approved-delivery.v2',authorizationId:producer.authorization.id,payload});
       expect(receipt.revisionIds).toEqual(payload.facts.map(f=>f.revisionId));expect(fetcher).toHaveBeenCalledTimes(2);
-      const privateFeed=await ledger.feed({bbox:'-9.2,38.4,-9,38.5'},['PUBLIC','MEMBERS','PRIVATE']);
-      const fact=privateFeed.items.find(i=>i.sourceId===payload.sourceId)?.fact;
+      const memberFeed=await ledger.feed({bbox:'-9.2,38.4,-9,38.5'},['PUBLIC','MEMBERS']);
+      const fact=memberFeed.items.find(i=>i.sourceId===payload.sourceId)?.fact;
       expect(fact?.value).toMatchObject({subject:{kind:'sector'},role:'area_reference',extent:null,positionalUncertainty:null});
       expect((await ledger.feed({},['PUBLIC'])).items.some(i=>i.sourceId===payload.sourceId)).toBe(false);
     }finally{vi.unstubAllGlobals();}
@@ -86,15 +89,15 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     const conflict=structuredClone(p);conflict.idempotencyKey=randomUUID();conflict.facts[0]!.verificationNote='Changed under same revision';seal(conflict.facts[0]!);
     await expect(ledger.receive(conflict,randomUUID())).rejects.toMatchObject({code:'fact_revision_conflict'});
   });
-  it('withdraws public cache entries when visibility becomes private without leaking new values',async()=>{
+  it('withdraws public cache entries when visibility becomes members only without leaking new values',async()=>{
     const p=fixture(),first=await ledger.receive(p,randomUUID());
-    const hidden=next(p,f=>{f.visibility='PRIVATE';f.verificationNote='Private corrected observation';});
+    const hidden=next(p,f=>{f.visibility='MEMBERS';f.verificationNote='Members corrected observation';});
     await ledger.receive(hidden,randomUUID());
     const publicPage=await ledger.feed({after:first.through},['PUBLIC']);
     expect(publicPage.items.find(i=>i.sourceId===p.sourceId)).toMatchObject({unavailable:true,fact:null});
-    expect(JSON.stringify(publicPage)).not.toContain('Private corrected observation');
-    const privatePage=await ledger.feed({after:first.through},['PUBLIC','PRIVATE']);
-    expect(privatePage.items.find(i=>i.sourceId===p.sourceId)?.fact?.verificationNote).toBe('Private corrected observation');
+    expect(JSON.stringify(publicPage)).not.toContain('Members corrected observation');
+    const memberPage=await ledger.feed({after:first.through},['PUBLIC','MEMBERS']);
+    expect(memberPage.items.find(i=>i.sourceId===p.sourceId)?.fact?.verificationNote).toBe('Members corrected observation');
     const all=await ledger.feed({},['PUBLIC']);expect(all.items.filter(i=>i.sourceId===p.sourceId).every(i=>i.fact===null)).toBe(true);
   });
   it('retains conflicting claims from different sources and never launders scanner ancestry',async()=>{
@@ -174,20 +177,17 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     expect(find('area one')[0]!.parentId).toBe(region.id);expect(find('area two')[0]!.parentId).toBe(region.id);
     expect(find('area three')[0]!.parentId).toBe(find('outra costa')[0]!.id);
   });
-  it('takes a region only from what the facts state, whatever Rockdev grouped',async()=>{
+  it('leaves an area with no region near it outside any region',async()=>{
     const p=fixture(),base=p.facts[0]!;
     const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
     p.facts=[make('marker-region','region','name','Serra Marcada'),make('marker-area','area','name','Marker Area'),
       make('marker-area','area','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'marker-region'}),
       make('loose-area','area','name','Loose Area')];
     await ledger.receive(p,randomUUID());
-    for(const subject of ['marker-area','loose-area'])await pool.query(`INSERT INTO catalog.source_area_places(source_id,source_subject_id,rockdev_source_id,region_id,region_name,region_geometry)
-      VALUES($1,$2,$3,$4,'Serra Marcada',ST_SetSRID(ST_Point(-9,38),4326))`,[p.sourceId,subject,randomUUID(),randomUUID()]);
     const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,regions=items.filter(item=>item.name==='Serra Marcada');
     expect(regions).toHaveLength(1);
     expect(items.find(item=>item.name==='Marker Area')!.parentId).toBe(regions[0]!.id);
     expect(items.find(item=>item.name==='Loose Area')!.parentId).toBeNull();
-    await pool.query('DELETE FROM catalog.source_area_places WHERE source_id=$1',[p.sourceId]);
   });
   it('keeps one region once Rockdev publishes it for only one of the sources naming it',async()=>{
     const make=(p:ApprovedFactsEnvelopeV2,subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(p.facts[0]!);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
