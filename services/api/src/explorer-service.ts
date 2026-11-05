@@ -41,9 +41,11 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
   GROUP BY body#>>'{details,sourceBinding,sourceId}',body#>>'{details,sourceBinding,sourceSubjectId}' HAVING count(*)=1
 ), same_region AS (
   -- Sources that name one region share it. This works anywhere, so it can't rely on Rockdev.
+  -- Once Rockdev publishes the region, every source's areas sit under that one, whichever source it came from.
   SELECT 'climbing_ingest:'||source_id||':'||source_subject_id alias,lower(name) lower_name,
-    min('climbing_ingest:'||source_id||':'||source_subject_id) OVER (PARTITION BY lower(name)) canonical_id
-  FROM source_subjects WHERE subject_kind='region'
+    coalesce((SELECT min('rockdev:'||node.source_id||':'||node.id) FROM catalog.rockdev_explorer_nodes node WHERE node.kind='REGION' AND lower(node.name)=lower(subject.name)),
+      min('climbing_ingest:'||source_id||':'||source_subject_id) OVER (PARTITION BY lower(name))) canonical_id
+  FROM source_subjects subject WHERE subject_kind='region'
 ), named_regions AS (
   -- The one place shown for a region a source names, so Rockdev's grouping never adds a second.
   SELECT DISTINCT region.lower_name,coalesce(first.canonical_id,region.canonical_id) id FROM same_region region LEFT JOIN published first ON first.alias=region.canonical_id

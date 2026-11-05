@@ -188,6 +188,26 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
     for(const name of ['Marker Area','Loose Area'])expect(items.find(item=>item.name===name)!.parentId).toBe(regions[0]!.id);
     await pool.query('DELETE FROM catalog.source_area_places WHERE source_id=$1',[p.sourceId]);
   });
+  it('keeps one region once Rockdev publishes it for only one of the sources naming it',async()=>{
+    const make=(p:ApprovedFactsEnvelopeV2,subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(p.facts[0]!);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
+    const parent=(target:string)=>({schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target});
+    const first=fixture(),second=fixture(),[low,high]=[first,second].sort((a,b)=>a.sourceId.localeCompare(b.sourceId)) as [typeof first,typeof first];
+    low.facts=[make(low,'shared-low','region','name','Serra Publicada'),make(low,'area-low','area','name','Area Low'),make(low,'area-low','area','subject_relation',parent('shared-low'))];
+    high.facts=[make(high,'shared-high','region','name','Serra Publicada'),make(high,'area-high','area','name','Area High'),make(high,'area-high','area','subject_relation',parent('shared-high'))];
+    await ledger.receive(low,randomUUID());await ledger.receive(high,randomUUID());
+    const service=new ExplorerService(pool),regions=async()=>(await service.page({mode:'FLAT',limit:5000},['PUBLIC'])).items;
+    expect((await regions()).filter(item=>item.name==='Serra Publicada')).toHaveLength(1);
+    // A photo in the later source publishes its region: it must take over, not become a second one.
+    const snapshot=randomUUID(),rockdev=randomUUID(),node=randomUUID();
+    await pool.query(`INSERT INTO catalog.rockdev_projection_snapshots(snapshot_id,source_id,revision,sha256,payload,receipt,received_at,contract_version,skipped_revisions) VALUES($1,$2,1,$3,'{}','{}',now(),1,'{}')`,[snapshot,rockdev,createHash('sha256').update(snapshot).digest('hex')]);
+    await pool.query(`INSERT INTO catalog.rockdev_explorer_nodes(source_id,id,parent_id,kind,name,root_ids,context,body,snapshot_id)
+      VALUES($1,$2,NULL,'REGION','Serra Publicada',ARRAY[$2::uuid],true,$3::jsonb,$4)`,[rockdev,node,JSON.stringify({id:node,parentId:null,kind:'REGION',name:'Serra Publicada',description:'',context:true,lifecycle:null,rootIds:[],revision:1,updatedAt:new Date().toISOString(),geometry:null,extent:null,media:[],provenance:{},details:{sourceBinding:{schemaVersion:'1',sourceSystem:'CLIMBING_INGEST',sourceId:high.sourceId,sourceSubjectId:'shared-high'}}}),snapshot]);
+    try{
+      const items=await regions(),shown=items.filter(item=>item.name==='Serra Publicada');
+      expect(shown.map(item=>item.id)).toEqual(['rockdev:'+rockdev+':'+node]);
+      for(const name of ['Area Low','Area High'])expect(items.find(item=>item.name===name)!.parentId).toBe(shown[0]!.id);
+    }finally{await pool.query('DELETE FROM catalog.rockdev_explorer_nodes WHERE source_id=$1',[rockdev]);}
+  });
   it('keeps a sector inside a sector at the area above it',async()=>{
     const p=fixture(),base=p.facts[0]!;
     const make=(subject:string,kind:string,field:string,value:unknown)=>{const f=structuredClone(base);Object.assign(f,{field,value,sourceSubjectId:subject,subjectKind:kind,observationId:subject+'-'+field,revisionId:randomUUID()});seal(f);return f;};
