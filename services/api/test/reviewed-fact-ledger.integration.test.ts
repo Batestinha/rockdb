@@ -149,6 +149,8 @@ describe.skipIf(!url)('reviewed source fact ledger on PostgreSQL',()=>{
       make('middle-a','boulder','name','Middle A'),at('middle-a','boulder',-9.0),within('middle-a','boulder','middle-sector'),make('middle-b','boulder','name','Middle B'),at('middle-b','boulder',-9.2),within('middle-b','boulder','middle-sector')];
     await ledger.receive(p,randomUUID());
     const items=(await new ExplorerService(pool).page({mode:'FLAT',limit:5000},['PUBLIC'])).items,x=(name:string)=>(items.find(item=>item.name===name)!.geometry as {coordinates:number[]}).coordinates[0]!;
+    const west=(name:string)=>Math.min(...(items.find(item=>item.name===name)!.extent as {coordinates:number[][][]}).coordinates[0]!.map(point=>point[0]!));
+    expect(west('Middle Sector')).toBeLessThan(-9.2);expect(west('Middle Sector')).toBeGreaterThan(-9.2001);
     expect(x('Middle Sector')).toBeCloseTo(-9.1,6);expect(x('Middle Area')).toBeCloseTo(-9.1,6);expect(x('Middle A')).toBeCloseTo(-9.0,6);
   });
   it('takes a correction of what a subject is, and shows it as corrected',async()=>{
