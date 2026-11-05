@@ -49,7 +49,7 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     CASE WHEN place.id IS NOT NULL AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id) WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END parent_id,n.kind,n.name,
     CASE WHEN place.position IS NOT NULL AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN ST_SetSRID(ST_GeomFromGeoJSON(place.position::text),4326) ELSE n.geometry END,
     CASE WHEN place.footprint IS NOT NULL AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN ST_SetSRID(ST_GeomFromGeoJSON(place.footprint::text),4326) ELSE n.extent END,
-    n.body || CASE WHEN place.id IS NOT NULL AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN jsonb_strip_nulls(jsonb_build_object('geometry',place.position,'extent',place.footprint)) ELSE '{}'::jsonb END || jsonb_build_object('id','rockdev:'||n.source_id||':'||n.id,
+    n.body || CASE WHEN place.id IS NOT NULL AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN jsonb_strip_nulls(jsonb_build_object('geometry',place.position,'extent',place.footprint,'lifecycle',place.stage)) ELSE '{}'::jsonb END || jsonb_build_object('id','rockdev:'||n.source_id||':'||n.id,
       'parentId',CASE WHEN place.id IS NOT NULL AND n.body#>>'{provenance,humanEdited}' IS DISTINCT FROM 'true' THEN (SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id) WHEN n.parent_id IS NOT NULL THEN 'rockdev:'||n.source_id||':'||n.parent_id END,
       'source','ROCKDEV','sourceId',n.source_id,'subjectId',n.id,
       'rootIds',(SELECT jsonb_agg('rockdev:'||n.source_id||':'||root) FROM unnest(n.root_ids) root),
@@ -69,7 +69,7 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     CASE WHEN place.footprint IS NOT NULL THEN ST_SetSRID(ST_GeomFromGeoJSON(place.footprint::text),4326) END,
     jsonb_build_object('id','climbing_ingest:'||source.source_id||':'||source.source_subject_id,
       'parentId',(SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id),
-      'source','CLIMBING_INGEST','sourceId',source.source_id,'subjectId',source.source_subject_id,'kind',upper(place.kind),'name',place.name,
+      'source','CLIMBING_INGEST','sourceId',source.source_id,'subjectId',source.source_subject_id,'kind',upper(place.kind),'lifecycle',place.stage,'name',place.name,
       'description',coalesce(details->>'description',''),'context',false,'geometry',place.position,'extent',place.footprint,
       'revision',revision,'updatedAt',updated_at,'details',details,'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance,'documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=source.source_id::text),'[]'::jsonb)))
   FROM source_subjects source JOIN tree place ON place.id=source.source_id||':'||source.source_subject_id
