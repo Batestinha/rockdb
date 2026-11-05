@@ -94,15 +94,16 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
     -- Only for readers who can see an area inside it; otherwise it would be an empty region.
     AND EXISTS(SELECT 1 FROM visible_facts fact WHERE fact.source_id=place.source_id AND fact.source_subject_id=place.source_subject_id)
 ), problem_parents AS (SELECT DISTINCT parent_id FROM raw_items WHERE kind='PROBLEM' AND parent_id IS NOT NULL),
--- A place from a source sits at the centre of the boulders inside it, as it does in Rockdev.
+-- A place from a source sits at the centre of the boulders inside it and is drawn around them, as in Rockdev.
 boulders_within(place,geometry,hops) AS (
   SELECT parent_id,geometry,0 FROM raw_items WHERE kind='BOULDER' AND parent_id IS NOT NULL AND geometry IS NOT NULL AND ST_GeometryType(geometry)='ST_Point'
   UNION ALL SELECT up.parent_id,within.geometry,within.hops+1 FROM boulders_within within JOIN raw_items up ON up.id=within.place
   WHERE up.parent_id IS NOT NULL AND within.hops<8
-), centres AS (SELECT place,ST_Centroid(ST_Collect(geometry)) centre FROM boulders_within GROUP BY place),
-items AS (SELECT i.id,i.parent_id,i.kind,i.name,coalesce(c.centre,i.geometry) geometry,i.extent,
+), centres AS (SELECT place,ST_Centroid(ST_Collect(geometry)) centre,
+    ST_Buffer(ST_ConvexHull(ST_Collect(geometry))::geography,2)::geometry shape FROM boulders_within GROUP BY place),
+items AS (SELECT i.id,i.parent_id,i.kind,i.name,coalesce(c.centre,i.geometry) geometry,coalesce(c.shape,i.extent) extent,
   i.body||jsonb_build_object('hasProblems',p.parent_id IS NOT NULL)
-    ||CASE WHEN c.centre IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('geometry',ST_AsGeoJSON(c.centre)::jsonb) END
+    ||CASE WHEN c.centre IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('geometry',ST_AsGeoJSON(c.centre)::jsonb,'extent',ST_AsGeoJSON(c.shape)::jsonb) END
     -- The community displayed grade replaces the shown grade everywhere; the
     -- delivered grade stays recorded and visible as officialGradeValue.
     ||CASE WHEN g.grade IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('details',coalesce(i.body->'details','{}'::jsonb)
