@@ -6,7 +6,7 @@ RockDB is the viewer of Rockexplorer climbing records. Rockexplorer owns shared
 identity, source claims, corrections, hierarchy, lifecycle, access, characteristics,
 media/topo references and learning eligibility. RockDB owns viewer workflows and
 offline read caches. Existing catalog tables and projections remain migration
-compatibility until their checked authority cutover; do not add independent
+history after the completed authority cutover; do not add independent
 shared-record rules here. Producers own source capture and fact review.
 RockDB does not add an acceptance or publication
 step for catalog facts. See `docs/explorer.md` for the active workflow. Historical
@@ -37,14 +37,14 @@ reads or writes another domain's database or object-storage namespace.
 
 ## Catalog and media safety
 
-- Legacy proposals remain immutable, versioned inputs. Reviewed fact producers
-  own extraction, normalization and human approval. RockDB validates, stores and
-  exposes their accepted facts without another source-curation gate. Preserve
+- Legacy proposals remain immutable, versioned history. Rockingest owns source
+  capture and review; Rockexplorer owns delivered claims and their interpretation.
+  RockDB reads those owner records without another source-curation gate. Preserve
   source-scoped identities and conflicting claims; do not silently merge them.
 - Preserve source provenance, proposal payload hashes, publication receipts,
   and catalog version history.
-- Rockdev and Rockingest submit through the RockDB API; they never write
-  catalog tables directly.
+- Rockdev and Rockingest use the Rockexplorer API; neither writes catalog tables.
+  Former RockDB intake and publication gates remain fenced.
 - Rockdev media evidence is obtained through the versioned Rockdev provider.
   RockDB copies verified bytes into its own append-only catalog namespace and
   never publishes a Rockdev object key.
