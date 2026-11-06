@@ -5,7 +5,7 @@ import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplor
 import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -164,6 +164,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const geographySource=useMemo<GeographicSearchSource>(()=>({...geographicSearchSource,regions:()=>Array.isArray(savedRegions)?savedRegions:savedRegions?[savedRegions]:[]}),[savedRegions]);
   // The map centre when the query changes ranks nearby places first, as in Rockdev.
   const geography=useGeographicSearch(geographySource,{q:input,offline,refresh,...(camera.current?{proximity:{longitude:camera.current.lng,latitude:camera.current.lat}}:{})});
+  const geographicResults=<GeographicResults query={input} group={geography.group} loading={geography.loading} onRetry={geography.retry}
+    onSelect={entry=>{patch({selected:'',view:'map'});setGeographicSelection(entry);setSearchOpen(false);}}
+    footer={<Space><Button disabled={!geography.canPrevious||geography.loading} onClick={geography.previous}>{t('Previous')}</Button>
+      <Button disabled={!geography.canNext||geography.loading} onClick={geography.next}>{t('Next')}</Button></Space>}/>;
+  const searchResults=<SearchResults geography={geographicResults} records={<ListView nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry}
+    mode="flat" sort="path" onMode={()=>{}} onSort={()=>{}} onOpen={node=>select(node.id)} onShowMap={id=>{select(id);setMobile('MAP');}}
+    onShowMedia={id=>{setPlaceTab('media');select(id);}} {...(browse.next?{onLoadMore:browse.loadMore}:{})}/>}/>;
   useEffect(()=>{try{localStorage.setItem('rockdb-map-presentation-v1',JSON.stringify(appearance));}catch{}},[appearance]);
   return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><PanelBackContext.Provider value={panelBack}><div className="rockdb-app"><AppShell title="RockDB" subtitle={t('Climbing places')} userName={session.user.displayName} headerActions={<><Button aria-label={waitingToSync?`${t('Logbook')} · ${t('Waiting to sync')}`:t('Logbook')} icon={<BookOpen size={17}/>} onClick={()=>setLogbookOpen(true)}>{t('Logbook')}{waitingToSync?<Tag color="orange" style={{marginInlineStart:6,marginInlineEnd:0}}>{waitingToSync}</Tag>:null}</Button>
       {curator?<Button aria-label={t('Curation queue')} icon={<ShieldCheck size={17}/>} onClick={()=>setCurationOpen(true)}>{t('Curation')}</Button>:null}<Button aria-label={t('Guidebooks')} icon={<FileText size={17}/>} onClick={()=>setGuidebooksOpen(true)}>{t('Guidebooks')}</Button><Button aria-label={t('Downloads')} icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Downloads')}</Button><WorkspacePreferences/></>}>
@@ -171,13 +178,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     <ExplorerWorkspace navigating={navigating} view={state.view} onView={view=>patch({view})} query={input} onQuery={value=>{setInput(value);setSearchOpen(Boolean(value));}}
       loading={loading} onRefresh={()=>setRefresh(n=>n+1)} filtersOpen={filtersOpen} onFilters={()=>setFiltersOpen(v=>!v)}
       list={<ListSurface views={<ListQuickViews value={state.sort==='UPDATED'?'recent':'all'} onChange={view=>patch({sort:view==='recent'?'UPDATED':'NAME'})}/>}>
-        <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><ListView
+        {input.trim()?searchResults:<ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><ListView
           nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry} selectedId={state.selected}
           mode={state.mode==='TREE'?'tree':'flat'} sort={state.sort==='UPDATED'?'last-edit':state.sort==='GRADE'?'grade':'path'}
           onMode={mode=>patch({mode:mode==='tree'?'TREE':'FLAT',parent:''})} onSort={sort=>patch({sort:sort==='last-edit'?'UPDATED':sort==='grade'?'GRADE':'NAME'})}
           onOpen={node=>select(node.id)} onShowMap={id=>{select(id);setMobile('MAP');}} onShowMedia={id=>{setPlaceTab('media');select(id);}}
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
-          {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>
+          {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>}
       </ListSurface>}
       map={<><ExplorerMap routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
@@ -192,8 +199,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       </Space>
     </Drawer>
     <WorkspacePanel title={t('Search results')} open={searchOpen&&state.view==='map'} onClose={()=>setSearchOpen(false)}>
-      <ListView nodes={browse.nodes} loading={loading} error={browse.error} onRetry={browse.retry} mode="flat" sort="path" onMode={()=>{}} onSort={()=>{}} onOpen={node=>select(node.id)} onShowMap={select} onShowMedia={id=>{setPlaceTab('media');select(id);}}/>
-      <GeographicResults query={input} group={geography.group} loading={geography.loading} onRetry={geography.retry} onSelect={entry=>{patch({selected:''});setGeographicSelection(entry);setSearchOpen(false);}} footer={geography.canNext?<Button onClick={geography.next}>{t('More results')}</Button>:null}/>
+      {searchResults}
     </WorkspacePanel>
     <WorkspacePanel title={selected?.name??t('Place details')} open={Boolean(selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
       {selected?<PlaceDetailContent>
