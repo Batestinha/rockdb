@@ -171,6 +171,8 @@ export function createServer(input: {
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
   const ownerPending=(reply:FastifyReply)=>reply.code(503).header('retry-after','30').send({error:'climbing_owner_delivery_pending'});
+  const publicationRetired=(reply:FastifyReply)=>reply.code(410).header('cache-control','no-store').send({
+    error:'catalog_publication_retired',message:'Climbing records are shared directly through Rockexplorer. Edit them in Rockdev.'});
   const forwardSource=async(producer:'rockingest'|'rockdev',path:string,body:unknown,reply:FastifyReply)=>{
     if(!input.climbingSourceTransport)return ownerPending(reply);
     try{const result=await input.climbingSourceTransport.deliver(producer,path,body);return reply.code(result.status).send(result.body);}
@@ -180,7 +182,7 @@ export function createServer(input: {
     if(!['POST','PUT','PATCH','DELETE'].includes(request.method))return;
     const path=request.url.split('?')[0]!;
     if(/^\/v[1-6]\/catalog\/(?:proposals|managed-links|review\/)/u.test(path)||
-      /^\/v[12]\/rockdev-projections(?:\/cutover)?$/u.test(path))return ownerPending(reply);
+      /^\/v[12]\/rockdev-projections(?:\/cutover)?$/u.test(path))return publicationRetired(reply);
   });
   if(input.projectionToken){
     const projection=new RockdevProjectionService(input.writePool);
@@ -260,7 +262,7 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDelivery!.token))
         return reply.code(401).send({error:'delivery_service_required'});
-      if(input.climbing)return ownerPending(reply);
+      if(input.climbing)return reply.code(410).send({error:'approved_delivery_v1_retired',deliveryPath:'/v2/catalog/approved-deliveries'});
       try{return await delivery.receive(request.body);}catch(error){
         if(error instanceof CommunityMediaError){if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','2');return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});}
     if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
