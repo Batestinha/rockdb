@@ -8,8 +8,11 @@ import {registerExplorerAssets,type ExplorerProvider} from './explorer-provider.
 import {GeographyProviderError} from '@topomare/geography-client';
 import {RockdevProjectionService,ProjectionError} from './rockdev-projection-service.js';
 import {ExplorerService} from './explorer-service.js';
+import {ClimbingExplorer} from './climbing-explorer.js';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import {
+  ExplorerIdSchema,
   CatalogPlaceKindV2Schema,
   CatalogCapabilitiesV2Schema,
   CATALOG_PROPOSAL_V2_CONTRACT,
@@ -158,6 +161,7 @@ export function createServer(input: {
   approvedDelivery?:{token:string;verifier:ApprovedDeliveryVerifier;sourceProof:import('./approved-fact-delivery.js').ApprovedSourceProofVerifier;sourceCopy:SourceCopyVerifier};
   projectionToken?:string;
   explorerProvider?:ExplorerProvider;
+  climbing?:ClimbingClient;
   communityMedia?:CommunityMediaClient;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
@@ -337,7 +341,7 @@ export function createServer(input: {
         "EXPLICIT_DENY",
       );
     }
-    return input.platformAuthorization.authorize({
+    const authorization=await input.platformAuthorization.authorize({
       credential,
       method: request.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
       path: request.url,
@@ -347,6 +351,7 @@ export function createServer(input: {
         : {}),
       ...(options.requestResourceScope ? { requestResourceScope: true } : {}),
     });
+    return {...authorization,...(input.climbing?{climbingCredential:Buffer.from(JSON.stringify(credential)).toString('base64url')}:{})};
   };
 
   const optionalReadVisibilities = async (
@@ -358,22 +363,29 @@ export function createServer(input: {
   };
 
   if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'));
-  registerCollectionRoutes(server,new CollectionService(input.writePool,input.explorerProvider),request=>authorize(request,'catalog.view'),input.explorerProvider);
-  registerLogbookRoutes(server,new LogbookService(input.writePool,input.communityMedia),(request,permission)=>authorize(request,permission));
+  registerCollectionRoutes(server,new CollectionService(input.writePool,input.explorerProvider,input.climbing),request=>authorize(request,'catalog.view'),input.explorerProvider);
+  registerLogbookRoutes(server,new LogbookService(input.writePool,input.communityMedia,undefined,input.climbing),(request,permission)=>authorize(request,permission));
   const explorer=new ExplorerService(input.readPool);
+  const climbingExplorer=(request:FastifyRequest)=>{
+    const credential=credentialFromRequest(request);
+    return input.climbing?new ClimbingExplorer(input.climbing,credential?Buffer.from(JSON.stringify(credential)).toString('base64url'):undefined,input.readPool):undefined;
+  };
   for(const endpoint of ['items','map'] as const)server.get(`/v1/explorer/${endpoint}`,async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
+    if(input.climbing)return climbingExplorer(request)!.page(request.query);
     return explorer.page(request.query,authorization.catalogVisibilities,endpoint==='items',endpoint==='map');
   });
   server.get('/v1/explorer/detail',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
+    if(input.climbing)return climbingExplorer(request)!.detail(ExplorerIdSchema.parse((request.query as {id?:unknown}).id));
     return explorer.detail((request.query as {id?:unknown}).id,authorization.catalogVisibilities);
   });
   server.get('/v1/explorer/offline-manifest',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
+    if(input.climbing)return climbingExplorer(request)!.snapshot(request.query);
     return explorer.snapshot(request.query,authorization.catalogVisibilities);
   });
   server.get('/v1/catalog/spatial-facts' ,async(request,reply)=>{

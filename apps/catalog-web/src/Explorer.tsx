@@ -1,3 +1,4 @@
+import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {placeCredits} from './placeCredits.js';
 import {readProblemFilter,saveProblemFilter,bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
 import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplorerRelated} from './ExplorerDetails.js';
@@ -26,8 +27,8 @@ function readState():State{const q=new URLSearchParams(location.search);return {
   parent:q.get('parent')??'',selected:q.get('selected')??'',sort:q.get('sort')==='UPDATED'?'UPDATED':q.get('sort')==='GRADE'?'GRADE':'NAME',offset:Math.max(0,Number(q.get('offset'))||0)};}
 /** Shown by GradeSummary with its source, so the raw fields are not repeated. */
 const GRADE_DETAIL_KEYS=new Set(['grade','gradeValue','officialGradeValue','gradeSource','communityVotes']);
-const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':'Rockingest';
-const stages={POTENTIAL_UNVISITED:'Potential, unvisited',SCOUTED:'Scouted',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development'} as const;
+const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':source==='CLIMBING_INGEST'?'Rockingest':'Rockexplorer';
+const stages={POTENTIAL_UNVISITED:'Potential, unvisited',SCOUTED:'Scouted',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development',BUSTED:'Not suitable',ARCHIVED:'Archived'} as const;
 /** Rockdev publishes explicitly approved places at any active stage; show the stage rather than assuming one. */
 const stageLabel=(item:ExplorerItemV1)=>item.lifecycle?t(stages[item.lifecycle]):t(item.source==='ROCKDEV'?'Rockdev place':'Source information');
 function ExplorerPhoto({src,alt}:{src:string;alt:string}){
@@ -60,12 +61,12 @@ function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;rel
     const problems=related.filter(problem=>problem.kind==='PROBLEM'&&problem.details.topoId===m.id).map(problem=>{
       const characteristics=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
       return {id:problem.subjectId,name:problem.name,number:typeof problem.details.number==='number'?problem.details.number:undefined,
-        description:problem.description,references,onReference:(id:string)=>onSelect(`rockdev:${item.sourceId}:${id}`),
+        description:problem.description,references,onReference:(id:string)=>onSelect(explorerReference(item,id)),
         characteristics:characteristics.success?characteristics.data:[],onOpen:()=>onSelect(problem.id)};
     });
     return <TopoCard key={m.id} attribution={m.attribution} preview={<>{!saved?<Alert type="info" message={t('This photo was not included in the download.')}/>:null}
       {m.kind==='TOPO'?<TopoViewer key={`${m.id}:${retry}`} url={url} alt={`${item.name} · ${t('Topo')}`}
-        problems={problems} onProblem={id=>onSelect(`rockdev:${item.sourceId}:${id}`)} presentation={presentation} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
+        problems={problems} onProblem={id=>onSelect(explorerReference(item,id))} presentation={presentation} pending={m.status==='PENDING'&&states?.[m.id]!=='EMPTY'}
         error={states?.[m.id]==='EMPTY'?t('No route line is visible yet.'):undefined} onRetry={()=>setRetry(n=>n+1)}/>:
       url?<ExplorerPhoto src={url} alt={`${item.name} · ${t('Original photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}</>}/>;
   };
@@ -187,7 +188,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <Checkbox checked={hideEmptyBoulders} onChange={e=>{setHideEmptyBoulders(e.target.checked);saveProblemFilter(e.target.checked);}}>{t('Hide boulders without problems')}</Checkbox>
         <Checkbox checked={Boolean(filterBounds)} onChange={e=>setFilterBounds(e.target.checked&&bounds.length===4?bounds:null)}>{t('In map view')}</Checkbox>
         <Select style={{width:'100%'}} aria-label={t('Content type')} value={state.kind} onChange={kind=>patch({kind})} options={['','REGION','AREA','SECTOR','BOULDER','PROBLEM','PARKING','APPROACH'].map(value=>({value,label:value?t(value.charAt(0)+value.slice(1).toLowerCase()):t('All types')}))}/>
-        <Select style={{width:'100%'}} aria-label={t('Source')} value={state.source} onChange={source=>patch({source})} options={[{value:'',label:t('All sources')},{value:'ROCKDEV',label:'Rockdev'},{value:'CLIMBING_INGEST',label:'Rockingest'}]}/>
+        <Select style={{width:'100%'}} aria-label={t('Source')} value={state.source} onChange={source=>patch({source})} options={[{value:'',label:t('All sources')},{value:'ROCKDEV',label:'Rockdev'},{value:'CLIMBING_INGEST',label:'Rockingest'},{value:'ROCKEXPLORER',label:'Rockexplorer'}]}/>
       </Space>
     </Drawer>
     <WorkspacePanel title={t('Search results')} open={searchOpen&&state.view==='map'} onClose={()=>setSearchOpen(false)}>
@@ -201,7 +202,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <PlaceSections kind={selected.kind} active={placeTab} onChange={setPlaceTab}/>
         {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag>{placeCredits(selected).map(credit=><Tag key={credit.label}>{credit.url?<a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
         {isClimb(selected)?<GradeSummary item={selected} community={community.data} onChanged={()=>{community.reload();setRefresh(n=>n+1);}}/>:null}
-        <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(`rockdev:${selected.sourceId}:${id}`)}/></div></section>
+        <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(explorerReference(selected,id))}/></div></section>
         {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:<ExplorerCharacteristics item={selected}/>}
         {isClimb(selected)?<ClimbCommunitySection item={selected} community={community.data} communityError={community.error} user={session.user} offline={offline} onChanged={community.reload}/>:null}
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}

@@ -85,6 +85,9 @@ const ConfigSchema = z
     ROCKDB_EXPLORER_PROVIDER_ORIGIN: ServiceOriginSchema.optional(),
     ROCKEXPLORER_PROVIDER_ORIGIN:ServiceOriginSchema.optional(),
     ROCKEXPLORER_PROVIDER_TOKEN_FILE:z.string().min(1).optional(),
+    ROCKEXPLORER_CLIMBING_ORIGIN:ServiceOriginSchema.optional(),
+    ROCKEXPLORER_CLIMBING_TOKEN_FILE:z.string().min(1).optional(),
+    ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE:z.string().min(1).optional(),
     ROCKDB_GEOGRAPHY_PROFILE_FILE:z.string().min(1).optional(),
     ROCKDB_GEOGRAPHY_MAP_ROOT:z.string().min(1).optional(),
     ROCKDB_GEOAPIFY_KEY_FILE:z.string().min(1).optional(),
@@ -165,6 +168,7 @@ export interface RockdbConfig {
   rockdevEvidenceProvider: { origin: string; token: string };
   explorerProviderOrigin?:string;
   sharedGeography?:{origin:string;token:string};
+  sharedClimbing?:{origin:string;token:string;cacheToken:string};
   geographyProfileFile?:string;geographyMapRoot?:string;geoapifyKey?:string;
   rockingestEvidenceProvider?: { origin: string; token: string };
   enabledSourceFamilies: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
@@ -176,6 +180,9 @@ export async function loadConfig(
 ): Promise<RockdbConfig> {
   const parsed = ConfigSchema.parse(environment);
   const production = parsed.NODE_ENV === "production";
+  if(Boolean(parsed.ROCKEXPLORER_CLIMBING_ORIGIN)!==Boolean(parsed.ROCKEXPLORER_CLIMBING_TOKEN_FILE))throw Error('Shared climbing requires its own origin and credential');
+  if(Boolean(parsed.ROCKEXPLORER_CLIMBING_ORIGIN)!==Boolean(parsed.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE))throw Error('Shared climbing requires its separate read-only cache credential');
+  if(parsed.ROCKEXPLORER_CLIMBING_ORIGIN&&new URL(parsed.ROCKEXPLORER_CLIMBING_ORIGIN).protocol!=='https:')throw Error('Shared climbing requires HTTPS');
   if(Boolean(parsed.ROCKEXPLORER_PROVIDER_ORIGIN)!==Boolean(parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE))throw Error("Shared geography requires its own origin and private credential");
   if(parsed.ROCKEXPLORER_PROVIDER_ORIGIN&&new URL(parsed.ROCKEXPLORER_PROVIDER_ORIGIN).protocol!=="https:")throw Error("Shared geography requires HTTPS");
   const enabledSourceFamilies: RockdbConfig["enabledSourceFamilies"] =
@@ -240,6 +247,12 @@ export async function loadConfig(
   const reviewedDeliveryToken=parsed.ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE?await readSecret(parsed.ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE,production):undefined;
   const projectionToken=parsed.ROCKDB_PROJECTION_TOKEN_FILE?await readSecret(parsed.ROCKDB_PROJECTION_TOKEN_FILE,production):undefined;
   const approvedDeliveryToken=parsed.ROCKDB_APPROVED_DELIVERY_TOKEN_FILE?await readSecret(parsed.ROCKDB_APPROVED_DELIVERY_TOKEN_FILE,production):undefined;
+  const climbingToken=parsed.ROCKEXPLORER_CLIMBING_TOKEN_FILE?await readSecret(parsed.ROCKEXPLORER_CLIMBING_TOKEN_FILE,production,/^[A-Za-z0-9_-]{43}$/u):undefined;
+  const climbingCacheToken=parsed.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE?await readSecret(parsed.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE,production,/^[A-Za-z0-9_-]{43}$/u):undefined;
+  const geographyToken=parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE?await readSecret(parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE,production):undefined;
+  const serviceTokens=[platformClientSecret,rockdevToken,mediaToken,rockingestToken,projectionToken,reviewedDeliveryToken,approvedDeliveryToken,
+    climbingToken,climbingCacheToken,geographyToken].filter((token):token is string=>token!==undefined);
+  if(new Set(serviceTokens).size!==serviceTokens.length)throw Error('RockDB service credentials must be distinct');
   if(projectionToken&&[platformClientSecret,rockdevToken,mediaToken,rockingestToken,reviewedDeliveryToken,approvedDeliveryToken].includes(projectionToken))throw new Error('Automatic projection requires its own credential');
   if(reviewedDeliveryToken&&[platformClientSecret,rockdevToken,mediaToken,rockingestToken,approvedDeliveryToken].includes(reviewedDeliveryToken))
     throw new Error('Reviewed Rockdev delivery requires its own machine credential');
@@ -254,7 +267,8 @@ export async function loadConfig(
     throw new Error("production provider and media credentials must be pairwise distinct");
   }
   return {
-    ...(parsed.ROCKEXPLORER_PROVIDER_ORIGIN?{sharedGeography:{origin:parsed.ROCKEXPLORER_PROVIDER_ORIGIN,token:await readSecret(parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE!,production)}}:{}),
+    ...(parsed.ROCKEXPLORER_PROVIDER_ORIGIN?{sharedGeography:{origin:parsed.ROCKEXPLORER_PROVIDER_ORIGIN,token:geographyToken!}}:{}),
+    ...(parsed.ROCKEXPLORER_CLIMBING_ORIGIN?{sharedClimbing:{origin:parsed.ROCKEXPLORER_CLIMBING_ORIGIN,token:climbingToken!,cacheToken:climbingCacheToken!}}:{}),
     ...(parsed.ROCKDB_GEOGRAPHY_PROFILE_FILE?{geographyProfileFile:parsed.ROCKDB_GEOGRAPHY_PROFILE_FILE}:{}),
     ...(parsed.ROCKDB_GEOGRAPHY_MAP_ROOT?{geographyMapRoot:parsed.ROCKDB_GEOGRAPHY_MAP_ROOT}:{}),
     ...(parsed.ROCKDB_GEOAPIFY_KEY_FILE?{geoapifyKey:await readSecret(parsed.ROCKDB_GEOAPIFY_KEY_FILE,production)}:{}),

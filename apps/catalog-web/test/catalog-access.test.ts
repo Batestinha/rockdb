@@ -2,7 +2,7 @@ import {describe,it,expect} from 'vitest';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {catalogAccess} from '../src/catalog-access.js';
 const source='10000000-0000-4000-8000-000000000001',key=(id:string)=>`rockdev:${source}:${id}`;
-const item=(id:string,kind:string,details:Record<string,unknown>)=>({id:key(id),source:'ROCKDEV',sourceId:source,subjectId:id,kind,name:id,description:'Description',parentId:null,rootIds:[key('root')],details,
+const item=(id:string,kind:string,details:Record<string,unknown>)=>({id:key(id),source:'ROCKDEV',sourceId:source,subjectId:id,kind,name:id,description:'Description',parentId:null,rootIds:[key('root')],details,provenance:{},
  geometry:kind==='PARKING'?{type:'Point',coordinates:[-9,38]}:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]}} as ExplorerItemV1);
 describe('catalog access ownership adapter',()=>{
  const parking=item('parking','PARKING',{places:[]}),direct=item('direct','PARKING',{places:['s2']}),unrelated=item('unrelated','PARKING',{places:['s3']}),
@@ -20,5 +20,12 @@ describe('catalog access ownership adapter',()=>{
   expect(catalogAccess([parking,connected],{id:key('s1'),kind:'SECTOR'}).lines[0]?.connectorRanges).toEqual([[0,1]]);
   connected.details.connectorRanges=[[0,99]];
   expect(catalogAccess([parking,connected],{id:key('s1'),kind:'SECTOR'}).lines[0]?.connectorRanges).toEqual([]);
+ });
+ it('uses core parking references directly and keeps each complete approach with one sector',()=>{
+  const parking={...item('parking','PARKING',{places:['s1','s2']}),id:'parking',provenance:{owner:'ROCKEXPLORER'}},
+   approach={...item('approach','APPROACH',{sectors:['s1'],parkingId:'parking'}),id:'approach',parentId:'s1',provenance:{owner:'ROCKEXPLORER'}};
+  expect(catalogAccess([parking,approach],{id:'s1',kind:'SECTOR'}).lines[0]?.parkingId).toBe('parking');
+  const other=catalogAccess([parking,approach],{id:'s2',kind:'SECTOR'});
+  expect(other.parkings.map(p=>p.id)).toEqual(['parking']);expect(other.lines).toEqual([]);
  });
 });

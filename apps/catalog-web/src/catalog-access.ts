@@ -1,11 +1,12 @@
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {sectorAccess,type AccessSelection} from '@topomare/rockexplorer/map/access-visibility';
 import {readConnectorRanges,type ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
 const ids=(value:unknown):string[]=>Array.isArray(value)?value.filter((id):id is string=>typeof id==='string'):[];
 /** Translate producer identities, keeping direct parking links and approach
  * ownership. Shared publication roots are deliberately not sector ownership. */
 export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSelection,openSectorIds:readonly string[]=[]):ExplorerAccess {
-  const identity=(item:ExplorerItemV1,id:string)=>`${item.source.toLowerCase()}:${item.sourceId}:${id}`;
+  const identity=explorerReference;
   const lines=items.flatMap(item=>item.kind==='APPROACH'&&item.geometry?.type==='LineString'?[{
     id:item.id,name:item.name,coordinates:item.geometry.coordinates as [number,number][],
     connectorRanges:readConnectorRanges(item.details.connectorRanges,item.geometry.coordinates.length),

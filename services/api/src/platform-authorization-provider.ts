@@ -29,6 +29,8 @@ export interface CatalogActor {
 }
 
 export interface CatalogAuthorization {
+  /** Original credential, request-local only; never retained in jobs or audit. */
+  climbingCredential?: string;
   actor: CatalogActor;
   catalogVisibilities: Array<"PUBLIC" | "MEMBERS" | "PRIVATE">;
   scope?: PlatformResourceScopeV1;

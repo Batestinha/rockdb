@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {ExplorerIdSchema,type ExplorerItemV1} from './explorer.js';
+import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 
 export const FONT_GRADES=['1','2','3','3+','4','4+','5','5+',...['6','7','8','9'].flatMap(n=>['A','A+','B','B+','C','C+'].map(letter=>n+letter))] as const;
 export function fontGradeRank(value:unknown):number|null{
@@ -23,7 +24,7 @@ export type CollectionFilter=
   | TagCriterion
   | {type:'GRADE';minimum?:{value:string;inclusive:boolean}|undefined;maximum?:{value:string;inclusive:boolean}|undefined}
   | {type:'TEXT';value:string}
-  | {type:'SOURCE';values:Array<'ROCKDEV'|'CLIMBING_INGEST'>}
+  | {type:'SOURCE';values:Array<'ROCKDEV'|'CLIMBING_INGEST'|'ROCKEXPLORER'>}
   | {type:'PLACE';ids:string[]}
   | {type:'ANCESTOR_TAG';kinds:Array<'REGION'|'AREA'|'SECTOR'|'BOULDER'>;criterion:TagCriterion}
   | {type:'APPROACH';where:ApproachCriterion};
@@ -40,7 +41,7 @@ const filter:z.ZodType<CollectionFilter>=z.lazy(()=>z.union([
   z.object({type:z.literal('NOT'),child:filter}).strict(),tag,
   z.object({type:z.literal('GRADE'),minimum:z.object({value:Grade,inclusive:z.boolean()}).strict().optional(),maximum:z.object({value:Grade,inclusive:z.boolean()}).strict().optional()}).strict(),
   z.object({type:z.literal('TEXT'),value:z.string().trim().min(1).max(240)}).strict(),
-  z.object({type:z.literal('SOURCE'),values:z.array(z.enum(['ROCKDEV','CLIMBING_INGEST'])).min(1).max(2)}).strict(),
+  z.object({type:z.literal('SOURCE'),values:z.array(z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER'])).min(1).max(3)}).strict(),
   z.object({type:z.literal('PLACE'),ids:z.array(ExplorerIdSchema).min(1).max(1000)}).strict(),
   z.object({type:z.literal('ANCESTOR_TAG'),kinds:z.array(z.enum(['REGION','AREA','SECTOR','BOULDER'])).min(1).max(4),criterion:tag}).strict(),
   z.object({type:z.literal('APPROACH'),where:approach}).strict(),
@@ -64,7 +65,7 @@ export type CollectionRecord=z.infer<typeof CollectionRecordSchema>;
 const object=(v:unknown):Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
 const strings=(v:unknown):string[]=>Array.isArray(v)?v.filter((v):v is string=>typeof v==='string'):[];
 const star=(v:unknown):1|2|3|undefined=>v===1||v===2||v===3?v:undefined;
-const identity=(item:ExplorerItemV1,id:string)=>id.includes(':')?id:`${item.source.toLowerCase()}:${item.sourceId}:${id}`;
+const identity=(item:ExplorerItemV1,id:string)=>item.provenance.owner==='ROCKEXPLORER'||id.includes(':')?id:explorerReference(item,id);
 export function directCharacteristics(item:ExplorerItemV1){
   const result=new Map<string,Record<string,unknown>>();
   for(const raw of Array.isArray(item.details.characteristics)?item.details.characteristics:[]){const c=object(raw);

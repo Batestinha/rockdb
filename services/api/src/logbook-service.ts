@@ -12,9 +12,13 @@ import {recordActorSnapshot} from './actor-snapshot.js';
 import {ExplorerService} from './explorer-service.js';
 import {ProjectionError} from './rockdev-projection-service.js';
 import type {CommunityMediaClient} from './community-media-client.js';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingExplorer} from './climbing-explorer.js';
+import {climbingCanonical,climbingKeys,requireClimbingCache} from './climbing-community-cache.js';
 
 type Querier=Pick<PoolClient,'query'>;
 type Row=Record<string,any>;
+type GradeClimb=Pick<ExplorerItemV1,'id'|'kind'|'details'>;
 const Uuid=z.string().uuid();
 const CLIMB_KINDS=new Set(['PROBLEM','ROUTE']);
 const ALL_VISIBILITIES=['PUBLIC','MEMBERS','PRIVATE'];
@@ -33,7 +37,10 @@ const aliasesSql=`SELECT 'climbing_ingest:'||(body#>>'{details,sourceBinding,sou
   GROUP BY 1 HAVING count(*)=1`;
 
 export class LogbookService{
-  constructor(readonly pool:DatabasePool,private readonly media?:CommunityMediaClient,private readonly now:()=>Date=()=>new Date()){}
+  constructor(readonly pool:DatabasePool,private readonly media?:CommunityMediaClient,private readonly now:()=>Date=()=>new Date(),
+    private readonly climbing?:ClimbingClient){}
+  private explorer(db:Querier,auth:CatalogAuthorization){return this.climbing?
+    new ClimbingExplorer(this.climbing,auth.climbingCredential,db):new ExplorerService(db as DatabasePool);}
 
   private async audit(client:Querier,actor:CatalogActor,action:string,type:string,id:string,detail:unknown={}){
     await recordActorSnapshot(client as DatabasePool,actor);
@@ -45,17 +52,19 @@ export class LogbookService{
     try{await client.query('BEGIN');const result=await work(client);await client.query('COMMIT');return result;}
     catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}finally{client.release();}
   }
-  private async climb(client:Querier,id:string,visibilities:string[]):Promise<ExplorerItemV1>{
-    const item=await new ExplorerService(client as DatabasePool).detail(id,visibilities);
+  private async climb(client:Querier,id:string,auth:CatalogAuthorization):Promise<ExplorerItemV1>{
+    const item=await this.explorer(client,auth).detail(id,auth.catalogVisibilities);
     if(!CLIMB_KINDS.has(item.kind))throw new ProjectionError('Choose a problem or route',400);
     return item;
   }
   /** The canonical identity plus every alias that resolves to it. */
   private async keys(client:Querier,canonical:string){
+    if(this.climbing)return climbingKeys(client,canonical);
     const rows=(await client.query(`SELECT alias FROM (${aliasesSql}) a WHERE canonical_id=$1`,[canonical])).rows;
     return [canonical,...rows.map(r=>r.alias as string)];
   }
   private async canonicalOf(client:Querier,id:string){
+    if(this.climbing)return await climbingCanonical(client,id)??id;
     return (await client.query(`SELECT coalesce((SELECT canonical_id FROM (${aliasesSql}) a WHERE alias=$1),$1) id`,[id])).rows[0].id as string;
   }
 
@@ -63,7 +72,7 @@ export class LogbookService{
   async putEntry(id:string,raw:unknown,auth:CatalogAuthorization):Promise<LogbookEntry>{
     const entryId=Uuid.parse(id),{entry,version}=LogbookEntryPutSchema.parse(raw),owner=auth.actor.topomareUserId;
     const saved=await this.tx(async client=>{
-      const item=await this.climb(client,entry.climbId,auth.catalogVisibilities);
+      const item=await this.climb(client,entry.climbId,auth);
       if(entry.suggestedGrade!==null){const scale=gradeScaleOf(item.details.gradeSystem,item.kind);
         if(!scale||gradeRank(entry.suggestedGrade,scale)===null)throw new ProjectionError('Use a grade from this climb’s scale',400);}
       const payloadSha=createHash('sha256').update(canonicalJson({...entry,climbId:item.id})).digest('hex');
@@ -112,8 +121,9 @@ export class LogbookService{
   }
   async listMine(auth:CatalogAuthorization,raw:unknown){
     const q=z.object({climbId:z.string().min(1).max(1000).optional(),limit:z.coerce.number().int().min(1).max(1000).default(500)}).strict().parse(raw??{});
+    const keys=q.climbId?await this.keys(this.pool,await this.canonicalOf(this.pool,q.climbId)):null;
     const ids=(await this.pool.query(`SELECT id FROM community.logbook_entries WHERE owner_id=$1 AND deleted_at IS NULL
-      AND ($2::text IS NULL OR climb_id=$2 OR climb_ref=$2) ORDER BY climbed_on DESC,created_at DESC LIMIT $3`,[auth.actor.topomareUserId,q.climbId??null,q.limit])).rows.map(r=>r.id);
+      AND ($2::text[] IS NULL OR climb_id=ANY($2::text[]) OR climb_ref=ANY($2::text[])) ORDER BY climbed_on DESC,created_at DESC LIMIT $3`,[auth.actor.topomareUserId,keys,q.limit])).rows.map(r=>r.id);
     return {entries:await this.entriesByIds(ids,auth)};
   }
 
@@ -122,9 +132,12 @@ export class LogbookService{
     const rows=(await this.pool.query(`SELECT e.*,coalesce((SELECT display_name FROM catalog.actor_snapshots s WHERE s.topomare_user_id=e.owner_id ORDER BY observed_at DESC LIMIT 1),'Climber') owner_name,
       coalesce((SELECT jsonb_agg(to_jsonb(v) ORDER BY v.created_at) FROM community.entry_videos v WHERE v.entry_id=e.id AND v.deleted_at IS NULL),'[]') videos
       FROM community.logbook_entries e WHERE e.id=ANY($1::uuid[]) AND e.deleted_at IS NULL`,[ids])).rows;
-    const details=await new ExplorerService(this.pool).resolveVisibleDetails([...new Set(rows.map(r=>r.climb_id as string))],auth.catalogVisibilities);
+    const details=await this.explorer(this.pool,auth).resolveVisibleDetails([...new Set(rows.map(r=>r.climb_id as string))],auth.catalogVisibilities);
     const resolved=new Map([...details].map(([k,v])=>[k,v.canonical]));
-    const official=new Set((await this.pool.query(`SELECT DISTINCT ON(climb_id) climb_id,video_id FROM community.official_beta_selections WHERE climb_id=ANY($1::text[]) ORDER BY climb_id,revision DESC`,
+    const official=new Set((await this.pool.query(this.climbing?`SELECT DISTINCT ON(core.id) core.id climb_id,s.video_id
+      FROM community.climbing_cache core JOIN community.official_beta_selections s ON s.climb_id=core.id OR s.climb_id=ANY(core.aliases)
+      WHERE core.id=ANY($1::text[]) ORDER BY core.id,s.created_at DESC,s.revision DESC,s.id DESC`:
+      `SELECT DISTINCT ON(climb_id) climb_id,video_id FROM community.official_beta_selections WHERE climb_id=ANY($1::text[]) ORDER BY climb_id,revision DESC`,
       [[...new Set(resolved.values())]])).rows.filter(r=>r.video_id).map(r=>r.video_id as string));
     const order=new Map(ids.map((id,i)=>[id,i]));
     return rows.sort((a,b)=>order.get(a.id)!-order.get(b.id)!).map(r=>{
@@ -146,7 +159,7 @@ export class LogbookService{
 
   // ---------- problem page ----------
   async climbCommunity(climbId:string,auth:CatalogAuthorization,canCurate:boolean):Promise<ClimbCommunity>{
-    const item=await this.climb(this.pool,climbId,auth.catalogVisibilities),keys=await this.keys(this.pool,item.id),me=auth.actor.topomareUserId;
+    const item=await this.climb(this.pool,climbId,auth),keys=await this.keys(this.pool,item.id),me=auth.actor.topomareUserId;
     const visible=(await this.pool.query(`SELECT id,kind FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND deleted_at IS NULL
       AND (owner_id=$2 OR (visibility<>'PRIVATE' AND visibility=ANY($3::text[]))) ORDER BY climbed_on DESC,created_at DESC LIMIT 1000`,[keys,me,auth.catalogVisibilities])).rows;
     const entries=await this.entriesByIds(visible.map(r=>r.id),auth,canCurate);
@@ -157,19 +170,21 @@ export class LogbookService{
       ascentCount:count,canCurate};
   }
   private async officialBeta(climbId:string,auth:CatalogAuthorization){
+    const keys=await this.keys(this.pool,climbId);
     const row=(await this.pool.query(`SELECT s.*,v.entry_id,v.visibility,e.kind entry_kind,e.owner_id,
       coalesce((SELECT display_name FROM catalog.actor_snapshots a WHERE a.topomare_user_id=e.owner_id ORDER BY observed_at DESC LIMIT 1),'Climber') climber,
       coalesce((SELECT display_name FROM catalog.actor_snapshots a WHERE a.topomare_user_id=s.selected_by ORDER BY observed_at DESC LIMIT 1),'RockDB') selector
       FROM community.official_beta_selections s LEFT JOIN community.entry_videos v ON v.id=s.video_id LEFT JOIN community.logbook_entries e ON e.id=v.entry_id
-      WHERE s.climb_id=$1 ORDER BY s.revision DESC LIMIT 1`,[climbId])).rows[0];
+      WHERE s.climb_id=ANY($1::text[]) ORDER BY s.created_at DESC,s.revision DESC,s.id DESC LIMIT 1`,[keys])).rows[0];
     if(!row?.video_id||!readable(row.visibility,auth))return null;
     return {revision:row.revision,videoId:row.video_id,entryId:row.entry_id,entryKind:row.entry_kind,climber:row.climber,selectedBy:row.selector,selectedAt:iso(row.created_at)!,reason:row.reason};
   }
   async grade(climbId:string,item?:ExplorerItemV1):Promise<CommunityGrade>{
+    const keys=await this.keys(this.pool,climbId);
     const g=(await this.pool.query('SELECT * FROM community.displayed_grades WHERE climb_id=$1',[climbId])).rows[0];
     const lock=(await this.pool.query(`SELECT c.*,coalesce((SELECT display_name FROM catalog.actor_snapshots a WHERE a.topomare_user_id=c.actor_id ORDER BY observed_at DESC LIMIT 1),'RockDB') actor
-      FROM community.grade_controls c WHERE climb_id=$1 AND action IN('LOCK','UNLOCK') ORDER BY created_at DESC LIMIT 1`,[climbId])).rows[0];
-    const reset=(await this.pool.query(`SELECT max(effective_on) d FROM community.grade_controls WHERE climb_id=$1 AND action='RESET'`,[climbId])).rows[0]?.d;
+      FROM community.grade_controls c WHERE climb_id=ANY($1::text[]) AND action IN('LOCK','UNLOCK') ORDER BY created_at DESC,id DESC LIMIT 1`,[keys])).rows[0];
+    const reset=(await this.pool.query(`SELECT max(effective_on) d FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action='RESET'`,[keys])).rows[0]?.d;
     const official=item?officialGrade(item):g?.official_grade??null;
     const enough=(g?.vote_count??0)>=GRADE_CONSENSUS_RULES.minimumVotes;
     return {
@@ -186,8 +201,12 @@ export class LogbookService{
   /** Recompute one canonical climb's displayed grade. Caller owns the transaction. */
   async recompute(client:Querier,climbId:string){
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,7331))',[climbId]);
-    let item:ExplorerItemV1|null=null;
-    try{item=await new ExplorerService(client as DatabasePool).detail(climbId,ALL_VISIBILITIES);}catch(e){if(!(e instanceof ProjectionError))throw e;}
+    let item:GradeClimb|null=null;
+    if(this.climbing){
+      await requireClimbingCache(client);const canonical=await this.canonicalOf(client,climbId);
+      const row=(await client.query('SELECT * FROM community.climbing_cache WHERE id=$1 AND available',[canonical])).rows[0];
+      if(row&&CLIMB_KINDS.has(row.kind))item={id:row.id,kind:row.kind,details:{gradeValue:row.grade?.value??null,gradeSystem:row.grade?.system??null}};
+    }else try{item=await new ExplorerService(client as DatabasePool).detail(climbId,ALL_VISIBILITIES);}catch(e){if(!(e instanceof ProjectionError))throw e;}
     const previousRow=(await client.query('SELECT * FROM community.displayed_grades WHERE climb_id=$1 FOR UPDATE',[climbId])).rows[0];
     if(!item||item.id!==climbId){ // Withdrawn or now known under another identity: keep history, stop displaying.
       if(previousRow&&previousRow.source!=='NONE')await client.query(`UPDATE community.displayed_grades SET grade=NULL,source='NONE',pending_grade=NULL,pending_since=NULL,pending_votes=NULL,updated_at=clock_timestamp() WHERE climb_id=$1`,[climbId]);
@@ -196,8 +215,8 @@ export class LogbookService{
     }
     const scale=gradeScaleOf(item.details.gradeSystem,item.kind),official=officialGrade(item),officialRank=scale&&official?gradeRank(official,scale):null;
     const keys=await this.keys(client,climbId);
-    const reset=(await client.query(`SELECT max(effective_on) d FROM community.grade_controls WHERE climb_id=$1 AND action='RESET'`,[climbId])).rows[0]?.d??null;
-    const control=(await client.query(`SELECT action,grade FROM community.grade_controls WHERE climb_id=$1 AND action IN('LOCK','UNLOCK') ORDER BY created_at DESC LIMIT 1`,[climbId])).rows[0];
+    const reset=(await client.query(`SELECT max(effective_on) d FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action='RESET'`,[keys])).rows[0]?.d??null;
+    const control=(await client.query(`SELECT action,grade FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action IN('LOCK','UNLOCK') ORDER BY created_at DESC,id DESC LIMIT 1`,[keys])).rows[0];
     // One vote per climber: their most recent eligible ascent.
     const votes=(await client.query(`SELECT DISTINCT ON(owner_id) owner_id,suggested_grade,grade_feel,tags FROM community.logbook_entries
       WHERE climb_id=ANY($1::text[]) AND kind='ASCENT' AND deleted_at IS NULL AND vote_ignored_at IS NULL
@@ -231,6 +250,11 @@ export class LogbookService{
   }
   /** Stability timers, rebinding and withdrawn climbs. Bounded per run. */
   async recomputeDue(){
+    if(this.climbing){
+      await requireClimbingCache(this.pool);
+      const queued=(await this.pool.query('SELECT id FROM community.climbing_recompute_queue ORDER BY id LIMIT 100')).rows;
+      for(const {id} of queued)await this.tx(async c=>{await this.recompute(c,id);await c.query('DELETE FROM community.climbing_recompute_queue WHERE id=$1',[id]);});
+    }
     const due=(await this.pool.query(`SELECT climb_id FROM community.displayed_grades WHERE pending_grade IS NOT NULL
       UNION SELECT DISTINCT e.climb_id FROM community.logbook_entries e WHERE e.deleted_at IS NULL AND e.kind='ASCENT'
         AND NOT EXISTS(SELECT 1 FROM community.displayed_grades g WHERE g.climb_id=e.climb_id)
@@ -321,6 +345,7 @@ export class LogbookService{
   // Players issue many range requests; the climb's visibility is rechecked at most every five minutes.
   private visibleClimbs=new Map<string,number>();
   private async climbVisible(climbId:string,auth:CatalogAuthorization){
+    if(this.climbing)return (await this.explorer(this.pool,auth).resolveVisible([climbId],auth.catalogVisibilities)).has(climbId);
     const key=climbId+'|'+[...auth.catalogVisibilities].sort().join(','),until=this.visibleClimbs.get(key);
     if(until&&until>Date.now())return true;
     const ok=(await new ExplorerService(this.pool).resolveVisible([climbId],auth.catalogVisibilities)).has(climbId);
@@ -360,21 +385,24 @@ export class LogbookService{
 
   // ---------- curation ----------
   private async clearIneligibleOfficial(client:Querier,climbId:string,reason:string){
+    const keys=await this.keys(client,climbId);
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,7333))',[climbId]);
     const current=(await client.query(`SELECT s.*,v.id vid,v.deleted_at,v.hidden_at,v.featurable,v.visibility,v.state,e.deleted_at entry_deleted
       FROM community.official_beta_selections s LEFT JOIN community.entry_videos v ON v.id=s.video_id LEFT JOIN community.logbook_entries e ON e.id=v.entry_id
-      WHERE s.climb_id=$1 ORDER BY s.revision DESC LIMIT 1`,[climbId])).rows[0];
+      WHERE s.climb_id=ANY($1::text[]) ORDER BY s.created_at DESC,s.revision DESC,s.id DESC LIMIT 1`,[keys])).rows[0];
     if(!current?.video_id)return;
     const eligible=!current.deleted_at&&!current.entry_deleted&&!current.hidden_at&&current.featurable&&current.visibility!=='PRIVATE'&&current.state==='READY';
     if(eligible)return;
+    const revision=Number((await client.query('SELECT coalesce(max(revision),0)+1 revision FROM community.official_beta_selections WHERE climb_id=ANY($1::text[])',[keys])).rows[0].revision);
     await client.query(`INSERT INTO community.official_beta_selections(id,climb_id,video_id,revision,supersedes,actor_service,reason) VALUES($1,$2,NULL,$3,$4,'rockdb.community-beta',$5)`,
-      [randomUUID(),climbId,current.revision+1,current.id,'Cleared automatically: '+reason]);
+      [randomUUID(),climbId,revision,current.id,'Cleared automatically: '+reason]);
     await client.query(`INSERT INTO audit.events(actor_service,action,target_type,target_id,detail) VALUES('rockdb.community-beta','community.official_beta.cleared','community.climb',$1,$2::jsonb)`,
       [climbId,JSON.stringify({videoId:current.video_id,reason})]);
   }
   async selectOfficial(climbId:string,raw:unknown,auth:CatalogAuthorization){
     const body=OfficialBetaSelectSchema.parse(raw);
     return this.tx(async client=>{
-      const item=await this.climb(client,climbId,auth.catalogVisibilities);
+      const item=await this.climb(client,climbId,auth);
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,7333))',[item.id]);
       if(body.videoId){
         const keys=await this.keys(client,item.id);
@@ -385,9 +413,10 @@ export class LogbookService{
         if(!v.featurable)throw new ProjectionError('The climber has not allowed this video to be featured',409);
         if(v.visibility==='PRIVATE')throw new ProjectionError('Private videos cannot be official beta',409);
       }
-      const last=(await client.query('SELECT id,revision,video_id FROM community.official_beta_selections WHERE climb_id=$1 ORDER BY revision DESC LIMIT 1',[item.id])).rows[0];
+      const keys=await this.keys(client,item.id);
+      const last=(await client.query('SELECT id,revision,video_id FROM community.official_beta_selections WHERE climb_id=ANY($1::text[]) ORDER BY created_at DESC,revision DESC,id DESC LIMIT 1',[keys])).rows[0];
       if((last?.video_id??null)===body.videoId)return {revision:last?.revision??0,videoId:body.videoId};
-      const revision=(last?.revision??0)+1;
+      const revision=Number((await client.query('SELECT coalesce(max(revision),0)+1 revision FROM community.official_beta_selections WHERE climb_id=ANY($1::text[])',[keys])).rows[0].revision);
       await recordActorSnapshot(client as unknown as DatabasePool,auth.actor);
       await client.query(`INSERT INTO community.official_beta_selections(id,climb_id,video_id,revision,supersedes,selected_by,reason) VALUES($1,$2,$3,$4,$5,$6,$7)`,
         [randomUUID(),item.id,body.videoId,revision,last?.id??null,auth.actor.topomareUserId,body.reason]);
@@ -422,7 +451,7 @@ export class LogbookService{
   async gradeControl(climbId:string,raw:unknown,auth:CatalogAuthorization){
     const body=GradeControlSchema.parse(raw);
     return this.tx(async client=>{
-      const item=await this.climb(client,climbId,auth.catalogVisibilities);
+      const item=await this.climb(client,climbId,auth);
       if(body.action==='LOCK'&&body.grade!==null){const scale=gradeScaleOf(item.details.gradeSystem,item.kind);
         if(!scale||gradeRank(body.grade,scale)===null)throw new ProjectionError('Use a grade from this climb’s scale',400);}
       await recordActorSnapshot(client as unknown as DatabasePool,auth.actor);
@@ -434,20 +463,34 @@ export class LogbookService{
     });
   }
   async curationQueue(auth:CatalogAuthorization){
+    let allowed:string[]|null=null;
+    if(this.climbing){
+      const explorer=new ClimbingExplorer(this.climbing,auth.climbingCredential,this.pool),keys=new Set<string>();let revision:string|undefined;
+      for(let offset=0;;offset+=1000){
+        const page=await explorer.page({kind:'PROBLEM',mode:'FLAT',offset,limit:1000});
+        if(revision!==undefined&&revision!==page.revision)throw new ProjectionError('climbing_changed_during_read',409);
+        revision=page.revision;
+        for(const item of page.items)for(const id of [item.id,...(Array.isArray(item.provenance.aliases)?item.provenance.aliases:[])])if(typeof id==='string')keys.add(id);
+        if(offset+page.items.length>=page.total)break;
+        if(offset>=50000||!page.items.length||keys.size>250000)throw new ProjectionError('community_scope_too_large',413);
+      }
+      allowed=[...keys];
+    }
     const candidates=(await this.pool.query(`WITH current AS (SELECT DISTINCT ON(climb_id) climb_id,video_id FROM community.official_beta_selections ORDER BY climb_id,revision DESC)
       SELECT e.climb_id,max(e.climb_name) climb_name,max(array_to_string(e.climb_path,' › ')) path,count(v.id)::int videos,max(v.ready_at) latest,
         bool_or(c.video_id IS NOT NULL) has_official
       FROM community.entry_videos v JOIN community.logbook_entries e ON e.id=v.entry_id LEFT JOIN current c ON c.climb_id=e.climb_id
       WHERE v.state='READY' AND v.deleted_at IS NULL AND e.deleted_at IS NULL AND v.hidden_at IS NULL AND v.featurable AND v.visibility<>'PRIVATE'
+        AND ($1::text[] IS NULL OR e.climb_id=ANY($1::text[]))
         AND (c.video_id IS NULL OR v.ready_at>(SELECT created_at FROM community.official_beta_selections s WHERE s.climb_id=e.climb_id ORDER BY revision DESC LIMIT 1))
-      GROUP BY e.climb_id ORDER BY bool_or(c.video_id IS NOT NULL),max(v.ready_at) DESC LIMIT 200`)).rows;
+      GROUP BY e.climb_id ORDER BY bool_or(c.video_id IS NOT NULL),max(v.ready_at) DESC LIMIT 200`,[allowed])).rows;
     const reports=(await this.pool.query(`SELECT r.video_id,count(*)::int reports,min(r.created_at) first_at,max(e.climb_id) climb_id,max(e.climb_name) climb_name,array_agg(r.reason ORDER BY r.created_at) reasons
       FROM community.video_reports r JOIN community.entry_videos v ON v.id=r.video_id JOIN community.logbook_entries e ON e.id=v.entry_id
-      WHERE r.resolved_at IS NULL AND v.deleted_at IS NULL GROUP BY r.video_id ORDER BY min(r.created_at) LIMIT 200`)).rows;
+      WHERE r.resolved_at IS NULL AND v.deleted_at IS NULL AND ($1::text[] IS NULL OR e.climb_id=ANY($1::text[]))
+      GROUP BY r.video_id ORDER BY min(r.created_at) LIMIT 200`,[allowed])).rows;
     const pending=(await this.pool.query(`SELECT g.climb_id,g.grade,g.pending_grade,g.pending_since,g.vote_count,(SELECT max(climb_name) FROM community.logbook_entries e WHERE e.climb_id=g.climb_id) climb_name
-      FROM community.displayed_grades g WHERE g.pending_grade IS NOT NULL OR (g.source='CONSENSUS' AND g.official_grade IS NOT NULL AND g.grade<>g.official_grade)
-      ORDER BY g.updated_at DESC LIMIT 200`)).rows;
-    void auth;
+      FROM community.displayed_grades g WHERE (g.pending_grade IS NOT NULL OR (g.source='CONSENSUS' AND g.official_grade IS NOT NULL AND g.grade<>g.official_grade))
+        AND ($1::text[] IS NULL OR g.climb_id=ANY($1::text[])) ORDER BY g.updated_at DESC LIMIT 200`,[allowed])).rows;
     return {
       officialBeta:candidates.map(r=>({climbId:r.climb_id,climbName:r.climb_name,path:r.path,videos:r.videos,latestAt:iso(r.latest),hasOfficial:r.has_official})),
       reports:reports.map(r=>({videoId:r.video_id,reports:r.reports,firstAt:iso(r.first_at),climbId:r.climb_id,climbName:r.climb_name,reasons:r.reasons})),
@@ -457,7 +500,7 @@ export class LogbookService{
   private requireMedia(){if(!this.media)throw new ProjectionError('community_media_unavailable',503);return this.media;}
 }
 
-function officialGrade(item:ExplorerItemV1):string|null{
+function officialGrade(item:GradeClimb):string|null{
   const d=item.details as Record<string,unknown>;
   const v=d.officialGradeValue??d.gradeValue??d.grade;
   return typeof v==='string'&&v.trim()?v.trim():null;
