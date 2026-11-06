@@ -95,10 +95,10 @@ export class GuidebookService{
   const poll=setInterval(()=>void check().catch(()=>undefined),2000);poll.unref();
   try{await check();const items=await this.collections.items(j.editionId),index=new CollectionIndex(items),matches=index.evaluate(manifest.definition),selected=new Set(matches.matches.flatMap(m=>{const p=index.items.get(m.problemId)!;return [p.id,...index.ancestors(p).map(a=>a.id)];}));
    if(matches.problemCount!==manifest.problemCount)throw Error('Frozen selection count differs');
-   const wanted=[...new Map(items.filter(i=>selected.has(i.id)&&['BOULDER','SECTOR'].includes(i.kind)).flatMap(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize).map(m=>[m.sha256!,m])).values()];
+   const wanted=[...new Map(items.filter(i=>selected.has(i.id)&&['BOULDER','LOW_CLIFF','SECTOR'].includes(i.kind)).flatMap<import('@topomare/rockdb-contracts').ExplorerItemV1['media'][number]>(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize).map(m=>[m.sha256!,m])).values()];
    const media=new Map<string,{bytes:Buffer;type:string}>();
    for(const [i,m] of wanted.entries()){await check();if(!this.provider)throw Error('Media service unavailable');
-    const original=await this.provider.frozenMediaBytes(m.sha256!,{byteSize:m.byteSize!,mimeType:m.mimeType!}),print=await guidebookImage(original.bytes,j.format==='A5'?1800:2400);
+    const original=await this.collections.frozenAsset(j.editionId,m.sha256!),print=await guidebookImage(original.bytes,j.format==='A5'?1800:2400);
     media.set(m.sha256!,print);
     await this.pool.query("UPDATE catalog.guidebook_jobs SET progress=$2 WHERE id=$1 AND state='BUILDING'",[j.id,5+Math.round(35*(i+1)/Math.max(1,wanted.length))]);}
    const renderer=await openGuidebookBrowser();browser=renderer.browser;closeBrowser=renderer.close;

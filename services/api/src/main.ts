@@ -97,7 +97,7 @@ const stopClimbingCache=climbingCache?startClimbingCommunityCache(climbingCache,
 const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(writePool,explorerProvider,climbing),explorerProvider),error=>server.log.warn({err:error},'Guidebook job retained for retry'));
 const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider,climbing),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
 const stopLogbookWork=startLogbookWork(new LogbookService(writePool,communityMedia,undefined,climbing),error=>server.log.warn({err:error},'Logbook background work retained for retry'));
-const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
+const stopExplorerMediaCopies=climbing?async()=>{}:startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
 const sourcePlaceTree=startSourcePlaceTree(writePool,error=>server.log.error({err:error},'Source place tree rebuild failed'),sharedGeography);
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>new ExplorerService(readPool).imageryExtents(),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),

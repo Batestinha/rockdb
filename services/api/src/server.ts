@@ -362,7 +362,8 @@ export function createServer(input: {
     return authorization.catalogVisibilities;
   };
 
-  if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'));
+  if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'),
+    input.climbing?(request,sha)=>climbingExplorer(request)!.media(sha):undefined);
   registerCollectionRoutes(server,new CollectionService(input.writePool,input.explorerProvider,input.climbing),request=>authorize(request,'catalog.view'),input.explorerProvider);
   registerLogbookRoutes(server,new LogbookService(input.writePool,input.communityMedia,undefined,input.climbing),(request,permission)=>authorize(request,permission));
   const explorer=new ExplorerService(input.readPool);

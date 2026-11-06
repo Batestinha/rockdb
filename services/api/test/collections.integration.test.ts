@@ -1,6 +1,6 @@
 import pg from 'pg';
 import {randomUUID,createHash} from 'node:crypto';
-import {afterAll,describe,it,expect} from 'vitest';
+import {afterAll,describe,it,expect,vi} from 'vitest';
 import {GuidebookService} from '../src/guidebook-service.js';
 import {CollectionService} from '../src/collection-service.js';
 import {CollectionIndex,CollectionDefinitionSchema} from '@topomare/rockdb-contracts';
@@ -20,6 +20,9 @@ suite('account collections and frozen resumable snapshots',()=>{
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],
     grade:kind==='PROBLEM'?{system:'FONT',value:'7A'}:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
   const records=[record(region,'REGION',null),record(boulder,'BOULDER',region),...Array.from({length:6001},()=>record(randomUUID(),'PROBLEM',boulder))];
+  const media={id:randomUUID(),assetId:randomUUID(),provider:'ROCKDEV' as const,kind:'PHOTO' as const,versionId:null,
+    status:'READY' as const,revision:1,problemIds:[],sha256:'a'.repeat(64),byteSize:123,mimeType:'image/jpeg'};
+  records[1]!.media=[media];
   const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),new Map([[alias,region]]),'stable');
   let calls=0,changing=false;
   const transport:typeof fetch=async(raw,options)=>{
@@ -32,10 +35,16 @@ suite('account collections and frozen resumable snapshots',()=>{
     else throw Error('Unexpected owner request');
     return new Response(JSON.stringify(result),{headers:{'content-type':'application/json'}});
   };
-  const core=new CollectionService(writer,undefined,new ClimbingClient('https://core.test','x'.repeat(43),transport));
+  const provider={frozenMediaBytes:vi.fn().mockResolvedValue({bytes:Buffer.alloc(123),type:'image/jpeg'})};
+  const core=new CollectionService(writer,provider as never,new ClimbingClient('https://core.test','x'.repeat(43),transport));
   const c=await core.save({schemaVersion:1,contract:'rockdb.collection.v1',name:'Complete owner collection',places:[alias,boulder],filter:{type:'ALL',children:[]}},a);
   const e=await core.freeze(c.id,a),captured=calls;
   await core.buildNext();expect(calls).toBe(captured);
+  const reference={provider:'ROCKDEV',assetId:media.assetId,versionId:null,sha256:media.sha256,byteSize:123,mimeType:'image/jpeg'};
+  expect(provider.frozenMediaBytes).toHaveBeenCalledWith(media.sha256,expect.objectContaining({reference}));
+  expect((await pool.query('SELECT provider_reference FROM catalog.collection_assets WHERE edition_id=$1',[e.id])).rows[0].provider_reference).toEqual(reference);
+  await core.asset(e.id,media.sha256,a);expect(calls).toBe(captured);
+  await expect(core.asset(e.id,media.sha256,auth())).rejects.toMatchObject({statusCode:404});
   const ready=await core.getEdition(e.id,a,true);expect(ready.manifest).toMatchObject({itemCount:6003,problemCount:6001,definition:{places:[region,boulder]}});
   expect((await core.items(e.id)).filter(i=>i.kind==='PROBLEM')).toHaveLength(6001);
   expect((await pool.query('SELECT row_to_json(e)::text body FROM catalog.collection_editions e WHERE id=$1',[e.id])).rows[0].body).not.toContain(a.climbingCredential);

@@ -5,7 +5,41 @@ import {request as httpRequest} from 'node:http';
 import {ExplorerProvider} from '../src/explorer-provider.js';
 import {ProjectionError} from '../src/rockdev-projection-service.js';
 import {createServer} from '../src/server.js';
+import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 afterEach(()=>vi.unstubAllGlobals());
+
+describe('climbing owner media authorization',()=>{
+  it('authorizes every read before cached bytes and preserves the original request',async()=>{
+    const never=vi.fn(async()=>{throw Error('Unexpected old catalog read');}),pool={query:never,connect:never} as never;
+    const bytes=Buffer.from('owner-authorized photo'),sha=createHash('sha256').update(bytes).digest('hex');
+    const reference={provider:'ROCKDEV',assetId:'00000000-0000-4000-8000-000000000001',versionId:null,sha256:sha,byteSize:bytes.length,mimeType:'image/jpeg'};
+    let allowed=true;const owner=vi.fn<typeof fetch>(async()=>Response.json(allowed?reference:{error:'not_found'},{status:allowed?200:404}));
+    const cached=vi.fn(async()=>new Response(bytes));vi.stubGlobal('fetch',cached);
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},pool);
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:vi.fn().mockResolvedValue({catalogVisibilities:['PUBLIC']})},
+      rockdevEvidence:{load:never},catalogMediaObjectImporter:{copy:never},explorerProvider:provider,
+      climbing:new ClimbingClient('https://core.test','x'.repeat(43),owner)});
+    try{
+      const request={method:'GET' as const,url:'/v1/explorer/media/'+sha,headers:{authorization:'Bearer synthetic-human'}};
+      const response=await server.inject(request);expect(response.statusCode).toBe(200);expect(response.rawPayload).toEqual(bytes);
+      expect(owner.mock.calls[0]![1]?.headers).toMatchObject({'x-topomare-climbing-credential':Buffer.from(JSON.stringify({kind:'BEARER',authorization:'Bearer synthetic-human'})).toString('base64url')});
+      allowed=false;expect((await server.inject(request)).statusCode).toBe(404);
+      expect(cached).toHaveBeenCalledOnce();expect(never).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+  it('recovers a frozen exact native revision without consulting the legacy projection',async()=>{
+    const bytes=Buffer.from('frozen revision'),sha=createHash('sha256').update(bytes).digest('hex'),assetId='00000000-0000-4000-8000-000000000001',versionId='00000000-0000-4000-8000-000000000002';
+    const query=vi.fn().mockResolvedValue({rows:[]}),fetcher=vi.fn<typeof fetch>(async(raw,options)=>{
+      const path=new URL(String(raw)).pathname;
+      if(path.startsWith('/api/v1/providers/'))return new Response(bytes);
+      return new Response(null,{status:options?.method==='PUT'?201:404});
+    });vi.stubGlobal('fetch',fetcher);
+    const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},{query} as never);
+    await expect(provider.coreMediaBytes({provider:'ROCKDEV',assetId,versionId,sha256:sha,byteSize:bytes.length,mimeType:'image/png'})).resolves.toMatchObject({bytes});
+    expect(String(fetcher.mock.calls[1]![0])).toContain('/media/climbing/'+assetId+'/'+versionId+'/'+sha);
+    expect(query).toHaveBeenCalledOnce();expect(String(query.mock.calls[0]![0])).toContain('INSERT INTO catalog.explorer_media_copies');
+  });
+});
 
 describe('shared container appearance',()=>{
   const appearance={schemaVersion:1,revision:3,containerColors:{REGION:'#7c3aed',AREA:'#06B6D4',SECTOR:'#E11D48'},updatedAt:'2026-10-24T12:00:00Z',updatedBy:null};

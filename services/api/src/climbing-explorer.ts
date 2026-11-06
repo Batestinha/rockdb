@@ -50,6 +50,8 @@ export class ClimbingExplorer{
     const page=await this.client.explorerExportPage(credential,query);return {...page,items:await this.annotate(page.items)};
   });}
   async aliases(id:string){return this.read(credential=>this.client.aliases(credential,id));}
+  async media(sha:string){return this.read(async credential=>{const media=await this.client.media(credential,sha);
+    if(media.sha256!==sha)throw new ProjectionError('media_integrity',503);return media;});}
   async resolveVisibleDetails(ids:string[]){
     const values=new Map<string,{canonical:string;grade:string|null;gradeSystem:string|null;kind:string}>();
     if(ids.length>1000)throw new ProjectionError('too_many_climb_references',413);

@@ -9,6 +9,7 @@ import {ExplorerService} from './explorer-service.js';
 import {ProjectionError} from './rockdev-projection-service.js';
 import type {ExplorerProvider} from './explorer-provider.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingMediaDownloadSchema,type ClimbingMediaDownload} from '@topomare/rockexplorer/climbing/media';
 import {ClimbingExplorer} from './climbing-explorer.js';
 const uuid=z.string().uuid(),sha=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex');
 const collection=(row:Record<string,any>):CollectionRecord=>({id:row.id,definition:CollectionDefinitionSchema.parse(row.definition),version:row.version,createdAt:new Date(row.created_at).toISOString(),updatedAt:new Date(row.updated_at).toISOString()});
@@ -87,8 +88,11 @@ export class CollectionService{
   while(true){const result=await client.query('FETCH FORWARD 1 FROM edition_chunks');if(!result.rows.length)break;const r=result.rows[0];if(sha(r.bytes)!==r.sha256)throw Error('snapshot_integrity');items.push(...ExplorerItemV1Schema.array().parse(JSON.parse(r.bytes.toString('utf8'))));}
   await client.query('COMMIT');return items;
  }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
- async asset(id:string,hash:string,auth:CatalogAuthorization){await this.getEdition(id,auth,true);const asset=(await this.pool.query('SELECT byte_size,mime_type FROM catalog.collection_assets WHERE edition_id=$1 AND sha256=$2',[id,z.string().regex(/^[a-f0-9]{64}$/u).parse(hash)])).rows[0];
-  if(!asset||!this.provider)throw new ProjectionError('edition_asset_unavailable',404);return this.provider.frozenMediaBytes(hash,{byteSize:Number(asset.byte_size),mimeType:asset.mime_type});
+ async asset(id:string,hash:string,auth:CatalogAuthorization){await this.getEdition(id,auth,true);return this.frozenAsset(id,hash);}
+ /** Internal worker read after the owning edition/job has been checked. */
+ async frozenAsset(id:string,hash:string){const asset=(await this.pool.query('SELECT byte_size,mime_type,provider_reference FROM catalog.collection_assets WHERE edition_id=$1 AND sha256=$2',[id,z.string().regex(/^[a-f0-9]{64}$/u).parse(hash)])).rows[0];
+  if(!asset||!this.provider)throw new ProjectionError('edition_asset_unavailable',404);return this.provider.frozenMediaBytes(hash,{byteSize:Number(asset.byte_size),mimeType:asset.mime_type,
+   ...(asset.provider_reference?{reference:ClimbingMediaDownloadSchema.parse(asset.provider_reference)}:{})});
  }
  private lastRetention=0;
  async buildNext(){const lock=await this.pool.connect();try{if(!(await lock.query("SELECT pg_try_advisory_lock(73324,1) locked")).rows[0].locked)return;
@@ -119,10 +123,17 @@ export class CollectionService{
     const aliases=new Map(items.flatMap(item=>[item.id,...(Array.isArray(item.provenance?.aliases)?item.provenance.aliases:[])].filter((id):id is string=>typeof id==='string').map(id=>[id,item.id] as const)));
     definition.places=[...new Set(definition.places.map(id=>aliases.get(id)??id))];
    }else for await(const values of explorer.collectionItems(client,definition.places,row.visibilities)){if(Date.now()>expires)throw Error('Snapshot exceeded 30 minutes');await this.check(row.id);await append(values);}
-   const index=new CollectionIndex(items),result=index.evaluate(definition),media=[...new Map(items.flatMap(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType).map(m=>[m.sha256!,{sha256:m.sha256!,byteSize:m.byteSize!,mimeType:m.mimeType!}])).values()];
+   const index=new CollectionIndex(items),result=index.evaluate(definition),media=[...new Map(items.flatMap<ExplorerItemV1['media'][number]>(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType).map(m=>[m.sha256!,{sha256:m.sha256!,byteSize:m.byteSize!,mimeType:m.mimeType!}])).values()];
+   const references=new Map<string,ClimbingMediaDownload>();
+   if(row.climbing_snapshot)for(const item of items)for(const m of item.media)if(m.status==='READY'){
+    const reference=ClimbingMediaDownloadSchema.parse({provider:'provider' in m?m.provider:undefined,assetId:'assetId' in m?m.assetId:undefined,
+     versionId:m.revisionId,sha256:m.sha256,byteSize:m.byteSize,mimeType:m.mimeType});
+    references.set(reference.sha256,reference);
+   }
    if(media.reduce((sum,m)=>sum+m.byteSize,0)>4*1024**3)throw Error('Collection photos exceed 4 GB; split the collection');
-   for(const [i,m] of media.entries()){if(Date.now()>expires)throw Error('Snapshot exceeded 30 minutes');await this.check(row.id);if(!this.provider)throw Error('Media service unavailable');await this.provider.frozenMediaBytes(m.sha256,m);
-    await client.query('INSERT INTO catalog.collection_assets(edition_id,sha256,byte_size,mime_type) VALUES($1,$2,$3,$4)',[row.id,m.sha256,m.byteSize,m.mimeType]);
+   for(const m of media){if(Date.now()>expires)throw Error('Snapshot exceeded 30 minutes');await this.check(row.id);if(!this.provider)throw Error('Media service unavailable');
+    const reference=references.get(m.sha256);await this.provider.frozenMediaBytes(m.sha256,{...m,...(reference?{reference}:{})});
+    await client.query('INSERT INTO catalog.collection_assets(edition_id,sha256,byte_size,mime_type,provider_reference) VALUES($1,$2,$3,$4,$5)',[row.id,m.sha256,m.byteSize,m.mimeType,reference?JSON.stringify(reference):null]);
 }
    const manifest:CollectionEditionManifest={schemaVersion:1,contract:'rockdb.collection-edition.v1',id:row.id,definition,createdAt:new Date(row.created_at).toISOString(),revision:sha(canonicalJson(chunks)),chunks,itemCount:items.length,problemCount:result.problemCount,matches:result.matches,coverageParts:collectionCoverage(index,definition.places),media,byteSize};
    if(Date.now()>expires)throw Error('Snapshot exceeded 30 minutes');await this.check(row.id);const ready=await client.query("UPDATE catalog.collection_editions SET state='READY',progress=100,manifest=$2,completed_at=clock_timestamp() WHERE id=$1 AND state='BUILDING' AND deleted_at IS NULL",[row.id,JSON.stringify(manifest)]);if(!ready.rowCount)throw Error('Snapshot cancelled');await client.query('COMMIT');
