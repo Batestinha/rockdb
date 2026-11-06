@@ -88,6 +88,8 @@ const ConfigSchema = z
     ROCKEXPLORER_CLIMBING_ORIGIN:ServiceOriginSchema.optional(),
     ROCKEXPLORER_CLIMBING_TOKEN_FILE:z.string().min(1).optional(),
     ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE:z.string().min(1).optional(),
+    ROCKEXPLORER_CLIMBING_ROCKINGEST_TOKEN_FILE:z.string().min(1).optional(),
+    ROCKEXPLORER_CLIMBING_ROCKDEV_TOKEN_FILE:z.string().min(1).optional(),
     ROCKDB_GEOGRAPHY_PROFILE_FILE:z.string().min(1).optional(),
     ROCKDB_GEOGRAPHY_MAP_ROOT:z.string().min(1).optional(),
     ROCKDB_GEOAPIFY_KEY_FILE:z.string().min(1).optional(),
@@ -169,6 +171,7 @@ export interface RockdbConfig {
   explorerProviderOrigin?:string;
   sharedGeography?:{origin:string;token:string};
   sharedClimbing?:{origin:string;token:string;cacheToken:string};
+  climbingSourceTokens?:{rockingest:string;rockdev:string};
   geographyProfileFile?:string;geographyMapRoot?:string;geoapifyKey?:string;
   rockingestEvidenceProvider?: { origin: string; token: string };
   enabledSourceFamilies: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
@@ -249,6 +252,10 @@ export async function loadConfig(
   const approvedDeliveryToken=parsed.ROCKDB_APPROVED_DELIVERY_TOKEN_FILE?await readSecret(parsed.ROCKDB_APPROVED_DELIVERY_TOKEN_FILE,production):undefined;
   const climbingToken=parsed.ROCKEXPLORER_CLIMBING_TOKEN_FILE?await readSecret(parsed.ROCKEXPLORER_CLIMBING_TOKEN_FILE,production,/^[A-Za-z0-9_-]{43}$/u):undefined;
   const climbingCacheToken=parsed.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE?await readSecret(parsed.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE,production,/^[A-Za-z0-9_-]{43}$/u):undefined;
+  if(Boolean(parsed.ROCKEXPLORER_CLIMBING_ROCKINGEST_TOKEN_FILE)!==Boolean(parsed.ROCKEXPLORER_CLIMBING_ROCKDEV_TOKEN_FILE))throw Error('Climbing delivery transport requires both producer capabilities');
+  const climbingSourceTokens=parsed.ROCKEXPLORER_CLIMBING_ROCKINGEST_TOKEN_FILE?{
+    rockingest:await readSecret(parsed.ROCKEXPLORER_CLIMBING_ROCKINGEST_TOKEN_FILE,production,/^[A-Za-z0-9_-]{43}$/u),
+    rockdev:await readSecret(parsed.ROCKEXPLORER_CLIMBING_ROCKDEV_TOKEN_FILE!,production,/^[A-Za-z0-9_-]{43}$/u)}:undefined;
   const geographyToken=parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE?await readSecret(parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE,production):undefined;
   const serviceTokens=[platformClientSecret,rockdevToken,mediaToken,rockingestToken,projectionToken,reviewedDeliveryToken,approvedDeliveryToken,
     climbingToken,climbingCacheToken,geographyToken].filter((token):token is string=>token!==undefined);
@@ -269,6 +276,7 @@ export async function loadConfig(
   return {
     ...(parsed.ROCKEXPLORER_PROVIDER_ORIGIN?{sharedGeography:{origin:parsed.ROCKEXPLORER_PROVIDER_ORIGIN,token:geographyToken!}}:{}),
     ...(parsed.ROCKEXPLORER_CLIMBING_ORIGIN?{sharedClimbing:{origin:parsed.ROCKEXPLORER_CLIMBING_ORIGIN,token:climbingToken!,cacheToken:climbingCacheToken!}}:{}),
+    ...(climbingSourceTokens?{climbingSourceTokens}:{}),
     ...(parsed.ROCKDB_GEOGRAPHY_PROFILE_FILE?{geographyProfileFile:parsed.ROCKDB_GEOGRAPHY_PROFILE_FILE}:{}),
     ...(parsed.ROCKDB_GEOGRAPHY_MAP_ROOT?{geographyMapRoot:parsed.ROCKDB_GEOGRAPHY_MAP_ROOT}:{}),
     ...(parsed.ROCKDB_GEOAPIFY_KEY_FILE?{geoapifyKey:await readSecret(parsed.ROCKDB_GEOAPIFY_KEY_FILE,production)}:{}),

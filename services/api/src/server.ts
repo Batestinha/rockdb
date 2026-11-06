@@ -10,6 +10,7 @@ import {RockdevProjectionService,ProjectionError} from './rockdev-projection-ser
 import {ExplorerService} from './explorer-service.js';
 import {ClimbingExplorer} from './climbing-explorer.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import type {ClimbingSourceTransport} from './climbing-source-transport.js';
 import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import {
   ExplorerIdSchema,
@@ -162,12 +163,25 @@ export function createServer(input: {
   projectionToken?:string;
   explorerProvider?:ExplorerProvider;
   climbing?:ClimbingClient;
+  climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'>;
   communityMedia?:CommunityMediaClient;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
   enabledSourceFamilies?: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
+  const ownerPending=(reply:FastifyReply)=>reply.code(503).header('retry-after','30').send({error:'climbing_owner_delivery_pending'});
+  const forwardSource=async(producer:'rockingest'|'rockdev',path:string,body:unknown,reply:FastifyReply)=>{
+    if(!input.climbingSourceTransport)return ownerPending(reply);
+    try{const result=await input.climbingSourceTransport.deliver(producer,path,body);return reply.code(result.status).send(result.body);}
+    catch{return ownerPending(reply);}
+  };
+  if(input.climbing)server.addHook('onRequest',async(request,reply)=>{
+    if(!['POST','PUT','PATCH','DELETE'].includes(request.method))return;
+    const path=request.url.split('?')[0]!;
+    if(/^\/v[1-6]\/catalog\/(?:proposals|managed-links|review\/)/u.test(path)||
+      /^\/v[12]\/rockdev-projections(?:\/cutover)?$/u.test(path))return ownerPending(reply);
+  });
   if(input.projectionToken){
     const projection=new RockdevProjectionService(input.writePool);
     // Every projection route is machine-only: the dedicated bearer token, never a browser cookie.
@@ -205,6 +219,7 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.reviewedDelivery!.token))
         return reply.code(401).send({error:'service_authentication_required'});
+      if(input.climbing)return forwardSource('rockdev','/v1/catalog/reviewed-deliveries',request.body,reply);
       return service.receive(request.body);
     });
   }
@@ -228,12 +243,14 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
+      if(input.climbing)return forwardSource('rockingest','/v2/catalog/system-deliveries',request.body,reply);
       return systemDelivery.receive(request.body);
     });
     server.post('/v2/catalog/approved-deliveries',async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
+      if(input.climbing)return forwardSource('rockingest','/v2/catalog/approved-deliveries',request.body,reply);
       return delivery.receive(request.body);
     });
   }
@@ -243,6 +260,7 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDelivery!.token))
         return reply.code(401).send({error:'delivery_service_required'});
+      if(input.climbing)return ownerPending(reply);
       try{return await delivery.receive(request.body);}catch(error){
         if(error instanceof CommunityMediaError){if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','2');return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});}
     if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}

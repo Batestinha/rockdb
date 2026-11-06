@@ -5,6 +5,7 @@ import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {ExplorerService} from './explorer-service.js';
 import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingSourceTransport} from './climbing-source-transport.js';
 import {ClimbingCommunityCache,startClimbingCommunityCache} from './climbing-community-cache.js';
 import {IMAGERY_WARM_CHECK_MS,claimImageryWarm,startImageryWarm} from './imagery-warm.js';
 import {startSourcePlaceTree} from './source-place-tree.js';
@@ -68,6 +69,7 @@ if(climbingCache){
 }
 const server = createServer({
   ...(climbing?{climbing}:{}),
+  ...(config.sharedClimbing&&config.climbingSourceTokens?{climbingSourceTransport:new ClimbingSourceTransport(config.sharedClimbing.origin,config.climbingSourceTokens)}:{}),
   explorerProvider,
   communityMedia,
   readPool,
@@ -98,7 +100,7 @@ const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(
 const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider,climbing),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
 const stopLogbookWork=startLogbookWork(new LogbookService(writePool,communityMedia,undefined,climbing),error=>server.log.warn({err:error},'Logbook background work retained for retry'));
 const stopExplorerMediaCopies=climbing?async()=>{}:startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
-const sourcePlaceTree=startSourcePlaceTree(writePool,error=>server.log.error({err:error},'Source place tree rebuild failed'),sharedGeography);
+const sourcePlaceTree=climbing?{ready:Promise.resolve(),stop:async()=>{}}:startSourcePlaceTree(writePool,error=>server.log.error({err:error},'Source place tree rebuild failed'),sharedGeography);
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>new ExplorerService(readPool).imageryExtents(),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
   onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(writePool)}):async()=>{};
