@@ -1,4 +1,9 @@
 {
+  "Sector access": "Acessos ao setor",
+  "Route not mapped": "Percurso não mapeado",
+  "Location not mapped": "Localização não mapeada",
+  "Source estimate": "Estimativa da fonte",
+  "See parking details": "Ver detalhes do estacionamento",
   "Loading map…": "A carregar o mapa…",
   "The map is taking longer than expected to load.": "O mapa está a demorar mais do que o previsto a carregar.",
   "Load more under": "Carregar mais em",

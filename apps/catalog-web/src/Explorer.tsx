@@ -97,7 +97,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const [highlightedChild,setHighlightedChild]=useState<ExplorerItemV1>();
   useEffect(()=>setHighlightedChild(undefined),[selected?.id]);
   const [placeTab,setPlaceTab]=useState(()=>new URLSearchParams(location.search).get('tab')??'overview');
-  useEffect(()=>{if(selected&&placeTab==='access'&&selected.kind!=='SECTOR'||selected&&placeTab==='media'&&!['BOULDER','SECTOR'].includes(selected.kind))setPlaceTab('overview');},[selected?.id,selected?.kind]);
+  useEffect(()=>{if(selected&&placeTab==='access'&&!['REGION','AREA','SECTOR'].includes(selected.kind)||selected&&placeTab==='media'&&!['BOULDER','SECTOR'].includes(selected.kind))setPlaceTab('overview');},[selected?.id,selected?.kind]);
   const patch=(p:Partial<State>)=>setState(s=>({...s,...p,...(!('offset' in p)&&!('selected' in p)?{offset:0}:{})}));
   useEffect(()=>{const q=new URLSearchParams();for(const [key,value] of Object.entries(state))if(value!==''&&value!==0)q.set(key,String(value));if(filterBounds)q.set('bounds',filterBounds.join(','));
     if(camera.current){q.set('lng',camera.current.lng.toFixed(5));q.set('lat',camera.current.lat.toFixed(5));q.set('zoom',camera.current.zoom.toFixed(2));}

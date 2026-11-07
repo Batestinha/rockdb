@@ -17,7 +17,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {StyleSpecification} from 'maplibre-gl';
 import type {GeographyProfile,ExplorerParking,ExplorerTrail,ExplorerOverlay,NavigationDataset,ExplorerItemV1} from '@topomare/rockdb-contracts';
-import {LegendToggleRow,OfficialRouteSwatch,RockTypeTree,PlaceSymbol,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,NavigationView,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
+import {SectorAccessLegend,LegendToggleRow,OfficialRouteSwatch,RockTypeTree,PlaceSymbol,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,NavigationView,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
 import {mapMarkerImageId,lifecyclePresentation,type MapMarkerKey} from '@topomare/rockexplorer/map/presentation-registry';
 import type {MapSource as PresentationSource,PlaceLifecycle,PoiCategory} from '@topomare/rockexplorer/map/presentation-types';
@@ -108,9 +108,9 @@ export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,
     const data=place.kind==='SECTOR'?catalogAccess(accessRecords,{id:selected.id,kind:'SECTOR'}):undefined;
     return containerSelection(place,data?[...data.parkings.map(p=>p.coordinate),...data.lines.flatMap(l=>l.coordinates)]:[]);
   },[selected,accessRecords]);
-  const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,undefined,containerContext.accessSectorIds);
+  const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,undefined,containerContext.accessSectorIds,containerContext.parkingPlaceIds);
     return {parkings:appearance.parking===false?[]:data.parkings,lines:appearance.access?data.lines:[]};
-  },[accessRecords,containerContext.accessSectorIds,appearance.parking,appearance.access]);
+  },[accessRecords,containerContext.accessSectorIds,containerContext.parkingPlaceIds,appearance.parking,appearance.access]);
   const highlightHit=useCallback((hit:MapHit|undefined)=>{setHighlight(hit?.geometry);setHighlightKind(hit?.kind==='PLACE'?hit.objectType:undefined);},[]);
   const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'||(hit.kind==='PARKING'||hit.kind==='APPROACH')&&accessRecords.some(item=>item.id===hit.id)){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlightKind(undefined);setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
   const patch=(p:Partial<MapAppearance>)=>onAppearance({...appearance,...p});
@@ -120,7 +120,7 @@ export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,
       route.giveWay();if(tool==='measure'){setInspecting(false);if(!measuring)setPoints([]);setMeasuring(v=>!v);}else{setMeasuring(false);setInspecting(v=>!v);}}}/>}
     legend={<MapLegend open={legendOpen} onOpenChange={open=>{setLegendOpen(open);if(open){setLayersOpen(false);route.giveWay();}}} content={{trailsToggle:{checked:appearance.trails,onChange:trails=>patch({trails})},roadsToggle:{checked:appearance.roads,onChange:roads=>patch({roads})},groups:[{key:'places',title:'Places',toggle:{checked:placeKinds.some(kind=>!hiddenKinds.includes(kind)),onChange:on=>patch({hiddenKinds:on?[]:[...placeKinds]})},body:<>
       <Typography.Paragraph type="secondary">{t('Boulders and the sectors, areas and regions that organise them.')}</Typography.Paragraph>
-      {placeKinds.map(kind=><LegendToggleRow key={kind} symbol={<><PlaceSymbol kind={kind} badge={false}/>{kind in containerColors?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:containerColors[kind as keyof typeof containerColors]}}/>:null}</>} label={t(kind.charAt(0)+kind.slice(1).toLowerCase())} checked={!hiddenKinds.includes(kind)} onChange={on=>patch({hiddenKinds:on?hiddenKinds.filter(value=>value!==kind):[...hiddenKinds,kind]})}/>)}
+      {placeKinds.map(kind=><div key={kind}><LegendToggleRow symbol={<><PlaceSymbol kind={kind} badge={false}/>{kind in containerColors?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:containerColors[kind as keyof typeof containerColors]}}/>:null}</>} label={t(kind.charAt(0)+kind.slice(1).toLowerCase())} checked={!hiddenKinds.includes(kind)} onChange={on=>patch({hiddenKinds:on?hiddenKinds.filter(value=>value!==kind):[...hiddenKinds,kind]})}/>{kind==='SECTOR'?<SectorAccessLegend parkingToggle={{checked:appearance.parking!==false,onChange:parking=>patch({parking})}} approachesToggle={{checked:appearance.access,onChange:access=>patch({access})}}/>:null}</div>)}
       <details><summary>{t('Container marker behavior')}</summary><p>{t('Opening a container reveals its immediate children. Neighboring containers remain available at each level.')}</p></details></>}],approaches:appearance.access,osmTrails:appearance.trails,rockdevTrails:appearance.rockdevTrails!==false,roads:appearance.roads,viaFerratas:appearance.viaFerratas??appearance.trails,officialRoutes:appearance.officialRoutes!==false,outdoor:sources.some(s=>s.outdoorContract),pois:appearance.pois,rasters:[]}}/>}
     layers={<MapLayers controls={{open:layersOpen,onOpenChange:open=>{setLayersOpen(open);if(open){setLegendOpen(false);route.giveWay();}},
       view:<Segmented block aria-label={t('Basemap')} value={appearance.basemap} onChange={basemap=>patch({basemap:basemap as MapAppearance['basemap']})} options={[{value:'TOPOGRAPHIC',label:t('Topographic')},{value:'PLAIN',label:t('Plain')}]}/>,
