@@ -32,9 +32,9 @@ export async function rebuildSourcePlaceTree(database:DatabasePool):Promise<bool
     const current=(await client.query<{digest:string}>('SELECT digest FROM catalog.source_place_tree_state WHERE singleton')).rows[0];
     if(current?.digest===digest){await client.query('COMMIT');return false;}
     await client.query('DELETE FROM catalog.source_places');
-    for(const {audience,tree} of trees)await client.query(`INSERT INTO catalog.source_places(audience,id,source_id,subject_id,kind,stage,auto,approximate,name,parent_id,position,footprint,boulder_count,subjects)
-      SELECT $1,item.id,item."sourceId",item."subjectId",item.kind,item.stage,item.auto,item.approximate,item.name,item."parentId",item.position,item.footprint,item."boulderCount",item.subjects
-      FROM jsonb_to_recordset($2::jsonb) AS item(id text,"sourceId" uuid,"subjectId" text,kind text,stage text,auto boolean,approximate boolean,name text,"parentId" text,position jsonb,footprint jsonb,"boulderCount" integer,subjects jsonb)`,
+    for(const {audience,tree} of trees)await client.query(`INSERT INTO catalog.source_places(audience,id,source_id,subject_id,kind,stage,auto,approximate,sketch,name,parent_id,position,footprint,boulder_count,subjects)
+      SELECT $1,item.id,item."sourceId",item."subjectId",item.kind,item.stage,item.auto,item.approximate,coalesce(item.sketch,false),item.name,item."parentId",item.position,item.footprint,item."boulderCount",item.subjects
+      FROM jsonb_to_recordset($2::jsonb) AS item(id text,"sourceId" uuid,"subjectId" text,kind text,stage text,auto boolean,approximate boolean,sketch boolean,name text,"parentId" text,position jsonb,footprint jsonb,"boulderCount" integer,subjects jsonb)`,
       [audience,JSON.stringify(tree)]);
     await client.query(`INSERT INTO catalog.source_place_tree_state(singleton,digest,built_at) VALUES(true,$1,clock_timestamp())
       ON CONFLICT(singleton) DO UPDATE SET digest=excluded.digest,built_at=excluded.built_at`,[digest]);
@@ -69,7 +69,7 @@ export function startSourcePlaceTree(database:DatabasePool,onError:(error:unknow
 /** What an application reads: every place from a source, already resolved. */
 export async function readSourcePlaces(database:DatabasePool){
   const state=(await database.query<{digest:string}>('SELECT digest FROM catalog.source_place_tree_state WHERE singleton')).rows[0];
-  const places=(await database.query(`SELECT id,source_id "sourceId",subject_id "subjectId",kind,stage,auto,approximate,name,parent_id "parentId",position,footprint,boulder_count "boulderCount",subjects
+  const places=(await database.query(`SELECT id,source_id "sourceId",subject_id "subjectId",kind,stage,auto,approximate,sketch,name,parent_id "parentId",position,footprint,boulder_count "boulderCount",subjects
     FROM catalog.source_places WHERE audience='MEMBERS' ORDER BY id`)).rows;
   return {schemaVersion:1,contract:'catalog.source-places.v1',digest:state?.digest??'',places};
 }

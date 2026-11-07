@@ -72,7 +72,7 @@ const itemsSql=`WITH RECURSIVE visible_facts AS (
       'parentId',(SELECT canonical_id FROM place_identity up WHERE up.place=place.parent_id),
       'source','CLIMBING_INGEST','sourceId',source.source_id,'subjectId',source.source_subject_id,'kind',upper(place.kind),'lifecycle',place.stage,'name',place.name,
       'description',coalesce(details->>'description',''),'context',false,'geometry',place.position,'extent',place.footprint,
-      'revision',revision,'updatedAt',updated_at,'details',details||jsonb_build_object('approximate',place.approximate),'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance,'documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=source.source_id::text),'[]'::jsonb)))
+      'revision',revision,'updatedAt',updated_at,'details',details||jsonb_build_object('approximate',place.approximate,'sketch',place.sketch),'media','[]'::jsonb,'rootIds','[]'::jsonb,'provenance',jsonb_build_object('facts',provenance,'documents',coalesce((SELECT jsonb_build_array(jsonb_build_object('title',label.title,'kind',label.kind,'url',label.url,'edition',label.edition,'guide',label.guide)) FROM catalog.source_labels label WHERE label.source_id::text=source.source_id::text),'[]'::jsonb)))
   FROM source_subjects source JOIN tree place ON place.id=source.source_id||':'||source.source_subject_id
   JOIN place_identity shown ON shown.place=place.id WHERE shown.canonical_id='climbing_ingest:'||place.id
   UNION ALL
