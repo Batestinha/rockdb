@@ -41,5 +41,6 @@ else
   timeout --signal=TERM --kill-after=10 90 docker "${test_args[@]}" \
     --env "ROCKDB_SMOKE_ROLE=$test_role" \
     --mount "type=bind,source=$test_repo/scripts/tests/runtime-image-smoke.mjs,target=/smoke.mjs,readonly" \
+    --mount "type=bind,source=$test_repo/db/migrations,target=/smoke-migrations,readonly" \
     "$test_id" /bin/sh -euc 'test -x /usr/bin/flock; node /smoke.mjs'
 fi

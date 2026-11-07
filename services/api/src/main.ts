@@ -4,6 +4,9 @@ import {GeographyClient} from '@topomare/geography-client';
 import {GeographyService,loadGeographyProfile} from './geography-service.js';
 import {ExplorerProvider,startExplorerMediaCopies} from './explorer-provider.js';
 import {ExplorerService} from './explorer-service.js';
+import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingSourceTransport} from './climbing-source-transport.js';
+import {ClimbingCommunityCache,startClimbingCommunityCache} from './climbing-community-cache.js';
 import {IMAGERY_WARM_CHECK_MS,claimImageryWarm,startImageryWarm} from './imagery-warm.js';
 import {startSourcePlaceTree} from './source-place-tree.js';
 import {HttpCommunityMediaClient} from './community-media-client.js';
@@ -53,7 +56,20 @@ const geography=!sharedGeography&&config.geographyProfileFile?new GeographyServi
 if(geography)await geography.verify();
 const explorerProvider=new ExplorerProvider(config.explorerProviderOrigin??config.rockdevEvidenceProvider.origin,config.rockdevEvidenceProvider.token,config.media,writePool,geography,sharedGeography);
 const communityMedia=new HttpCommunityMediaClient(config.media.origin,config.media.token,config.media.timeoutMs);
+const climbing=config.sharedClimbing?new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.token):undefined;
+const climbingCache=config.sharedClimbing?new ClimbingCommunityCache(writePool,
+  new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.cacheToken)):undefined;
+if(climbingCache){
+  while(await climbingCache.poll()){ /* Finish the bounded owner bootstrap before admitting reads. */ }
+  const community=new LogbookService(writePool,communityMedia,undefined,climbing);
+  while((await writePool.query('SELECT 1 FROM community.climbing_recompute_queue LIMIT 1')).rowCount){
+    while(await climbingCache.poll()){ /* Keep the bootstrap current during grade reconciliation. */ }
+    await community.recomputeDue();
+  }
+}
 const server = createServer({
+  ...(climbing?{climbing}:{}),
+  ...(config.sharedClimbing&&config.climbingSourceTokens?{climbingSourceTransport:new ClimbingSourceTransport(config.sharedClimbing.origin,config.climbingSourceTokens)}:{}),
   explorerProvider,
   communityMedia,
   readPool,
@@ -79,11 +95,12 @@ const server = createServer({
     config.rockingestEvidenceProvider.origin, config.rockingestEvidenceProvider.token, config.providerTimeoutMs) } : {}),
 });
 
-const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(writePool,explorerProvider),explorerProvider),error=>server.log.warn({err:error},'Guidebook job retained for retry'));
-const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
-const stopLogbookWork=startLogbookWork(new LogbookService(writePool,communityMedia),error=>server.log.warn({err:error},'Logbook background work retained for retry'));
-const stopExplorerMediaCopies=startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
-const sourcePlaceTree=startSourcePlaceTree(writePool,error=>server.log.error({err:error},'Source place tree rebuild failed'),sharedGeography);
+const stopClimbingCache=climbingCache?startClimbingCommunityCache(climbingCache,error=>server.log.warn({err:error},'Climbing community cache retained for retry')):async()=>{};
+const stopGuidebooks=startGuidebooks(new GuidebookService(new CollectionService(writePool,explorerProvider,climbing),explorerProvider),error=>server.log.warn({err:error},'Guidebook job retained for retry'));
+const stopCollectionSnapshots=startCollectionSnapshots(new CollectionService(writePool,explorerProvider,climbing),error=>server.log.warn({err:error},'Collection snapshot retained for retry'));
+const stopLogbookWork=startLogbookWork(new LogbookService(writePool,communityMedia,undefined,climbing),error=>server.log.warn({err:error},'Logbook background work retained for retry'));
+const stopExplorerMediaCopies=climbing?async()=>{}:startExplorerMediaCopies(explorerProvider,error=>server.log.warn({err:error},'RockDB media copy retained for retry'));
+const sourcePlaceTree=climbing?{ready:Promise.resolve(),stop:async()=>{}}:startSourcePlaceTree(writePool,error=>server.log.error({err:error},'Source place tree rebuild failed'),sharedGeography);
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>new ExplorerService(readPool).imageryExtents(),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
   onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(writePool)}):async()=>{};
@@ -94,6 +111,7 @@ const shutdown = async (): Promise<void> => {
   await stopGuidebooks();
   await stopCollectionSnapshots();
   await stopLogbookWork();
+  await stopClimbingCache();
   await stopExplorerMediaCopies();
   await stopImageryWarm();
   await sourcePlaceTree.stop();

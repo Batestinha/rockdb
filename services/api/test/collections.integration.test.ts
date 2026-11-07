@@ -1,15 +1,57 @@
 import pg from 'pg';
 import {randomUUID,createHash} from 'node:crypto';
-import {afterAll,describe,it,expect} from 'vitest';
+import {afterAll,describe,it,expect,vi} from 'vitest';
 import {GuidebookService} from '../src/guidebook-service.js';
 import {CollectionService} from '../src/collection-service.js';
 import {CollectionIndex,CollectionDefinitionSchema} from '@topomare/rockdb-contracts';
 import type {CatalogAuthorization} from '../src/platform-authorization-provider.js';
+import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
 const url=process.env.ROCKDB_COLLECTIONS_TEST_DATABASE_URL,suite=url?describe:describe.skip;
 const pool=new pg.Pool({connectionString:url}),writer=new pg.Pool({connectionString:url,options:'-c role=rockdb_api_write'}),service=new CollectionService(writer);
 const auth=(id=randomUUID()):CatalogAuthorization=>({actor:{topomareUserId:id,displayName:'Collection test',credentialKind:'BROWSER_SESSION',providerDecisionId:randomUUID(),providerDecisionSha256:createHash('sha256').update(randomUUID()).digest('hex')},catalogVisibilities:['PUBLIC']});
 afterAll(async()=>{await writer.end();await pool.end();});
 suite('account collections and frozen resumable snapshots',()=>{
+ it('freezes a large owner selection with the original human request and renders without retaining credentials',async()=>{
+  const a={...auth(),climbingCredential:'synthetic_human'},region=randomUUID(),boulder=randomUUID(),alias='saved-region:'+randomUUID();
+  const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null)=>ClimbingRecordSchema.parse({id,revision:1,kind,parentId,name:kind+' '+id,
+    description:'Owner description',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
+    spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],
+    grade:kind==='PROBLEM'?{system:'FONT',value:'7A'}:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+  const records=[record(region,'REGION',null),record(boulder,'BOULDER',region),...Array.from({length:6001},()=>record(randomUUID(),'PROBLEM',boulder))];
+  const media={id:randomUUID(),assetId:randomUUID(),provider:'ROCKDEV' as const,kind:'PHOTO' as const,versionId:null,
+    status:'READY' as const,revision:1,problemIds:[],sha256:'a'.repeat(64),byteSize:123,mimeType:'image/jpeg'};
+  records[1]!.media=[media];
+  const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),new Map([[alias,region]]),'stable');
+  let calls=0,changing=false;
+  const transport:typeof fetch=async(raw,options)=>{
+    calls++;expect(options?.headers).toMatchObject({'x-topomare-climbing-credential':a.climbingCredential});
+    const url=new URL(String(raw));let result:unknown;
+    if(url.pathname.endsWith('/detail'))result=index.item(url.searchParams.get('id')!);
+    else if(url.pathname.endsWith('/evidence')){const id=url.pathname.split('/').at(-2)!;result={id,revision:1,facts:[]};}
+    else if(url.pathname.endsWith('/export')){const page=index.exportPage(Object.fromEntries(url.searchParams));
+      result={...page,revision:changing&&page.offset>0?'changed':page.revision};}
+    else throw Error('Unexpected owner request');
+    return new Response(JSON.stringify(result),{headers:{'content-type':'application/json'}});
+  };
+  const provider={frozenMediaBytes:vi.fn().mockResolvedValue({bytes:Buffer.alloc(123),type:'image/jpeg'})};
+  const core=new CollectionService(writer,provider as never,new ClimbingClient('https://core.test','x'.repeat(43),transport));
+  const c=await core.save({schemaVersion:1,contract:'rockdb.collection.v1',name:'Complete owner collection',places:[alias,boulder],filter:{type:'ALL',children:[]}},a);
+  const e=await core.freeze(c.id,a),captured=calls;
+  await core.buildNext();expect(calls).toBe(captured);
+  const reference={provider:'ROCKDEV',assetId:media.assetId,versionId:null,sha256:media.sha256,byteSize:123,mimeType:'image/jpeg'};
+  expect(provider.frozenMediaBytes).toHaveBeenCalledWith(media.sha256,expect.objectContaining({reference}));
+  expect((await pool.query('SELECT provider_reference FROM catalog.collection_assets WHERE edition_id=$1',[e.id])).rows[0].provider_reference).toEqual(reference);
+  await core.asset(e.id,media.sha256,a);expect(calls).toBe(captured);
+  await expect(core.asset(e.id,media.sha256,auth())).rejects.toMatchObject({statusCode:404});
+  const ready=await core.getEdition(e.id,a,true);expect(ready.manifest).toMatchObject({itemCount:6003,problemCount:6001,definition:{places:[region,boulder]}});
+  expect((await core.items(e.id)).filter(i=>i.kind==='PROBLEM')).toHaveLength(6001);
+  expect((await pool.query('SELECT row_to_json(e)::text body FROM catalog.collection_editions e WHERE id=$1',[e.id])).rows[0].body).not.toContain(a.climbingCredential);
+  changing=true;
+  await expect(core.freeze(c.id,a)).rejects.toMatchObject({statusCode:409});
+  expect((await pool.query('SELECT count(*)::int n FROM catalog.collection_editions WHERE collection_id=$1',[c.id])).rows[0].n).toBe(1);
+ },120000);
  it('freezes more than 5000 problems without truncation, deduplicates selected ancestry and protects every chunk by owner',async()=>{
   const a=auth(),b=auth(),source=randomUUID(),region=randomUUID(),boulder=randomUUID(),snapshot=randomUUID();
   await pool.query(`INSERT INTO catalog.rockdev_projection_snapshots(snapshot_id,source_id,revision,sha256,payload,receipt,received_at,contract_version,skipped_revisions) VALUES($1,$2,1,$3,'{}','{}',now(),1,'{}')`,[snapshot,source,createHash('sha256').update(snapshot).digest('hex')]);

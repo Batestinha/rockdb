@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { access, readFile, readdir } from "node:fs/promises";
 
 const role = process.env.ROCKDB_SMOKE_ROLE;
@@ -13,6 +14,10 @@ for (const path of [
   ...["npm", "npx", "corepack", "yarn", "yarnpkg"].map(name => `/usr/local/bin/${name}`),
 ]) await assert.rejects(access(path), { code: "ENOENT" });
 assert.equal((await readdir("/opt")).some(name => name.startsWith("yarn-")), false);
+await import("/app/packages/contracts/dist/index.js");
+const { stageLearningEvidence } = await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js");
+assert.equal(stageLearningEvidence("DEVELOPMENT_ADVANCED", "PRESENT", null), false);
+assert.equal(stageLearningEvidence("DEVELOPMENT_ADVANCED", "PRESENT", 2), true);
 
 if (role === "api") {
   const { createServer } = await import("/app/services/api/dist/server.js");
@@ -37,8 +42,13 @@ if (role === "api") {
 } else {
   const { readMigrationFiles } = await import("/app/operator/migration-files.js");
   const migrations = await readMigrationFiles();
-  assert.equal(migrations.length, 26);
-  assert.equal(migrations.at(-1).version, "026_approved_source_fact_intake.sql");
+  const expected = (await readdir("/smoke-migrations")).filter(name => name.endsWith(".sql")).sort();
+  assert.ok(expected.length > 0);
+  assert.deepEqual(migrations.map(migration => migration.version), expected);
+  for (const migration of migrations) {
+    const bytes = await readFile(`/smoke-migrations/${migration.version}`);
+    assert.equal(migration.sha256, createHash("sha256").update(bytes).digest("hex"));
+  }
   const wrapper = await readFile("/app/operator/migrate-and-verify.mjs", "utf8");
   assert.match(wrapper, /await import\("\/app\/operator\/migrate\.js"\)/u);
   assert.match(wrapper, /await import\("\/app\/operator\/verify-migrations\.js"\)/u);

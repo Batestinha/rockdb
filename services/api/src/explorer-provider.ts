@@ -11,6 +11,7 @@ import {ProjectionError} from './rockdev-projection-service.js';
 import {readBoundedResponseBytes} from './bounded-response.js';
 import {ExplorerTileCache,TILE_LIMITS} from './explorer-tile-cache.js';
 import {TileResponseBudget} from './tile-response-budget.js';
+import {ClimbingMediaDownloadSchema,type ClimbingMediaDownload} from '@topomare/rockexplorer/climbing/media';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u),Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.maps-2d-provider.v1'),revision:z.union([z.string(),z.number()]),
   sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
@@ -96,13 +97,19 @@ export class ExplorerProvider {
     return {bytes,sha,complete:response.headers.get('x-rockdev-imagery')!=='partial',type:response.headers.get('content-type')?.startsWith('application/x-protobuf')?'application/x-protobuf':'image/png'};
   },signal);}
   async mediaBytes(sha:string){return this.withMediaSlot(()=>this.readMediaBytes(sha));}
-  async frozenMediaBytes(sha:string,expected:{byteSize:number;mimeType:string}){return this.withMediaSlot(()=>this.readMediaBytes(sha,expected));}
-  private async readMediaBytes(sha:string,expected?:{byteSize:number;mimeType:string}){
+  async coreMediaBytes(raw:ClimbingMediaDownload){const reference=ClimbingMediaDownloadSchema.parse(raw);
+    return this.frozenMediaBytes(reference.sha256,{...reference,reference});}
+  async frozenMediaBytes(sha:string,expected:{byteSize:number;mimeType:string;reference?:ClimbingMediaDownload}){return this.withMediaSlot(()=>this.readMediaBytes(sha,expected));}
+  private async readMediaBytes(sha:string,expected?:{byteSize:number;mimeType:string;reference?:ClimbingMediaDownload}){
+    const reference=expected?.reference?ClimbingMediaDownloadSchema.parse(expected.reference):undefined;
+    if(reference&&(reference.sha256!==sha||reference.byteSize!==expected!.byteSize||reference.mimeType!==expected!.mimeType))throw new ProjectionError('media_integrity',503);
     const row=expected??(await this.pool.query(`SELECT m FROM catalog.rockdev_explorer_nodes n,LATERAL jsonb_array_elements(body->'media') m WHERE m->>'sha256'=$1 AND m->>'status'='READY' LIMIT 1`,[sha])).rows[0]?.m;
     if(!row)throw new ProjectionError('media_unavailable',404);
     const target=new URL('/v1/explorer-media/'+sha,this.media.origin),headers={authorization:`Bearer ${this.media.token}`};
     let response=await fetch(target,{headers,redirect:'error',signal:AbortSignal.timeout(60000)});
-    if(response.status===404){await response.body?.cancel();const source=await this.source('media/'+sha);
+    if(response.status===404){await response.body?.cancel();
+      if(reference&&reference.provider!=='ROCKDEV')throw new ProjectionError('media_provider_unavailable',503);
+      const source=await this.source(reference?'media/climbing/'+encodeURIComponent(reference.assetId)+'/'+encodeURIComponent(reference.versionId??'photo')+'/'+sha:'media/'+sha);
       const bytes=Buffer.from(await readBoundedResponseBytes(source,row.byteSize));
       if(bytes.length!==row.byteSize||createHash('sha256').update(bytes).digest('hex')!==sha)throw new ProjectionError('media_integrity',503);
       const copied=await fetch(target,{method:'PUT',headers:{...headers,'content-type':'application/octet-stream'},body:bytes,redirect:'error',signal:AbortSignal.timeout(60000)});
@@ -129,7 +136,8 @@ export class ExplorerProvider {
     if(errors.length)throw new AggregateError(errors,'Explorer media copies retained for retry');
   }
 }
-export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerProvider,authorize:(request:FastifyRequest)=>Promise<unknown>){
+export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerProvider,authorize:(request:FastifyRequest)=>Promise<unknown>,
+  ownedMedia?:(request:FastifyRequest,sha:string)=>Promise<ClimbingMediaDownload>){
   const tileResponses=new TileResponseBudget();
   registerExplorerTools(server,provider,authorize);
   server.get('/v1/explorer/map-appearance',async(request,reply)=>{await authorize(request);return reply.header('cache-control','private, no-store').send(await provider.mapAppearance());});
@@ -158,7 +166,8 @@ export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerP
     }catch(error){if(controller.signal.aborted)return reply;throw error;}
     finally{reply.raw.off('close',closed);}
   });
-  server.get('/v1/explorer/media/:sha256',async(request,reply)=>{await authorize(request);const sha=Hash.parse((request.params as {sha256:string}).sha256),media=await provider.mediaBytes(sha);
+  server.get('/v1/explorer/media/:sha256',async(request,reply)=>{await authorize(request);const sha=Hash.parse((request.params as {sha256:string}).sha256),
+    media=ownedMedia?await provider.coreMediaBytes(await ownedMedia(request,sha)):await provider.mediaBytes(sha);
     return reply.header('cache-control','private, no-store').header('x-content-sha256',sha).header('content-length',media.bytes.length).type(media.type).send(media.bytes);
   });
 }

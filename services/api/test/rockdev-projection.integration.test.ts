@@ -163,7 +163,9 @@ suite('automatic Rockdev projection and explorer',()=>{
       fact.factSha256=factDigest(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;
       await ledger.receive(ApprovedFactsEnvelopeV2Schema.parse(p),randomUUID());sourceIds.push(p.sourceId);
     }
-    const mine=<T extends {sourceId:string}>(items:T[])=>items.filter(item=>sourceIds.includes(item.sourceId));
+    // Generated containing areas also carry the source identity. Count the
+    // actual source subjects while the complete response still checks secrecy.
+    const mine=<T extends {sourceId:string;subjectId:string}>(items:T[])=>items.filter(item=>sourceIds.includes(item.sourceId)&&item.subjectId===example.facts[0].sourceSubjectId);
     const page=await explorer.page({source:'CLIMBING_INGEST',limit:5000},['PUBLIC']),shown=mine(page.items);
     expect(shown).toHaveLength(1);expect(shown[0]?.sourceId).toBe(sourceIds[0]);
     const all=await explorer.page({source:'CLIMBING_INGEST',limit:5000},['PUBLIC','MEMBERS']);expect(mine(all.items)).toHaveLength(2);

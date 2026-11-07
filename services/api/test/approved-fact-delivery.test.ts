@@ -4,10 +4,27 @@ import {HttpApprovedDeliveryVerifier,HttpApprovedSourceProofVerifier,deliverySer
 import {approvedSource,approvalProof,hash} from './fixtures/approved-facts.js';
 import {createServer} from '../src/server.js';
 import type {DatabasePool} from '../src/database.js';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 const token='isolated-test-transport-credential';
 afterEach(()=>vi.unstubAllGlobals());
 
 describe('approved fact delivery protocol',()=>{
+  it('ends obsolete publication retries without touching canonical state after the owner cutover',async()=>{
+    const unreachable=vi.fn(async()=>{throw Error('Retired publication must not reach application state');});
+    const pool={query:unreachable,connect:unreachable} as unknown as DatabasePool;
+    const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:unreachable},
+      rockdevEvidence:{load:unreachable},catalogMediaObjectImporter:{copy:unreachable},climbing:{} as ClimbingClient,
+      approvedDelivery:{token,verifier:{verify:unreachable},sourceProof:{verify:unreachable},sourceCopy:{verify:unreachable}}});
+    try{
+      for(const url of ['/v1/catalog/proposals','/v6/catalog/proposals','/v1/catalog/managed-links','/v2/rockdev-projections']){
+        const response=await server.inject({method:'POST',url,payload:{}});
+        expect(response.statusCode).toBe(410);expect(response.headers['retry-after']).toBeUndefined();
+      }
+      const response=await server.inject({method:'POST',url:'/v1/catalog/approved-deliveries',headers:{authorization:'Bearer '+token},payload:{}});
+      expect(response.statusCode).toBe(410);expect(response.json()).toMatchObject({deliveryPath:'/v2/catalog/approved-deliveries'});
+      expect(unreachable).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('requires the distinct machine transport credential and refuses browser cookies',async()=>{
     const unreachable=vi.fn(async()=>{throw new Error('Must not reach application state');});
     const pool={query:unreachable,connect:unreachable} as unknown as DatabasePool;

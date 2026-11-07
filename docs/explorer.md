@@ -10,8 +10,10 @@ position stays in the list; its parent's coordinates are never substituted.
 Map, list/tree, marker artwork and topo presentation come from the same private
 `Batestinha/rockexplorer` release used by Rockdev. `vendor/rockexplorer/release.json`
 records the immutable artifact, source commit and SHA-256. Both apps update this
-pin together. Application authorization, filtering, persistence and editing
-actions remain in their owning app. Vector-source label metadata travels through
+pin together; the pinned shared artifact is 1.13.4. Rockexplorer owns climbing
+identity, hierarchy, lifecycle, access, source claims and media references.
+Platform authorizes original application credentials, and RockDB provides viewer
+workflows and offline read caches. Vector-source label metadata travels through
 the authenticated tile adapter, preserving the common outdoor style offline.
 
 Annotated topos appear before original photos. Their legend is bound to the
@@ -21,14 +23,17 @@ an annotated-topo fallback.
 
 ## Source ownership
 
-Rockdev owns working places, field edits and publication. The first active,
-usable photo admits a boulder into early development. Boulders in early or
-advanced development publish automatically; their later changes use the same
-durable projection queue. Archiving the last active photo removes eligibility.
-There is no manual sync or approval button under this policy. Former curator
-approvals remain immutable history. Ancestors, problems, photos, verified topos,
-parking and relevant shared approaches provide context. Context is retained
-while any eligible boulder needs it.
+Rockexplorer owns one canonical record. Rockdev edits it, RockDB reads it, and
+Rockingest contributes reviewed source evidence. Sharing changes visibility on
+that same identity; it does not publish a second copy. Native photos and verified
+topos use authenticated Rockdev media references. Original source claims,
+corrections, immutable evidence and aliases survive imports and merges.
+
+Regions are roots, areas belong to regions, sectors belong to areas, and every
+boulder or low cliff has a sector, area and region. The owner enforces these
+relationships and resolves display outlines before either app presents them.
+Privacy applies before hierarchy traversal, counts and search; a private ancestor
+can hide an otherwise member-visible child.
 
 “Hide boulders without problems” starts enabled and persists in browser storage.
 It filters map, list and related-place queries consistently. Offline downloads
@@ -42,7 +47,13 @@ approvals, delivery receipts and APIs remain immutable compatibility evidence;
 they are not the explorer's intake path. Source identities stay distinct even
 when names or coordinates coincide.
 
-Rockdev consumes the current Climbing Ingest public/member ledger through
+## Retained projection history
+
+The following describes the former intake and publication implementation.
+Canonical writers and publication gates are fenced after the Rockexplorer
+cutover; these contracts and receipts remain history, not a second active model.
+
+Rockdev previously consumed the Climbing Ingest public/member ledger through
 `GET /v1/rockdev-projections/source-facts`, authenticated by the dedicated machine
 projection bearer. Browser cookies and private claims are rejected at this
 boundary. Import cursors resume at a fixed watermark and backfill from zero.
@@ -141,13 +152,15 @@ backfill, receiver lag, source isolation and the Bloco dos Amores journey.
 
 Rockexplorer owns the complete 2D map/list workspace, common controls, symbols,
 selection panels, measurement, geographic results, route planning and guidance.
-RockDB supplies approved Catalog records and permission checked HTTP adapters.
+RockDB supplies authorized owner records and permission checked HTTP adapters.
 It does not expose Rockdev editing, discovery, working records or 3D tools.
 
-The authenticated `/v1/explorer/tools`, `/search`, `/route` and `/inspect/:section`
-routes forward only strict geographic requests to the machine authenticated
-Rockdev explorer provider. They use the existing `catalog.view` authorization
-before any upstream request. No shared database or browser credential is added.
+The authenticated `/v2/explorer/search` forwards geographic queries to
+Rockexplorer geography `/v2/search`, the same provider used by Rockdev. Shared
+Places & POIs results are visible and selectable in both map and list views,
+including mobile layouts and coordinate search. Requests use the existing
+`catalog.view` authorization before contacting the provider. Version 1 tool
+routes remain compatibility transports. No shared database credential is added.
 The map provider also publishes immutable navigation dataset inventories and
 individually hashed graph assets through `/navigation` and `/navigation/:sha/:index`.
 
@@ -205,3 +218,7 @@ Both applications use the same shared composition code: complete basemap vectors
 terrain and symbols are committed together, while optional photographic
 underlays load independently. This changes display scheduling only; immutable
 source data, offline completeness checks and training inputs remain unchanged.
+
+Shared search shows climbing records and Places & POIs in both map and list.
+The same owner provider and shared 1.13.4 presentation are used by Rockdev. Empty
+climbing results use a compact view so they do not bury POIs on mobile.

@@ -72,6 +72,12 @@ services:
     cpus: 1.0
     stop_grace_period: 30s
     environment:
+      ROCKEXPLORER_CLIMBING_ORIGIN: ${ROCKEXPLORER_CLIMBING_ORIGIN:?set private climbing owner HTTPS origin}
+      ROCKEXPLORER_CLIMBING_TOKEN_FILE: /run/secrets/climbing-token
+      ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE: /run/secrets/climbing-cache-token
+      ROCKEXPLORER_CLIMBING_ROCKINGEST_TOKEN_FILE: /run/secrets/climbing-rockingest-token
+      ROCKEXPLORER_CLIMBING_ROCKDEV_TOKEN_FILE: /run/secrets/climbing-rockdev-token
+      NODE_EXTRA_CA_CERTS: /run/secrets/explorer-provider-ca
       NODE_ENV: production
       NODE_OPTIONS: --max-old-space-size=1024
       ROCKDB_GUIDEBOOK_CHROMIUM: /usr/bin/chromium
@@ -83,7 +89,6 @@ services:
       ROCKDB_HTTP_PORT: "3200"
       ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN: ${ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN:?set private HTTPS authorization provider origin}
       ROCKDB_EXPLORER_PROVIDER_ORIGIN: ${ROCKDB_EXPLORER_PROVIDER_ORIGIN:?set private HTTPS map provider origin}
-      NODE_EXTRA_CA_CERTS: /run/secrets/explorer-provider-ca
       ROCKDB_PLATFORM_PROVIDER_ORIGIN: "${ROCKDB_PLATFORM_PROVIDER_ORIGIN:?set exact provider origin}"
       ROCKDB_PLATFORM_OIDC_ISSUER: "${ROCKDB_PLATFORM_OIDC_ISSUER:?set canonical Platform OIDC issuer}"
       ROCKDB_PLATFORM_OIDC_AUDIENCE: topomare-api
@@ -98,6 +103,26 @@ services:
       ROCKDB_MEDIA_COPY_TIMEOUT_MS: "${ROCKDB_MEDIA_COPY_TIMEOUT_MS:-60000}"
       ROCKDB_REQUIRE_SOURCE_COPY: "${ROCKDB_REQUIRE_SOURCE_COPY:-false}"
     secrets:
+      - source: climbing_token
+        target: climbing-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
+      - source: climbing_cache_token
+        target: climbing-cache-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
+      - source: climbing_rockingest_token
+        target: climbing-rockingest-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
+      - source: climbing_rockdev_token
+        target: climbing-rockdev-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
       - source: geography_provider_token
         target: geography-provider-token
         uid: "62006"
@@ -316,6 +341,14 @@ services:
     command: ["node", "/app/operator/migrate-and-verify.mjs"]
 
 secrets:
+  climbing_token:
+    file: ${ROCKEXPLORER_CLIMBING_TOKEN_FILE:?set private climbing token file}
+  climbing_cache_token:
+    file: ${ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE:?set private climbing cache-token file}
+  climbing_rockingest_token:
+    file: ${ROCKEXPLORER_CLIMBING_ROCKINGEST_TOKEN_FILE:?set private climbing rockingest-token file}
+  climbing_rockdev_token:
+    file: ${ROCKEXPLORER_CLIMBING_ROCKDEV_TOKEN_FILE:?set private climbing rockdev-token file}
   geography_provider_token:
     file: ${ROCKEXPLORER_PROVIDER_TOKEN_FILE:?set private app-specific geography token}
   explorer_provider_ca:

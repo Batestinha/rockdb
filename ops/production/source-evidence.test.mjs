@@ -21,8 +21,9 @@ test("member pages confine map workers and raster images to local origins", asyn
     assert.deepEqual(directives.get("default-src"), ["'self'"]);
     assert.deepEqual(directives.get("connect-src"), ["'self'", "blob:"]);
     assert.deepEqual(directives.get("worker-src"), ["'self'", "blob:"]);
+    if(directives.has("media-src")) assert.deepEqual(directives.get("media-src"), ["'self'", "blob:"]);
     assert.deepEqual(directives.get("object-src"), ["'none'"]);
-    for (const [name, sources] of directives) if (!["img-src","worker-src","connect-src"].includes(name)) assert.ok(!sources.includes("blob:"));
+    for (const [name, sources] of directives) if (!["img-src","worker-src","connect-src","media-src"].includes(name)) assert.ok(!sources.includes("blob:"));
   }
 });
 function fixture() {

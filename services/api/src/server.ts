@@ -8,8 +8,12 @@ import {registerExplorerAssets,type ExplorerProvider} from './explorer-provider.
 import {GeographyProviderError} from '@topomare/geography-client';
 import {RockdevProjectionService,ProjectionError} from './rockdev-projection-service.js';
 import {ExplorerService} from './explorer-service.js';
+import {ClimbingExplorer} from './climbing-explorer.js';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import type {ClimbingSourceTransport} from './climbing-source-transport.js';
 import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import {
+  ExplorerIdSchema,
   CatalogPlaceKindV2Schema,
   CatalogCapabilitiesV2Schema,
   CATALOG_PROPOSAL_V2_CONTRACT,
@@ -158,12 +162,28 @@ export function createServer(input: {
   approvedDelivery?:{token:string;verifier:ApprovedDeliveryVerifier;sourceProof:import('./approved-fact-delivery.js').ApprovedSourceProofVerifier;sourceCopy:SourceCopyVerifier};
   projectionToken?:string;
   explorerProvider?:ExplorerProvider;
+  climbing?:ClimbingClient;
+  climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'>;
   communityMedia?:CommunityMediaClient;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
   enabledSourceFamilies?: Array<"ROCKINGEST_TOPO" | "ACCESS_FEATURE" | "ACCESS_MAP" | "PLACE_CONTEXT">;
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
+  const ownerPending=(reply:FastifyReply)=>reply.code(503).header('retry-after','30').send({error:'climbing_owner_delivery_pending'});
+  const publicationRetired=(reply:FastifyReply)=>reply.code(410).header('cache-control','no-store').send({
+    error:'catalog_publication_retired',message:'Climbing records are shared directly through Rockexplorer. Edit them in Rockdev.'});
+  const forwardSource=async(producer:'rockingest'|'rockdev',path:string,body:unknown,reply:FastifyReply)=>{
+    if(!input.climbingSourceTransport)return ownerPending(reply);
+    try{const result=await input.climbingSourceTransport.deliver(producer,path,body);return reply.code(result.status).send(result.body);}
+    catch{return ownerPending(reply);}
+  };
+  if(input.climbing)server.addHook('onRequest',async(request,reply)=>{
+    if(!['POST','PUT','PATCH','DELETE'].includes(request.method))return;
+    const path=request.url.split('?')[0]!;
+    if(/^\/v[1-6]\/catalog\/(?:proposals|managed-links|review\/)/u.test(path)||
+      /^\/v[12]\/rockdev-projections(?:\/cutover)?$/u.test(path))return publicationRetired(reply);
+  });
   if(input.projectionToken){
     const projection=new RockdevProjectionService(input.writePool);
     // Every projection route is machine-only: the dedicated bearer token, never a browser cookie.
@@ -201,6 +221,7 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.reviewedDelivery!.token))
         return reply.code(401).send({error:'service_authentication_required'});
+      if(input.climbing)return forwardSource('rockdev','/v1/catalog/reviewed-deliveries',request.body,reply);
       return service.receive(request.body);
     });
   }
@@ -224,12 +245,14 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
+      if(input.climbing)return forwardSource('rockingest','/v2/catalog/system-deliveries',request.body,reply);
       return systemDelivery.receive(request.body);
     });
     server.post('/v2/catalog/approved-deliveries',async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
+      if(input.climbing)return forwardSource('rockingest','/v2/catalog/approved-deliveries',request.body,reply);
       return delivery.receive(request.body);
     });
   }
@@ -239,6 +262,7 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDelivery!.token))
         return reply.code(401).send({error:'delivery_service_required'});
+      if(input.climbing)return reply.code(410).send({error:'approved_delivery_v1_retired',deliveryPath:'/v2/catalog/approved-deliveries'});
       try{return await delivery.receive(request.body);}catch(error){
         if(error instanceof CommunityMediaError){if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','2');return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});}
     if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
@@ -337,7 +361,7 @@ export function createServer(input: {
         "EXPLICIT_DENY",
       );
     }
-    return input.platformAuthorization.authorize({
+    const authorization=await input.platformAuthorization.authorize({
       credential,
       method: request.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
       path: request.url,
@@ -347,6 +371,7 @@ export function createServer(input: {
         : {}),
       ...(options.requestResourceScope ? { requestResourceScope: true } : {}),
     });
+    return {...authorization,...(input.climbing?{climbingCredential:Buffer.from(JSON.stringify(credential)).toString('base64url')}:{})};
   };
 
   const optionalReadVisibilities = async (
@@ -357,23 +382,31 @@ export function createServer(input: {
     return authorization.catalogVisibilities;
   };
 
-  if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'));
-  registerCollectionRoutes(server,new CollectionService(input.writePool,input.explorerProvider),request=>authorize(request,'catalog.view'),input.explorerProvider);
-  registerLogbookRoutes(server,new LogbookService(input.writePool,input.communityMedia),(request,permission)=>authorize(request,permission));
+  if(input.explorerProvider)registerExplorerAssets(server,input.explorerProvider,request=>authorize(request,'catalog.view'),
+    input.climbing?(request,sha)=>climbingExplorer(request)!.media(sha):undefined);
+  registerCollectionRoutes(server,new CollectionService(input.writePool,input.explorerProvider,input.climbing),request=>authorize(request,'catalog.view'),input.explorerProvider);
+  registerLogbookRoutes(server,new LogbookService(input.writePool,input.communityMedia,undefined,input.climbing),(request,permission)=>authorize(request,permission));
   const explorer=new ExplorerService(input.readPool);
+  const climbingExplorer=(request:FastifyRequest)=>{
+    const credential=credentialFromRequest(request);
+    return input.climbing?new ClimbingExplorer(input.climbing,credential?Buffer.from(JSON.stringify(credential)).toString('base64url'):undefined,input.readPool):undefined;
+  };
   for(const endpoint of ['items','map'] as const)server.get(`/v1/explorer/${endpoint}`,async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
+    if(input.climbing)return climbingExplorer(request)!.page(request.query);
     return explorer.page(request.query,authorization.catalogVisibilities,endpoint==='items',endpoint==='map');
   });
   server.get('/v1/explorer/detail',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
+    if(input.climbing)return climbingExplorer(request)!.detail(ExplorerIdSchema.parse((request.query as {id?:unknown}).id));
     return explorer.detail((request.query as {id?:unknown}).id,authorization.catalogVisibilities);
   });
   server.get('/v1/explorer/offline-manifest',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
+    if(input.climbing)return climbingExplorer(request)!.snapshot(request.query);
     return explorer.snapshot(request.query,authorization.catalogVisibilities);
   });
   server.get('/v1/catalog/spatial-facts' ,async(request,reply)=>{

@@ -1,4 +1,9 @@
 {
+  "Sector access": "Acessos ao setor",
+  "Route not mapped": "Percurso não mapeado",
+  "Location not mapped": "Localização não mapeada",
+  "Source estimate": "Estimativa da fonte",
+  "See parking details": "Ver detalhes do estacionamento",
   "Loading map…": "A carregar o mapa…",
   "The map is taking longer than expected to load.": "O mapa está a demorar mais do que o previsto a carregar.",
   "Load more under": "Carregar mais em",
@@ -764,5 +769,8 @@
   "Guidebooks": "Guias",
   "Prepared edition": "Edição preparada",
   "Map area": "Área do mapa",
-  "Combine places into a collection, prepare a frozen edition and download its PDF guidebook. Saving places and maps for offline use is separate, under Downloads.": "Combine locais numa coleção, prepare uma edição fixa e transfira o seu guia em PDF. Guardar locais e mapas para uso sem ligação é um processo separado, em Transferências."
+  "Combine places into a collection, prepare a frozen edition and download its PDF guidebook. Saving places and maps for offline use is separate, under Downloads.": "Combine locais numa coleção, prepare uma edição fixa e transfira o seu guia em PDF. Guardar locais e mapas para uso sem ligação é um processo separado, em Transferências.",
+  "Search scope": "Âmbito da pesquisa",
+  "Map place": "Local do mapa",
+  "Places & POIs": "Locais e POI"
 }

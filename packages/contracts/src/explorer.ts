@@ -1,8 +1,9 @@
 import {z} from 'zod';
+import {ClimbingExplorerItemSchema} from '@topomare/rockexplorer/climbing/explorer';
 import {SpatialGeometryV1Schema} from './spatial-observations.js';
 import {DisplayExtentV1Schema,ProjectionMediaV1Schema,ProjectionNodeV1Schema} from './rockdev-catalog-projection.js';
 export const ExplorerIdSchema=z.string().min(1).max(1000);
-export const ExplorerItemV1Schema=z.object({
+const LegacyExplorerItemV1Schema=z.object({
   id:ExplorerIdSchema,source:z.enum(['ROCKDEV','CLIMBING_INGEST']),sourceId:z.string().uuid(),subjectId:z.string(),
   parentId:ExplorerIdSchema.nullable(),kind:z.string(),name:z.string(),description:z.string(),context:z.boolean(),
   geometry:SpatialGeometryV1Schema.nullable(),extent:DisplayExtentV1Schema.nullable(),
@@ -16,12 +17,13 @@ export const ExplorerItemV1Schema=z.object({
   hasChildren:z.boolean().optional(),
   hasProblems:z.boolean().optional(),
 });
+export const ExplorerItemV1Schema=z.union([LegacyExplorerItemV1Schema,ClimbingExplorerItemSchema]);
 export const ExplorerPageV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdb.explorer-page.v1'),
   items:z.array(ExplorerItemV1Schema),total:z.number().int().nonnegative(),offset:z.number().int().nonnegative(),
   limit:z.number().int().positive(),revision:z.string(),unlocated:z.number().int().nonnegative()});
 export const ExplorerQueryV1Schema=z.object({
   hideEmptyBoulders:z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]).default(false),
-  q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST']).optional(),kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),
+  q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER']).optional(),kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),
   parent:ExplorerIdSchema.optional(),within:ExplorerIdSchema.optional(),related:ExplorerIdSchema.optional(),mode:z.enum(['TREE','FLAT']).default('FLAT'),
   sort:z.enum(['NAME','UPDATED','GRADE']).default('NAME'),limit:z.coerce.number().int().min(1).max(5000).default(100),
   offset:z.coerce.number().int().min(0).max(1000000).default(0),

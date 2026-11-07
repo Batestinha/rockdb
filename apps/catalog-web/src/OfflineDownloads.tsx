@@ -50,7 +50,7 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
     const sources=selectedMapSources(maps,appearance).filter(s=>s.offlineAllowed&&(imagery||s.role!=='IMAGERY_BASEMAP')&&parts.some(p=>!s.coverage||mapSourceIntersectsViewport({coverage:s.coverage as GeoJSON.MultiPolygon},{west:p[0],south:p[1],east:p[2],north:p[3]})))
       .map(s=>({...s,minzoom:displayedMinimumZoom(s),maxzoom:Math.min(detail,s.maxzoom)})).filter(s=>s.minzoom<=s.maxzoom);
     const assets:OfflineAsset[]=planOfflineTiles(sources,parts,detail,(s,z,x,y)=>tileUrl(s,z,x,y));
-    if(photos)for(const m of items.flatMap(i=>i.media))if(m.status==='READY'&&m.sha256&&!assets.some(a=>a.sha===m.sha256))assets.push({url:'/api/v1/explorer/media/'+m.sha256,...(edition?{fetchUrl:`/api/v1/collection-editions/${edition.id}/media/${m.sha256}`}:{}) ,sha:m.sha256,bytes:m.byteSize!});
+    if(photos)for(const m of items.flatMap<import('@topomare/rockdb-contracts').ExplorerItemV1['media'][number]>(i=>i.media))if(m.status==='READY'&&m.sha256&&!assets.some(a=>a.sha===m.sha256))assets.push({url:'/api/v1/explorer/media/'+m.sha256,...(edition?{fetchUrl:`/api/v1/collection-editions/${edition.id}/media/${m.sha256}`}:{}) ,sha:m.sha256,bytes:m.byteSize!});
     const [west,south,east,north]=coverage;
     const regional=maps.geography?.regional;
     const isRegional=(part:number[])=>!maps.geography||Boolean(regional&&[[part[0],part[1]],[part[0],part[3]],[part[2],part[1]],[part[2],part[3]]].every(p=>geographyContains(regional.coverage,p as [number,number])));

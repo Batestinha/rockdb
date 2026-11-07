@@ -1,0 +1,10 @@
+# One-shot recovery image; does not replace an application runtime.
+ARG OPERATOR_IMAGE
+FROM ${OPERATOR_IMAGE}
+COPY --chown=0:0 --chmod=0444 scripts/reset-climbing-replica.mjs /app/scripts/reset-climbing-replica.mjs
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE}
+WORKDIR /app
+ENTRYPOINT ["node"]
+CMD ["/app/scripts/reset-climbing-replica.mjs"]
