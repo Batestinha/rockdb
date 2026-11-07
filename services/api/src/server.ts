@@ -163,7 +163,7 @@ export function createServer(input: {
   projectionToken?:string;
   explorerProvider?:ExplorerProvider;
   climbing?:ClimbingClient;
-  climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'>;
+  climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'|'correctedPositions'>;
   communityMedia?:CommunityMediaClient;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
@@ -240,6 +240,16 @@ export function createServer(input: {
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
       return new SourceLabelService(input.writePool).receive(request.body);
+    });
+    // The producer reads back the points people gave its records, so its next drawing fit is anchored on them.
+    server.get('/v2/catalog/sources/:sourceId/corrected-positions',async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
+        return reply.code(401).send({error:'delivery_service_required'});
+      const {sourceId}=z.object({sourceId:z.string().regex(/^[-_.:a-zA-Z0-9]{1,512}$/u)}).strict().parse(request.params);
+      if(!input.climbing||!input.climbingSourceTransport)return ownerPending(reply);
+      try{const result=await input.climbingSourceTransport.correctedPositions(sourceId);return reply.code(result.status).send(result.body);}
+      catch{return ownerPending(reply);}
     });
     server.post('/v2/catalog/system-deliveries',async(request,reply)=>{
       reply.header('cache-control','no-store');
