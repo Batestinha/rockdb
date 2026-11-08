@@ -212,7 +212,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:<ExplorerCharacteristics item={selected}/>}
         {isClimb(selected)?<ClimbCommunitySection item={selected} community={community.data} communityError={community.error} user={session.user} offline={offline} onChanged={community.reload}/>:null}
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
-        {selected.geometry&&selected.details.sketch===true?<Alert type="warning" message={t('Placed from the guide\'s sketch, not surveyed: the arrangement is as drawn, but the ground position may be off.')}/>:null}
+        {selected.geometry&&selected.details.sketch===true?<Alert type="warning" message={t('Drawn from the guide\'s sketch: the arrangement is as drawn, but the real position is not known.')}/>:null}
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
         <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!(isClimb(selected)&&GRADE_DETAIL_KEYS.has(key))&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
 
