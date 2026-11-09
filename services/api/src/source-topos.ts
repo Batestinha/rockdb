@@ -20,8 +20,10 @@ type Delivered={sequence:string;request_sha256:string;source_id:string;width:num
 /** The same photo of the same page, every earlier line unchanged, and at least one more. */
 export function addsLines(earlier:Pick<Delivered,'source_id'|'width'|'height'|'page'|'lines'>,topo:z.infer<typeof SourceTopoSchema>){
   if(earlier.source_id!==topo.sourceId||earlier.width!==topo.width||earlier.height!==topo.height||earlier.page!==topo.page)return false;
-  const now=new Map(topo.lines.map(line=>[line.sourceSubjectId,JSON.stringify(line)]));
-  return earlier.lines.every(line=>now.get(line.sourceSubjectId)===JSON.stringify(line))&&topo.lines.length>earlier.lines.length;
+  // Stored lines come back from jsonb with their keys reordered: compare what they say, in one order.
+  const same=(line:Line)=>JSON.stringify([line.sourceSubjectId,line.label,line.points.map(point=>[point.x,point.y])]);
+  const now=new Map(topo.lines.map(line=>[line.sourceSubjectId,same(line)]));
+  return earlier.lines.every(line=>now.get(line.sourceSubjectId)===same(line))&&topo.lines.length>earlier.lines.length;
 }
 
 export class SourceTopoConflictError extends Error{readonly code='source_topo_conflict';readonly statusCode=409;}

@@ -98,7 +98,7 @@ import {CatalogPhotoReplacementError,CatalogPhotoReplacementService} from "./pho
 import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAuthenticated,type ApprovedDeliveryVerifier} from './approved-fact-delivery.js';
 import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
-import {SourceTopoService} from './source-topos.js';
+import {SourceTopoConflictError,SourceTopoService} from './source-topos.js';
 import {SourceLabelService} from './source-labels.js';
 import {readSourcePlaces} from './source-place-tree.js';
 import {ApprovedFactDeliveryV2Service,SystemFactDeliveryService,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
@@ -450,6 +450,7 @@ export function createServer(input: {
         .send({ error: error.code, message: error.message });
     }
     if(error instanceof SourceCopyError)return reply.code(error.code==="source_copy_required"?409:503).send({error:error.code});
+    if(error instanceof SourceTopoConflictError)return reply.code(409).send({error:error.code,message:error.message});
     if (error instanceof CatalogMediaReadError) return reply.code(503).send({ error: "catalog_media_unavailable" });
     server.log.error(error);
     return reply.code(500).send({ error: "internal_error" });
