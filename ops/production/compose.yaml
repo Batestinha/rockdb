@@ -181,10 +181,13 @@ services:
         - node
         - -e
         - "fetch('http://127.0.0.1:3200/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
-      interval: 15s
+      # Each check starts Node (~100 ms of CPU) and the image has no curl/wget: check
+      # often only while starting, then once a minute (unhealthy after ~2 min).
+      interval: 60s
       timeout: 5s
-      retries: 4
+      retries: 2
       start_period: 20s
+      start_interval: 5s
 
   media:
     image: "${ROCKDB_MEDIA_IMAGE:?set an immutable image reference ending in @sha256:<64 lowercase hex>}"
@@ -248,10 +251,13 @@ services:
         - node
         - -e
         - "fetch('http://127.0.0.1:3201/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
-      interval: 15s
+      # Each check starts Node (~100 ms of CPU) and the image has no curl/wget: check
+      # often only while starting, then once a minute (unhealthy after ~2 min).
+      interval: 60s
       timeout: 5s
-      retries: 4
+      retries: 2
       start_period: 20s
+      start_interval: 5s
 
 
   # Community video transcoding: same media image, no network, no secrets.
