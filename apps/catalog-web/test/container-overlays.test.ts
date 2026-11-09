@@ -5,7 +5,7 @@ import {hierarchyContext,containerFootprintGeoJson} from '@topomare/rockexplorer
 
 it('keeps polygon and multipolygon container extents in the shared selection hierarchy',()=>{
   const ring=[[-9.1,38.4],[-9,38.4],[-9,38.5],[-9.1,38.4]];
-  const item=(id:string,parentId:string|null,kind:string,extent:unknown)=>({id,parentId,kind,name:id,lifecycle:'DEVELOPMENT_ADVANCED',geometry:{type:'Point',coordinates:[-9.05,38.45]},extent} as ExplorerItemV1);
+  const item=(id:string,parentId:string|null,kind:string,extent:unknown)=>({id,parentId,kind,name:id,lifecycle:'DEVELOPMENT_ADVANCED',geometry:{type:'Point',coordinates:[-9.05,38.45]},extent,details:{}} as unknown as ExplorerItemV1);
   const places=hierarchyPlaces([item('region',null,'REGION',{type:'MultiPolygon',coordinates:[[ring]]}),
     item('area','region','AREA',{type:'Polygon',coordinates:[ring]}),item('sector','area','SECTOR',{type:'MultiPolygon',coordinates:[[ring]]}),
     item('search',null,'SEARCH_AREA',{type:'Polygon',coordinates:[ring]})]);
