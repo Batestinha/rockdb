@@ -27,7 +27,9 @@ describe('source topos',()=>{
     await expect(service.receive(topo)).rejects.toMatchObject({code:'source_topo_conflict'});
   });
   it('takes a later delivery of the same photo that only adds lines, as a new feed item',async()=>{
-    const earlier={sequence:'5',request_sha256:'0'.repeat(64),source_id:topo.sourceId,width:10,height:10,page:20,lines:topo.lines};
+    // As stored lines come back from jsonb: the same line with its keys in another order.
+    const stored=topo.lines.map(line=>({label:line.label,points:line.points.map(p=>({y:p.y,x:p.x})),sourceSubjectId:line.sourceSubjectId}));
+    const earlier={sequence:'5',request_sha256:'0'.repeat(64),source_id:topo.sourceId,width:10,height:10,page:20,lines:stored};
     const more={...topo,lines:[...topo.lines,{sourceSubjectId:'b',label:'7',points:[{x:0.1,y:0.1},{x:0.2,y:0.2}]}]};
     const query=vi.fn().mockResolvedValueOnce({rows:[earlier]}).mockResolvedValueOnce({rows:[{sequence:'9'}]});
     const service=new SourceTopoService({query} as never,{query} as never);
