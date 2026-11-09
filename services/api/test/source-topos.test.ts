@@ -42,4 +42,13 @@ describe('source topos',()=>{
     const service=new SourceTopoService({query:vi.fn()} as never,{query:vi.fn()} as never);
     await expect(service.receive({...topo,lines:[{sourceSubjectId:'a',label:'7',points:[{x:0,y:0}]}]})).rejects.toThrow();
   });
+  it('passes a provisional original photo on as provisional',async()=>{
+    const query=vi.fn().mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{sequence:'7'}]});
+    const service=new SourceTopoService({query} as never,{query} as never);
+    await expect(service.receive({...topo,provisional:true})).resolves.toEqual({sequence:7,replayed:false});
+    expect(query.mock.calls[1]![1][11]).toBe(true);
+    query.mockResolvedValueOnce({rows:[{sequence:'7',source_id:topo.sourceId,source_document_id:topo.sourceDocumentId,image_sha256:sha,mime_type:'image/jpeg',
+      width:10,height:10,page:20,citation:'Guide, p. 20',lines:topo.lines,image_bytes:image,provisional:true}]});
+    expect((await service.feed(6,1)).items[0]).toMatchObject({sequence:7,provisional:true});
+  });
 });

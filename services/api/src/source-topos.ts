@@ -12,6 +12,8 @@ export const SourceTopoSchema=z.object({
   lines:z.array(z.object({sourceSubjectId:z.string().min(1).max(200),label:z.string().min(1).max(100),
     points:z.array(z.object({x:Fraction,y:Fraction}).strict()).min(2).max(1024)}).strict()).min(1).max(256),
   imageBase64:z.string().min(1).max(45_000_000),
+  /** The guide's own photo, printed lines and all, shown read-only until its cleaned photo replaces it. */
+  provisional:z.boolean().optional(),
 }).strict();
 
 type Line=z.infer<typeof SourceTopoSchema>['lines'][number];
@@ -44,9 +46,9 @@ export class SourceTopoService{
     if(earlier?.request_sha256===requestSha256)return {sequence:Number(earlier.sequence),replayed:true};
     if(earlier&&!addsLines(earlier,topo))throw new SourceTopoConflictError('This photo was already delivered with different lines; a later delivery may only add lines');
     const inserted=await this.write.query<{sequence:string}>(`INSERT INTO catalog.source_topo_deliveries
-      (source_id,source_document_id,image_sha256,mime_type,width,height,page,citation,lines,image_bytes,request_sha256)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11) ON CONFLICT(source_document_id,image_sha256,request_sha256) DO NOTHING RETURNING sequence::text`,
-    [topo.sourceId,topo.sourceDocumentId,topo.imageSha256,topo.mimeType,topo.width,topo.height,topo.page,topo.citation,JSON.stringify(topo.lines),image,requestSha256]);
+      (source_id,source_document_id,image_sha256,mime_type,width,height,page,citation,lines,image_bytes,request_sha256,provisional)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12) ON CONFLICT(source_document_id,image_sha256,request_sha256) DO NOTHING RETURNING sequence::text`,
+    [topo.sourceId,topo.sourceDocumentId,topo.imageSha256,topo.mimeType,topo.width,topo.height,topo.page,topo.citation,JSON.stringify(topo.lines),image,requestSha256,topo.provisional??false]);
     if(inserted.rows[0])return {sequence:Number(inserted.rows[0].sequence),replayed:false};
     const same=(await this.write.query<{sequence:string}>(`SELECT sequence::text FROM catalog.source_topo_deliveries
       WHERE source_document_id=$1 AND image_sha256=$2 AND request_sha256=$3`,[topo.sourceDocumentId,topo.imageSha256,requestSha256])).rows[0]!;
@@ -54,9 +56,10 @@ export class SourceTopoService{
   }
   async feed(after:number,limit:number){
     const rows=(await this.read.query<{sequence:string;source_id:string;source_document_id:string;image_sha256:string;mime_type:string;width:number;height:number;
-      page:number;citation:string;lines:unknown;image_bytes:Buffer}>(`SELECT sequence::text,source_id,source_document_id,image_sha256,mime_type,width,height,page,citation,lines,image_bytes
+      page:number;citation:string;lines:unknown;image_bytes:Buffer;provisional:boolean}>(`SELECT sequence::text,source_id,source_document_id,image_sha256,mime_type,width,height,page,citation,lines,image_bytes,provisional
       FROM catalog.source_topo_deliveries delivery WHERE delivery.sequence>$1 ORDER BY delivery.sequence LIMIT $2`,[after,limit])).rows;
     return {items:rows.map(row=>({sequence:Number(row.sequence),sourceId:row.source_id,sourceDocumentId:row.source_document_id,imageSha256:row.image_sha256,
-      mimeType:row.mime_type,width:row.width,height:row.height,page:row.page,citation:row.citation,lines:row.lines,imageBase64:row.image_bytes.toString('base64')}))};
+      mimeType:row.mime_type,width:row.width,height:row.height,page:row.page,citation:row.citation,lines:row.lines,imageBase64:row.image_bytes.toString('base64'),
+      ...(row.provisional?{provisional:true}:{})}))};
   }
 }
