@@ -9,20 +9,32 @@ const topo={schemaVersion:1,contract:'rockingest.source-topo.v1',sourceId:'11111
 
 describe('source topos',()=>{
   it('stores a delivery once and replays the same one',async()=>{
-    const query=vi.fn().mockResolvedValueOnce({rows:[{sequence:'5'}]});
+    const query=vi.fn().mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{sequence:'5'}]});
     const service=new SourceTopoService({query} as never,{query} as never);
     await expect(service.receive(topo)).resolves.toEqual({sequence:5,replayed:false});
-    const digest=query.mock.calls[0]![1][10];
-    query.mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{sequence:'5',request_sha256:digest}]});
+    const digest=query.mock.calls[1]![1][10];
+    query.mockResolvedValueOnce({rows:[{sequence:'5',request_sha256:digest,source_id:topo.sourceId,width:10,height:10,page:20,lines:topo.lines}]});
     await expect(service.receive(topo)).resolves.toEqual({sequence:5,replayed:true});
+    expect(query).toHaveBeenCalledTimes(3);
   });
   it('refuses a photo that differs from its digest or redelivered lines that changed',async()=>{
     const query=vi.fn();
     const service=new SourceTopoService({query} as never,{query} as never);
     await expect(service.receive({...topo,imageBase64:Buffer.from('other').toString('base64')})).rejects.toMatchObject({statusCode:409});
     expect(query).not.toHaveBeenCalled();
-    query.mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{sequence:'5',request_sha256:'0'.repeat(64)}]});
+    const moved=[{...topo.lines[0]!,points:[{x:0.3,y:0.1},{x:0.2,y:0.2}]}];
+    query.mockResolvedValueOnce({rows:[{sequence:'5',request_sha256:'0'.repeat(64),source_id:topo.sourceId,width:10,height:10,page:20,lines:moved}]});
     await expect(service.receive(topo)).rejects.toMatchObject({code:'source_topo_conflict'});
+  });
+  it('takes a later delivery of the same photo that only adds lines, as a new feed item',async()=>{
+    const earlier={sequence:'5',request_sha256:'0'.repeat(64),source_id:topo.sourceId,width:10,height:10,page:20,lines:topo.lines};
+    const more={...topo,lines:[...topo.lines,{sourceSubjectId:'b',label:'7',points:[{x:0.1,y:0.1},{x:0.2,y:0.2}]}]};
+    const query=vi.fn().mockResolvedValueOnce({rows:[earlier]}).mockResolvedValueOnce({rows:[{sequence:'9'}]});
+    const service=new SourceTopoService({query} as never,{query} as never);
+    await expect(service.receive(more)).resolves.toEqual({sequence:9,replayed:false});
+    // Dropping an earlier line is never an update.
+    query.mockResolvedValueOnce({rows:[{...earlier,lines:more.lines}]});
+    await expect(service.receive({...topo,lines:[more.lines[1]!]})).rejects.toMatchObject({code:'source_topo_conflict'});
   });
   it('refuses a line with fewer than two points',async()=>{
     const service=new SourceTopoService({query:vi.fn()} as never,{query:vi.fn()} as never);

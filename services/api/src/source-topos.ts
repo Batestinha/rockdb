@@ -14,24 +14,41 @@ export const SourceTopoSchema=z.object({
   imageBase64:z.string().min(1).max(45_000_000),
 }).strict();
 
+type Line=z.infer<typeof SourceTopoSchema>['lines'][number];
+type Delivered={sequence:string;request_sha256:string;source_id:string;width:number;height:number;page:number;lines:Line[]};
+
+/** The same photo of the same page, every earlier line unchanged, and at least one more. */
+export function addsLines(earlier:Pick<Delivered,'source_id'|'width'|'height'|'page'|'lines'>,topo:z.infer<typeof SourceTopoSchema>){
+  if(earlier.source_id!==topo.sourceId||earlier.width!==topo.width||earlier.height!==topo.height||earlier.page!==topo.page)return false;
+  const now=new Map(topo.lines.map(line=>[line.sourceSubjectId,JSON.stringify(line)]));
+  return earlier.lines.every(line=>now.get(line.sourceSubjectId)===JSON.stringify(line))&&topo.lines.length>earlier.lines.length;
+}
+
 export class SourceTopoConflictError extends Error{readonly code='source_topo_conflict';readonly statusCode=409;}
 
 /** Passes photos and lines on unchanged. Rockdev decides when they can be drawn. */
 export class SourceTopoService{
   constructor(private readonly write:DatabasePool,private readonly read:DatabasePool){}
+  /** A photo is delivered once; a later delivery of the same photo may only add lines to it
+   * (a line the reader found since), keeping every earlier line as it was. It joins the feed as
+   * a new item, and Rockdev draws the added lines on the photo it already has. */
   async receive(raw:unknown){
     const topo=SourceTopoSchema.parse(raw),image=Buffer.from(topo.imageBase64,'base64');
     if(createHash('sha256').update(image).digest('hex')!==topo.imageSha256)throw new SourceTopoConflictError('The photo does not match its digest');
     const {imageBase64:_image,...declared}=topo,requestSha256=createHash('sha256').update(JSON.stringify(declared)).digest('hex');
+    const earlier=(await this.write.query<Delivered>(`SELECT sequence::text,request_sha256,source_id::text,width,height,page,lines
+      FROM catalog.source_topo_deliveries WHERE source_document_id=$1 AND image_sha256=$2
+      ORDER BY request_sha256=$3 DESC,sequence DESC LIMIT 1`,[topo.sourceDocumentId,topo.imageSha256,requestSha256])).rows[0];
+    if(earlier?.request_sha256===requestSha256)return {sequence:Number(earlier.sequence),replayed:true};
+    if(earlier&&!addsLines(earlier,topo))throw new SourceTopoConflictError('This photo was already delivered with different lines; a later delivery may only add lines');
     const inserted=await this.write.query<{sequence:string}>(`INSERT INTO catalog.source_topo_deliveries
       (source_id,source_document_id,image_sha256,mime_type,width,height,page,citation,lines,image_bytes,request_sha256)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11) ON CONFLICT(source_document_id,image_sha256) DO NOTHING RETURNING sequence::text`,
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11) ON CONFLICT(source_document_id,image_sha256,request_sha256) DO NOTHING RETURNING sequence::text`,
     [topo.sourceId,topo.sourceDocumentId,topo.imageSha256,topo.mimeType,topo.width,topo.height,topo.page,topo.citation,JSON.stringify(topo.lines),image,requestSha256]);
     if(inserted.rows[0])return {sequence:Number(inserted.rows[0].sequence),replayed:false};
-    const existing=(await this.write.query<{sequence:string;request_sha256:string}>(`SELECT sequence::text,request_sha256 FROM catalog.source_topo_deliveries
-      WHERE source_document_id=$1 AND image_sha256=$2`,[topo.sourceDocumentId,topo.imageSha256])).rows[0]!;
-    if(existing.request_sha256!==requestSha256)throw new SourceTopoConflictError('This photo was already delivered with different lines');
-    return {sequence:Number(existing.sequence),replayed:true};
+    const same=(await this.write.query<{sequence:string}>(`SELECT sequence::text FROM catalog.source_topo_deliveries
+      WHERE source_document_id=$1 AND image_sha256=$2 AND request_sha256=$3`,[topo.sourceDocumentId,topo.imageSha256,requestSha256])).rows[0]!;
+    return {sequence:Number(same.sequence),replayed:true};
   }
   async feed(after:number,limit:number){
     const rows=(await this.read.query<{sequence:string;source_id:string;source_document_id:string;image_sha256:string;mime_type:string;width:number;height:number;
