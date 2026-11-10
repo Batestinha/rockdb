@@ -1,4 +1,5 @@
 import {readFile} from 'node:fs/promises';
+import {PROJECT_GRADE_VALUE,gradeLower,isProjectGrade} from '@topomare/rockexplorer/climbing/grade-normalize';
 import {presentationForMedia,type TopoPresentation} from '@topomare/rockexplorer/model';
 import {CollectionIndex,collectionApproachRatings,directCharacteristics,fontGradeRank,type CollectionEditionManifest,type CollectionFilter,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {GuideMapPlan} from './guidebook-maps.js';
@@ -32,9 +33,15 @@ const anchor=(id:string)=>'p-'+Buffer.from(id).toString('base64url');
 export const guideDistance=(metres:number)=>metres<1000?`${Math.round(metres)} m`:`${(metres/1000).toFixed(1)} km`;
 // Older Portuguese/French boulder grades sit below 6A; ungraded problems sort last.
 const romanGrades:Record<string,string>={'III':'3','III+':'3+','IV-':'4','IV':'4','IV+':'4+','V-':'4+','V':'5','V+':'5+','VI-':'5+'};
+/** A project ("Proj", user 2026-11-10) sorts after every ranked grade and before ungraded problems. */
+export const PROJECT_GRADE_RANK=Number.MAX_SAFE_INTEGER;
+const exactGradeRank=(value:string):number|undefined=>{const rank=fontGradeRank(value);if(rank!==null)return rank;
+ const roman=romanGrades[value.trim().toUpperCase()];return roman?fontGradeRank(roman)!:undefined;};
 export function guideGradeRank(value:unknown):number{
- const rank=fontGradeRank(value);if(rank!==null)return rank;
- const roman=typeof value==='string'?romanGrades[value.trim().toUpperCase()]:undefined;return roman?fontGradeRank(roman)!:Infinity;
+ if(typeof value!=='string')return Infinity;
+ if(isProjectGrade(value))return PROJECT_GRADE_RANK;
+ // A range ("3/4", "7C/8A") ranks by its lower grade, as the shared explorer sort does (Rockexplorer gradeLower).
+ return exactGradeRank(value)??exactGradeRank(gradeLower(value))??Infinity;
 }
 /** Rockdev names unnamed places after their coordinates; maps number named places only. */
 export const unnamedPlace=(name:string)=>/^\S+ -?\d+\.\d+, ?-?\d+\.\d+$/u.test(name.trim());
@@ -108,7 +115,7 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
   const note=maps.notes?.get(key)?.fellBackToVector?`<p class="small">${e(t('Imagery was unavailable; vector map shown.'))}</p>`:'';
   return `<figure class="block map keep"><img src="${GUIDEBOOK_MEDIA_ORIGIN+mediaKey}" alt="${e(caption)}"/>${keyed?`<ol class="map-key">${keyed}</ol>`:''}${note}</figure>`;};
  const blocks:string[]=[];
- const grades=new Map<string,number>();for(const p of selected){const g=gradeOf(p),rank=guideGradeRank(g),band=g&&Number.isFinite(rank)?(/^\d/u.test(g)?g[0]!:'≤5'):t('Ungraded');grades.set(band,(grades.get(band)??0)+1);}
+ const grades=new Map<string,number>();for(const p of selected){const g=gradeOf(p),rank=guideGradeRank(g),band=g&&isProjectGrade(g)?PROJECT_GRADE_VALUE:g&&Number.isFinite(rank)?(/^\d/u.test(g)?g[0]!:'≤5'):t('Ungraded');grades.set(band,(grades.get(band)??0)+1);}
  const firstMap=maps.plans?.[0],filterText=manifest.definition.filter.type==='ALL'&&!manifest.definition.filter.children.length?'':describeCollectionFilter(manifest.definition.filter,language,index);
  blocks.push(`<section class="block cover" data-page-start="true"><p class="eyebrow">RockDB · ${t('Field guide')}</p><h1>${e(manifest.definition.name)}</h1>${firstMap&&media.has(guideMapMediaKey(firstMap.key))?`<img class="cover-map" src="${GUIDEBOOK_MEDIA_ORIGIN+guideMapMediaKey(firstMap.key)}" alt=""/>`:''}<p class="cover-stats"><b>${selection.problemCount}</b> ${t('Problems').toLowerCase()} · <b>${boulders.length}</b> ${t('Boulders').toLowerCase()}</p><p class="grades">${[...grades].sort(([a],[b])=>a.localeCompare(b)).map(([band,n])=>`<span><b>${e(band)}</b> ${n}</span>`).join('')}</p><p class="cover-meta">${e(manifest.definition.places.map(id=>byId.get(id)?.name??id).join(' · '))}${filterText?'<br>'+e(filterText):''}<br>${t('Edition')} ${e(new Date(manifest.createdAt).toLocaleDateString(language==='pt'?'pt-PT':'en-GB'))} · ${format}</p></section>`);
  blocks.push(`<div class="block heading" data-page-start="true" data-section="${e(t('Contents'))}"><h1 id="contents">${t('Contents')}</h1></div>`);
