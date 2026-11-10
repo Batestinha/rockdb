@@ -1,11 +1,12 @@
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {placeCredits} from './placeCredits.js';
+import {sourceMapUrl} from './source-map-url.js';
 import {readProblemFilter,saveProblemFilter,bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
 import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplorerRelated} from './ExplorerDetails.js';
 import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {SourceMaps,sourceMapViews,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -47,12 +48,15 @@ export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerIt
     hasChildren:item.hasChildren??!['PROBLEM','PARKING','APPROACH'].includes(item.kind),matched:true,
     badges:[...placeCredits(item).map(({label})=>({label})),{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):stageLabel(item)}]};
 }
+/** The Media tab shows photos and topos; a guide's own maps are on the Overview. */
+type ShownMedia=ExplorerItemV1['media'][number]&{kind:'PHOTO'|'TOPO'};
+const isShownMedia=(m:ExplorerItemV1['media'][number]):m is ShownMedia=>m.kind==='PHOTO'||m.kind==='TOPO';
 function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;related:readonly ExplorerItemV1[];snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void}){
   const [retry,setRetry]=useState(0);
   const references=related.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name,number:typeof p.details.number==='number'?p.details.number:undefined}));
   const order=Array.isArray(item.details.mediaOrder)?item.details.mediaOrder.filter((id):id is string=>typeof id==='string'):[];
-  const media=orderedExplorerMedia<ExplorerItemV1['media'][number]>(item.media,order),topos=media.filter(m=>m.kind==='TOPO'),photos=media.filter(m=>m.kind==='PHOTO');
-  const render=(m:ExplorerItemV1['media'][number])=>{
+  const media=orderedExplorerMedia<ShownMedia>((item.media as readonly ExplorerItemV1['media'][number][]).filter(isShownMedia),order),topos=media.filter(m=>m.kind==='TOPO'),photos=media.filter(m=>m.kind==='PHOTO');
+  const render=(m:ShownMedia)=>{
     const saved=!snapshot?.savedMediaSha256||snapshot.savedMediaSha256.includes(m.sha256??'');
     const url=saved&&m.status==='READY'&&m.sha256?(snapshot?.mediaUrls?.[m.sha256]??`/api/v1/explorer/media/${m.sha256}`):undefined;
     const presentations=item.details.topoPresentations as Record<string,unknown>|undefined;
@@ -209,6 +213,8 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag>{placeCredits(selected).map(credit=><Tag key={credit.label}>{credit.url?<a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
         {isClimb(selected)?<GradeSummary item={selected} community={community.data} onChanged={()=>{community.reload();setRefresh(n=>n+1);}}/>:null}
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(explorerReference(selected,id))}/></div></section>
+        {/* The guide's own maps of this place only, not its sectors' (user, 2026-11-10). */}
+        {['AREA','SECTOR'].includes(selected.kind)?<SourceMaps maps={sourceMapViews<ExplorerItemV1['media'][number]>(selected.media,m=>sourceMapUrl(m,offlineSnapshot))}/>:null}
         {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:<ExplorerCharacteristics item={selected}/>}
         {isClimb(selected)?<ClimbCommunitySection item={selected} community={community.data} communityError={community.error} user={session.user} offline={offline} onChanged={community.reload}/>:null}
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
