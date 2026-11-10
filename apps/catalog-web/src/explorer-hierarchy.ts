@@ -6,5 +6,7 @@ export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.fl
   const point=item.geometry?.type==='Point'?{coordinates:item.geometry.coordinates as [number,number]}:null;
   return [{placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],location:point,labelPoint:point,footprint:item.extent?.type==='Polygon'||item.extent?.type==='MultiPolygon'?item.extent:null,
     sketch:item.details.sketch===true,
+    // Very rough (Rockexplorer isVeryRough, user 2026-11-10): faded, with a dashed ring, drawn inside its sector.
+    veryRough:item.details.sketch===true&&item.details.veryRough===true,
     lifecycle:(item.lifecycle&&item.lifecycle!=='SCOUTED'?item.lifecycle:'POTENTIAL_UNVISITED') as PlaceLifecycle}];
 });}

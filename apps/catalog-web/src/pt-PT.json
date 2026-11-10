@@ -776,5 +776,7 @@
   "Original guide maps": "Mapas originais do guia",
   "Full page": "Página completa",
   "Open large viewer": "Abrir em tamanho grande",
-  "Page {page}": "Página {page}"
+  "Page {page}": "Página {page}",
+  "Very rough · the sketch is more than {metres} m out, so it is drawn inside its sector": "Muito aproximado · o croqui está a mais de {metres} m, por isso é desenhado dentro do seu setor",
+  "Very rough position: the guide's sketch places this more than {metres} m from where it may be. It is drawn inside its sector, not at its real position.": "Posição muito aproximada: o croqui do guia coloca-o a mais de {metres} m de onde pode estar. É desenhado dentro do seu setor, não na sua posição real."
 }
