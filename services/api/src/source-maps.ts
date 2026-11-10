@@ -52,15 +52,13 @@ const isJpeg=(bytes:Buffer)=>bytes.length>3&&bytes[0]===0xff&&bytes[1]===0xd8&&b
  * reads of the same set give the same bytes. */
 export function sourceMapSnapshotContent(row:{place_key:string;revision:string;delivery_revision:number;source_id:string;source_document_id:string;maps:StoredMap[]}):MediaSnapshotContent{
   const media=row.maps.flatMap((map,order)=>{
-    const reference=(image:StoredImage,role:'FIGURE'|'PAGE')=>({id:image.assetId,kind:'SOURCE_MAP',assetId:image.assetId,revision:row.delivery_revision,
+    const reference=(image:StoredImage,role:'FIGURE'|'PAGE'):MediaSnapshotContent['media'][number]=>({id:image.assetId,kind:'SOURCE_MAP',assetId:image.assetId,revision:row.delivery_revision,
       problemIds:[],provider:'CATALOG',versionId:null,sha256:image.sha256,byteSize:image.byteSize,mimeType:image.mimeType,status:'READY',
       attribution:map.citation,source:{sourceId:row.source_id,sourceDocumentId:row.source_document_id,mapId:map.mapId,page:map.page,role,
         crop:role==='FIGURE'?map.crop:null,order}});
     return [reference(map.full,'PAGE'),...(map.cropped?[reference(map.cropped,'FIGURE')]:[])];
   }).sort((a,b)=>a.id.localeCompare(b.id));
-  // Until the shared schema names SOURCE_MAP, its type is widened here; the route parses the
-  // proof with the shared schema, so nothing the owner would refuse leaves RockDB.
-  return {provider:'CATALOG',placeId:row.place_key,revision:row.revision,assetIds:media.map(item=>item.id),media:media as unknown as MediaSnapshotContent['media']};
+  return {provider:'CATALOG',placeId:row.place_key,revision:row.revision,assetIds:media.map(item=>item.id),media};
 }
 
 export class SourceMapService{

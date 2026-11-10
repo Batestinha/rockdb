@@ -2,6 +2,9 @@ import {createHash} from 'node:crypto';
 import {describe,expect,it,vi} from 'vitest';
 import {SourceMapSchema,SourceMapService,sourceMapAssetId,sourceMapPlaceKey,sourceMapSnapshotContent} from '../src/source-maps.js';
 import {createServer} from '../src/server.js';
+import {MediaSnapshotContentSchema,MediaSnapshotProofSchema} from '@topomare/rockexplorer/climbing/media';
+import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
+import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import {ExplorerProvider} from '../src/explorer-provider.js';
 
 const jpeg=(text:string)=>Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.from(text)]);
@@ -101,6 +104,30 @@ describe('source maps as the owner\'s CATALOG media',()=>{
     // A withdrawn place offers an empty set, so the owner drops its maps.
     expect(sourceMapSnapshotContent({place_key:place,revision:'10',delivery_revision:3,source_id:'11111111-1111-4111-8111-111111111111',
       source_document_id:'22222222-2222-4222-8222-222222222222',maps:[]})).toMatchObject({assetIds:[],media:[]});
+  });
+  it('proves a snapshot the owner accepts, and repeats it byte for byte',async()=>{
+    const row={place_key:place,revision:'9',delivery_revision:2,source_id:'11111111-1111-4111-8111-111111111111',
+      source_document_id:'22222222-2222-4222-8222-222222222222',maps:[stored('map-a',true),stored('map-b',false),stored('map-c',true)]};
+    const {pool:read}=pool({rows:[row]},{rows:[row]},{rows:[]});
+    const service=new SourceMapService(read as never,read as never),now=Date.parse('2026-11-10T15:00:00Z');
+    const proof=(await service.snapshot('33333333-3333-4333-8333-333333333333',place,now))!;
+    expect(MediaSnapshotProofSchema.parse(proof)).toEqual(proof);
+    const {proofSha256,...unsigned}=proof;
+    expect(createHash('sha256').update(canonicalValue(unsigned)).digest('hex')).toBe(proofSha256);
+    expect(Date.parse(proof.expiresAt)-Date.parse(proof.issuedAt)).toBeLessThanOrEqual(120_000);
+    // The owner re-reads the snapshot inside its write and compares the content hash.
+    const again=(await service.snapshot('44444444-4444-4444-8444-444444444444',place,now+5000))!;
+    expect(canonicalValue(again.content)).toBe(canonicalValue(proof.content));
+    expect(await service.snapshot('55555555-5555-4555-8555-555555555555','unknown:place',now)).toBeUndefined();
+    // On a sector these references pass the owner's record rules (schema 14).
+    const record={id:'66666666-6666-4666-8666-666666666666',revision:1,kind:'SECTOR',name:'Sector',description:'',parentId:null,visibility:'MEMBERS',
+      stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+      sources:[],characteristics:[],media:proof.content.media,establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
+    const parsed=ClimbingRecordSchema.safeParse(record);
+    expect(parsed.success?[]:parsed.error.issues.map(issue=>issue.message).filter(message=>/map|figure|page|catalog/iu.test(message))).toEqual([]);
+    const boulder=ClimbingRecordSchema.safeParse({...record,kind:'BOULDER'});
+    expect(boulder.success?[]:boulder.error.issues.map(issue=>issue.message)).toContain('A guide map belongs to an area or a sector');
+    expect(MediaSnapshotContentSchema.safeParse({...proof.content,provider:'ROCKDEV'}).success).toBe(false);
   });
   it('gives a page shared by two places, or re-rendered, its own media identity',()=>{
     const other=sourceMapPlaceKey('11111111-1111-4111-8111-111111111111','area-1');
