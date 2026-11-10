@@ -106,7 +106,9 @@ export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,
     if(!selected)return undefined;
     const place=hierarchyPlaces([selected])[0];if(!place)return undefined;
     const data=place.kind==='SECTOR'?catalogAccess(accessRecords,{id:selected.id,kind:'SECTOR'}):undefined;
-    return containerSelection(place,data?[...data.parkings.map(p=>p.coordinate),...data.lines.flatMap(l=>l.coordinates)]:[]);
+    // Frame the sector and its parkings plus where each approach starts, not the whole lines: a long winding
+    // trail pushed the frame far out (user 2026-11-10; same shape as rockexplorer accessFramePoints).
+    return containerSelection(place,data?[...data.parkings.map(p=>p.coordinate),...data.lines.flatMap(l=>l.coordinates.length?[l.coordinates[0]!]:[])]:[]);
   },[selected,accessRecords]);
   const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,undefined,containerContext.accessSectorIds,containerContext.parkingPlaceIds);
     return {parkings:appearance.parking===false?[]:data.parkings,lines:appearance.access?data.lines:[]};
@@ -141,7 +143,7 @@ export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
   </>;
   if(!manifest)return <div role="status">Loading map coverage…</div>;
-  return <div className="explorer-map-shell"><MapView hierarchyPlaces={places} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selected?.id} selectedGeometry={selected?.extent??selected?.geometry} active={active}
+  return <div className="explorer-map-shell"><MapView hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selected?.id} selectedGeometry={selected?.extent??selected?.geometry} active={active}
     onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}
