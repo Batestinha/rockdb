@@ -100,6 +100,7 @@ services:
       ROCKDB_ROCKDEV_EVIDENCE_ORIGIN: "${ROCKDB_ROCKDEV_EVIDENCE_ORIGIN:?set exact provider origin}"
       ROCKDB_ROCKDEV_EVIDENCE_TOKEN_FILE: /run/secrets/rockdev-evidence-token
       ROCKDB_PROJECTION_TOKEN_FILE: /run/secrets/rockdev-projection-token
+      ROCKDB_CATALOG_MEDIA_PROVIDER_TOKEN_FILE: /run/secrets/catalog-media-provider-token
       ROCKDB_MEDIA_ORIGIN: http://media:3201
       ROCKDB_MEDIA_COPY_TOKEN_FILE: /run/secrets/media-copy-token
       ROCKDB_PROVIDER_TIMEOUT_MS: "${ROCKDB_PROVIDER_TIMEOUT_MS:-5000}"
@@ -153,6 +154,11 @@ services:
         mode: 0400
       - source: rockdev_projection_token
         target: rockdev-projection-token
+        uid: "62006"
+        gid: "62006"
+        mode: 0400
+      - source: catalog_media_provider_token
+        target: catalog-media-provider-token
         uid: "62006"
         gid: "62006"
         mode: 0400
@@ -364,6 +370,9 @@ secrets:
     file: ${ROCKDB_EXPLORER_PROVIDER_CA_FILE:?set combined provider trust bundle}
   rockdev_projection_token:
     file: "${ROCKDB_PROJECTION_TOKEN_SECRET_FILE:-/etc/topomare/rockdb/secrets/rockdev-projection-token}"
+  # The climbing owner's credential for RockDB as its CATALOG media provider (original guide maps).
+  catalog_media_provider_token:
+    file: "${ROCKDB_CATALOG_MEDIA_PROVIDER_TOKEN_SECRET_FILE:-/etc/topomare/rockdb/secrets/catalog-media-provider-token}"
   bootstrap_password:
     file: "${ROCKDB_BOOTSTRAP_PASSWORD_SECRET_FILE:?set absolute private bootstrap password path}"
   migrator_password:

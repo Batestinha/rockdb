@@ -99,6 +99,7 @@ import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAut
 import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
 import {SourceTopoConflictError,SourceTopoService} from './source-topos.js';
+import {SourceMapConflictError,SourceMapService,registerSourceMapProvider} from './source-maps.js';
 import {SourceLabelService} from './source-labels.js';
 import {readSourcePlaces} from './source-place-tree.js';
 import {ApprovedFactDeliveryV2Service,SystemFactDeliveryService,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
@@ -161,6 +162,8 @@ export function createServer(input: {
   sourceCopyVerifier?: SourceCopyVerifier;
   approvedDelivery?:{token:string;verifier:ApprovedDeliveryVerifier;sourceProof:import('./approved-fact-delivery.js').ApprovedSourceProofVerifier;sourceCopy:SourceCopyVerifier};
   projectionToken?:string;
+  /** RockDB as the climbing owner's CATALOG media provider: the original guide maps of places. */
+  catalogMediaProviderToken?:string;
   explorerProvider?:ExplorerProvider;
   climbing?:ClimbingClient;
   climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'|'correctedPositions'>;
@@ -212,6 +215,7 @@ export function createServer(input: {
     // The one tree of places from sources, for an application to place its records on.
     server.get('/v1/rockdev-projections/source-places',async(request,reply)=>authenticated(request,reply)?readSourcePlaces(input.readPool):reply);
   }
+  if(input.catalogMediaProviderToken)registerSourceMapProvider(server,new SourceMapService(input.writePool,input.readPool),input.readPool,input.catalogMediaProviderToken);
   const proposals = new CatalogProposalService(input.writePool);
   const sourceReviews=new ApprovedSourceReviewService(input.writePool);
   const reviewedFacts=new ReviewedFactLedger(input.readPool);
@@ -234,6 +238,13 @@ export function createServer(input: {
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
       return sourceTopos.receive(request.body);
+    });
+    // One place's complete set of original guide maps (rockingest.source-map.v1); up to six images.
+    server.post('/v2/catalog/source-maps',{bodyLimit:64*1024*1024},async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
+        return reply.code(401).send({error:'delivery_service_required'});
+      return new SourceMapService(input.writePool,input.readPool).receive(request.body);
     });
     server.put('/v2/catalog/source-labels',{bodyLimit:4*1024*1024},async(request,reply)=>{
       reply.header('cache-control','no-store');
@@ -451,6 +462,7 @@ export function createServer(input: {
     }
     if(error instanceof SourceCopyError)return reply.code(error.code==="source_copy_required"?409:503).send({error:error.code});
     if(error instanceof SourceTopoConflictError)return reply.code(409).send({error:error.code,message:error.message});
+    if(error instanceof SourceMapConflictError)return reply.code(409).send({error:error.code,message:error.message});
     if (error instanceof CatalogMediaReadError) return reply.code(503).send({ error: "catalog_media_unavailable" });
     server.log.error(error);
     return reply.code(500).send({ error: "internal_error" });

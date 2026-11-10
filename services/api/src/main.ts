@@ -74,6 +74,7 @@ const server = createServer({
   communityMedia,
   readPool,
   ...(config.projectionToken?{projectionToken:config.projectionToken}:{}),
+  ...(config.catalogMediaProviderToken?{catalogMediaProviderToken:config.catalogMediaProviderToken}:{}),
   writePool,
   platformAuthorization,
   ...(config.approvedDeliveryToken?{approvedDelivery:{token:config.approvedDeliveryToken,
