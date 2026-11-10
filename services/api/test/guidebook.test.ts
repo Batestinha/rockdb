@@ -34,6 +34,10 @@ describe('frozen guidebook presentation',()=>{
   expect(guideDistance(153.07918065403516)).toBe('153 m');expect(guideDistance(1234)).toBe('1.2 km');
   const order=['?','6A','V+','7A','V','IV'].sort((a,b)=>{const x=guideGradeRank(a),y=guideGradeRank(b);return x===y?0:x<y?-1:1;});
   expect(order).toEqual(['IV','V','V+','6A','7A','?']);
+  // A project comes after every ranked grade and before ungraded; a range ranks by its lower grade.
+  const sorted=['?','Proj','7A','6B/6C','6A','III/IV','7C/8A',''].sort((a,b)=>{const x=guideGradeRank(a),y=guideGradeRank(b);return x===y?0:x<y?-1:1;});
+  expect(sorted).toEqual(['III/IV','6A','6B/6C','7A','7C/8A','Proj','?','']);
+  expect(guideGradeRank('6B/6C')).toBe(guideGradeRank('6B'));expect(guideGradeRank('Proj')).toBeLessThan(guideGradeRank('?'));
  });
  it('names the PDF after the collection, format and edition date',()=>{
   const name=guidebookFilename('Praia da Califórnia - Test #1','A5','2026-11-01T13:16:23.002Z');
