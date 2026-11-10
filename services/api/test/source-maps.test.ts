@@ -121,13 +121,14 @@ describe('source maps as the owner\'s CATALOG media',()=>{
 
 describe('source map routes',()=>{
   const provider='owner-catalog-media-credential-'+'x'.repeat(16),transport='rockingest-delivery-credential-'+'y'.repeat(16);
-  const serve=(catalogMediaProviderToken?:string)=>{
-    const {pool:database,query}=pool({rowCount:0},{rows:[]});
+  const projection='rockdev-projection-credential-'+'z'.repeat(16);
+  const serve=(catalogMediaProviderToken?:string,answers:unknown[]=[{rowCount:0},{rows:[]}])=>{
+    const {pool:database,query}=pool(...answers);
     const never=vi.fn(async()=>{throw new Error('Must not reach application state');});
     const server=createServer({readPool:database as never,writePool:database as never,platformAuthorization:{authorize:never} as never,
       rockdevEvidence:{load:never} as never,catalogMediaObjectImporter:{copy:never} as never,
       approvedDeliveryV2:{token:transport,verifier:{verify:never},sourceProof:{verify:never},sourceCopy:{verify:never}} as never,
-      ...(catalogMediaProviderToken?{catalogMediaProviderToken}:{})});
+      projectionToken:projection,...(catalogMediaProviderToken?{catalogMediaProviderToken}:{})});
     return {server,query};
   };
   const changes='/v1/providers/rockdb-explorer/climbing-media-changes?after=5';
@@ -159,6 +160,26 @@ describe('source map routes',()=>{
       const refused=await server.inject({method:'POST',url:'/v2/catalog/source-maps',headers:{authorization:'Bearer '+transport},
         payload:{...delivery(),maps:[{...delivery().maps[0]!,crop:null}]}});
       expect(refused.statusCode).toBe(400);
+    }finally{await server.close();}
+  });
+});
+
+describe('Rockdev reads of map bytes',()=>{
+  it('serves a named map image to Rockdev under its projection credential only',async()=>{
+    const projection='rockdev-projection-credential-'+'z'.repeat(16),{pool:database,query}=pool({rows:[{bytes:page,mime_type:'image/jpeg'}]},{rows:[]});
+    const never=vi.fn(async()=>{throw new Error('Must not reach application state');});
+    const server=createServer({readPool:database as never,writePool:database as never,platformAuthorization:{authorize:never} as never,
+      rockdevEvidence:{load:never} as never,catalogMediaObjectImporter:{copy:never} as never,projectionToken:projection});
+    const url=`/v1/rockdev-projections/source-maps/55555555-5555-4555-8555-555555555555/${sha(page)}`;
+    try{
+      for(const headers of [{},{authorization:'Bearer other-credential-'+'q'.repeat(20)},{authorization:'Bearer '+projection,cookie:'s=1'}])
+        expect((await server.inject({method:'GET',url,headers})).statusCode).toBe(401);
+      expect(query).not.toHaveBeenCalled();
+      const response=await server.inject({method:'GET',url,headers:{authorization:'Bearer '+projection}});
+      expect(response.statusCode).toBe(200);
+      expect(response.rawPayload.equals(page)).toBe(true);
+      expect(response.headers).toMatchObject({'content-type':'image/jpeg','x-content-sha256':sha(page),'cache-control':'no-store'});
+      expect((await server.inject({method:'GET',url,headers:{authorization:'Bearer '+projection}})).statusCode).toBe(404);
     }finally{await server.close();}
   });
 });

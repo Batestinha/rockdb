@@ -99,7 +99,7 @@ import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAut
 import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
 import {SourceTopoConflictError,SourceTopoService} from './source-topos.js';
-import {SourceMapConflictError,SourceMapService,registerSourceMapProvider} from './source-maps.js';
+import {SourceMapConflictError,SourceMapService,readSourceMapImage,registerSourceMapProvider} from './source-maps.js';
 import {SourceLabelService} from './source-labels.js';
 import {readSourcePlaces} from './source-place-tree.js';
 import {ApprovedFactDeliveryV2Service,SystemFactDeliveryService,type ApprovedDeliveryV2Verifier,type ApprovedSourceV2Verifier} from './approved-fact-delivery-v2.js';
@@ -214,6 +214,19 @@ export function createServer(input: {
     });
     // The one tree of places from sources, for an application to place its records on.
     server.get('/v1/rockdev-projections/source-places',async(request,reply)=>authenticated(request,reply)?readSourcePlaces(input.readPool):reply);
+    // The bytes of an original guide map, for Rockdev to show the owner's SOURCE_MAP references.
+    let sourceMapReads=0;
+    server.get('/v1/rockdev-projections/source-maps/:assetId/:sha256',async(request,reply)=>{
+      if(!authenticated(request,reply))return reply;
+      const p=z.object({assetId:z.string().uuid(),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.params);
+      if(sourceMapReads>=4)return reply.header('retry-after','1').code(429).send({error:'media_busy'});
+      sourceMapReads++;
+      try{
+        const image=await readSourceMapImage(input.readPool,p.assetId,p.sha256);
+        if(!image)return reply.code(404).send({error:'media_unavailable'});
+        return reply.header('x-content-sha256',p.sha256).header('content-length',image.bytes.length).type(image.type).send(image.bytes);
+      }finally{sourceMapReads--;}
+    });
   }
   if(input.catalogMediaProviderToken)registerSourceMapProvider(server,new SourceMapService(input.writePool,input.readPool),input.readPool,input.catalogMediaProviderToken);
   const proposals = new CatalogProposalService(input.writePool);
