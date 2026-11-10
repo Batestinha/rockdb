@@ -12,6 +12,7 @@ import {readBoundedResponseBytes} from './bounded-response.js';
 import {ExplorerTileCache,TILE_LIMITS} from './explorer-tile-cache.js';
 import {TileResponseBudget} from './tile-response-budget.js';
 import {ClimbingMediaDownloadSchema,type ClimbingMediaDownload} from '@topomare/rockexplorer/climbing/media';
+import {readSourceMapImage} from './source-maps.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u),Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 export const MapProviderManifest=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.maps-2d-provider.v1'),revision:z.union([z.string(),z.number()]),
   sources:z.array(z.object({id:Key,title:z.string().max(1000),revision:Key,kind:z.enum(['vector','raster','dem']),role:z.string(),minzoom:z.number().min(0).max(22),maxzoom:z.number().min(0).max(24),
@@ -103,6 +104,10 @@ export class ExplorerProvider {
   private async readMediaBytes(sha:string,expected?:{byteSize:number;mimeType:string;reference?:ClimbingMediaDownload}){
     const reference=expected?.reference?ClimbingMediaDownloadSchema.parse(expected.reference):undefined;
     if(reference&&(reference.sha256!==sha||reference.byteSize!==expected!.byteSize||reference.mimeType!==expected!.mimeType))throw new ProjectionError('media_integrity',503);
+    // RockDB holds the bytes of the media it provides itself (original guide maps).
+    if(reference?.provider==='CATALOG'){const image=await readSourceMapImage(this.pool,reference.assetId,sha);
+      if(!image||image.bytes.length!==reference.byteSize||image.type!==reference.mimeType)throw new ProjectionError('media_unavailable',404);
+      return image;}
     const row=expected??(await this.pool.query(`SELECT m FROM catalog.rockdev_explorer_nodes n,LATERAL jsonb_array_elements(body->'media') m WHERE m->>'sha256'=$1 AND m->>'status'='READY' LIMIT 1`,[sha])).rows[0]?.m;
     if(!row)throw new ProjectionError('media_unavailable',404);
     const target=new URL('/v1/explorer-media/'+sha,this.media.origin),headers={authorization:`Bearer ${this.media.token}`};

@@ -219,6 +219,16 @@ export function validateSharedGeographyBoundary(model,environment){
   }
   invariant(api.environment.NODE_TLS_REJECT_UNAUTHORIZED===undefined&&api.environment.NODE_EXTRA_CA_CERTS==="/run/secrets/explorer-provider-ca","geography_provider_tls_invalid");
 }
+/** The climbing owner's CATALOG media credential reaches the API alone, from the private secrets directory. */
+export function validateCatalogMediaProviderBoundary(model){
+  const api=model.services?.api,file=model.secrets?.catalog_media_provider_token?.file;
+  invariant(api?.environment?.ROCKDB_CATALOG_MEDIA_PROVIDER_TOKEN_FILE==="/run/secrets/catalog-media-provider-token","catalog_media_provider_token_target_invalid");
+  invariant(typeof file==="string"&&posix.isAbsolute(file)&&file.startsWith("/etc/topomare/rockdb/secrets/")&&posix.normalize(file)===file,"catalog_media_provider_token_file_invalid");
+  for(const [name,service] of Object.entries(model.services)){
+    const bindings=(service.secrets??[]).filter(s=>s.source==="catalog_media_provider_token");
+    invariant(name==="api"?bindings.length===1&&bindings[0].target==="catalog-media-provider-token"&&String(bindings[0].uid)==="62006"&&String(bindings[0].gid)==="62006"&&[256,"0400"].includes(bindings[0].mode):bindings.length===0,"catalog_media_provider_token_scope_invalid");
+  }
+}
 export function productionComposeFiles(environment) {
   return [composePath, heavyComposePath, ...(sourceEvidenceEnabled(environment) ? [sourceComposePath] : []), ...(activityEnabled(environment) ? [resolve(productionDirectory,"compose.activity.yaml")] : [])];
 }
@@ -262,6 +272,7 @@ export function validateMediaCopyBoundary(services) {
 export function validateRenderedCompose(model, environment, { allowExample = false } = {}) {
   validateActivityBoundary(model, environment, "media", "activity-catalog");
   validateSharedGeographyBoundary(model,environment);
+  validateCatalogMediaProviderBoundary(model);
   invariant(model?.name === "rockdb", "compose_project_invalid");
   invariant(model?.services && typeof model.services === "object", "compose_services_missing");
   for (const serviceName of allServices) {

@@ -108,6 +108,7 @@ const ConfigSchema = z
     ROCKDB_PROJECTION_TOKEN_FILE:z.string().min(1).optional(),
     ROCKDB_REVIEWED_DELIVERY_TOKEN_FILE:z.string().min(1).optional(),
   ROCKDB_APPROVED_DELIVERY_TOKEN_FILE:z.string().min(1).optional(),
+    ROCKDB_CATALOG_MEDIA_PROVIDER_TOKEN_FILE:z.string().min(1).optional(),
   })
   .passthrough();
 
@@ -159,6 +160,8 @@ export interface RockdbConfig {
   requireSourceCopy: boolean;
   approvedDeliveryToken?:string;
   reviewedDeliveryToken?:string;
+  /** The climbing owner's credential for RockDB as its CATALOG media provider. */
+  catalogMediaProviderToken?:string;
   projectionToken?:string;
   platformProvider: {
     origin: string;
@@ -257,8 +260,9 @@ export async function loadConfig(
     rockingest:await readSecret(parsed.ROCKEXPLORER_CLIMBING_ROCKINGEST_TOKEN_FILE,production,/^[A-Za-z0-9_-]{43}$/u),
     rockdev:await readSecret(parsed.ROCKEXPLORER_CLIMBING_ROCKDEV_TOKEN_FILE!,production,/^[A-Za-z0-9_-]{43}$/u)}:undefined;
   const geographyToken=parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE?await readSecret(parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE,production):undefined;
+  const catalogMediaProviderToken=parsed.ROCKDB_CATALOG_MEDIA_PROVIDER_TOKEN_FILE?await readSecret(parsed.ROCKDB_CATALOG_MEDIA_PROVIDER_TOKEN_FILE,production):undefined;
   const serviceTokens=[platformClientSecret,rockdevToken,mediaToken,rockingestToken,projectionToken,reviewedDeliveryToken,approvedDeliveryToken,
-    climbingToken,climbingCacheToken,geographyToken].filter((token):token is string=>token!==undefined);
+    climbingToken,climbingCacheToken,geographyToken,catalogMediaProviderToken].filter((token):token is string=>token!==undefined);
   if(new Set(serviceTokens).size!==serviceTokens.length)throw Error('RockDB service credentials must be distinct');
   if(projectionToken&&[platformClientSecret,rockdevToken,mediaToken,rockingestToken,reviewedDeliveryToken,approvedDeliveryToken].includes(projectionToken))throw new Error('Automatic projection requires its own credential');
   if(reviewedDeliveryToken&&[platformClientSecret,rockdevToken,mediaToken,rockingestToken,approvedDeliveryToken].includes(reviewedDeliveryToken))
@@ -290,6 +294,7 @@ export async function loadConfig(
     ...(projectionToken?{projectionToken}:{}),
     ...(reviewedDeliveryToken?{reviewedDeliveryToken}:{}),
     ...(approvedDeliveryToken?{approvedDeliveryToken}:{}),
+    ...(catalogMediaProviderToken?{catalogMediaProviderToken}:{}),
     platformProvider: {
       origin: parsed.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN??parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
       oidcIssuer: parsed.ROCKDB_PLATFORM_OIDC_ISSUER,
