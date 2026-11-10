@@ -1,6 +1,7 @@
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {placeCredits} from './placeCredits.js';
 import {sourceMapUrl} from './source-map-url.js';
+import {topoProblemItems} from './topo-problems.js';
 import {readProblemFilter,saveProblemFilter,bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
 import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplorerRelated} from './ExplorerDetails.js';
 import {getPreferences} from './workspace-preferences.js';
@@ -62,9 +63,10 @@ function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;rel
     const presentations=item.details.topoPresentations as Record<string,unknown>|undefined;
     const states=item.details.topoStates as Record<string,unknown>|undefined;
     const presentation=presentationForMedia(m,presentations?.[m.id]);
-    const problems=related.filter(problem=>problem.kind==='PROBLEM'&&problem.details.topoId===m.id).map(problem=>{
+    const problems=topoProblemItems(related,m.id,new Set((presentation?.routes??[]).map(route=>route.problemId))).map(({item:problem,id,variantOfId})=>{
       const characteristics=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
-      return {id:problem.subjectId,name:problem.name,number:typeof problem.details.number==='number'?problem.details.number:undefined,
+      return {id,variantOfId,name:problem.name,...(typeof problem.details.grade==='string'&&problem.details.topoId!==m.id?{grade:problem.details.grade}:{}),
+        number:typeof problem.details.number==='number'?problem.details.number:undefined,
         description:problem.description,references,onReference:(id:string)=>onSelect(explorerReference(item,id)),
         characteristics:characteristics.success?characteristics.data:[],onOpen:()=>onSelect(problem.id)};
     });
