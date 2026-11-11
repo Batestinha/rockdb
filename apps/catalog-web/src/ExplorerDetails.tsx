@@ -1,3 +1,4 @@
+import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
 import {bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
 import {explorerReference,explorerRelated} from '@topomare/rockexplorer/climbing/explorer';
 import {useEffect,useState} from 'react';
@@ -36,7 +37,7 @@ export function ExplorerRelated({item,showAccess,items,total,error,more,retry,on
  </AccessCard>;
  return <>{problems.length?<section aria-label={t('Climbs')}><Typography.Title level={5}>{t('Climbs')}</Typography.Title><Space direction="vertical" style={{width:'100%'}}>
    {problems.map(problem=>{const values=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
-    return <ProblemDetails key={problem.id} id={problem.id} name={problem.name} onOpen={()=>onSelect(problem.id)}
+    return <ProblemDetails key={problem.id} id={problem.id} name={problem.name} protectionStyle={problem.kind==='ROUTE'?ProtectionStyleSchema.safeParse(problem.details.protectionStyle).data??'UNKNOWN':undefined} onOpen={()=>onSelect(problem.id)}
       grade={typeof problem.details.gradeValue==='string'?problem.details.gradeValue:undefined} description={problem.description} references={items.filter(p=>['PROBLEM','ROUTE','PITCH'].includes(p.kind)).map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>onSelect(explorerReference(item,id))} characteristics={values.success?values.data:[]} badges={<GradeSourceTag item={problem}/>}/>;})}
  </Space></section>:null}
  {access.length?<section aria-label={t('Parking & approaches')}><Typography.Title level={5}>{t('Parking & approaches')}</Typography.Title>

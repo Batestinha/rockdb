@@ -1,4 +1,5 @@
 import {RopedDetails} from '@topomare/rockexplorer';
+import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
 import {matchesClimbingFilters} from '@topomare/rockexplorer/climbing/explorer';
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
@@ -52,6 +53,7 @@ function pretty(value:unknown):string{if(value===null||value===undefined)return 
   return String(value);}
 export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerItemV1[]):ExplorerNode {
   return {id:item.id,parentId:item.parentId,name:item.name,kind:item.kind,
+    protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
     path:item.path??[...parents.filter(p=>p.id!==item.id),item].map(p=>({id:p.id,name:p.name,kind:p.kind})),
     updatedAt:item.updatedAt,grade:typeof item.details.grade==='string'?item.details.grade:typeof item.details.gradeValue==='string'?item.details.gradeValue:null,
     mapTargetId:item.geometry?item.id:null,mediaTargetId:item.media.some(m=>m.kind==='TOPO')?item.id:null,
@@ -74,7 +76,7 @@ function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;rel
     const presentation=presentationForMedia(m,presentations?.[m.id]);
     const problems=topoProblemItems(related,m.id,new Set((presentation?.routes??[]).map(route=>route.problemId))).map(({item:problem,id,variantOfId})=>{
       const characteristics=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
-      return {id,variantOfId,name:problem.name,...(typeof problem.details.grade==='string'&&problem.details.topoId!==m.id?{grade:problem.details.grade}:{}),
+      return {id,variantOfId,name:problem.name,protectionStyle:['ROUTE','PITCH'].includes(problem.kind)?ProtectionStyleSchema.safeParse(problem.details.protectionStyle).data??'UNKNOWN':undefined,...(typeof problem.details.grade==='string'&&problem.details.topoId!==m.id?{grade:problem.details.grade}:{}),
         number:typeof problem.details.number==='number'?problem.details.number:undefined,
         description:problem.description,references,onReference:(id:string)=>onSelect(explorerReference(item,id)),
         characteristics:characteristics.success?characteristics.data:[],onOpen:()=>onSelect(problem.id)};
