@@ -30,12 +30,12 @@ export function Logbook({open,onClose,user,offline,onSelect}:{open:boolean;onClo
   const [refresh,setRefresh]=useState(0),[filter,setFilter]=useState<Filter>('ALL'),[days,setDays]=useState(30),[editing,setEditing]=useState<{entry:DisplayEntry;climb:LogbookClimb}|null>(null);
   const mine=useMyEntries(user.id,undefined,refresh),ops=useLogbookQueue(user.id);
   const entries=useMemo(()=>mergeQueued(mine.entries,ops,user),[mine.entries,ops,user.id]);
-  const ascentIds=useMemo(()=>[...new Set(entries.filter(e=>e.kind==='ASCENT'&&e.climbListed&&!e.pending&&!e.climbGrade).map(e=>e.climbId))],[entries]);
+  const ascentIds=useMemo(()=>[...new Set(entries.filter(e=>e.kind==='ASCENT'&&e.completion==='COMPLETE'&&e.climbListed&&!e.pending&&!e.climbGrade).map(e=>e.climbId))],[entries]);
   const details=useClimbDetails(ascentIds,open&&!offline);
   const byClimb=useMemo(()=>{const map=new Map<string,DisplayEntry[]>();for(const e of entries)map.set(e.climbRef,[...(map.get(e.climbRef)??[]),e]);return map;},[entries]);
   const pyramid=useMemo(()=>{
     const best=new Map<string,string>();
-    for(const e of entries){if(e.kind!=='ASCENT'||best.has(e.climbRef))continue;
+    for(const e of entries){if(e.kind!=='ASCENT'||e.completion==='PARTIAL'||best.has(e.climbRef))continue;
       const d=details.get(e.climbId),shown=e.climbGrade?e.climbGrade:d&&typeof d.details.gradeValue==='string'?d.details.gradeValue:d&&typeof d.details.grade==='string'?d.details.grade:null;
       const grade=shown??e.suggestedGrade;if(grade)best.set(e.climbRef,grade);}
     const counts=new Map<string,number>();for(const g of best.values())counts.set(g,(counts.get(g)??0)+1);

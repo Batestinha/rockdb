@@ -10,8 +10,8 @@ import {VideoCard,VideoUploadButton} from './EntryVideos.js';
 import {flushLogbook,logbookQueue,onLogbookSynced,useLogbookQueue,useMyEntries} from './logbook-store.js';
 import {mergeQueued,type DisplayEntry} from './logbook-queue.js';
 
-export const isClimb=(item:ExplorerItemV1|null|undefined):item is ExplorerItemV1=>Boolean(item&&['PROBLEM','ROUTE'].includes(item.kind));
-export const climbOf=(item:ExplorerItemV1):LogbookClimb=>({id:item.id,name:item.name,scale:gradeScaleOf(item.details.gradeSystem,item.kind)});
+export const isClimb=(item:ExplorerItemV1|null|undefined):item is ExplorerItemV1=>Boolean(item&&['PROBLEM','ROUTE','PITCH'].includes(item.kind));
+export const climbOf=(item:ExplorerItemV1):LogbookClimb=>({id:item.id,name:item.name,scale:gradeScaleOf(item.details.gradeSystem,item.kind),kind:item.kind,pitchIds:(item.details.route as {pitchIds?:string[]}|undefined)?.pitchIds??[]});
 
 export function useClimbCommunity(item:ExplorerItemV1|null,offline:boolean){
   const [data,setData]=useState<{id:string;value:ClimbCommunity}|null>(null),[error,setError]=useState(''),[tick,setTick]=useState(0);

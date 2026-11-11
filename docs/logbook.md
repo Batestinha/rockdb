@@ -78,3 +78,9 @@ offline packs all use the displayed grade. Items carry `details.gradeValue`
 - Platform must ship migration 085 and the integration-catalogue entries for
   the `/v1/logbook/*` and `/v1/community/*` routes first, or the gateway
   rejects them.
+
+## Roped entries
+
+Migration 052 adds optional roped metadata without rewriting historical entries. Route/pitch logs can record complete or partial completion, lead/follow/alternating role and explicit per-pitch details. Partial entries do not vote on whole-route grades or count as complete ascents. A complete entry with pitch details must include every pitch of an explicitly complete recorded sequence.
+
+Legacy defaults preserve queued-entry payload hashes. Reads reauthorize every referenced pitch and omit hidden IDs while retaining the owner's private stored log. Official French ranges stay intact when no community override applies. Community entries never change the canonical route.

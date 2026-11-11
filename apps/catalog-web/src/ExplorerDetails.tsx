@@ -17,8 +17,8 @@ export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readon
  const [owner,setOwner]=useState<string>(),[items,setItems]=useState<ExplorerItemV1[]>([]),[error,setError]=useState(false),[retry,setRetry]=useState(0),[total,setTotal]=useState(0),[page,setPage]=useState(0);
  useEffect(()=>{setPage(0);setItems([]);setTotal(0);},[item?.id,hideEmptyBoulders]);
  useEffect(()=>{const controller=new AbortController();setError(false);if(!item||['PARKING','APPROACH'].includes(item.kind)){setItems([]);setTotal(0);setOwner(item?.id);return;}
-   const relatedId=item.kind==='PROBLEM'?item.parentId??item.id:item.id;
-   if(offlineItems){const parents=bouldersWithProblems(offlineItems),values=offlineItems.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,parents)&&explorerRelated(i,{id:relatedId,rootIds:item.rootIds}));setOwner(item.id);setItems(values);setTotal(values.length);return;}
+   const relatedId=['PROBLEM','PITCH'].includes(item.kind)?item.parentId??item.id:item.id;
+   if(offlineItems){const parents=bouldersWithProblems(offlineItems),values=offlineItems.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,parents)&&explorerRelated(i,{id:relatedId,rootIds:item.rootIds,details:item.details}));setOwner(item.id);setItems(values);setTotal(values.length);return;}
    const query=new URLSearchParams({hideEmptyBoulders:String(hideEmptyBoulders),related:relatedId,mode:'FLAT',limit:'100',offset:String(page*100)});
    void catalogRequest('/v1/explorer/items?'+query,{signal:controller.signal}).then(value=>{const result=ExplorerPageV1Schema.parse(value);
      if(!controller.signal.aborted){setOwner(item.id);setItems(current=>page?[...new Map([...current,...result.items].map(i=>[i.id,i])).values()]:result.items);setTotal(result.total);}
@@ -28,16 +28,16 @@ export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readon
 }
 export function ExplorerRelated({item,showAccess,items,total,error,more,retry,onSelect,onRoute}:{item:ExplorerItemV1;showAccess:boolean;items:ExplorerItemV1[];total:number;error:boolean;more:()=>void;retry:()=>void;onSelect:(id:string)=>void;onRoute:(coordinate:[number,number])=>void}){
  const parkingFor=(record:ExplorerItemV1)=>typeof record.details.parkingId==='string'?explorerReference(record,record.details.parkingId):undefined;
- const problems=showAccess?[]:items.filter(i=>i.kind==='PROBLEM'),access=showAccess?items.filter(i=>['PARKING','APPROACH'].includes(i.kind)):[];
+ const problems=showAccess?[]:items.filter(i=>['PROBLEM','ROUTE'].includes(i.kind)),access=showAccess?items.filter(i=>['PARKING','APPROACH'].includes(i.kind)):[];
  const parkings=access.filter(i=>i.kind==='PARKING'),approaches=access.filter(i=>i.kind==='APPROACH');
  const approachCard=(record:ExplorerItemV1)=><AccessCard key={record.id} kind="approach" name={record.name} onOpen={()=>onSelect(record.id)}>
    {record.geometry?.type!=='LineString'?<Tag>{t('Route not mapped')}</Tag>:null}
    <CatalogApproachRatings item={record}/>{record.description?<p style={{whiteSpace:'pre-wrap'}}>{record.description}</p>:null}
  </AccessCard>;
- return <>{problems.length?<section aria-label={t('Problems')}><Typography.Title level={5}>{t('Problems')}</Typography.Title><Space direction="vertical" style={{width:'100%'}}>
+ return <>{problems.length?<section aria-label={t('Climbs')}><Typography.Title level={5}>{t('Climbs')}</Typography.Title><Space direction="vertical" style={{width:'100%'}}>
    {problems.map(problem=>{const values=CatalogCharacteristicV3Schema.array().max(32).safeParse(problem.details.characteristics??[]);
     return <ProblemDetails key={problem.id} id={problem.id} name={problem.name} onOpen={()=>onSelect(problem.id)}
-      grade={typeof problem.details.gradeValue==='string'?problem.details.gradeValue:undefined} description={problem.description} references={items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>onSelect(explorerReference(item,id))} characteristics={values.success?values.data:[]} badges={<GradeSourceTag item={problem}/>}/>;})}
+      grade={typeof problem.details.gradeValue==='string'?problem.details.gradeValue:undefined} description={problem.description} references={items.filter(p=>['PROBLEM','ROUTE','PITCH'].includes(p.kind)).map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>onSelect(explorerReference(item,id))} characteristics={values.success?values.data:[]} badges={<GradeSourceTag item={problem}/>}/>;})}
  </Space></section>:null}
  {access.length?<section aria-label={t('Parking & approaches')}><Typography.Title level={5}>{t('Parking & approaches')}</Typography.Title>
    {parkings.map(parking=><AccessCard key={parking.id} id={`access-parking-${parking.id}`} kind="parking" name={parking.name} onOpen={()=>onSelect(parking.id)}

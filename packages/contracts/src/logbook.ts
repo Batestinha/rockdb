@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {FRENCH_ROUTE_GRADES,frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {ExplorerIdSchema} from './explorer.js';
 import {FONT_GRADES,fontGradeRank} from './collections.js';
 
@@ -19,7 +20,7 @@ export const LOGBOOK_VISIBILITIES=['PRIVATE','MEMBERS','PUBLIC'] as const;
 export const VIDEO_STATES=['UPLOADING','PROCESSING','READY','FAILED'] as const;
 
 /** French sport/route scale, ordered. Boulders use FONT_GRADES. */
-export const FRENCH_GRADES=['3','4a','4b','4c',...['5','6','7','8','9'].flatMap(n=>['a','a+','b','b+','c','c+'].map(l=>n+l))] as const;
+export const FRENCH_GRADES=FRENCH_ROUTE_GRADES;
 export type GradeScale='FONT'|'FRENCH';
 
 export function gradeScaleOf(system:unknown,kind?:string):GradeScale|null{
@@ -33,15 +34,30 @@ export function gradeScaleValues(scale:GradeScale):readonly string[]{return scal
 export function gradeRank(value:unknown,scale:GradeScale):number|null{
   if(typeof value!=='string')return null;
   if(scale==='FONT')return fontGradeRank(value);
-  const rank=(FRENCH_GRADES as readonly string[]).indexOf(value.trim().toLowerCase().replace(/^f\s*/u,''));return rank<0?null:rank;
+  return frenchRouteRank(value.trim().toLowerCase().replace(/^f\s*/u,''))??null;
 }
 
 const Uuid=z.string().uuid();
 const IsoDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).refine(v=>!Number.isNaN(Date.parse(v+'T00:00:00Z')),'Use a calendar date');
 
+export const ROPED_ROLES=['LEAD','FOLLOW','ALTERNATING'] as const;
+export const RopedLogSchema=z.object({completion:z.enum(['COMPLETE','PARTIAL']).default('COMPLETE'),
+  role:z.enum(ROPED_ROLES).nullable().default(null),
+  pitches:z.array(z.object({pitchId:ExplorerIdSchema,role:z.enum(['LEAD','FOLLOW']),completed:z.boolean(),
+    style:z.enum(ASCENT_STYLES).nullable().default(null)}).strict()).max(100).default([]),
+}).strict().refine(v=>new Set(v.pitches.map(p=>p.pitchId)).size===v.pitches.length,'Log each pitch once');
+export type RopedLog=z.infer<typeof RopedLogSchema>;
+/** Legacy defaults do not change the hash of a queued pre-upgrade create. */
+export function logbookPayload(input:LogbookEntryInput){
+ const {completion,role,pitches,...legacy}=input;
+ return {...legacy,...(completion==='PARTIAL'?{completion}:{}),...(role?{role}:{}),...(pitches.length?{pitches}:{})};
+}
+
 /** Client-generated IDs make offline replays idempotent. */
 export const LogbookEntryInputSchema=z.object({
   climbId:ExplorerIdSchema,
+  completion:z.enum(['COMPLETE','PARTIAL']).default('COMPLETE'),role:z.enum(ROPED_ROLES).nullable().default(null),
+  pitches:RopedLogSchema.innerType().shape.pitches,
   kind:z.enum(LOGBOOK_ENTRY_KINDS),
   style:z.enum(ASCENT_STYLES).nullable().default(null),
   climbedOn:IsoDate,
@@ -56,6 +72,9 @@ export const LogbookEntryInputSchema=z.object({
   /** Opt-in: a PRIVATE ascent may still count, anonymously, in the grade vote. */
   countPrivateVote:z.boolean().default(false),
 }).strict().superRefine((e,c)=>{
+  if(new Set(e.pitches.map(p=>p.pitchId)).size!==e.pitches.length)c.addIssue({code:'custom',path:['pitches'],message:'Log each pitch once'});
+  if(e.completion==='PARTIAL'&&(e.suggestedGrade!==null||e.gradeFeel!==null||e.countPrivateVote))c.addIssue({code:'custom',message:'Only a complete ascent can vote on the whole climb'});
+  if(e.completion==='COMPLETE'&&e.kind==='ASCENT'&&e.pitches.some(p=>!p.completed))c.addIssue({code:'custom',message:'A complete ascent includes every logged pitch'});
   if(e.kind==='ASCENT'&&!e.style)c.addIssue({code:'custom',path:['style'],message:'Choose how you climbed it'});
   if(e.kind!=='ASCENT'){
     for(const k of ['style','suggestedGrade','gradeFeel','stars'] as const)if(e[k]!==null)c.addIssue({code:'custom',path:[k],message:'Only ascents carry a style, grade vote or stars'});
@@ -85,6 +104,8 @@ export const LogbookEntrySchema=z.object({
   /** The climb's displayed grade and scale, for the logbook pyramid; null when not listed. */
   climbGrade:z.string().nullable().default(null),climbGradeScale:z.enum(['FONT','FRENCH']).nullable().default(null),
   kind:z.enum(LOGBOOK_ENTRY_KINDS),style:z.enum(ASCENT_STYLES).nullable(),climbedOn:z.string(),
+  completion:z.enum(['COMPLETE','PARTIAL']).default('COMPLETE'),role:z.enum(ROPED_ROLES).nullable().default(null),
+  pitches:RopedLogSchema.innerType().shape.pitches,
   attempts:z.number().int().nullable(),highPoint:z.string().nullable(),suggestedGrade:z.string().nullable(),
   gradeFeel:z.enum(GRADE_FEELS).nullable(),stars:z.number().int().nullable(),comment:z.string(),
   tags:z.array(z.enum(CLIMB_TAGS)),visibility:z.enum(LOGBOOK_VISIBILITIES),countPrivateVote:z.boolean(),

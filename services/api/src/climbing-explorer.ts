@@ -1,6 +1,6 @@
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
-import {ExplorerItemV1Schema,ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {ExplorerQueryV1Schema,ExplorerItemV1Schema,ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
 
@@ -16,7 +16,7 @@ export class ClimbingExplorer{
     }
   }
   private async annotate(items:ClimbingExplorerItem[]):Promise<ExplorerItemV1[]>{
-    const keys=[...new Set(items.filter(i=>i.kind==='PROBLEM').map(item=>item.id))];
+    const keys=[...new Set(items.filter(i=>['PROBLEM','ROUTE','PITCH'].includes(i.kind)).map(item=>item.id))];
     const grades=keys.length?(await this.community.query(`SELECT climb_id,grade,source,vote_count FROM community.displayed_grades
       WHERE climb_id=ANY($1::text[]) AND source IN('CONSENSUS','LOCKED') AND grade IS NOT NULL`,[keys])).rows:[];
     const byId=new Map(grades.map(row=>[row.climb_id,row]));
@@ -32,6 +32,12 @@ export class ClimbingExplorer{
     const page=await this.client.explorerPage(credential,query);
     return ExplorerPageV1Schema.parse({...page,contract:'rockdb.explorer-page.v1',items:await this.annotate(page.items)});
   });}
+  async map(query:unknown){
+    const q=ExplorerQueryV1Schema.parse(query);
+    if(!q.discipline&&!q.protectionStyle&&!q.minimumGrade&&!q.maximumGrade&&!q.minimumPitches&&!q.maximumPitches&&!['ROUTE','PITCH'].includes(q.kind??''))return this.page(q);
+    const snapshot=await this.snapshot(q);
+    return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',items:snapshot.items,total:snapshot.items.length,limit:10000,offset:0,revision:snapshot.revision,unlocated:0});
+  }
   async detail(id:string){return this.read(async credential=>{
     for(let attempt=0;attempt<2;attempt++){
       const item=await this.client.explorerDetail(credential,id),evidence=await this.client.evidence(credential,item.id);

@@ -17,8 +17,11 @@ export const formatDay=(day:string)=>{const d=new Date(day.length===10?day+'T12:
 export const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 
 /** One-line description of an entry: kind/style, grade, tries. */
-export function entrySummary(entry:Pick<LogbookEntry,'kind'|'style'|'suggestedGrade'|'attempts'|'highPoint'|'stars'>){
+export function entrySummary(entry:Pick<LogbookEntry,'kind'|'style'|'suggestedGrade'|'attempts'|'highPoint'|'stars'>&Partial<Pick<LogbookEntry,'role'|'completion'|'pitches'>>){
   const parts:string[]=[entry.kind==='ASCENT'&&entry.style?t(STYLE_LABELS[entry.style]):t(KIND_LABELS[entry.kind])];
+  if(entry.completion==='PARTIAL')parts.push(t('Partial route'));
+  if(entry.role)parts.push(t({LEAD:'Lead',FOLLOW:'Follow',ALTERNATING:'Alternating leads'}[entry.role]));
+  if(entry.pitches?.length)parts.push(t('{count} pitches',{count:entry.pitches.length}));
   if(entry.suggestedGrade)parts.push(t('suggests {grade}',{grade:entry.suggestedGrade}));
   if(entry.kind==='ATTEMPT'&&entry.attempts)parts.push(t('{count} tries',{count:entry.attempts}));
   if(entry.kind==='ATTEMPT'&&entry.highPoint)parts.push(t('high point: {point}',{point:entry.highPoint}));

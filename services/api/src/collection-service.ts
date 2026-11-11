@@ -28,7 +28,7 @@ export class CollectionService{
   const definition=CollectionDefinitionSchema.parse(raw),client=await this.pool.connect();
   try{await client.query('BEGIN');
    const explorer=this.climbing?new ClimbingExplorer(this.climbing,auth.climbingCredential,client):new ExplorerService(client as unknown as DatabasePool);
-   for(const place of definition.places){const item=await explorer.detail(place,auth.catalogVisibilities);if(!['REGION','AREA','SECTOR','BOULDER'].includes(item.kind))throw new ProjectionError('Choose regions, areas, sectors or boulders',400);}
+   for(const place of definition.places){const item=await explorer.detail(place,auth.catalogVisibilities);if(!['REGION','AREA','SECTOR','BOULDER','CLIFF','ROUTE'].includes(item.kind))throw new ProjectionError('Choose regions, areas, sectors or boulders',400);}
    let row;if(id){uuid.parse(id);const result=await client.query(`UPDATE catalog.collections SET definition=$3,version=version+1,updated_at=clock_timestamp() WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL AND version=$4 RETURNING *`,[id,auth.actor.topomareUserId,JSON.stringify(definition),z.number().int().positive().parse(version)]);row=result.rows[0];if(!row)throw new ProjectionError('collection_changed_or_unavailable',409);}
    else{id=randomUUID();row=(await client.query('INSERT INTO catalog.collections(id,owner_id,definition) VALUES($1,$2,$3) RETURNING *',[id,auth.actor.topomareUserId,JSON.stringify(definition)])).rows[0];}
    await this.audit(client,auth.actor,'saved',id,{version:row.version});await client.query('COMMIT');return collection(row);
@@ -107,7 +107,7 @@ export class CollectionService{
    const explorer=new ExplorerService(client as unknown as DatabasePool),places=[] as string[];
    if(!row.climbing_snapshot){
     if(this.climbing)throw Error('Request a fresh collection snapshot after the climbing owner cutover');
-    for(const id of definition.places){const item=await explorer.detail(id,row.visibilities);if(!['REGION','AREA','SECTOR','BOULDER'].includes(item.kind))throw Error('Selected place is unavailable');places.push(item.id);}
+    for(const id of definition.places){const item=await explorer.detail(id,row.visibilities);if(!['REGION','AREA','SECTOR','BOULDER','CLIFF','ROUTE'].includes(item.kind))throw Error('Selected place is unavailable');places.push(item.id);}
     definition.places=[...new Set(places)];
    }
    const chunks:CollectionEditionManifest['chunks']=[];

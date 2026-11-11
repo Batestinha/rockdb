@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import type {PoolClient} from 'pg';
 import {
-  canonicalJson,gradeRank,gradeScaleOf,gradeScaleValues,nextConsensusState,GRADE_CONSENSUS_RULES,
+  canonicalJson,logbookPayload,RopedLogSchema,gradeRank,gradeScaleOf,gradeScaleValues,nextConsensusState,GRADE_CONSENSUS_RULES,
   GradeControlSchema,LogbookEntryPutSchema,OfficialBetaSelectSchema,VideoReportSchema,VideoUpdateSchema,VideoUploadCreateSchema,VoteIgnoreSchema,
   VIDEO_CHUNK_BYTES,type CommunityGrade,type ClimbCommunity,type ConsensusState,type GradeScale,type LogbookEntry,type ExplorerItemV1,
 } from '@topomare/rockdb-contracts';
@@ -20,7 +20,7 @@ type Querier=Pick<PoolClient,'query'>;
 type Row=Record<string,any>;
 type GradeClimb=Pick<ExplorerItemV1,'id'|'kind'|'details'>;
 const Uuid=z.string().uuid();
-const CLIMB_KINDS=new Set(['PROBLEM','ROUTE']);
+const CLIMB_KINDS=new Set(['PROBLEM','ROUTE','PITCH']);
 const ALL_VISIBILITIES=['PUBLIC','MEMBERS','PRIVATE'];
 const rank=(v:string)=>({PRIVATE:0,MEMBERS:1,PUBLIC:2} as Record<string,number>)[v]??0;
 const day=(v:unknown)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
@@ -75,9 +75,16 @@ export class LogbookService{
       const item=await this.climb(client,entry.climbId,auth);
       if(entry.suggestedGrade!==null){const scale=gradeScaleOf(item.details.gradeSystem,item.kind);
         if(!scale||gradeRank(entry.suggestedGrade,scale)===null)throw new ProjectionError('Use a grade from this climb’s scale',400);}
-      const payloadSha=createHash('sha256').update(canonicalJson({...entry,climbId:item.id})).digest('hex');
+      if(item.kind==='PROBLEM'&&(entry.role!==null||entry.pitches.length||entry.completion==='PARTIAL'))throw new ProjectionError('Roped log details belong to routes or pitches',400);
+      if(item.kind==='PITCH'&&entry.pitches.length)throw new ProjectionError('A pitch entry cannot contain other pitches',400);
+      if(entry.pitches.length){const structure=item.details.route as {pitchIds?:string[];pitchSequenceComplete?:boolean}|undefined;
+        const allowed=new Set(structure?.pitchIds??[]);
+        if(entry.pitches.some(p=>!allowed.has(p.pitchId)))throw new ProjectionError('Choose a visible pitch on this route',400);
+        if(entry.kind==='ASCENT'&&entry.completion==='COMPLETE'&&(!structure?.pitchSequenceComplete||entry.pitches.length!==allowed.size))
+          throw new ProjectionError('A complete route ascent includes every pitch in its sequence',400);}
+      const payloadSha=createHash('sha256').update(canonicalJson({...logbookPayload(entry),climbId:item.id})).digest('hex');
       const values=[entryId,owner,entry.climbId,item.id,item.name,(item.path??[]).slice(0,-1).map(p=>p.name),entry.kind,entry.style,entry.climbedOn,entry.attempts,entry.highPoint,
-        entry.suggestedGrade,entry.gradeFeel,entry.stars,entry.comment,entry.tags,entry.visibility,entry.countPrivateVote,payloadSha];
+        entry.suggestedGrade,entry.gradeFeel,entry.stars,entry.comment,entry.tags,entry.visibility,entry.countPrivateVote,payloadSha,JSON.stringify({completion:entry.completion,role:entry.role,pitches:entry.pitches})];
       const existing=(await client.query('SELECT * FROM community.logbook_entries WHERE id=$1 FOR UPDATE',[entryId])).rows[0];
       let row:Row;
       if(version===0){
@@ -88,13 +95,13 @@ export class LogbookService{
           throw new ProjectionError('entry_changed',409);
         }
         row=(await client.query(`INSERT INTO community.logbook_entries(id,owner_id,climb_ref,climb_id,climb_name,climb_path,kind,style,climbed_on,attempts,high_point,
-          suggested_grade,grade_feel,stars,comment,tags,visibility,count_private_vote,payload_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,values)).rows[0];
+          suggested_grade,grade_feel,stars,comment,tags,visibility,count_private_vote,payload_sha256,roped_log) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb) RETURNING *`,values)).rows[0];
       }else{
         if(!existing||existing.owner_id!==owner||existing.deleted_at)throw new ProjectionError('entry_unavailable',404);
         if(existing.climb_ref!==entry.climbId&&existing.climb_id!==item.id)throw new ProjectionError('An entry cannot move to another climb',400);
         row=(await client.query(`UPDATE community.logbook_entries SET climb_id=$4,climb_name=$5,climb_path=$6,kind=$7,style=$8,climbed_on=$9,attempts=$10,high_point=$11,
-          suggested_grade=$12,grade_feel=$13,stars=$14,comment=$15,tags=$16,visibility=$17,count_private_vote=$18,payload_sha256=$19,version=version+1,updated_at=clock_timestamp()
-          WHERE id=$1 AND owner_id=$2 AND climb_ref=$3 AND version=$20 AND deleted_at IS NULL RETURNING *`,[...values.slice(0,2),existing.climb_ref,...values.slice(3),version])).rows[0];
+          suggested_grade=$12,grade_feel=$13,stars=$14,comment=$15,tags=$16,visibility=$17,count_private_vote=$18,payload_sha256=$19,roped_log=$20::jsonb,version=version+1,updated_at=clock_timestamp()
+          WHERE id=$1 AND owner_id=$2 AND climb_ref=$3 AND version=$21 AND deleted_at IS NULL RETURNING *`,[...values.slice(0,2),existing.climb_ref,...values.slice(3),version])).rows[0];
         if(!row)throw new ProjectionError('entry_changed',409);
         if(rank(entry.visibility)<rank(existing.visibility))
           await client.query(`UPDATE community.entry_videos SET visibility=$2 WHERE entry_id=$1 AND community.visibility_rank(visibility)>community.visibility_rank($2)`,[entryId,entry.visibility]);
@@ -133,6 +140,9 @@ export class LogbookService{
       coalesce((SELECT jsonb_agg(to_jsonb(v) ORDER BY v.created_at) FROM community.entry_videos v WHERE v.entry_id=e.id AND v.deleted_at IS NULL),'[]') videos
       FROM community.logbook_entries e WHERE e.id=ANY($1::uuid[]) AND e.deleted_at IS NULL`,[ids])).rows;
     const details=await this.explorer(this.pool,auth).resolveVisibleDetails([...new Set(rows.map(r=>r.climb_id as string))],auth.catalogVisibilities);
+    const pitchIds=[...new Set(rows.flatMap(r=>RopedLogSchema.parse(r.roped_log??{}).pitches.map(p=>p.pitchId)))];
+    const visiblePitches=new Set<string>();
+    for(let start=0;start<pitchIds.length;start+=100){const page=await this.explorer(this.pool,auth).resolveVisibleDetails(pitchIds.slice(start,start+100),auth.catalogVisibilities);for(const [id,detail] of page)if(detail.kind==='PITCH')visiblePitches.add(id);}
     const resolved=new Map([...details].map(([k,v])=>[k,v.canonical]));
     const official=new Set((await this.pool.query(this.climbing?`SELECT DISTINCT ON(core.id) core.id climb_id,s.video_id
       FROM community.climbing_cache core JOIN community.official_beta_selections s ON s.climb_id=core.id OR s.climb_id=ANY(core.aliases)
@@ -146,6 +156,7 @@ export class LogbookService{
         id:r.id,climbId:resolved.get(r.climb_id)??r.climb_id,climbRef:r.climb_ref,climbName:r.climb_name,climbPath:r.climb_path,climbListed:resolved.has(r.climb_id),
         climbGrade:details.get(r.climb_id)?.grade??null,
         climbGradeScale:details.has(r.climb_id)?gradeScaleOf(details.get(r.climb_id)!.gradeSystem,details.get(r.climb_id)!.kind):null,
+        ...RopedLogSchema.parse({...r.roped_log,pitches:resolved.has(r.climb_id)?RopedLogSchema.parse(r.roped_log??{}).pitches.filter(p=>visiblePitches.has(p.pitchId)):[]}),
         kind:r.kind,style:r.style,climbedOn:day(r.climbed_on),attempts:r.attempts,highPoint:r.high_point,suggestedGrade:r.suggested_grade,
         gradeFeel:r.grade_feel,stars:r.stars,comment:r.comment,tags:r.tags,visibility:r.visibility,countPrivateVote:r.count_private_vote,
         owner:{id:r.owner_id,displayName:r.owner_name},mine,voteIgnored:r.vote_ignored_at!==null&&(mine||curator),version:r.version,
@@ -163,7 +174,7 @@ export class LogbookService{
     const visible=(await this.pool.query(`SELECT id,kind FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND deleted_at IS NULL
       AND (owner_id=$2 OR (visibility<>'PRIVATE' AND visibility=ANY($3::text[]))) ORDER BY climbed_on DESC,created_at DESC LIMIT 1000`,[keys,me,auth.catalogVisibilities])).rows;
     const entries=await this.entriesByIds(visible.map(r=>r.id),auth,canCurate);
-    const count=(await this.pool.query(`SELECT count(DISTINCT owner_id)::int n FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND kind='ASCENT' AND deleted_at IS NULL
+    const count=(await this.pool.query(`SELECT count(DISTINCT owner_id)::int n FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND kind='ASCENT' AND coalesce(roped_log->>'completion','COMPLETE')='COMPLETE' AND deleted_at IS NULL
       AND (owner_id=$2 OR (visibility<>'PRIVATE' AND visibility=ANY($3::text[])))`,[keys,me,auth.catalogVisibilities])).rows[0].n;
     return {climbId:item.id,grade:await this.grade(item.id,item),officialBeta:await this.officialBeta(item.id,auth),
       ascents:entries.filter(e=>e.kind==='ASCENT'),attempts:entries.filter(e=>e.kind!=='ASCENT'&&(e.mine||e.videos.length>0||e.comment.length>0)),
@@ -219,7 +230,7 @@ export class LogbookService{
     const control=(await client.query(`SELECT action,grade FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action IN('LOCK','UNLOCK') ORDER BY created_at DESC,id DESC LIMIT 1`,[keys])).rows[0];
     // One vote per climber: their most recent eligible ascent.
     const votes=(await client.query(`SELECT DISTINCT ON(owner_id) owner_id,suggested_grade,grade_feel,tags FROM community.logbook_entries
-      WHERE climb_id=ANY($1::text[]) AND kind='ASCENT' AND deleted_at IS NULL AND vote_ignored_at IS NULL
+      WHERE climb_id=ANY($1::text[]) AND kind='ASCENT' AND coalesce(roped_log->>'completion','COMPLETE')='COMPLETE' AND deleted_at IS NULL AND vote_ignored_at IS NULL
         AND (visibility<>'PRIVATE' OR count_private_vote) AND ($2::date IS NULL OR climbed_on>=$2::date)
       ORDER BY owner_id,climbed_on DESC,updated_at DESC`,[keys,reset])).rows;
     const ranks:number[]=[],distribution:Record<string,number>={},feel:Record<string,number>={},tags:Record<string,number>={};
@@ -234,7 +245,7 @@ export class LogbookService{
     const previous:ConsensusState={displayedRank:toRank(previousRow?.grade),source:previousRow?.source??'NONE',pendingRank:toRank(previousRow?.pending_grade),
       pendingSince:previousRow?.pending_since?new Date(previousRow.pending_since):null,pendingVotes:previousRow?.pending_votes??null};
     const next=nextConsensusState({votes:ranks,officialRank,locked:control?.action==='LOCK',lockedRank:toRank(control?.grade),previous,now:this.now()});
-    const grade=next.source==='LOCKED'?(control?.grade??official):next.displayedRank===null?null:values[next.displayedRank]??null;
+    const grade=next.source==='OFFICIAL'?official:next.source==='LOCKED'?(control?.grade??official):next.displayedRank===null?null:values[next.displayedRank]??null;
     await client.query(`INSERT INTO community.displayed_grades(climb_id,scale,grade,source,official_grade,vote_count,distribution,feel,tags,pending_grade,pending_since,pending_votes,updated_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp()) ON CONFLICT(climb_id) DO UPDATE SET scale=EXCLUDED.scale,grade=EXCLUDED.grade,source=EXCLUDED.source,
       official_grade=EXCLUDED.official_grade,vote_count=EXCLUDED.vote_count,distribution=EXCLUDED.distribution,feel=EXCLUDED.feel,tags=EXCLUDED.tags,

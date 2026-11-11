@@ -10,7 +10,7 @@ position stays in the list; its parent's coordinates are never substituted.
 Map, list/tree, marker artwork and topo presentation come from the same private
 `Batestinha/rockexplorer` release used by Rockdev. `vendor/rockexplorer/release.json`
 records the immutable artifact, source commit and SHA-256. Both apps update this
-pin together; the pinned shared artifact is 1.13.4. Rockexplorer owns climbing
+pin together; the pinned shared artifact is 1.14.0. Rockexplorer owns climbing
 identity, hierarchy, lifecycle, access, source claims and media references.
 Platform authorizes original application credentials, and RockDB provides viewer
 workflows and offline read caches. Vector-source label metadata travels through
@@ -222,3 +222,9 @@ source data, offline completeness checks and training inputs remain unchanged.
 Shared search shows climbing records and Places & POIs in both map and list.
 The same owner provider and shared 1.13.4 presentation are used by Rockdev. Empty
 climbing results use a compact view so they do not bury POIs on mobile.
+
+## Sport, trad and multi-pitch routes
+
+Cliffs, routes and pitches are read from Rockexplorer with the same authorization as boulders. Roped filters combine protection style, French grade range and pitch count; ranges sort and filter by their lower bound. Boulders keep Font grades. Detail panels show source grades, gear, ordered pitches, belays, approaches and walking/rappel descents. Filtered maps retain authorized ancestor markers.
+
+Saved collections and printed editions include the ordered pitch and walking-segment closure. Default collection counts count whole routes once; pitches count independently only when a pitch filter explicitly requests them. Frozen guidebooks render the retained source grade, pitch sequence, gear and descent details, including unavailable-conversion and incomplete-sequence states. Typed topo V2 keeps the existing image/revision/digest proof.

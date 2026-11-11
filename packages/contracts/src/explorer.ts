@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {ClimbingExplorerItemSchema} from '@topomare/rockexplorer/climbing/explorer';
+import {ClimbingExplorerItemSchema,ClimbingExplorerQuerySchema} from '@topomare/rockexplorer/climbing/explorer';
 import {SpatialGeometryV1Schema} from './spatial-observations.js';
 import {DisplayExtentV1Schema,ProjectionMediaV1Schema,ProjectionNodeV1Schema} from './rockdev-catalog-projection.js';
 export const ExplorerIdSchema=z.string().min(1).max(1000);
@@ -22,13 +22,14 @@ export const ExplorerPageV1Schema=z.object({schemaVersion:z.literal(1),contract:
   items:z.array(ExplorerItemV1Schema),total:z.number().int().nonnegative(),offset:z.number().int().nonnegative(),
   limit:z.number().int().positive(),revision:z.string(),unlocated:z.number().int().nonnegative()});
 export const ExplorerQueryV1Schema=z.object({
+  ...ClimbingExplorerQuerySchema.innerType().pick({discipline:true,protectionStyle:true,minimumGrade:true,maximumGrade:true,minimumPitches:true,maximumPitches:true}).shape,
   hideEmptyBoulders:z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]).default(false),
   q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER']).optional(),kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),
   parent:ExplorerIdSchema.optional(),within:ExplorerIdSchema.optional(),related:ExplorerIdSchema.optional(),mode:z.enum(['TREE','FLAT']).default('FLAT'),
   sort:z.enum(['NAME','UPDATED','GRADE']).default('NAME'),limit:z.coerce.number().int().min(1).max(5000).default(100),
   offset:z.coerce.number().int().min(0).max(1000000).default(0),
   bounds:z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/u).optional(),
-}).strict().superRefine((q,c)=>{if(q.bounds){const [w,s,e,n]=q.bounds.split(',').map(Number) as [number,number,number,number];
+}).strict().superRefine((q,c)=>{const filters=ClimbingExplorerQuerySchema.safeParse({discipline:q.discipline,protectionStyle:q.protectionStyle,minimumGrade:q.minimumGrade,maximumGrade:q.maximumGrade,minimumPitches:q.minimumPitches,maximumPitches:q.maximumPitches});if(!filters.success)for(const issue of filters.error.issues)c.addIssue(issue);if(q.bounds){const [w,s,e,n]=q.bounds.split(',').map(Number) as [number,number,number,number];
   if(![w,s,e,n].every(Number.isFinite)||w< -180||w>180||e< -180||e>180||s< -90||n>90||w===e||s>=n)c.addIssue({code:'custom',message:'Invalid map bounds'});}});
 export type ExplorerItemV1=z.infer<typeof ExplorerItemV1Schema>;
 export type ExplorerPageV1=z.infer<typeof ExplorerPageV1Schema>;

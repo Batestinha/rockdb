@@ -1,14 +1,15 @@
 import {z} from 'zod';
+import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {ExplorerIdSchema,type ExplorerItemV1} from './explorer.js';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 
 export const FONT_GRADES=['1','2','3','3+','4','4+','5','5+',...['6','7','8','9'].flatMap(n=>['A','A+','B','B+','C','C+'].map(letter=>n+letter))] as const;
 export function fontGradeRank(value:unknown):number|null{
   if(typeof value!=='string')return null;
-  const normalized=value.trim().toUpperCase().replace(/^(?:FONT|FB)\s*/u,'');
+  const normalized=value.trim().split('/')[0]!.toUpperCase().replace(/^(?:FONT|FB)\s*/u,'');
   const rank=(FONT_GRADES as readonly string[]).indexOf(normalized);return rank<0?null:rank;
 }
-const Grade=z.string().refine(value=>fontGradeRank(value)!==null,'Use a recorded Fontainebleau grade');
+const Grade=z.string().min(1).max(30);
 const Stars=z.array(z.union([z.literal(1),z.literal(2),z.literal(3)])).min(1).max(3);
 type Stars=Array<1|2|3>;
 export type TagCriterion={type:'TAG';key:'LANDING'|'HIGHBALL'|'TIDE_DEPENDENT';present:boolean;stars?:Stars|undefined;minimumHeightMetres?:number|undefined};
@@ -22,11 +23,14 @@ export type CollectionFilter=
   | {type:'ALL'|'ANY';children:CollectionFilter[]}
   | {type:'NOT';child:CollectionFilter}
   | TagCriterion
-  | {type:'GRADE';minimum?:{value:string;inclusive:boolean}|undefined;maximum?:{value:string;inclusive:boolean}|undefined}
+  | {type:'GRADE';scale?:'FONT'|'FRENCH'|undefined;minimum?:{value:string;inclusive:boolean}|undefined;maximum?:{value:string;inclusive:boolean}|undefined}
+  | {type:'CLIMB_KIND';values:Array<'PROBLEM'|'ROUTE'|'PITCH'>}
+  | {type:'PROTECTION';values:Array<'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'>}
+  | {type:'PITCH_COUNT';minimum?:number|undefined;maximum?:number|undefined}
   | {type:'TEXT';value:string}
   | {type:'SOURCE';values:Array<'ROCKDEV'|'CLIMBING_INGEST'|'ROCKEXPLORER'>}
   | {type:'PLACE';ids:string[]}
-  | {type:'ANCESTOR_TAG';kinds:Array<'REGION'|'AREA'|'SECTOR'|'BOULDER'>;criterion:TagCriterion}
+  | {type:'ANCESTOR_TAG';kinds:Array<'REGION'|'AREA'|'SECTOR'|'BOULDER'|'CLIFF'>;criterion:TagCriterion}
   | {type:'APPROACH';where:ApproachCriterion};
 const tag=z.object({type:z.literal('TAG'),key:z.enum(['LANDING','HIGHBALL','TIDE_DEPENDENT']),present:z.boolean(),stars:Stars.optional(),minimumHeightMetres:z.number().positive().max(100).optional()}).strict();
 const approach:z.ZodType<ApproachCriterion>=z.lazy(()=>z.union([
@@ -39,11 +43,17 @@ const approach:z.ZodType<ApproachCriterion>=z.lazy(()=>z.union([
 const filter:z.ZodType<CollectionFilter>=z.lazy(()=>z.union([
   z.object({type:z.enum(['ALL','ANY']),children:z.array(filter).max(512)}).strict(),
   z.object({type:z.literal('NOT'),child:filter}).strict(),tag,
-  z.object({type:z.literal('GRADE'),minimum:z.object({value:Grade,inclusive:z.boolean()}).strict().optional(),maximum:z.object({value:Grade,inclusive:z.boolean()}).strict().optional()}).strict(),
+  z.object({type:z.literal('GRADE'),scale:z.enum(['FONT','FRENCH']).optional(),minimum:z.object({value:Grade,inclusive:z.boolean()}).strict().optional(),maximum:z.object({value:Grade,inclusive:z.boolean()}).strict().optional()}).strict().refine(v=>{
+    const rank=v.scale==='FRENCH'?(value:string)=>frenchRouteRank(value)??null:fontGradeRank;
+    return (!v.minimum||rank(v.minimum.value)!==null)&&(!v.maximum||rank(v.maximum.value)!==null)&&(!v.minimum||!v.maximum||rank(v.minimum.value)!<=rank(v.maximum.value)!);
+  },'Use an ordered grade range from the selected scale'),
+  z.object({type:z.literal('CLIMB_KIND'),values:z.array(z.enum(['PROBLEM','ROUTE','PITCH'])).min(1).max(3)}).strict(),
+  z.object({type:z.literal('PROTECTION'),values:z.array(z.enum(['SPORT','TRAD','MIXED','UNKNOWN'])).min(1).max(4)}).strict(),
+  z.object({type:z.literal('PITCH_COUNT'),minimum:z.number().int().min(1).max(100).optional(),maximum:z.number().int().min(1).max(100).optional()}).strict().refine(v=>v.minimum===undefined||v.maximum===undefined||v.minimum<=v.maximum,'Pitch count range is reversed'),
   z.object({type:z.literal('TEXT'),value:z.string().trim().min(1).max(240)}).strict(),
   z.object({type:z.literal('SOURCE'),values:z.array(z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER'])).min(1).max(3)}).strict(),
   z.object({type:z.literal('PLACE'),ids:z.array(ExplorerIdSchema).min(1).max(1000)}).strict(),
-  z.object({type:z.literal('ANCESTOR_TAG'),kinds:z.array(z.enum(['REGION','AREA','SECTOR','BOULDER'])).min(1).max(4),criterion:tag}).strict(),
+  z.object({type:z.literal('ANCESTOR_TAG'),kinds:z.array(z.enum(['REGION','AREA','SECTOR','BOULDER','CLIFF'])).min(1).max(5),criterion:tag}).strict(),
   z.object({type:z.literal('APPROACH'),where:approach}).strict(),
 ]));
 function boundedTree(value:unknown,context:z.RefinementCtx){
@@ -117,11 +127,12 @@ export class CollectionIndex{
     while(id&&!seen.has(id)&&found.length<35){seen.add(id);const parent=this.items.get(id);if(!parent)break;found.push(parent);id=parent.parentId;}return found;
   }
   linkedApproaches(item:ExplorerItemV1){return [...new Map([item,...this.ancestors(item)].flatMap(owner=>this.approaches.get(owner.id)??[]).map(route=>[route.id,route])).values()];}
-  descendants(ids:readonly string[]){const found=new Set<string>(),pending=[...ids];while(pending.length){const id=pending.pop()!;if(found.has(id)||!this.items.has(id))continue;found.add(id);for(const child of this.children.get(id)??[])pending.push(child.id);}return found;}
+  descendants(ids:readonly string[]){const found=new Set<string>(),pending=[...ids];while(pending.length){const id=pending.pop()!;if(found.has(id)||!this.items.has(id))continue;found.add(id);for(const child of this.children.get(id)??[])pending.push(child.id);const route=object(this.items.get(id)!.details.route);for(const pitch of strings(route.pitchIds))pending.push(pitch);}return found;}
   /** Only explicit ownership links add access context; publication roots and proximity never do. */
   scope(ids:readonly string[]){
     const descendants=this.descendants(ids),selected=new Set(descendants);
     for(const id of descendants){const item=this.items.get(id)!;for(const ancestor of this.ancestors(item))selected.add(ancestor.id);}
+    for(const id of [...selected]){const structure=object(this.items.get(id)?.details.route),segments=[...strings(structure.startSegmentIds),...(Array.isArray(structure.descents)?structure.descents:[]).flatMap(d=>(Array.isArray(object(d).steps)?object(d).steps as unknown[]:[]).flatMap(s=>object(s).kind==='WALK'?strings(object(s).segmentIds):[]))];for(const segment of segments)if(this.items.has(segment))selected.add(segment);}
     const routes=[...this.items.values()].filter(item=>item.kind==='APPROACH'&&[...strings(item.details.sectors).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[])].some(id=>selected.has(id)));
     for(const route of routes){selected.add(route.id);if(typeof route.details.parkingId==='string'){const id=identity(route,route.details.parkingId);if(this.items.has(id))selected.add(id);}}
     for(const item of this.items.values())if(item.kind==='PARKING'&&[...strings(item.details.places).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[])].some(id=>selected.has(id)))selected.add(item.id);
@@ -145,10 +156,14 @@ export class CollectionIndex{
     if(filter.type==='TEXT')return {matches:`${item.name} ${item.description}`.toLocaleLowerCase('en').includes(filter.value.toLocaleLowerCase('en'))};
     if(filter.type==='SOURCE')return {matches:filter.values.includes(item.source)||filter.values.includes('CLIMBING_INGEST')&&object(item.details.sourceBinding).sourceSystem==='CLIMBING_INGEST'};
     if(filter.type==='PLACE')return {matches:[item,...this.ancestors(item)].some(parent=>filter.ids.includes(parent.id))};
+    if(filter.type==='CLIMB_KIND')return {matches:filter.values.includes(item.kind as 'PROBLEM'|'ROUTE'|'PITCH')};
+    if(filter.type==='PROTECTION')return {matches:filter.values.includes(item.details.protectionStyle as 'SPORT'|'TRAD'|'MIXED'|'UNKNOWN')};
+    if(filter.type==='PITCH_COUNT'){const n=item.details.pitchCount;return {matches:typeof n==='number'&&(filter.minimum===undefined||n>=filter.minimum)&&(filter.maximum===undefined||n<=filter.maximum)};}
     if(filter.type==='GRADE'){
-      const grade=fontGradeRank(item.details.gradeValue??item.details.grade),lower=filter.minimum?fontGradeRank(filter.minimum.value):null,upper=filter.maximum?fontGradeRank(filter.maximum.value):null;
+      const rank=filter.scale==='FRENCH'?(value:unknown)=>typeof value==='string'?frenchRouteRank(value)??null:null:fontGradeRank;
+      const grade=rank(item.details.gradeValue??item.details.grade),lower=filter.minimum?rank(filter.minimum.value):null,upper=filter.maximum?rank(filter.maximum.value):null;
       const system=item.details.gradeSystem;
-      return {matches:grade!==null&&(system===undefined||system===null||['FONT','FONTAINEBLEAU','FB'].includes(String(system).toUpperCase()))&&
+      return {matches:grade!==null&&(filter.scale==='FRENCH'?['ROUTE','PITCH'].includes(item.kind)&&String(system).toUpperCase()==='FRENCH':item.kind==='PROBLEM'&&(system===undefined||system===null||['FONT','FONTAINEBLEAU','FB'].includes(String(system).toUpperCase())))&&
         (lower===null||(filter.minimum!.inclusive?grade>=lower:grade>lower))&&
         (upper===null||(filter.maximum!.inclusive?grade<=upper:grade<upper))};
     }
@@ -156,7 +171,9 @@ export class CollectionIndex{
     return {matches:false};
   }
   evaluate(definition:CollectionDefinition){
-    const scope=this.scope(definition.places),matches=scope.items.filter(item=>item.kind==='PROBLEM'&&scope.descendantIds.has(item.id)).flatMap(item=>{const result=this.match(item,definition.filter);return result.matches?[{problemId:item.id,approachIds:result.approachIds??[]}]:[];});
+    const requestsPitch=(filter:CollectionFilter):boolean=>filter.type==='CLIMB_KIND'?filter.values.includes('PITCH'):filter.type==='ALL'||filter.type==='ANY'?filter.children.some(requestsPitch):false;
+    const kinds=requestsPitch(definition.filter)?['PROBLEM','ROUTE','PITCH']:['PROBLEM','ROUTE'];
+    const scope=this.scope(definition.places),matches=scope.items.filter(item=>kinds.includes(item.kind)&&scope.descendantIds.has(item.id)).flatMap(item=>{const result=this.match(item,definition.filter);return result.matches?[{problemId:item.id,approachIds:result.approachIds??[]}]:[];});
     return {...scope,matches,problemCount:matches.length};
   }
 }

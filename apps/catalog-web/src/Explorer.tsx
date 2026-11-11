@@ -1,3 +1,6 @@
+import {RopedDetails} from '@topomare/rockexplorer';
+import {matchesClimbingFilters} from '@topomare/rockexplorer/climbing/explorer';
+import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {placeCredits} from './placeCredits.js';
 import {sourceMapUrl} from './source-map-url.js';
@@ -24,10 +27,16 @@ import {ClimbCommunitySection,GradeSummary,isClimb,useClimbCommunity} from './Cl
 import {Logbook} from './Logbook.js';
 import {Curation,useCuratorAccess} from './Curation.js';
 import {useLogbookQueue,useLogbookSync} from './logbook-store.js';
-type State={view:'map'|'list';q:string;kind:string;source:string;mode:'TREE'|'FLAT';parent:string;selected:string;sort:'NAME'|'UPDATED'|'GRADE';offset:number};
-function readState():State{const q=new URLSearchParams(location.search);return {view:q.get('view')==='list'?'list':'map',q:q.get('q')??'',kind:q.get('kind')??'',source:q.get('source')??'',mode:q.get('mode')==='FLAT'?'FLAT':'TREE',
+type State={discipline:''|'BOULDERING'|'ROPED';protectionStyle:''|'SPORT'|'TRAD'|'MIXED'|'UNKNOWN';minimumGrade:string;maximumGrade:string;minimumPitches:string;maximumPitches:string;view:'map'|'list';q:string;kind:string;source:string;mode:'TREE'|'FLAT';parent:string;selected:string;sort:'NAME'|'UPDATED'|'GRADE';offset:number};
+function readState():State{const q=new URLSearchParams(location.search);return {discipline:q.get('discipline')==='ROPED'?'ROPED':q.get('discipline')==='BOULDERING'?'BOULDERING':'',protectionStyle:(['SPORT','TRAD','MIXED','UNKNOWN'].includes(q.get('protectionStyle')??'')?q.get('protectionStyle'):'') as State['protectionStyle'],minimumGrade:q.get('minimumGrade')??'',maximumGrade:q.get('maximumGrade')??'',minimumPitches:q.get('minimumPitches')??'',maximumPitches:q.get('maximumPitches')??'',view:q.get('view')==='list'?'list':'map',q:q.get('q')??'',kind:q.get('kind')??'',source:q.get('source')??'',mode:q.get('mode')==='FLAT'?'FLAT':'TREE',
   parent:q.get('parent')??'',selected:q.get('selected')??'',sort:q.get('sort')==='UPDATED'?'UPDATED':q.get('sort')==='GRADE'?'GRADE':'NAME',offset:Math.max(0,Number(q.get('offset'))||0)};}
 /** Shown by GradeSummary with its source, so the raw fields are not repeated. */
+function climbingFilters(state:State){return {...(state.discipline?{discipline:state.discipline}:{}),...(state.protectionStyle?{protectionStyle:state.protectionStyle}:{}),
+ ...(state.minimumGrade?{minimumGrade:state.minimumGrade}:{}),...(state.maximumGrade?{maximumGrade:state.maximumGrade}:{}),
+ ...(state.minimumPitches?{minimumPitches:Number(state.minimumPitches)}:{}),...(state.maximumPitches?{maximumPitches:Number(state.maximumPitches)}:{})};}
+function appendClimbingFilters(query:URLSearchParams,state:State){for(const [key,value] of Object.entries(climbingFilters(state)))query.set(key,String(value));}
+const ropedDetailKeys=new Set(['roped','route','pitch','cliff','gradeConversion','protectionStyle','pitchCount','pitchSequenceComplete','lengthMetres','gradeDerived','lengthDerived']);
+const itemGradeRank=(item:ExplorerItemV1)=>['ROUTE','PITCH'].includes(item.kind)?frenchRouteRank(String(item.details.gradeValue??''))??Infinity:fontGradeRank(item.details.gradeValue??item.details.grade)??Infinity;
 const GRADE_DETAIL_KEYS=new Set(['grade','gradeValue','officialGradeValue','gradeSource','communityVotes']);
 const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':source==='CLIMBING_INGEST'?'Rockingest':'Rockexplorer';
 const stages={POTENTIAL_UNVISITED:'Potential, unvisited',SCOUTED:'Scouted',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development',BUSTED:'Not suitable',ARCHIVED:'Archived'} as const;
@@ -46,7 +55,7 @@ export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerIt
     path:item.path??[...parents.filter(p=>p.id!==item.id),item].map(p=>({id:p.id,name:p.name,kind:p.kind})),
     updatedAt:item.updatedAt,grade:typeof item.details.grade==='string'?item.details.grade:typeof item.details.gradeValue==='string'?item.details.gradeValue:null,
     mapTargetId:item.geometry?item.id:null,mediaTargetId:item.media.some(m=>m.kind==='TOPO')?item.id:null,
-    hasChildren:item.hasChildren??!['PROBLEM','PARKING','APPROACH'].includes(item.kind),matched:true,
+    hasChildren:item.hasChildren??!['PROBLEM','PITCH','PARKING','APPROACH'].includes(item.kind),matched:true,
     badges:[...placeCredits(item).map(({label})=>({label})),{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):stageLabel(item)}]};
 }
 /** The Media tab shows photos and topos; a guide's own maps are on the Overview. */
@@ -54,7 +63,7 @@ type ShownMedia=ExplorerItemV1['media'][number]&{kind:'PHOTO'|'TOPO'};
 const isShownMedia=(m:ExplorerItemV1['media'][number]):m is ShownMedia=>m.kind==='PHOTO'||m.kind==='TOPO';
 function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;related:readonly ExplorerItemV1[];snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void}){
   const [retry,setRetry]=useState(0);
-  const references=related.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name,number:typeof p.details.number==='number'?p.details.number:undefined}));
+  const references=related.filter(p=>['PROBLEM','ROUTE','PITCH'].includes(p.kind)).map(p=>({id:p.subjectId,name:p.name,number:typeof p.details.number==='number'?p.details.number:undefined}));
   const order=Array.isArray(item.details.mediaOrder)?item.details.mediaOrder.filter((id):id is string=>typeof id==='string'):[];
   const media=orderedExplorerMedia<ShownMedia>((item.media as readonly ExplorerItemV1['media'][number][]).filter(isShownMedia),order),topos=media.filter(m=>m.kind==='TOPO'),photos=media.filter(m=>m.kind==='PHOTO');
   const render=(m:ShownMedia)=>{
@@ -103,7 +112,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const [highlightedChild,setHighlightedChild]=useState<ExplorerItemV1>();
   useEffect(()=>setHighlightedChild(undefined),[selected?.id]);
   const [placeTab,setPlaceTab]=useState(()=>new URLSearchParams(location.search).get('tab')??'overview');
-  useEffect(()=>{if(selected&&placeTab==='access'&&!['REGION','AREA','SECTOR'].includes(selected.kind)||selected&&placeTab==='media'&&!['BOULDER','SECTOR'].includes(selected.kind))setPlaceTab('overview');},[selected?.id,selected?.kind]);
+  useEffect(()=>{if(selected&&placeTab==='access'&&!['REGION','AREA','SECTOR'].includes(selected.kind)||selected&&placeTab==='media'&&!['BOULDER','SECTOR','CLIFF','ROUTE'].includes(selected.kind))setPlaceTab('overview');},[selected?.id,selected?.kind]);
   const patch=(p:Partial<State>)=>setState(s=>({...s,...p,...(!('offset' in p)&&!('selected' in p)?{offset:0}:{})}));
   useEffect(()=>{const q=new URLSearchParams();for(const [key,value] of Object.entries(state))if(value!==''&&value!==0)q.set(key,String(value));if(filterBounds)q.set('bounds',filterBounds.join(','));
     if(camera.current){q.set('lng',camera.current.lng.toFixed(5));q.set('lat',camera.current.lat.toFixed(5));q.set('zoom',camera.current.zoom.toFixed(2));}
@@ -111,26 +120,27 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   },[state,filterBounds]);
   useEffect(()=>{const cb=()=>{setState(readState());setInput(new URLSearchParams(location.search).get('q')??'');};window.addEventListener('popstate',cb);return()=>window.removeEventListener('popstate',cb);},[]);
   useEffect(()=>{const timer=setTimeout(()=>{if(state.q!==input)patch({q:input});},250);return()=>clearTimeout(timer);},[input]);
-  const offlineFilter=(items:ExplorerItemV1[],tree=true,withQuery=true)=>items.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,offlineProblemParents)&&(!withQuery||!state.q||i.name.toLocaleLowerCase().includes(state.q.toLocaleLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
+  const offlineFilter=(items:ExplorerItemV1[],tree=true,withQuery=true)=>items.filter(i=>matchesClimbingFilters(i,climbingFilters(state))&&matchesProblemFilter(i,hideEmptyBoulders,offlineProblemParents)&&(!withQuery||!state.q||i.name.toLocaleLowerCase().includes(state.q.toLocaleLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
     (!tree||state.mode==='FLAT'||i.parentId===(state.parent||null))&&(!filterBounds||(()=>{const b=geometryBounds(i.extent??i.geometry);return b&&b[0]<=filterBounds[2]!&&b[2]>=filterBounds[0]!&&b[1]<=filterBounds[3]!&&b[3]>=filterBounds[1]!;})()))
     .sort((a,b)=>state.sort==='UPDATED'?b.updatedAt.localeCompare(a.updatedAt):a.name.localeCompare(b.name));
   const dataSource=useMemo<ExplorerDataSource>(()=>({browse:async({query:q,mode,sort,parentId,cursor,signal})=>{
     const offset=cursor?Number(cursor):0;
     if(offlineSnapshot){
       const byId=new Map(offlineSnapshot.items.map(item=>[item.id,item]));
-      const values=offlineSnapshot.items.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,offlineProblemParents)&&(!q||i.name.toLowerCase().includes(q.toLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
+      const values=offlineSnapshot.items.filter(i=>matchesClimbingFilters(i,climbingFilters(state))&&matchesProblemFilter(i,hideEmptyBoulders,offlineProblemParents)&&(!q||i.name.toLowerCase().includes(q.toLowerCase()))&&(!state.kind||i.kind===state.kind)&&(!state.source||i.source===state.source)&&
         (!parentId||q||i.parentId===parentId)&&(!filterBounds||(()=>{const b=geometryBounds(i.extent??i.geometry);return b&&b[0]<=filterBounds[2]!&&b[2]>=filterBounds[0]!&&b[1]<=filterBounds[3]!&&b[3]>=filterBounds[1]!;})()))
-        .sort((a,b)=>sort==='last-edit'?b.updatedAt.localeCompare(a.updatedAt):sort==='grade'?(fontGradeRank(a.details.gradeValue??a.details.grade)??Infinity)-(fontGradeRank(b.details.gradeValue??b.details.grade)??Infinity)||a.name.localeCompare(b.name):a.name.localeCompare(b.name));
+        .sort((a,b)=>sort==='last-edit'?b.updatedAt.localeCompare(a.updatedAt):sort==='grade'?itemGradeRank(a)-itemGradeRank(b)||a.name.localeCompare(b.name):a.name.localeCompare(b.name));
       const nodes=values.slice(offset,offset+100).map(item=>{const chain:ExplorerItemV1[]=[],seen=new Set<string>();let parent=item.parentId;
         while(parent&&chain.length<34&&!seen.has(parent)){seen.add(parent);const p=byId.get(parent);if(!p)break;chain.unshift(p);parent=p.parentId;}
         return explorerListNode(item,chain);});
       return {nodes,nextCursor:offset+100<values.length?String(offset+100):null,total:values.length};
     }
     const query=new URLSearchParams({hideEmptyBoulders:String(hideEmptyBoulders),q,mode:parentId&&!q?'TREE':'FLAT',sort:sort==='last-edit'?'UPDATED':sort==='grade'?'GRADE':'NAME',limit:'100',offset:String(offset)});
+    appendClimbingFilters(query,state);
     if(parentId)query.set('parent',parentId);if(state.kind)query.set('kind',state.kind);if(state.source)query.set('source',state.source);if(filterBounds)query.set('bounds',filterBounds.join(','));
     const result=ExplorerPageV1Schema.parse(await catalogRequest('/v1/explorer/items?'+query,{signal}));
     return {nodes:result.items.map(item=>explorerListNode(item,[])),nextCursor:result.offset+result.items.length<result.total?String(result.offset+result.items.length):null,total:result.total};
-  }}),[offlineSnapshot,state.kind,state.source,filterBounds,hideEmptyBoulders,offlineProblemParents]);
+  }}),[offlineSnapshot,state.kind,state.source,state.discipline,state.protectionStyle,state.minimumGrade,state.maximumGrade,state.minimumPitches,state.maximumPitches,filterBounds,hideEmptyBoulders,offlineProblemParents]);
   const browse=useExplorerBrowse(dataSource,{query:state.q,mode:state.mode==='TREE'?'tree':'flat',sort:state.sort==='UPDATED'?'last-edit':state.sort==='GRADE'?'grade':'path'},state.view==='list'||searchOpen,refresh);
   const loading=browse.loading;
   const [pendingChildren,setPendingChildren]=useState<ExplorerNode>();
@@ -138,12 +148,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   // The map follows the kind, source and bounds filters, never the search text: searching narrows the
   // list and the results panel while every place stays on the map (Rockexplorer's useExplorerMapItems).
   const mapLoad=useMemo(()=>offlineSnapshot
-    ?async()=>{const items=offlineFilter(offlineSnapshot.items,false,false);return {items,total:items.length};}
+    ?async()=>{const matched=offlineFilter(offlineSnapshot.items,false,false),wanted=new Set(matched.flatMap(i=>[i.id,...(i.path??[]).map(p=>p.id)])),items=offlineSnapshot.items.filter(i=>wanted.has(i.id));return {items,total:items.length};}
     :async({signal}:{signal:AbortSignal})=>{
       const mq=new URLSearchParams({hideEmptyBoulders:String(hideEmptyBoulders),mode:'FLAT',sort:'NAME',limit:'5000',offset:'0'});
+      appendClimbingFilters(mq,state);
       if(state.kind)mq.set('kind',state.kind);if(state.source)mq.set('source',state.source);if(filterBounds)mq.set('bounds',filterBounds.join(','));
       const points=ExplorerPageV1Schema.parse(await catalogRequest('/v1/explorer/map?'+mq,{signal}));return {items:points.items,total:points.total};
-    },[state.kind,state.source,filterBounds,refresh,offlineSnapshot,hideEmptyBoulders,offlineProblemParents]);
+    },[state.kind,state.source,state.discipline,state.protectionStyle,state.minimumGrade,state.maximumGrade,state.minimumPitches,state.maximumPitches,filterBounds,refresh,offlineSnapshot,hideEmptyBoulders,offlineProblemParents]);
   const mapFeed=useExplorerMapItems(mapLoad,[mapLoad],{partial:t('Zoom in or narrow the filters to show every result on the map.'),unavailable:t('Map places are unavailable. You can still browse the list.')});
   const mapItems=useMemo(()=>[...mapFeed.items],[mapFeed.items]),mapError=mapFeed.notice;
   useEffect(()=>{if(offline)return;const c=new AbortController();setManifestError('');catalogRequest('/v2/explorer/maps',{signal:c.signal}).then(m=>{if(!c.signal.aborted){const next=m as MapManifest;if(!camera.current&&next.geography){const c=next.geography.initialCamera;camera.current={lng:c.center[0],lat:c.center[1],zoom:c.zoom};}setManifest(next);setManifestError('');}}).catch(()=>{if(!c.signal.aborted)setManifestError(t('Map layers are unavailable. You can still browse places.'));});return()=>c.abort();},[offline,refresh]);
@@ -200,7 +211,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       <Space direction="vertical" style={{width:'100%'}}>
         <Checkbox checked={hideEmptyBoulders} onChange={e=>{setHideEmptyBoulders(e.target.checked);saveProblemFilter(e.target.checked);}}>{t('Hide boulders without problems')}</Checkbox>
         <Checkbox checked={Boolean(filterBounds)} onChange={e=>setFilterBounds(e.target.checked&&bounds.length===4?bounds:null)}>{t('In map view')}</Checkbox>
-        <Select style={{width:'100%'}} aria-label={t('Content type')} value={state.kind} onChange={kind=>patch({kind})} options={['','REGION','AREA','SECTOR','BOULDER','PROBLEM','PARKING','APPROACH'].map(value=>({value,label:value?t(value.charAt(0)+value.slice(1).toLowerCase()):t('All types')}))}/>
+        <Select style={{width:'100%'}} aria-label={t('Climbing discipline')} value={state.discipline} onChange={discipline=>patch({discipline,minimumGrade:'',maximumGrade:'',parent:'',mode:'FLAT'})} options={[{value:'',label:t('All climbing')},{value:'BOULDERING',label:t('Bouldering')},{value:'ROPED',label:t('Roped climbing')}]}/>
+        {state.discipline==='ROPED'?<><Select style={{width:'100%'}} aria-label={t('Protection')} value={state.protectionStyle} onChange={protectionStyle=>patch({protectionStyle})} options={['','SPORT','TRAD','MIXED','UNKNOWN'].map(value=>({value,label:value?t(value==='SPORT'?'Sport':value==='TRAD'?'Trad':value==='MIXED'?'Mixed protection':'Not recorded'):t('All protection styles')}))}/>
+          <Space><Input aria-label={t('Minimum pitches')} placeholder={t('Minimum pitches')} type="number" min={1} max={100} value={state.minimumPitches} onChange={e=>patch({minimumPitches:e.target.value})}/>
+          <Input aria-label={t('Maximum pitches')} placeholder={t('Maximum pitches')} type="number" min={1} max={100} value={state.maximumPitches} onChange={e=>patch({maximumPitches:e.target.value})}/></Space></>:null}
+        {state.discipline?<Space><Input aria-label={t('Minimum grade')} placeholder={t('Minimum grade')} value={state.minimumGrade} onChange={e=>patch({minimumGrade:e.target.value})}/>
+          <Input aria-label={t('Maximum grade')} placeholder={t('Maximum grade')} value={state.maximumGrade} onChange={e=>patch({maximumGrade:e.target.value})}/></Space>:null}
+        <Select style={{width:'100%'}} aria-label={t('Content type')} value={state.kind} onChange={kind=>patch({kind})} options={['','REGION','AREA','SECTOR','BOULDER','PROBLEM','CLIFF','ROUTE','PITCH','PARKING','APPROACH'].map(value=>({value,label:value?t(value.charAt(0)+value.slice(1).toLowerCase()):t('All types')}))}/>
         <Select style={{width:'100%'}} aria-label={t('Source')} value={state.source} onChange={source=>patch({source})} options={[{value:'',label:t('All sources')},{value:'ROCKDEV',label:'Rockdev'},{value:'CLIMBING_INGEST',label:'Rockingest'},{value:'ROCKEXPLORER',label:'Rockexplorer'}]}/>
       </Space>
     </Drawer>
@@ -217,18 +234,19 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(explorerReference(selected,id))}/></div></section>
         {/* The guide's own maps of this place only, not its sectors' (user, 2026-11-10). */}
         {['AREA','SECTOR'].includes(selected.kind)?<SourceMaps maps={sourceMapViews<ExplorerItemV1['media'][number]>(selected.media,m=>sourceMapUrl(m,offlineSnapshot))}/>:null}
+        <RopedDetails item={selected} related={related.items} onSelect={select}/>
         {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:<ExplorerCharacteristics item={selected}/>}
         {isClimb(selected)?<ClimbCommunitySection item={selected} community={community.data} communityError={community.error} user={session.user} offline={offline} onChanged={community.reload}/>:null}
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         {selected.geometry&&selected.details.sketch===true?<Alert type="warning" message={selected.details.veryRough===true?veryRoughText(VERY_ROUGH_NOTICE,t):t('Drawn from the guide\'s sketch: the arrangement is as drawn, but the real position is not known.')}/>:null}
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
-        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!(isClimb(selected)&&GRADE_DETAIL_KEYS.has(key))&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending|connectorRanges)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
+        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&!ropedDetailKeys.has(key)&&!(isClimb(selected)&&GRADE_DETAIL_KEYS.has(key))&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending|connectorRanges)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
 
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>
         </>:null}
-        {placeTab==='media'?<>{selected.kind==='BOULDER'?<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>:null}
-          {related.items.filter(i=>i.kind==='BOULDER').map(item=><ExplorerMedia key={item.id} item={item} related={mapItems} snapshot={offlineSnapshot} onSelect={select}/>)}</>:null}
+        {placeTab==='media'?<>{['BOULDER','CLIFF','ROUTE'].includes(selected.kind)?<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>:null}
+          {related.items.filter(i=>['BOULDER','CLIFF','ROUTE'].includes(i.kind)).map(item=><ExplorerMedia key={item.id} item={item} related={mapItems} snapshot={offlineSnapshot} onSelect={select}/>)}</>:null}
         {placeTab==='access'||placeTab==='overview'?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>:null}
       </PlaceDetailContent>:null}
     </WorkspacePanel>

@@ -428,7 +428,7 @@ export function createServer(input: {
   for(const endpoint of ['items','map'] as const)server.get(`/v1/explorer/${endpoint}`,async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
-    if(input.climbing)return climbingExplorer(request)!.page(request.query);
+    if(input.climbing)return endpoint==='map'?climbingExplorer(request)!.map(request.query):climbingExplorer(request)!.page(request.query);
     return explorer.page(request.query,authorization.catalogVisibilities,endpoint==='items',endpoint==='map');
   });
   server.get('/v1/explorer/detail',async(request,reply)=>{
