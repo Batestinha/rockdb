@@ -17,7 +17,7 @@
   "dependencies": {
     "proj4": "2.22.0",
     "zod": "^3.25.76",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.14.1-017bc95792090d71.tgz"
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.14.2-58c50d4aad6f7e58.tgz"
   },
   "devDependencies": {
     "typescript": "^5.9.2",
