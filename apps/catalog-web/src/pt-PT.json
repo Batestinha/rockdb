@@ -781,7 +781,7 @@
   "Very rough position: the guide's sketch places this more than {metres} m from where it may be. It is drawn inside its sector, not at its real position.": "Posição muito aproximada: o croqui do guia coloca-o a mais de {metres} m de onde pode estar. É desenhado dentro do seu setor, não na sua posição real.",
   "Cliff": "Falésia",
   "Cliffs": "Falésias",
-  "Trad": "Tradicional",
+  "Trad": "Clássica",
   "Roped climbing": "Escalada com corda",
   "Bouldering": "Bloco",
   "Mixed protection": "Proteção mista",
@@ -847,5 +847,6 @@
   "{count} pitches": "{count} largos",
   "This is a scanner lead. Record an independent field observation before treating it as established.": "Esta é uma indicação do scanner. Registe uma observação de campo independente antes de a considerar confirmada.",
   "Complete": "Completa",
-  "Pitch details (optional)": "Detalhes dos largos (opcional)"
+  "Pitch details (optional)": "Detalhes dos largos (opcional)",
+  "Traditional": "Clássica"
 }

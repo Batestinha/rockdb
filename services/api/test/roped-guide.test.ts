@@ -8,6 +8,9 @@ describe('roped saved editions',()=>{
  const pitch=node('p1','PITCH','route',{gradeSystem:'French',gradeValue:'6b/6b+',roped:{...emptyRopedClimb(),lengthMetres:35}});
  const route=node('route','ROUTE','cliff',{gradeSystem:'French',gradeValue:'6b/6b+',pitchCount:1,protectionStyle:'TRAD',roped:{...emptyRopedClimb(),protectionStyle:'TRAD',gearNotes:'Cams <small>'},route:{...emptyRouteStructure(),pitchIds:['p1'],pitchSequenceComplete:true,startSegmentIds:['walk'],descents:[{id:'descent',name:'East',steps:[{kind:'RAPPEL',directions:'Two stages',fromBelayId:null,toBelayId:null,lengthMetres:30}]}]}});
  const items=[node('cliff','CLIFF',null),route,pitch,node('walk','PATH_SEGMENT',null)];
+ it.each([['en','Traditional'],['pt','Clássica']] as const)('names traditional climbing in %s editions',(language,label)=>{
+  const html=ropedGuide(route,items,language);expect(html).toContain(label);expect(html).not.toContain('Tradicional');
+ });
  it('saves pitches and approach segments once and counts routes separately from pitches',()=>{
   const index=new CollectionIndex(items),definition={schemaVersion:1 as const,contract:'rockdb.collection.v1' as const,name:'Trad',places:['cliff'],filter:{type:'ALL' as const,children:[]}};
   expect(index.evaluate(definition).matches.map(m=>m.problemId)).toEqual(['route']);

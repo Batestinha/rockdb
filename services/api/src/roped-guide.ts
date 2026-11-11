@@ -10,7 +10,7 @@ export function ropedGuide(item:ExplorerItemV1,items:readonly ExplorerItemV1[],l
  const roped=RopedClimbSchema.safeParse(item.details.roped),structure=RouteStructureSchema.safeParse(item.details.route);
  let html='';
  if(roped.success){const r=roped.data;
-  html+=block(t('Protection','Proteção'),{SPORT:t('Sport','Desportiva'),TRAD:t('Trad','Tradicional'),MIXED:t('Mixed','Mista'),UNKNOWN:t('Not recorded','Não registada')}[r.protectionStyle]);
+  html+=block(t('Protection','Proteção'),{SPORT:t('Sport','Desportiva'),TRAD:t('Traditional','Clássica'),MIXED:t('Mixed','Mista'),UNKNOWN:t('Not recorded','Não registada')}[r.protectionStyle]);
   html+=block(t('Length','Comprimento'),r.lengthMetres===null?null:r.lengthMetres+' m')+block(t('Bolts','Plaquetes'),r.boltCount)+block(t('Gear','Material'),r.gearNotes)+block(t('First ascent','Primeira ascensão'),r.firstAscent);
   html+=block(t('Obligatory grade','Grau obrigatório'),r.obligatoryGrade?`${r.obligatoryGrade.value} (${r.obligatoryGrade.system})`:null)+block(t('Aid','Artificial'),r.aidGrade)+block(t('Seriousness','Compromisso'),r.seriousness);
   for(const observation of r.equipmentObservations)html+=block(t('Equipment observation','Observação do equipamento'),observation.observedAt+' · '+observation.note);
