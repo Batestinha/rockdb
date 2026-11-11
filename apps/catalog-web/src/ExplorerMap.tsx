@@ -19,7 +19,7 @@ import type {StyleSpecification} from 'maplibre-gl';
 import type {GeographyProfile,ExplorerParking,ExplorerTrail,ExplorerOverlay,NavigationDataset,ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {explorerLegendContent,OfficialRouteSwatch,RockTypeTree,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,NavigationView,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
-import {mapMarkerImageId,lifecyclePresentation,type MapMarkerKey} from '@topomare/rockexplorer/map/presentation-registry';
+import {mapMarkerImageId,lifecyclePresentation,placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry';
 import type {MapSource as PresentationSource,PlaceLifecycle,PoiCategory} from '@topomare/rockexplorer/map/presentation-types';
 import {DEFAULT_MAP_ANNOTATIONS} from '@topomare/rockexplorer/map/map-annotations';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
@@ -61,7 +61,7 @@ export function selectedMapSources(manifest:MapManifest,a:MapAppearance){return 
   s.role==='IMAGERY_BASEMAP'&&a.imagery||s.role==='GEOLOGY_OVERLAY'&&a.geology||s.role==='THEMATIC_OVERLAY'&&a.overlays?.[s.id]?.visible); }
 const EMPTY_KINDS:readonly string[]=[];
 export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true):GeoJSON.FeatureCollection{
-  const places=hierarchyPlaces(items),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(place.kind as MapMarkerKey,place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
+  const places=hierarchyPlaces(items),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
 export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
