@@ -1,9 +1,15 @@
 {
-  "version": "1.17.0",
-  "artifact": "rockexplorer-1.17.0-580fee551d159bb0.tgz",
-  "sha256": "580fee551d159bb089c8f76fa3106db6fdb50ab1812698c1e92da03f05062054",
+  "version": "1.18.0",
+  "artifact": "rockexplorer-1.18.0-5689882f052cba18.tgz",
+  "sha256": "5689882f052cba18b91092c4aa27900c64503ed48eae2e519eaa9414aefdf794",
   "repository": "https://github.com/Batestinha/rockexplorer",
-  "integrity": "sha512-7hX8GFQh/AyCLplYpOEHmNYQKV4yjGU/tYSGTXoFXcjaPg50TLagyPCuIWZXZjsZ0WZGjWb3mSyXfiLt1TCV4A==",
-  "commit": "977ef9b7a4c1539811e49fe11e6493ae6fb438e7",
-  "tree": "d6b30c1f72a2da8aaf33fdf662705261d8eed163"
+  "integrity": "sha512-p7KIXeIPa/pV9ESCBgxIe1MlSou6EGDvx2LP9XxidyDZICAdsP9AzDMl2FklBeSb1/c/4gH2zC4WAZGpK2EOww==",
+  "commit": "dac4199bb8b6ac4189bd6b511b8690c1ef78e31c",
+  "tree": "f6eb1f79d1814b01d6887a6fa4e9e5fff6369427",
+  "administrativeAreas": {
+    "version": "2024.1.0",
+    "artifact": "administrative-areas-2024.1.0-55ebf589c15a97d9.tgz",
+    "sha256": "55ebf589c15a97d9ae8de79469adab1a2b10471133b5ba37151fb4d576da2938",
+    "integrity": "sha512-3YZMPxXwsvPC/QrRjxA3qEs8s36hafii/fXn1r9zBXL1H7ckCcXaSWXxaMDb8U02q7Cka9VSweSu9Z2zWY/1qw=="
+  }
 }

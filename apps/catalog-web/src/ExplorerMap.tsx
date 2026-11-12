@@ -1,4 +1,7 @@
 import type {MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy';
+import {useAdministrativePlaces} from '@topomare/rockexplorer/map/administrative-places';
+import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas';
+import {getPreferences} from './workspace-preferences.js';
 import {hierarchyPlaces} from './explorer-hierarchy.js';
 import {hierarchyContext,containerFootprintStyle} from '@topomare/rockexplorer/map/container-footprints';
 import {containerSelection} from '@topomare/rockexplorer/map/selection-camera';
@@ -60,8 +63,10 @@ export function selectedMapSources(manifest:MapManifest,a:MapAppearance){return 
   s.role==='LIDAR_DEM'&&a.basemap==='TOPOGRAPHIC'&&s.terrainPurpose!=='ANALYSIS'&&s.resolutionClass!=='DETAIL'||s.role==='LIDAR_CONTOURS'&&a.basemap==='TOPOGRAPHIC'||
   s.role==='IMAGERY_BASEMAP'&&a.imagery||s.role==='GEOLOGY_OVERLAY'&&a.geology||s.role==='THEMATIC_OVERLAY'&&a.overlays?.[s.id]?.visible); }
 const EMPTY_KINDS:readonly string[]=[];
-export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true):GeoJSON.FeatureCollection{
-  const places=hierarchyPlaces(items),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
+export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true,
+  administrative?:ReadonlyMap<string,AdministrativeAssignment>):GeoJSON.FeatureCollection{
+  // Far zooms collapse into regions, then countries (Rockexplorer marker-collapse step 5).
+  const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
 export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
@@ -93,10 +98,12 @@ export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,
   const style=useMemo(()=>manifest?explorerStyle(manifest,appearance):buildCatalogStyle(undefined,undefined,[],{source:()=>{throw Error('No sources');}}),[manifest,styleKey]);
   const renderRevision=useMemo(()=>({appearance,retry:thematic.retry,trails:authored.features}),[appearance,thematic.retry,authored.features]);
   const shownItems=useMemo(()=>appearance.hiddenKinds?.length?items.filter(item=>!appearance.hiddenKinds!.includes(item.kind)):items,[items,appearance.hiddenKinds]);
-  const features=useMemo(()=>{return explorerFeatures(shownItems,appearance.access,6,selected?.id);},[shownItems,appearance.access,selected?.id]);
-  const featuresAt=useCallback((zoom:number,bounds:{west:number;south:number;east:number;north:number})=>{return explorerFeatures(shownItems,appearance.access,zoom,selected?.id,bounds);},[shownItems,appearance.access,selected?.id]);
+  const places=useAdministrativePlaces(useMemo(()=>hierarchyPlaces(shownItems),[shownItems]),getPreferences().language==='pt'?'pt':'en');
+  const administrative=useMemo(()=>new Map(places.flatMap(place=>{
+    const area=(place as typeof place&{administrative?:AdministrativeAssignment}).administrative;return area?[[place.placeId,area] as const]:[];})),[places]);
+  const features=useMemo(()=>{return explorerFeatures(shownItems,appearance.access,6,selected?.id,undefined,true,administrative);},[shownItems,appearance.access,selected?.id,administrative]);
+  const featuresAt=useCallback((zoom:number,bounds:{west:number;south:number;east:number;north:number})=>{return explorerFeatures(shownItems,appearance.access,zoom,selected?.id,bounds,true,administrative);},[shownItems,appearance.access,selected?.id,administrative]);
   const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?explorerRasters(manifest,!offline,appearance.geologyRockTypes&&appearance.geologyRockTypes.length<ROCK_TYPE_LEAVES.length?appearance.geologyRockTypes:undefined):[];
-  const places=useMemo(()=>hierarchyPlaces(shownItems),[shownItems]);
   const containerContext=useMemo(()=>hierarchyContext(places,selected?.id,new Set(places.map(p=>p.placeId)),mapZoom,
     hierarchyViewport),[places,selected?.id,mapZoom,hierarchyViewport]);
   const footprints=containerContext.footprints;
