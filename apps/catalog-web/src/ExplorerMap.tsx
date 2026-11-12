@@ -116,7 +116,7 @@ export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,
   const highlightHit=useCallback((hit:MapHit|undefined)=>{setHighlight(hit?.geometry);setHighlightKind(hit?.kind==='PLACE'?hit.objectType:undefined);},[]);
   const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'||(hit.kind==='PARKING'||hit.kind==='APPROACH')&&accessRecords.some(item=>item.id===hit.id)){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlightKind(undefined);setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
   const patch=(p:Partial<MapAppearance>)=>onAppearance({...appearance,...p});
-  const placeKinds=(['BOULDER','CLIFF','SECTOR','AREA','REGION'] as const),hiddenKinds=appearance.hiddenKinds??EMPTY_KINDS;
+  const placeKinds=(['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'] as const),hiddenKinds=appearance.hiddenKinds??EMPTY_KINDS;
   const tools=<><MapControls toolbar={<MapToolbar routeAvailable={routeAvailable} active={[...route.toolbarActive,...(measuring?['measure' as const]:[]),...(inspecting?['inspect' as const]:[])]}
     onTool={tool=>{if(tool==='route'){route.toggle();setMeasuring(false);setInspecting(false);setLayersOpen(false);setLegendOpen(false);return;}
       route.giveWay();if(tool==='measure'){setInspecting(false);if(!measuring)setPoints([]);setMeasuring(v=>!v);}else{setMeasuring(false);setInspecting(v=>!v);}}}/>}
