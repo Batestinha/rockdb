@@ -6,7 +6,9 @@ export class ClimbingSourceTransport{
     const allowed=producer==='rockdev'?['/v1/catalog/reviewed-deliveries']:
       ['/v2/catalog/approved-deliveries','/v2/catalog/system-deliveries'];
     if(!allowed.includes(path))throw Error('Unsupported climbing delivery');
-    return this.exchange(await fetch(new URL(path,this.origin),{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+    // A sealed batch can take longer than 30 seconds to project into the owner.
+    // Keep the producer's two-minute delivery budget through this transport.
+    return this.exchange(await fetch(new URL(path,this.origin),{method:'POST',redirect:'error',signal:AbortSignal.timeout(120000),
       headers:{authorization:'Bearer '+this.tokens[producer],'content-type':'application/json'},body:JSON.stringify(body)}));
   }
   /** The owner tells the ingest producer which of its records people have placed. */
