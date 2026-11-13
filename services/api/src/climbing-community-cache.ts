@@ -23,15 +23,16 @@ export async function applyCommunityReplica(c:PoolClient,after:string,raw:Climbi
   if(page.consumer!=='rockdb-community'||BigInt(page.through)<BigInt(after)||page.hasMore&&page.through===after)
     throw Error('Invalid climbing community page');
   await lockCommunityEvents(c);
-  for(const entry of page.entries){
-    const v2='quality' in entry;
+  const version='schemaVersion' in page?2:1;
+  const entries='schemaVersion' in page?page.entries:page.entries.map(entry=>({...entry,quality:null,sources:[]}));
+  for(const entry of entries){
     const result=await c.query(`INSERT INTO community.climbing_cache(id,revision,available,aliases,kind,grade,quality,quality_sources,replica_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
       ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,available=excluded.available,aliases=excluded.aliases,kind=excluded.kind,
         grade=excluded.grade,quality=excluded.quality,quality_sources=excluded.quality_sources,replica_version=excluded.replica_version,updated_at=clock_timestamp()
       WHERE community.climbing_cache.revision<excluded.revision OR
         community.climbing_cache.revision=excluded.revision AND community.climbing_cache.replica_version<excluded.replica_version RETURNING id`,
       [entry.id,entry.revision,entry.available,entry.aliases,entry.kind,entry.grade?JSON.stringify(entry.grade):null,
-        v2&&entry.quality?JSON.stringify(entry.quality):null,JSON.stringify(v2?entry.sources:[]),v2?2:1]);
+        entry.quality?JSON.stringify(entry.quality):null,JSON.stringify(entry.sources),version]);
     if(result.rowCount&&['PROBLEM','ROUTE','PITCH'].includes(entry.kind))await appendCommunityEvent(c,{type:'climb.source.changed',
       subjectId:entry.id,climbId:entry.id,revision:entry.revision});
     if(result.rowCount)await c.query(`INSERT INTO community.climbing_recompute_queue(id)

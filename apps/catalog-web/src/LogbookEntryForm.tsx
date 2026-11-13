@@ -71,7 +71,7 @@ export function LogbookEntryForm({open,onClose,userId,climb,entry,defaultKind='A
         {draft.completion==='COMPLETE'?field(t('How did the grade feel?'),<Segmented aria-label={t('How did the grade feel?')} value={draft.gradeFeel??'NONE'} onChange={v=>set({gradeFeel:v==='NONE'?null:v as Draft['gradeFeel']})}
           options={[{value:'NONE',label:t('Not rated')},...GRADE_FEELS.map(value=>({value,label:t(FEEL_LABELS[value])}))]}/>):null}
         {field(t('Climb quality'),<Segmented aria-label={t('Climb quality')} value={draft.stars??'UNRATED'} onChange={v=>set({stars:v==='UNRATED'?null:Number(v)})}
-          options={[{value:'UNRATED',label:t('Not rated')},...[0,1,2,3].map(value=>({value,label:value?'★'.repeat(value):t('0 stars')}))}/>)}
+          options={[{value:'UNRATED',label:t('Not rated')},...[0,1,2,3].map(value=>({value,label:value?'★'.repeat(value):t('0 stars')}))]}/>)}
         <Typography.Text type="secondary">{t('Rate the climb itself. Unrated repeats keep your earlier rating; clearing an existing rating withdraws it.')}</Typography.Text>
       </>:null}
       {draft.kind!=='BETA_DEMO'?field(draft.kind==='ASCENT'?t('Number of tries (optional)'):t('Number of tries'),
