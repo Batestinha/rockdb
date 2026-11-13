@@ -9,8 +9,8 @@ CREATE TABLE community.quality_opinions (
 );
 -- Retain withdrawals so deleting the current opinion cannot resurrect an older one.
 INSERT INTO community.quality_opinions(entry_id,owner_id,climb_id,climbed_on,stars,visibility,withdrawn,changed_at)
-SELECT id,owner_id,climb_id,climbed_on,stars,visibility,
-  deleted_at IS NOT NULL OR coalesce(roped_log->>'completion','COMPLETE')<>'COMPLETE',updated_at
+SELECT id,owner_id,climb_id,climbed_on,CASE WHEN deleted_at IS NULL THEN stars ELSE NULL END,visibility,
+  deleted_at IS NOT NULL,updated_at
 FROM community.logbook_entries WHERE kind='ASCENT' AND stars IS NOT NULL
   AND coalesce(roped_log->>'completion','COMPLETE')='COMPLETE';
 CREATE TABLE community.quality_summaries (

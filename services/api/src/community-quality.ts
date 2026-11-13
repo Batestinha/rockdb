@@ -8,6 +8,7 @@ export async function recordQualityOpinion(db:Db,row:Row){
   // An unrated new repeat is not an instruction to clear a prior opinion.
   const current=(await db.query('SELECT 1 FROM community.quality_opinions WHERE entry_id=$1',[row.id])).rowCount;
   if(!current&&(row.kind!=='ASCENT'||row.stars===null||row.roped_log?.completion==='PARTIAL'))return;
+  const withdrawn=Boolean(row.deleted_at||row.kind!=='ASCENT'||row.roped_log?.completion==='PARTIAL'||row.stars===null);
   await db.query(`INSERT INTO community.quality_opinions(entry_id,owner_id,climb_id,climbed_on,stars,visibility,private_consent,withdrawn)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(entry_id) DO UPDATE SET climb_id=excluded.climb_id,climbed_on=excluded.climbed_on,
       stars=excluded.stars,visibility=excluded.visibility,private_consent=excluded.private_consent,withdrawn=excluded.withdrawn,
@@ -16,8 +17,7 @@ export async function recordQualityOpinion(db:Db,row:Row){
         THEN clock_timestamp() ELSE quality_opinions.changed_at END
     WHERE (quality_opinions.climb_id,quality_opinions.climbed_on,quality_opinions.stars,quality_opinions.visibility,quality_opinions.private_consent,quality_opinions.withdrawn)
       IS DISTINCT FROM (excluded.climb_id,excluded.climbed_on,excluded.stars,excluded.visibility,excluded.private_consent,excluded.withdrawn)`,
-    [row.id,row.owner_id,row.climb_id,row.climbed_on,row.stars,row.visibility,row.count_private_quality_vote,
-      Boolean(row.deleted_at||row.kind!=='ASCENT'||row.roped_log?.completion==='PARTIAL'||row.stars===null)]);
+    [row.id,row.owner_id,row.climb_id,row.climbed_on,withdrawn?null:row.stars,row.visibility,row.count_private_quality_vote,withdrawn]);
 }
 export async function recomputeQuality(db:Db,climbId:string,keys:string[],available=true){
   // Choose the current opinion BEFORE checking consent/withdrawal. Otherwise an

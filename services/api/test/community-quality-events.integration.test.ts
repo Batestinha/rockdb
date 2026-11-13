@@ -62,6 +62,7 @@ suite('quality and the transactional consumer interface',()=>{
     await logbook.putEntry(old,body(id,1),a);await logbook.putEntry(randomUUID(),body(id,3),a);
     await logbook.deleteEntry(old,a);
     expect((await pool.query('SELECT mean,vote_count FROM community.quality_summaries WHERE climb_id=$1',[id])).rows[0]).toEqual({mean:3,vote_count:1});
+    expect((await pool.query('SELECT stars,withdrawn FROM community.quality_opinions WHERE entry_id=$1',[old])).rows[0]).toEqual({stars:null,withdrawn:true});
   });
   it('commits events atomically and never advances a cursor past an uncommitted writer',async()=>{
     const before=await head(),a=await writer.connect(),b=await writer.connect(),id=climb();

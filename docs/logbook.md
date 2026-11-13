@@ -94,7 +94,7 @@ changing it to an attempt/partial ascent, or deleting it withdraws that opinion.
 The latest explicitly rated opinion or withdrawal wins per climber and canonical
 climb, ordered by ascent date, rating-change time and entry UUID. Backdated imports
 therefore do not replace a later opinion. Alias merges count each climber once.
-Withdrawal tombstones prevent older opinions from silently resurfacing.
+Withdrawal tombstones clear the star value and prevent older opinions from silently resurfacing.
 
 Only complete ascents contribute. A private opinion contributes only with the new
 `countPrivateQualityVote` consent; existing anonymous grade consent is unchanged.
