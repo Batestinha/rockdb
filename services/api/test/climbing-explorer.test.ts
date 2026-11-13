@@ -7,7 +7,7 @@ import type {DatabasePool} from '../src/database.js';
 
 const credential=Buffer.from(JSON.stringify({kind:'BEARER',authorization:'Bearer synthetic-human'})).toString('base64url');
 const record=ClimbingRecordSchema.parse({id:'00000000-0000-4000-8000-000000000001',revision:2,kind:'PROBLEM',name:'One climb',parentId:null,
-  description:'Owner description',visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,
+  description:'Owner description',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[{key:'HIGHBALL',valueSchemaVersion:1,value:{heightMetres:7}}],media:[],establishment:[],
   grade:{system:'FONT',value:'6A'},sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});

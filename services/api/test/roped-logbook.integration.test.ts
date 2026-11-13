@@ -11,8 +11,8 @@ const url=process.env.ROCKDB_CLIMBING_TEST_DATABASE_URL,pool=new pg.Pool({connec
 afterAll(()=>pool.end());
 describe.skipIf(!url)('roped community entries on PostgreSQL',()=>{
  it('retains partial ascents without whole-route votes, replays saves and conceals newly hidden pitches',async()=>{
-  const owner=randomUUID(),route={...ropedCreationRecord(randomUUID(),'ROUTE','sector','Trad route'),revision:1,visibility:'MEMBERS' as const,grade:{system:'French',value:'6b/6b+'}},
-    pitches=[0,1].map(i=>({...ropedCreationRecord(randomUUID(),'PITCH',route.id,'Pitch '+(i+1)),revision:1,visibility:'MEMBERS' as const}));
+  const owner=randomUUID(),route={...ropedCreationRecord(randomUUID(),'ROUTE','sector','Trad route'),revision:1,visibility:'PUBLIC' as const,grade:{system:'French',value:'6b/6b+'}},
+    pitches=[0,1].map(i=>({...ropedCreationRecord(randomUUID(),'PITCH',route.id,'Pitch '+(i+1)),revision:1,visibility:'PUBLIC' as const}));
   route.route={...route.route!,pitchIds:pitches.map(p=>p.id),pitchSequenceComplete:true,statedPitchCount:2};
   const records=[route,...pitches],sector=ClimbingRecordSchema.parse({...route,roped:undefined,route:undefined,grade:null,id:'sector',kind:'SECTOR',parentId:null}),index=new ClimbingExplorerIndex([sector,...records].map(record=>({record,updatedAt:new Date().toISOString()})),new Map(),'roped');
   const auth:CatalogAuthorization={actor:{topomareUserId:owner,displayName:'Roped fixture',credentialKind:'BROWSER_SESSION',providerDecisionId:randomUUID(),providerDecisionSha256:'c'.repeat(64)},catalogVisibilities:['MEMBERS'],climbingCredential:'synthetic-roped-human'};
