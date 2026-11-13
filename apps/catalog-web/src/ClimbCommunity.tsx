@@ -137,6 +137,11 @@ export function ClimbCommunitySection({item,community,communityError,user,offlin
         <Button size="small" danger onClick={async()=>{const reason=await ask(t('Clear official beta'),t('Clear'),true);if(reason)await run(()=>logbookApi.selectOfficial(item.id,null,reason),t('Official beta cleared.'));}}>{t('Clear')}</Button></Space>:null}
     </div>:null}
     {community?<>
+      <section aria-label={t('Community quality')}>
+        <Typography.Text strong>{t('Community quality')}</Typography.Text><br/>
+        <Typography.Text>{community.quality.mean===null?t('Quality appears from 5 ratings ({count} so far).',{count:community.quality.voteCount}):t('{rating}/3 from {count} climbers',{rating:community.quality.mean.toFixed(1),count:community.quality.voteCount})}</Typography.Text>
+        {community.quality.distribution?<CountBars label={t('Quality ratings')} rows={Object.entries(community.quality.distribution).map(([key,count])=>({key,label:key==='0'?t('0 stars'):'★'.repeat(Number(key)),count}))}/>:null}
+      </section>
       <Typography.Text strong>{t('Ascent videos')}</Typography.Text>
       {ascentVideos.length?<div className="logbook-video-grid">{ascentVideos.map(({v,e})=><VideoCard key={v.id} video={v} entry={e} climbId={item.id} canCurate={curate} ask={ask} onChanged={changed}/>)}</div>:
         <Typography.Text type="secondary">{t('No ascent videos yet.')}</Typography.Text>}

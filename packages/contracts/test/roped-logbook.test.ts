@@ -3,7 +3,7 @@ import {LogbookEntryInputSchema,logbookPayload,gradeRank} from '../src/logbook.j
 describe('roped logbook semantics',()=>{
  const base={climbId:'route',kind:'ASCENT',style:'REDPOINT',climbedOn:'2026-11-01'};
  it('keeps old offline operation hashes stable',()=>{
-  const parsed=LogbookEntryInputSchema.parse(base),{completion,role,pitches,...legacy}=parsed;
+  const parsed=LogbookEntryInputSchema.parse(base),{completion,role,pitches,countPrivateQualityVote,...legacy}=parsed;
   expect(logbookPayload(parsed)).toEqual(legacy);
  });
  it('keeps partial outings out of grade votes and complete ascent claims',()=>{

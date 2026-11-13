@@ -15,6 +15,8 @@ import type {CommunityMediaClient} from './community-media-client.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingExplorer} from './climbing-explorer.js';
 import {climbingCanonical,climbingKeys,requireClimbingCache} from './climbing-community-cache.js';
+import {appendCommunityEvent,lockCommunityEvents,retainCommunityEvents} from './community-events.js';
+import {recordQualityOpinion,recomputeQuality,communityQuality} from './community-quality.js';
 
 type Querier=Pick<PoolClient,'query'>;
 type Row=Record<string,any>;
@@ -49,7 +51,7 @@ export class LogbookService{
   }
   private async tx<T>(work:(client:PoolClient)=>Promise<T>):Promise<T>{
     const client=await this.pool.connect();
-    try{await client.query('BEGIN');const result=await work(client);await client.query('COMMIT');return result;}
+    try{await client.query('BEGIN');await lockCommunityEvents(client);const result=await work(client);await client.query('COMMIT');return result;}
     catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}finally{client.release();}
   }
   private async climb(client:Querier,id:string,auth:CatalogAuthorization):Promise<ExplorerItemV1>{
@@ -84,7 +86,7 @@ export class LogbookService{
           throw new ProjectionError('A complete route ascent includes every pitch in its sequence',400);}
       const payloadSha=createHash('sha256').update(canonicalJson({...logbookPayload(entry),climbId:item.id})).digest('hex');
       const values=[entryId,owner,entry.climbId,item.id,item.name,(item.path??[]).slice(0,-1).map(p=>p.name),entry.kind,entry.style,entry.climbedOn,entry.attempts,entry.highPoint,
-        entry.suggestedGrade,entry.gradeFeel,entry.stars,entry.comment,entry.tags,entry.visibility,entry.countPrivateVote,payloadSha,JSON.stringify({completion:entry.completion,role:entry.role,pitches:entry.pitches})];
+        entry.suggestedGrade,entry.gradeFeel,entry.stars,entry.comment,entry.tags,entry.visibility,entry.countPrivateVote,payloadSha,JSON.stringify({completion:entry.completion,role:entry.role,pitches:entry.pitches}),entry.countPrivateQualityVote];
       const existing=(await client.query('SELECT * FROM community.logbook_entries WHERE id=$1 FOR UPDATE',[entryId])).rows[0];
       let row:Row;
       if(version===0){
@@ -95,18 +97,22 @@ export class LogbookService{
           throw new ProjectionError('entry_changed',409);
         }
         row=(await client.query(`INSERT INTO community.logbook_entries(id,owner_id,climb_ref,climb_id,climb_name,climb_path,kind,style,climbed_on,attempts,high_point,
-          suggested_grade,grade_feel,stars,comment,tags,visibility,count_private_vote,payload_sha256,roped_log) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb) RETURNING *`,values)).rows[0];
+          suggested_grade,grade_feel,stars,comment,tags,visibility,count_private_vote,payload_sha256,roped_log,count_private_quality_vote) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21) RETURNING *`,values)).rows[0];
       }else{
         if(!existing||existing.owner_id!==owner||existing.deleted_at)throw new ProjectionError('entry_unavailable',404);
         if(existing.climb_ref!==entry.climbId&&existing.climb_id!==item.id)throw new ProjectionError('An entry cannot move to another climb',400);
+        if(existing.version===version&&existing.payload_sha256===payloadSha)return {row:existing,before:existing,replay:true};
         row=(await client.query(`UPDATE community.logbook_entries SET climb_id=$4,climb_name=$5,climb_path=$6,kind=$7,style=$8,climbed_on=$9,attempts=$10,high_point=$11,
-          suggested_grade=$12,grade_feel=$13,stars=$14,comment=$15,tags=$16,visibility=$17,count_private_vote=$18,payload_sha256=$19,roped_log=$20::jsonb,version=version+1,updated_at=clock_timestamp()
-          WHERE id=$1 AND owner_id=$2 AND climb_ref=$3 AND version=$21 AND deleted_at IS NULL RETURNING *`,[...values.slice(0,2),existing.climb_ref,...values.slice(3),version])).rows[0];
+          suggested_grade=$12,grade_feel=$13,stars=$14,comment=$15,tags=$16,visibility=$17,count_private_vote=$18,payload_sha256=$19,roped_log=$20::jsonb,count_private_quality_vote=$21,version=version+1,updated_at=clock_timestamp()
+          WHERE id=$1 AND owner_id=$2 AND climb_ref=$3 AND version=$22 AND deleted_at IS NULL RETURNING *`,[...values.slice(0,2),existing.climb_ref,...values.slice(3),version])).rows[0];
         if(!row)throw new ProjectionError('entry_changed',409);
         if(rank(entry.visibility)<rank(existing.visibility))
           await client.query(`UPDATE community.entry_videos SET visibility=$2 WHERE entry_id=$1 AND community.visibility_rank(visibility)>community.visibility_rank($2)`,[entryId,entry.visibility]);
       }
       await this.audit(client,auth.actor,version===0?'entry.created':'entry.updated','community.logbook-entry',entryId,{version:row.version,climbId:item.id,kind:entry.kind});
+      await recordQualityOpinion(client,row);
+      await appendCommunityEvent(client,{type:version===0?'logbook.entry.created':'logbook.entry.updated',subjectId:entryId,climbId:item.id,
+        revision:row.version,ownerId:owner,climbedOn:row.climbed_on});
       await this.clearIneligibleOfficial(client,item.id,'entry_changed');
       await this.recompute(client,item.id);
       return {row,before:existing??null,replay:false};
@@ -115,12 +121,15 @@ export class LogbookService{
   }
   async deleteEntry(id:string,auth:CatalogAuthorization){
     return this.tx(async client=>{
-      const row=(await client.query(`UPDATE community.logbook_entries SET deleted_at=clock_timestamp(),quarantine_after=clock_timestamp()+interval '30 days'
+      const row=(await client.query(`UPDATE community.logbook_entries SET deleted_at=clock_timestamp(),quarantine_after=clock_timestamp()+interval '30 days',version=version+1,updated_at=clock_timestamp()
         WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL RETURNING *`,[Uuid.parse(id),auth.actor.topomareUserId])).rows[0];
       if(!row)throw new ProjectionError('entry_unavailable',404);
       await client.query(`UPDATE community.entry_videos SET deleted_at=clock_timestamp(),quarantine_after=clock_timestamp()+interval '30 days' WHERE entry_id=$1 AND deleted_at IS NULL`,[row.id]);
       await this.audit(client,auth.actor,'entry.deleted','community.logbook-entry',row.id,{retentionDays:30});
       const canonical=await this.canonicalOf(client,row.climb_id);
+      await recordQualityOpinion(client,row);
+      await appendCommunityEvent(client,{type:'logbook.entry.deleted',subjectId:row.id,climbId:canonical,revision:row.version,
+        ownerId:row.owner_id,climbedOn:row.climbed_on});
       await this.clearIneligibleOfficial(client,canonical,'owner_deleted');
       await this.recompute(client,canonical);
       return {deleted:true};
@@ -159,6 +168,7 @@ export class LogbookService{
         ...RopedLogSchema.parse({...r.roped_log,pitches:resolved.has(r.climb_id)?RopedLogSchema.parse(r.roped_log??{}).pitches.filter(p=>visiblePitches.has(p.pitchId)):[]}),
         kind:r.kind,style:r.style,climbedOn:day(r.climbed_on),attempts:r.attempts,highPoint:r.high_point,suggestedGrade:r.suggested_grade,
         gradeFeel:r.grade_feel,stars:r.stars,comment:r.comment,tags:r.tags,visibility:r.visibility,countPrivateVote:r.count_private_vote,
+        countPrivateQualityVote:r.count_private_quality_vote,
         owner:{id:r.owner_id,displayName:r.owner_name},mine,voteIgnored:r.vote_ignored_at!==null&&(mine||curator),version:r.version,
         createdAt:iso(r.created_at)!,updatedAt:iso(r.updated_at)!,
         videos:(r.videos as Row[]).filter(v=>mine||(v.state==='READY'&&!v.hidden_at&&readable(v.visibility,auth))||(curator&&v.state==='READY')).map(v=>({
@@ -169,6 +179,21 @@ export class LogbookService{
   }
 
   // ---------- problem page ----------
+  async visibleCommunityClimbs(ids:string[],auth:CatalogAuthorization){
+    if(this.climbing)await requireClimbingCache(this.pool);
+    return new Set((await this.explorer(this.pool,auth).resolveVisibleDetails(ids,auth.catalogVisibilities)).keys());
+  }
+  async ownCommunityEntries(ids:string[],auth:CatalogAuthorization){
+    const own=(await this.pool.query('SELECT id FROM community.logbook_entries WHERE id=ANY($1::uuid[]) AND owner_id=$2 AND deleted_at IS NULL',
+      [ids,auth.actor.topomareUserId])).rows.map(r=>r.id as string);
+    return this.entriesByIds(own,auth);
+  }
+  async communityState(climbId:string,auth:CatalogAuthorization){
+    const item=await this.climb(this.pool,climbId,auth);
+    const characteristics=Array.isArray(item.details.characteristics)?item.details.characteristics as {key:string;value:unknown}[]:[];
+    return {schemaVersion:1 as const,climbId:item.id,ownerRevision:String(item.revision),grade:await this.grade(item.id,item),quality:await communityQuality(this.pool,item.id),
+      authoredQuality:characteristics.find(c=>c.key==='QUALITY')??null,provenance:item.provenance};
+  }
   async climbCommunity(climbId:string,auth:CatalogAuthorization,canCurate:boolean):Promise<ClimbCommunity>{
     const item=await this.climb(this.pool,climbId,auth),keys=await this.keys(this.pool,item.id),me=auth.actor.topomareUserId;
     const visible=(await this.pool.query(`SELECT id,kind FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND deleted_at IS NULL
@@ -176,7 +201,7 @@ export class LogbookService{
     const entries=await this.entriesByIds(visible.map(r=>r.id),auth,canCurate);
     const count=(await this.pool.query(`SELECT count(DISTINCT owner_id)::int n FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND kind='ASCENT' AND coalesce(roped_log->>'completion','COMPLETE')='COMPLETE' AND deleted_at IS NULL
       AND (owner_id=$2 OR (visibility<>'PRIVATE' AND visibility=ANY($3::text[])))`,[keys,me,auth.catalogVisibilities])).rows[0].n;
-    return {climbId:item.id,grade:await this.grade(item.id,item),officialBeta:await this.officialBeta(item.id,auth),
+    return {climbId:item.id,grade:await this.grade(item.id,item),quality:await communityQuality(this.pool,item.id),officialBeta:await this.officialBeta(item.id,auth),
       ascents:entries.filter(e=>e.kind==='ASCENT'),attempts:entries.filter(e=>e.kind!=='ASCENT'&&(e.mine||e.videos.length>0||e.comment.length>0)),
       ascentCount:count,canCurate};
   }
@@ -211,6 +236,7 @@ export class LogbookService{
   // ---------- consensus ----------
   /** Recompute one canonical climb's displayed grade. Caller owns the transaction. */
   async recompute(client:Querier,climbId:string){
+    await lockCommunityEvents(client);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,7331))',[climbId]);
     let item:GradeClimb|null=null;
     if(this.climbing){
@@ -220,12 +246,18 @@ export class LogbookService{
     }else try{item=await new ExplorerService(client as DatabasePool).detail(climbId,ALL_VISIBILITIES);}catch(e){if(!(e instanceof ProjectionError))throw e;}
     const previousRow=(await client.query('SELECT * FROM community.displayed_grades WHERE climb_id=$1 FOR UPDATE',[climbId])).rows[0];
     if(!item||item.id!==climbId){ // Withdrawn or now known under another identity: keep history, stop displaying.
-      if(previousRow&&previousRow.source!=='NONE')await client.query(`UPDATE community.displayed_grades SET grade=NULL,source='NONE',pending_grade=NULL,pending_since=NULL,pending_votes=NULL,updated_at=clock_timestamp() WHERE climb_id=$1`,[climbId]);
+      await recomputeQuality(client,climbId,[],false);
+      if(previousRow&&previousRow.source!=='NONE'){
+        const changed=await client.query(`UPDATE community.displayed_grades SET grade=NULL,source='NONE',pending_grade=NULL,pending_since=NULL,pending_votes=NULL,
+          updated_at=clock_timestamp(),summary_revision=summary_revision+1 WHERE climb_id=$1 RETURNING summary_revision::text`,[climbId]);
+        await appendCommunityEvent(client,{type:'climb.grade.changed',subjectId:climbId,climbId,revision:changed.rows[0].summary_revision});
+      }
       if(item&&item.id!==climbId)await this.recompute(client,item.id);
       return;
     }
     const scale=gradeScaleOf(item.details.gradeSystem,item.kind),official=officialGrade(item),officialRank=scale&&official?gradeRank(official,scale):null;
     const keys=await this.keys(client,climbId);
+    await recomputeQuality(client,climbId,keys);
     const reset=(await client.query(`SELECT max(effective_on) d FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action='RESET'`,[keys])).rows[0]?.d??null;
     const control=(await client.query(`SELECT action,grade FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action IN('LOCK','UNLOCK') ORDER BY created_at DESC,id DESC LIMIT 1`,[keys])).rows[0];
     // One vote per climber: their most recent eligible ascent.
@@ -246,12 +278,18 @@ export class LogbookService{
       pendingSince:previousRow?.pending_since?new Date(previousRow.pending_since):null,pendingVotes:previousRow?.pending_votes??null};
     const next=nextConsensusState({votes:ranks,officialRank,locked:control?.action==='LOCK',lockedRank:toRank(control?.grade),previous,now:this.now()});
     const grade=next.source==='OFFICIAL'?official:next.source==='LOCKED'?(control?.grade??official):next.displayedRank===null?null:values[next.displayedRank]??null;
-    await client.query(`INSERT INTO community.displayed_grades(climb_id,scale,grade,source,official_grade,vote_count,distribution,feel,tags,pending_grade,pending_since,pending_votes,updated_at)
+    const changed=await client.query(`INSERT INTO community.displayed_grades(climb_id,scale,grade,source,official_grade,vote_count,distribution,feel,tags,pending_grade,pending_since,pending_votes,updated_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp()) ON CONFLICT(climb_id) DO UPDATE SET scale=EXCLUDED.scale,grade=EXCLUDED.grade,source=EXCLUDED.source,
       official_grade=EXCLUDED.official_grade,vote_count=EXCLUDED.vote_count,distribution=EXCLUDED.distribution,feel=EXCLUDED.feel,tags=EXCLUDED.tags,
-      pending_grade=EXCLUDED.pending_grade,pending_since=EXCLUDED.pending_since,pending_votes=EXCLUDED.pending_votes,updated_at=clock_timestamp()`,
+      pending_grade=EXCLUDED.pending_grade,pending_since=EXCLUDED.pending_since,pending_votes=EXCLUDED.pending_votes,updated_at=clock_timestamp(),summary_revision=displayed_grades.summary_revision+1
+      WHERE (displayed_grades.scale,displayed_grades.grade,displayed_grades.source,displayed_grades.official_grade,displayed_grades.vote_count,
+        displayed_grades.distribution,displayed_grades.feel,displayed_grades.tags,displayed_grades.pending_grade,displayed_grades.pending_since,displayed_grades.pending_votes)
+      IS DISTINCT FROM (EXCLUDED.scale,EXCLUDED.grade,EXCLUDED.source,EXCLUDED.official_grade,EXCLUDED.vote_count,EXCLUDED.distribution,
+        EXCLUDED.feel,EXCLUDED.tags,EXCLUDED.pending_grade,EXCLUDED.pending_since,EXCLUDED.pending_votes) RETURNING summary_revision::text`,
       [climbId,scale,grade,next.source,official,votes.filter(v=>v.suggested_grade||v.grade_feel).length,distribution,feel,tags,
         next.pendingRank===null?null:values[next.pendingRank],next.pendingSince,next.pendingVotes]);
+    if(changed.rowCount&&(previousRow||ranks.length||Object.keys(feel).length||Object.keys(tags).length||control))
+      await appendCommunityEvent(client,{type:'climb.grade.changed',subjectId:climbId,climbId,revision:changed.rows[0].summary_revision});
     const before=previousRow?.grade??official??null,beforeSource=previousRow?.source??(official?'OFFICIAL':'NONE');
     if(before!==grade||beforeSource!==next.source){
       const reason=next.source==='LOCKED'?'LOCK':beforeSource==='LOCKED'?'UNLOCK':next.source==='CONSENSUS'?'CONSENSUS':previousRow&&previousRow.official_grade!==official?'OFFICIAL_CHANGED':reset?'RESET':'FALLBACK';
@@ -269,7 +307,7 @@ export class LogbookService{
     const due=(await this.pool.query(`SELECT climb_id FROM community.displayed_grades WHERE pending_grade IS NOT NULL
       UNION SELECT DISTINCT e.climb_id FROM community.logbook_entries e WHERE e.deleted_at IS NULL AND e.kind='ASCENT'
         AND NOT EXISTS(SELECT 1 FROM community.displayed_grades g WHERE g.climb_id=e.climb_id)
-      UNION SELECT g.climb_id FROM community.displayed_grades g WHERE g.updated_at<clock_timestamp()-interval '1 day' LIMIT 500`)).rows;
+      ${this.climbing?'':"UNION SELECT g.climb_id FROM community.displayed_grades g WHERE g.updated_at<clock_timestamp()-interval '1 day'"} LIMIT 500`)).rows;
     for(const {climb_id} of due)await this.tx(async c=>this.recompute(c,await this.canonicalOf(c,climb_id)));
     return due.length;
   }
@@ -388,6 +426,7 @@ export class LogbookService{
     return rows.length;
   }
   async retention(){
+    await this.tx(retainCommunityEvents);
     const result=(await this.pool.query('SELECT community.reconcile_retention() r')).rows[0].r as {entries:number;unreferencedMedia:string[]};
     // Quarantine has elapsed and the audit event is recorded; a failed delete is retried by media reconciliation.
     for(const sha of result.unreferencedMedia)await this.media?.remove(sha).catch(()=>undefined);
