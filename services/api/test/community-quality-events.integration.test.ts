@@ -77,6 +77,31 @@ suite('quality and the transactional consumer interface',()=>{
       expect((await pool.query('SELECT revision::text FROM community.outbox WHERE sequence>$1',[before])).rows).toEqual([{revision:'2'}]);
     }finally{await a.query('ROLLBACK');await b.query('ROLLBACK');a.release();b.release();}
   });
+  it('rolls the entry, opinion and event back together when recomputation fails',async()=>{
+    const id=climb(),entryId=randomUUID(),before=await head();
+    const failure=vi.spyOn(logbook,'recompute').mockRejectedValueOnce(new Error('Synthetic recomputation failure'));
+    try{await expect(logbook.putEntry(entryId,body(id,3),auth())).rejects.toThrow('Synthetic recomputation failure');}
+    finally{failure.mockRestore();}
+    expect(await head()).toBe(before);
+    expect((await pool.query('SELECT 1 FROM community.logbook_entries WHERE id=$1',[entryId])).rowCount).toBe(0);
+    expect((await pool.query('SELECT 1 FROM community.quality_opinions WHERE entry_id=$1',[entryId])).rowCount).toBe(0);
+  });
+  it('replays changes made while a caller pages its baseline snapshot',async()=>{
+    const a=auth(),id=climb(),entryId=randomUUID();
+    await logbook.putEntry(entryId,body(id,1),a);
+    const baseline=await events.snapshot({kind:'LOGBOOK',limit:1},a);
+    expect(baseline.items).toEqual([expect.objectContaining({id:entryId,stars:1})]);
+    await logbook.deleteEntry(entryId,a);
+    const added=randomUUID();await logbook.putEntry(added,body(id,3),a);
+    await events.bootstrap('snapshot-race',{through:baseline.through},a);
+    const replay=await events.changes({consumer:'snapshot-race'},a);
+    expect(replay.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({type:'logbook.entry.deleted',subjectId:entryId}),
+      expect.objectContaining({type:'logbook.entry.created',subjectId:added}),
+    ]));
+    expect((await events.snapshot({kind:'LOGBOOK',through:baseline.through},a)).items)
+      .toEqual([expect.objectContaining({id:added,stars:3})]);
+  });
   it('retries with stable event IDs, keeps checkpoints independent, and restricts personal events to their owner',async()=>{
     const id=climb(),a=auth(),other=auth(),from=await head();
     for(const who of [a,other])await events.bootstrap('test',{through:from},who);

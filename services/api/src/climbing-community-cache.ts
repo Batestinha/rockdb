@@ -50,7 +50,9 @@ export class ClimbingCommunityCache{
   async poll(){const c=await this.pool.connect();try{
     await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
     if(!(await c.query("SELECT pg_try_advisory_xact_lock(hashtextextended('rockdb:climbing-cache',0)) locked")).rows[0].locked){await c.query('ROLLBACK');return false;}
-    const state=(await c.query('SELECT through::text FROM community.climbing_cache_state WHERE singleton FOR UPDATE')).rows[0];
+    // The replica advisory lock serializes pollers. Avoid a tuple write lock
+    // across the network read; applyCommunityReplica checks the cursor on write.
+    const state=(await c.query('SELECT through::text FROM community.climbing_cache_state WHERE singleton')).rows[0];
     const page=await this.client.communityReplica({after:state.through,limit:100});
     await applyCommunityReplica(c,state.through,page);await c.query('COMMIT');return page.hasMore;
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}

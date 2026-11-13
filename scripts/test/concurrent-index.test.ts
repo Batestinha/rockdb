@@ -15,4 +15,9 @@ describe('concurrent index migrations',()=>{
     query.mockReset().mockResolvedValue({rows:[{expected_table:false,constraint_owned:false}]});
     await expect(applyConcurrentIndex({query} as never,sql)).rejects.toThrow('another object');expect(query).toHaveBeenCalledTimes(1);
   });
+  it('keeps a completed PostgreSQL index when only its migration receipt is missing',async()=>{
+    const query=vi.fn().mockResolvedValue({rows:[{expected_table:true,constraint_owned:false,indisvalid:true,
+      definition:'CREATE INDEX example ON community.outbox USING btree (owner_id, sequence) WHERE (owner_id IS NOT NULL)'}]});
+    await applyConcurrentIndex({query} as never,sql);expect(query).toHaveBeenCalledTimes(1);
+  });
 });
