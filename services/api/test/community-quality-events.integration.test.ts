@@ -108,6 +108,8 @@ suite('quality and the transactional consumer interface',()=>{
     for(const who of [a,other])await events.bootstrap('test',{through:from},who);
     await events.bootstrap('second',{through:from},a);
     const entryId=randomUUID();await logbook.putEntry(entryId,body(id,2,{visibility:'PRIVATE'}),a);
+    expect(await logbook.getOwnEntry(entryId,a)).toMatchObject({id:entryId,stars:2});
+    await expect(logbook.getOwnEntry(entryId,other)).rejects.toMatchObject({statusCode:404});
     const first=await events.changes({consumer:'test'},a),again=await events.changes({consumer:'test'},a);
     expect(again.events.map(e=>e.id)).toEqual(first.events.map(e=>e.id));
     expect(first.events.some(e=>e.subjectId===entryId&&e.type==='logbook.entry.created')).toBe(true);
@@ -117,6 +119,7 @@ suite('quality and the transactional consumer interface',()=>{
     expect((await events.changes({consumer:'second'},a)).events.map(e=>e.id)).toEqual(first.events.map(e=>e.id));
     await expect(events.acknowledge('second',{through:String(BigInt(await head())+1n)},a)).rejects.toMatchObject({statusCode:400});
     await logbook.deleteEntry(entryId,a);
+    await expect(logbook.getOwnEntry(entryId,a)).rejects.toMatchObject({statusCode:404});
     expect((await events.changes({consumer:'test'},a)).events).toEqual(expect.arrayContaining([expect.objectContaining({type:'logbook.entry.deleted',subjectId:entryId,revision:'2'})]));
     expect((await events.snapshot({kind:'LOGBOOK'},a)).items).toEqual([]);
   });

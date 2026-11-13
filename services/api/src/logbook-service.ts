@@ -188,6 +188,11 @@ export class LogbookService{
       [ids,auth.actor.topomareUserId])).rows.map(r=>r.id as string);
     return this.entriesByIds(own,auth);
   }
+  async getOwnEntry(id:string,auth:CatalogAuthorization){
+    const [entry]=await this.ownCommunityEntries([Uuid.parse(id)],auth);
+    if(!entry)throw new ProjectionError('entry_unavailable',404);
+    return entry;
+  }
   async communityState(climbId:string,auth:CatalogAuthorization){
     const item=await this.climb(this.pool,climbId,auth);
     const characteristics=Array.isArray(item.details.characteristics)?item.details.characteristics as {key:string;value:unknown}[]:[];

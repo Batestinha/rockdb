@@ -133,6 +133,9 @@ checkpoints within the caller's opaque account, never another account's authorit
 `GET /v1/community/state?id=...` supplies the current authorized grade, community
 quality, authored quality and provenance. Events are invalidations; re-read current
 state before acting rather than interpreting an old event as current permission.
+`GET /v1/logbook/entries/:id` reads the caller's current entry directly; deleted
+entries and another caller's entries both return 404. Consumers can therefore
+resolve a personal event without scanning an entire historical logbook.
 The feed includes entry created/updated/deleted, grade changed, quality changed,
 and owner-source changed. It carries no notes, media, individual grade votes or
 rating history. Personal events and logbook snapshots are restricted to the
@@ -159,6 +162,9 @@ then emits any derived grade/quality change in its own transaction.
 
 Deploy the additive owner V2 endpoint and shared package first (V1 remains
 compatible), then Platform's route catalogue, migrations 053–055 and RockDB API/web.
+For the first migration, quiesce RockDB writes from the start of migration 053
+until the new API is active: the previous API does not maintain opinions or emit
+events, so writes during the backfill/activation gap would otherwise be missed.
 The two secondary indexes use explicit, single-statement concurrent migrations;
 failed index builds can be retried without rewriting applied migrations.
 Migration 053 resets only the disposable community replica cursor to bootstrap

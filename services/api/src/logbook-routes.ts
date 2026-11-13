@@ -23,6 +23,7 @@ export function registerLogbookRoutes(server:FastifyInstance,service:LogbookServ
 
   // Personal logbook
   server.get('/v1/logbook/entries',async(r,p)=>service.listMine(await view(r,p),r.query));
+  server.get('/v1/logbook/entries/:id',async(r,p)=>service.getOwnEntry(id(r),await view(r,p)));
   server.put('/v1/logbook/entries/:id',async(r,p)=>service.putEntry(id(r),r.body,await view(r,p)));
   server.delete('/v1/logbook/entries/:id',async(r,p)=>service.deleteEntry(id(r),await view(r,p)));
 
