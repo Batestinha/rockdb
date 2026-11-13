@@ -119,12 +119,12 @@ describe('source maps as the owner\'s CATALOG media',()=>{
     const again=(await service.snapshot('44444444-4444-4444-8444-444444444444',place,now+5000))!;
     expect(canonicalValue(again.content)).toBe(canonicalValue(proof.content));
     expect(await service.snapshot('55555555-5555-4555-8555-555555555555','unknown:place',now)).toBeUndefined();
-    // On a sector these references pass the owner's record rules (schema 14).
-    const record={id:'66666666-6666-4666-8666-666666666666',revision:1,kind:'SECTOR',name:'Sector',description:'',parentId:null,visibility:'MEMBERS',
+    // On a public sector these references pass the owner's current record rules.
+    const record={id:'66666666-6666-4666-8666-666666666666',revision:1,kind:'SECTOR',name:'Sector',description:'',parentId:null,visibility:'PUBLIC',
       stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
       sources:[],characteristics:[],media:proof.content.media,establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
     const parsed=ClimbingRecordSchema.safeParse(record);
-    expect(parsed.success?[]:parsed.error.issues.map(issue=>issue.message).filter(message=>/map|figure|page|catalog/iu.test(message))).toEqual([]);
+    expect(parsed.success).toBe(true);
     const boulder=ClimbingRecordSchema.safeParse({...record,kind:'BOULDER'});
     expect(boulder.success?[]:boulder.error.issues.map(issue=>issue.message)).toContain('A guide map belongs to an area or a sector');
     expect(MediaSnapshotContentSchema.safeParse({...proof.content,provider:'ROCKDEV'}).success).toBe(false);

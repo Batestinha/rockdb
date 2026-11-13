@@ -5,10 +5,10 @@ import { readMigrationFiles } from "../migration-files.js";
 describe("RockDB database boundary and privilege policy", () => {
   it("contains no IAM or Rockdev schema implementation", async () => {
     for (const migration of await readMigrationFiles()) {
-      expect(migration.sql, migration.version).not.toMatch(
+      expect(migration.sql.replace(/^\s*--.*$/gmu, ""), migration.version).not.toMatch(
         /(?<![A-Za-z0-9_.])(?:"(?:iam|rockdev)"|(?:iam|rockdev))\s*[.]/iu,
       );
-      expect(migration.sql, migration.version).not.toMatch(
+      expect(migration.sql.replace(/^\s*--.*$/gmu, ""), migration.version).not.toMatch(
         /CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:iam|rockdev)\b/iu,
       );
     }

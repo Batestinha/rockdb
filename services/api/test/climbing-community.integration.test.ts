@@ -16,7 +16,7 @@ suite('community records use canonical climbing identities',()=>{
   const id=randomUUID(),owner=randomUUID(),alias='saved-climb:'+randomUUID(),entryId=randomUUID();
   const auth:CatalogAuthorization={actor:{topomareUserId:owner,displayName:'Fixture climber',credentialKind:'BROWSER_SESSION',
     providerDecisionId:randomUUID(),providerDecisionSha256:'b'.repeat(64)},catalogVisibilities:['MEMBERS'],climbingCredential:'synthetic_human'};
-  const record=ClimbingRecordSchema.parse({id,revision:1,kind:'PROBLEM',name:'Canonical climb',parentId:null,description:'',visibility:'MEMBERS',
+  const record=ClimbingRecordSchema.parse({id,revision:1,kind:'PROBLEM',name:'Canonical climb',parentId:null,description:'',visibility:'PUBLIC',
     stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:{system:'FONT',value:'6A'},sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
   let listed=true;
