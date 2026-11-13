@@ -4,7 +4,7 @@ import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administ
 import {getPreferences} from './workspace-preferences.js';
 import {hierarchyPlaces} from './explorer-hierarchy.js';
 import {hierarchyContext,containerFootprintStyle} from '@topomare/rockexplorer/map/container-footprints';
-import {containerSelection} from '@topomare/rockexplorer/map/selection-camera';
+import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useContainerColors} from './use-container-colors.js';
 import type {ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
 import {catalogAccess} from './catalog-access.js';
@@ -115,7 +115,7 @@ export function ExplorerMap({routeRequest,onNavigating,highlightedPlaceGeometry,
     const data=place.kind==='SECTOR'?catalogAccess(accessRecords,{id:selected.id,kind:'SECTOR'}):undefined;
     // Frame the sector and its parkings plus where each approach starts, not the whole lines: a long winding
     // trail pushed the frame far out (user 2026-11-10; same shape as rockexplorer accessFramePoints).
-    return containerSelection(place,data?[...data.parkings.map(p=>p.coordinate),...data.lines.flatMap(l=>l.coordinates.length?[l.coordinates[0]!]:[])]:[]);
+    return placeSelection(place,data?[...data.parkings.map(p=>p.coordinate),...data.lines.flatMap(l=>l.coordinates.length?[l.coordinates[0]!]:[])]:[]);
   },[selected,accessRecords]);
   const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,undefined,containerContext.accessSectorIds,containerContext.parkingPlaceIds);
     return {parkings:appearance.parking===false?[]:data.parkings,lines:appearance.access?data.lines:[]};
