@@ -69,7 +69,7 @@ describe("RockDB catalog proposal contracts", () => {
     expect(CatalogProposalEnvelopeV2Schema.safeParse(basePlaceProposal()).success).toBe(false);
   });
 
-  it("preserves unnamed Rockingest climbs without admitting blank Rockdev names", () => {
+  it("preserves unnamed RockIngest climbs without admitting blank Rockdev names", () => {
     const base = { ...basePlaceProposal(), schemaVersion: 2, contract: CATALOG_PROPOSAL_V2_CONTRACT };
     const route = { entityKind: "ROUTE", localRef: `cluster:${ENTITY_ID}`, routeType: "SPORT",
       place: { kind: "CATALOG", catalogEntityId: PROPOSAL_ID, catalogVersion: 4 }, name: "", visibility: "MEMBERS" };

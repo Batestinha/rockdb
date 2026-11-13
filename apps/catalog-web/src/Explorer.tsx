@@ -41,7 +41,7 @@ function appendClimbingFilters(query:URLSearchParams,state:State){for(const [key
 const ropedDetailKeys=new Set(['roped','route','pitch','cliff','gradeConversion','protectionStyle','pitchCount','pitchSequenceComplete','lengthMetres','gradeDerived','lengthDerived']);
 const itemGradeRank=(item:ExplorerItemV1)=>['ROUTE','PITCH'].includes(item.kind)?frenchRouteRank(String(item.details.gradeValue??''))??Infinity:fontGradeRank(item.details.gradeValue??item.details.grade)??Infinity;
 const GRADE_DETAIL_KEYS=new Set(['grade','gradeValue','officialGradeValue','gradeSource','communityVotes']);
-const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':source==='CLIMBING_INGEST'?'Rockingest':'Rockexplorer';
+const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':source==='CLIMBING_INGEST'?'RockIngest':'Rockexplorer';
 // Scouted is retired (user, 2026-11-12): a legacy record reads as Potential.
 const stages={POTENTIAL_UNVISITED:'Potential',SCOUTED:'Potential',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development',BUSTED:'Not suitable',ARCHIVED:'Archived'} as const;
 /** Rockdev publishes explicitly approved places at any active stage; show the stage rather than assuming one. */
@@ -225,7 +225,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <Select style={{width:'100%'}} aria-label={t('Content type')} value={state.kind} onChange={kind=>patch({kind,discipline:'',protectionStyle:'',minimumGrade:'',maximumGrade:'',minimumPitches:'',maximumPitches:'',facilityClimbing:'',facilityBoard:'',parent:'',mode:'FLAT'})} options={['','REGION','AREA','SECTOR','BOULDER','PROBLEM','CLIFF','CLIMBING_FACILITY','ROUTE','PITCH','PARKING','APPROACH'].map(value=>({value,label:value?t(value==='CLIMBING_FACILITY'?'Climbing Gym':value.charAt(0)+value.slice(1).toLowerCase()):t('All types')}))}/>
         {state.kind==='CLIMBING_FACILITY'?<><Select style={{width:'100%'}} aria-label={t('Gym climbing')} value={state.facilityClimbing} onChange={facilityClimbing=>patch({facilityClimbing})} options={Object.entries({'':'All gym climbing',BOULDERING:'Bouldering',ROPED:'Roped climbing',BOTH:'Both bouldering and ropes',BOARDS:'Boards'}).map(([value,label])=>({value,label:t(label)}))}/>
         <Select style={{width:'100%'}} aria-label={t('Training boards')} value={state.facilityBoard} onChange={facilityBoard=>patch({facilityBoard})} options={[{value:'',label:t('All boards')},...Object.entries(facilityBoardLabels).map(([value,label])=>({value,label:t(label)}))]}/></>:null}
-        <Select style={{width:'100%'}} aria-label={t('Source')} value={state.source} onChange={source=>patch({source})} options={[{value:'',label:t('All sources')},{value:'ROCKDEV',label:'Rockdev'},{value:'CLIMBING_INGEST',label:'Rockingest'},{value:'ROCKEXPLORER',label:'Rockexplorer'}]}/>
+        <Select style={{width:'100%'}} aria-label={t('Source')} value={state.source} onChange={source=>patch({source})} options={[{value:'',label:t('All sources')},{value:'ROCKDEV',label:'Rockdev'},{value:'CLIMBING_INGEST',label:'RockIngest'},{value:'ROCKEXPLORER',label:'Rockexplorer'}]}/>
       </Space>
     </Drawer>
     <WorkspacePanel title={t('Search results')} open={searchOpen&&state.view==='map'} onClose={()=>setSearchOpen(false)}>

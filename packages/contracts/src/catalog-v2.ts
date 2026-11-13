@@ -102,7 +102,7 @@ export const CatalogProposalEnvelopeV2Schema = z.object({ schemaVersion: z.liter
   if (envelope.sourceSystem === "CLIMBING_INGEST") {
     if (envelope.changes.length > 1 && envelope.changes.some(change =>
       !["PLACE", "PROBLEM", "ROUTE", "PITCH"].includes(change.entityKind)))
-      issue("Rockingest source evidence families require a single reviewed subject", ["changes"]);
+      issue("RockIngest source evidence families require a single reviewed subject", ["changes"]);
     envelope.changes.forEach((change, index) => {
       if (["PLACE", "PROBLEM", "ROUTE", "PITCH"].includes(change.entityKind)
         && !((change.localRef.startsWith("cluster:") || change.localRef.startsWith("fact:"))
@@ -115,7 +115,7 @@ export const CatalogProposalEnvelopeV2Schema = z.object({ schemaVersion: z.liter
   envelope.changes.forEach((change, index) => {
     if ((change.entityKind === "PROBLEM" || change.entityKind === "ROUTE")
       && change.name === "" && envelope.sourceSystem !== "CLIMBING_INGEST")
-      issue("unnamed climbs require Rockingest source evidence", ["changes", index, "name"]);
+      issue("unnamed climbs require RockIngest source evidence", ["changes", index, "name"]);
     if ((change.targetCatalogEntityId === undefined) !== (change.baseCatalogVersion === undefined)) {
       issue("catalog target and base version must be supplied together", ["changes", index]);
     }
@@ -136,7 +136,7 @@ export const CatalogProposalEnvelopeV2Schema = z.object({ schemaVersion: z.liter
       }
     }
     if ("review" in change) {
-      if (envelope.sourceSystem !== "CLIMBING_INGEST") issue("source evidence families require Rockingest provenance", ["changes", index]);
+      if (envelope.sourceSystem !== "CLIMBING_INGEST") issue("source evidence families require RockIngest provenance", ["changes", index]);
       if (change.review.reviewerId !== envelope.submittedByUserId) issue("submission identity must match the exact interpretation Final Stamp reviewer", ["changes", index, "review"]);
       if (change.localRef !== `subject:${change.review.subjectId}`) issue("source evidence subjects require their stable subject UUID reference", ["changes", index, "localRef"]);
       if ("raster" in change && !change.review.dependencies.some(item => item.stampId === change.raster.assetStampId)) {

@@ -244,7 +244,7 @@ export const CatalogClimbingIngestIntakeV1Schema = CatalogProposalEnvelopeV1Sche
       !change || !["PLACE", "PROBLEM"].includes(change.entityKind) ||
       (change.entityKind === "PLACE" && change.parent?.kind === "SOURCE") ||
       (change.entityKind === "PROBLEM" && change.boulder.kind === "SOURCE")) {
-    context.addIssue({ code: "custom", message: "V1 intake supports one Rockingest place/problem with explicit Catalog references" });
+    context.addIssue({ code: "custom", message: "V1 intake supports one RockIngest place/problem with explicit Catalog references" });
   }
 });
 
@@ -383,7 +383,7 @@ export const CatalogMediaCopyRequestV1Schema = z
         (request.source.objectKey !== `source-assets/${request.source.assetId}/${request.source.sha256}` ||
          request.source.width * request.source.height > 25_000_000 ||
          request.topoLocalRef !== `subject:${request.source.subjectId}`)) {
-      context.addIssue({ code: "custom", path: ["source"], message: "Rockingest copy request must bind one exact source raster and subject" });
+      context.addIssue({ code: "custom", path: ["source"], message: "RockIngest copy request must bind one exact source raster and subject" });
     }
     if (
       ["DRAWPILE_TOPO_PNG", "DRAWPILE_REVISION_PNG"].includes(request.source.kind) &&

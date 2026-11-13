@@ -38,7 +38,7 @@ export function ApprovedSources({onProposal}:{onProposal:(id:string)=>void}){
     sort:'SUBMITTED',direction:'DESC',limit:25,offset:0});setProposals(page.proposals.map(p=>({value:p.id,label:p.title})));}
     catch(e){setError(e instanceof Error?e.message:String(e));}};
   return <Card title={t("Approved source facts")}>
-    <Typography.Paragraph type="secondary">{t("Rockingest delivers the exact facts approved by a human, with their original evidence and approval history. Catalog curators decide how those facts enter publication proposals.")}</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">{t("RockIngest delivers the exact facts approved by a human, with their original evidence and approval history. Catalog curators decide how those facts enter publication proposals.")}</Typography.Paragraph>
     {error&&<Alert type="error" showIcon message={error}/>}
     {!id?<><Input.Search aria-label={t("Search approved source facts")} placeholder={t("Search facts or source quotations")} allowClear onSearch={q=>{setQuery(q);setOffset(0);}}/>
       <List dataSource={page?.items??[]} locale={{emptyText:t("No approved sources match your access and search.")}}

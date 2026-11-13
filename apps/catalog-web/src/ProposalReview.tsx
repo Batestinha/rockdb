@@ -815,7 +815,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
 
       <Card className="catalog-review-section" title={t("Proposed changes ({0})", detail.envelope.changes.length)}>
         {sourceChanges.length ? <Space direction="vertical" size="large" style={{ width: "100%" }}>
-          <Alert type="info" showIcon message={t("Reviewed Rockingest source evidence")} description={t("Publication rechecks the exact source revision, dependencies and human Final Stamp. Catalog copies and verifies the source image through its dedicated media service.")} />
+          <Alert type="info" showIcon message={t("Reviewed RockIngest source evidence")} description={t("Publication rechecks the exact source revision, dependencies and human Final Stamp. Catalog copies and verifies the source image through its dedicated media service.")} />
           {actionable ? <Button loading={importingMedia} onClick={async () => {
             setImportingMedia(true); setError(undefined);
             try {

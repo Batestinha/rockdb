@@ -12,7 +12,7 @@ const envelope={schemaVersion:2,contract:CATALOG_PROPOSAL_V2_CONTRACT,sourceSyst
     {localRef:`fact:${crag}`,entityKind:"PLACE",placeKind:"CRAG",name:"Cliff",aliases:[],visibility:"MEMBERS",
       parent:{kind:"SOURCE",localRef:`fact:${area}`}}]};
 
-describe("Rockingest complete fact group",()=>{
+describe("RockIngest complete fact group",()=>{
   it("accepts a jointly reviewed source parent chain",()=>{
     expect(CatalogProposalEnvelopeV2Schema.safeParse(envelope).success).toBe(true);
   });

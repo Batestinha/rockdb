@@ -25,7 +25,7 @@ export const RockingestCatalogEvidenceResponseV1Schema = z.object({
 }).strict().superRefine((value, context) => {
   if (Date.parse(value.expiresAt) <= Date.parse(value.generatedAt) ||
       Date.parse(value.expiresAt) - Date.parse(value.generatedAt) > 300_000) {
-    context.addIssue({ code: "custom", message: "Rockingest evidence must have a bounded, positive lifetime" });
+    context.addIssue({ code: "custom", message: "RockIngest evidence must have a bounded, positive lifetime" });
   }
   const source = value.rasterSource;
   if (value.localRef !== `subject:${value.review.subjectId}` || (source && (
@@ -34,7 +34,7 @@ export const RockingestCatalogEvidenceResponseV1Schema = z.object({
       source.sealedEvidenceSha256 !== value.sealedEvidenceSha256 ||
       source.proposalPayloadSha256 !== value.proposalPayloadSha256 ||
       source.objectKey !== `source-assets/${source.assetId}/${source.sha256}`))) {
-    context.addIssue({ code: "custom", message: "Rockingest provider evidence must bind its exact sealed subject and source" });
+    context.addIssue({ code: "custom", message: "RockIngest provider evidence must bind its exact sealed subject and source" });
   }
 });
 export type RockingestCatalogEvidenceResponseV1 = z.infer<typeof RockingestCatalogEvidenceResponseV1Schema>;
@@ -43,7 +43,7 @@ export const RockingestCatalogSourceRequestV1Schema = z.object({
   schemaVersion: z.literal(1), contract: z.literal(ROCKINGEST_CATALOG_SOURCE_CONTRACT),
   copyRequest: CatalogMediaCopyRequestV1Schema,
 }).strict().refine(value => value.copyRequest.source.kind === "ROCKINGEST_RASTER", {
-  message: "Rockingest provider serves only Rockingest source rasters",
+  message: "RockIngest provider serves only RockIngest source rasters",
 });
 export const RockingestCatalogSourceReceiptV1Schema = z.object({
   schemaVersion: z.literal(1), contract: z.literal(ROCKINGEST_CATALOG_SOURCE_CONTRACT),
