@@ -19,13 +19,18 @@ export async function climbingKeys(db:Pick<PoolClient,'query'>,id:string){
   return [...new Set<string>([id,...row?.aliases??[]])];
 }
 export async function applyCommunityReplica(c:PoolClient,after:string,raw:ClimbingReplica|CommunityReplicaV2){
-  const page='schemaVersion' in raw?CommunityReplicaV2Schema.parse(raw):ClimbingReplicaSchema.parse(raw);
+  const version='schemaVersion' in raw?2:1;
+  let value:unknown=raw;
+  if(version===1){
+    const legacy=ClimbingReplicaSchema.parse(raw);
+    if(legacy.consumer!=='rockdb-community')throw Error('Invalid climbing community page');
+    value={...legacy,schemaVersion:2,entries:legacy.entries.map(entry=>({...entry,quality:null,sources:[]}))};
+  }
+  const page=CommunityReplicaV2Schema.parse(value);
   if(page.consumer!=='rockdb-community'||BigInt(page.through)<BigInt(after)||page.hasMore&&page.through===after)
     throw Error('Invalid climbing community page');
   await lockCommunityEvents(c);
-  const version='schemaVersion' in page?2:1;
-  const entries='schemaVersion' in page?page.entries:page.entries.map(entry=>({...entry,quality:null,sources:[]}));
-  for(const entry of entries){
+  for(const entry of page.entries){
     const result=await c.query(`INSERT INTO community.climbing_cache(id,revision,available,aliases,kind,grade,quality,quality_sources,replica_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
       ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,available=excluded.available,aliases=excluded.aliases,kind=excluded.kind,
         grade=excluded.grade,quality=excluded.quality,quality_sources=excluded.quality_sources,replica_version=excluded.replica_version,updated_at=clock_timestamp()
