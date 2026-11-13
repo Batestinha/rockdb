@@ -234,7 +234,7 @@ export function createServer(input: {
   const reviewedFacts=new ReviewedFactLedger(input.readPool);
   if(input.reviewedDelivery){
     const service=new ReviewedFactDeliveryService(input.writePool,input.reviewedDelivery.verifier);
-    server.post('/v1/catalog/reviewed-deliveries',{bodyLimit:2_097_152},async(request,reply)=>{
+    server.post('/v1/catalog/reviewed-deliveries',{bodyLimit:8*1024*1024},async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.reviewedDelivery!.token))
         return reply.code(401).send({error:'service_authentication_required'});
@@ -275,14 +275,16 @@ export function createServer(input: {
       try{const result=await input.climbingSourceTransport.correctedPositions(sourceId);return reply.code(result.status).send(result.body);}
       catch{return ownerPending(reply);}
     });
-    server.post('/v2/catalog/system-deliveries',async(request,reply)=>{
+    // Match the owner's bounded source intake; 500 cited facts can exceed the
+    // ordinary 2 MiB command limit. The exact sealed envelope stays unchanged.
+    server.post('/v2/catalog/system-deliveries',{bodyLimit:8*1024*1024},async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
       if(input.climbing)return forwardSource('rockingest','/v2/catalog/system-deliveries',request.body,reply);
       return systemDelivery.receive(request.body);
     });
-    server.post('/v2/catalog/approved-deliveries',async(request,reply)=>{
+    server.post('/v2/catalog/approved-deliveries',{bodyLimit:8*1024*1024},async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
@@ -450,6 +452,7 @@ export function createServer(input: {
   });
 
   server.setErrorHandler((error, _request, reply) => {
+    if((error as {code?:string}).code==='FST_ERR_CTP_BODY_TOO_LARGE')return reply.code(413).send({error:'request_body_too_large'});
     if(error instanceof ProjectionError){
       if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','1');
       return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});
