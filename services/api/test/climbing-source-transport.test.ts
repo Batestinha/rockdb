@@ -3,6 +3,15 @@ import {ClimbingSourceTransport} from '../src/climbing-source-transport.js';
 
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
 describe('source delivery forwarding',()=>{
+  it('passes raw geographic evidence through the existing producer connection without changing it',async()=>{
+    const payload={requestId:'22222222-2222-4222-8222-222222222222',point:[-8,40]},sourceId='33333333-3333-4333-8333-333333333333',body={contract:'rocksuite.approach-evidence.v1',proofSha256:'a'.repeat(64)};
+    const fetch=vi.fn(async()=>Response.json(body));vi.stubGlobal('fetch',fetch);
+    const result=await new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'}).approachEvidence(sourceId,payload);
+    expect(result).toEqual({status:200,body});
+    expect(fetch).toHaveBeenCalledWith(new URL(`https://owner.example/v1/climbing/sources/${sourceId}/approach-evidence`),expect.objectContaining({method:'POST',redirect:'error',body:JSON.stringify(payload),headers:{authorization:'Bearer ingest-token','content-type':'application/json'}}));
+    await expect(new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'}).approachEvidence(sourceId,{...payload,point:[Infinity,40]})).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it('fences Raw Fact delivery instead of forwarding it',async()=>{
     const transport=new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'});
     await expect(transport.deliver('rockingest','/v2/catalog/approved-deliveries',{})).rejects.toThrow();
