@@ -1,5 +1,6 @@
 import {ropedGuide} from './roped-guide.js';
 import {ClimbDetailsSchema} from '@topomare/rockexplorer/climbing/climb-details';
+import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {readFile} from 'node:fs/promises';
 import {PROJECT_GRADE_VALUE,gradeLower,isProjectGrade} from '@topomare/rockexplorer/climbing/grade-normalize';
@@ -89,7 +90,7 @@ export function guideMapPlans(manifest:CollectionEditionManifest,items:ExplorerI
   if(!Number.isFinite(west))return;
   if(east-west<.0008){east+=.0004;west-=.0004;}if(north-south<.0006){north+=.0003;south-=.0003;}
   plans.push({key,bounds:[west,south,east,north],footprints,lines,parkings:stops,markers});};
- const parkingFor=(approaches:ExplorerItemV1[],scope:ExplorerItemV1[])=>[...new Map([...scope.filter(i=>i.kind==='PARKING'),...approaches.flatMap(r=>{const id=typeof r.details.parkingId==='string'?`rockdev:${r.sourceId}:${r.details.parkingId}`:null,p=id?byId.get(id):undefined;return p?[p]:[];})].map(p=>[p.id,p])).values()];
+ const parkingFor=(approaches:ExplorerItemV1[],scope:ExplorerItemV1[])=>[...new Map([...scope.filter(i=>i.kind==='PARKING'),...approaches.flatMap(r=>{const ref=r.details.parkingId,id=typeof ref==='string'?(ref.includes(':')?ref:explorerReference(r,ref)):null,p=id?byId.get(id):undefined;return p?.kind==='PARKING'?[p]:[];})].map(p=>[p.id,p])).values()];
  for(const id of manifest.definition.places){const root=byId.get(id);if(!root||root.kind==='SECTOR')continue;const scope=index.scope([id]).items,within=sectors.filter(s=>scope.includes(s)),approaches=scope.filter(i=>i.kind==='APPROACH');
   plan('root:'+id,undefined,within.length?within:boulders.filter(b=>scope.includes(b)),approaches,parkingFor(approaches,scope));}
  for(const sector of sectors){const approaches=index.linkedApproaches(sector);plan('sector:'+sector.id,sector,boulders.filter(b=>index.ancestors(b).some(a=>a.id===sector.id)),approaches,parkingFor(approaches,index.scope([sector.id]).items));}

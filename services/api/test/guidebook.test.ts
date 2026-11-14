@@ -47,6 +47,20 @@ describe('frozen guidebook presentation',()=>{
   expect(sorted).toEqual(['III/IV','6A','6B/6C','7A','7C/8A','Proj','?','']);
   expect(guideGradeRank('6B/6C')).toBe(guideGradeRank('6B'));expect(guideGradeRank('Proj')).toBeLessThan(guideGradeRank('?'));
  });
+ it('includes canonical parking linked from outside the selected sector',()=>{
+  const canonical=(kind:string,name:string,parent:ExplorerItemV1|null,details:Record<string,unknown>={})=>{
+   const item=node(kind,name,parent,details);return {...item,id:item.subjectId,provenance:{owner:'ROCKEXPLORER'}};
+  };
+  const area=canonical('AREA','Coast',null),sector=canonical('SECTOR','Climbing sector',area),rock=canonical('BOULDER','Rock',sector),climb=canonical('PROBLEM','Climb',rock);
+  const parking=canonical('PARKING','Shared parking',area),approach=canonical('APPROACH','Way in',sector,{sectors:[sector.id],parkingId:parking.id});
+  parking.geometry={type:'Point',coordinates:[-9.1,38.1]};
+  approach.geometry={type:'LineString',coordinates:[[-9.1,38.1],[-9,38]]};
+  const items=[area,sector,rock,climb,parking,approach],definition={schemaVersion:1 as const,contract:'rockdb.collection.v1' as const,name:'Canonical access',places:[sector.id],filter:{type:'ALL' as const,children:[]}},index=new CollectionIndex(items),selection=index.evaluate(definition);
+  const manifest:CollectionEditionManifest={schemaVersion:1,contract:'rockdb.collection-edition.v1',id:randomUUID(),definition,createdAt:now,revision:'a'.repeat(64),chunks:[],itemCount:items.length,problemCount:selection.problemCount,matches:selection.matches,coverageParts:collectionCoverage(index,[sector.id]),media:[],byteSize:0};
+  const plan=guideMapPlans(manifest,items).find(p=>p.key==='sector:'+sector.id)!;
+  expect(plan.parkings).toEqual([{name:'Shared parking',coordinate:[-9.1,38.1]}]);
+  expect(plan.bounds[0]).toBe(-9.1);expect(plan.bounds[3]).toBe(38.1);
+ });
  it('names the PDF after the collection, format and edition date',()=>{
   const name=guidebookFilename('Praia da Califórnia - Test #1','A5','2026-11-01T13:16:23.002Z');
   expect(name).toBe('Praia da Califórnia - Test #1 · A5 · 2026-11-01.pdf');expect(guidebookFilename('a/b:c','A4',null)).toBe('a b c · A4.pdf');
