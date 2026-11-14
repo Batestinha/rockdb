@@ -186,7 +186,7 @@ describe('source map routes',()=>{
       expect(query).not.toHaveBeenCalled();
       const refused=await server.inject({method:'POST',url:'/v2/catalog/source-maps',headers:{authorization:'Bearer '+transport},
         payload:{...delivery(),maps:[{...delivery().maps[0]!,crop:null}]}});
-      expect(refused.statusCode).toBe(400);
+      expect(refused.statusCode).toBe(410);
     }finally{await server.close();}
   });
 });
@@ -212,16 +212,19 @@ describe('Rockdev reads of map bytes',()=>{
 });
 
 describe('RockDB\'s own reads of the maps it provides',()=>{
-  it('reads CATALOG media from its own store, never from Rockdev or the media copy service',async()=>{
+  it('reads CATALOG maps and climb photographs from its own store',async()=>{
     const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
     try{
       const assetId='55555555-5555-4555-8555-555555555555';
-      const query=vi.fn().mockResolvedValueOnce({rows:[{bytes:page,mime_type:'image/jpeg'}]}).mockResolvedValueOnce({rows:[]});
+      const query=vi.fn().mockResolvedValue({rows:[]}).mockResolvedValueOnce({rows:[{bytes:page,mime_type:'image/jpeg'}]});
       const provider=new ExplorerProvider('https://fixture.invalid','fixture',{origin:'https://media.invalid',token:'fixture'},{query} as never);
       const reference={provider:'CATALOG' as const,assetId,versionId:null,sha256:sha(page),byteSize:page.length,mimeType:'image/jpeg'};
       await expect(provider.coreMediaBytes(reference)).resolves.toEqual({bytes:page,type:'image/jpeg'});
       expect(query.mock.calls[0]![1]).toEqual([assetId,sha(page)]);
       await expect(provider.coreMediaBytes(reference)).rejects.toMatchObject({statusCode:404});
+      query.mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{bytes:page,mime_type:'image/jpeg'}]});
+      await expect(provider.coreMediaBytes(reference)).resolves.toEqual({bytes:page,type:'image/jpeg'});
+      expect(query.mock.calls.at(-1)![0]).toContain('catalog.climb_assets');
       expect(fetcher).not.toHaveBeenCalled();
     }finally{vi.unstubAllGlobals();}
   });

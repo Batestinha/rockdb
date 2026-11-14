@@ -13,7 +13,7 @@ import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplor
 import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {SourceMaps,sourceMapViews,VERY_ROUGH_NOTICE,veryRoughText,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {ClimbDeliveryDetails,SourceMaps,sourceMapViews,VERY_ROUGH_NOTICE,veryRoughText,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -173,7 +173,9 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const [panelStack,setPanelStack]=useState<PanelEntry[]>([]);
   const [closeInspectionRevision,setCloseInspectionRevision]=useState(0);
   const closeSelection=()=>{setCloseInspectionRevision(n=>n+1);setPanelStack([]);setSearchOpen(false);setInspectionOpen(false);patch({selected:''});};
+  const [selectionRevision,setSelectionRevision]=useState(0);
   const select=(id:string)=>{
+    setSelectionRevision(n=>n+1);
     setPanelStack(stack=>pushPanelSnapshot(stack,{id:state.selected,search:searchOpen,tab:placeTab,...(selected?.name?{name:selected.name}:{})},searchOpen?'search':state.selected||undefined,id));
     setSearchOpen(false);setInspectionOpen(false);patch({selected:id});
   };
@@ -208,7 +210,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
           {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>}
       </ListSurface>}
-      map={<><ExplorerMap routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
+      map={<><ExplorerMap routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} selectionId={state.selected} selectionRevision={selectionRevision} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<ExplorerPanelHost open={Boolean(selected||inspectionOpen||searchOpen&&state.view==='map')} onClose={closeSelection}/>} />
     {error?<Alert className="explorer-request-error" type="warning" message={error} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
@@ -241,6 +243,9 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(explorerReference(selected,id))}/></div></section>
         {/* The guide's own maps of this place only, not its sectors' (user, 2026-11-10). */}
         {['AREA','SECTOR'].includes(selected.kind)?<SourceMaps maps={sourceMapViews<ExplorerItemV1['media'][number]>(selected.media,m=>sourceMapUrl(m,offlineSnapshot))}/>:null}
+        <ClimbDeliveryDetails nameKnown={selected.details.nameKnown===true} name={selected.name} details={selected.details.climb} media={selected.media} sources={selected.provenance.sources} locationKnown={Boolean(selected.geometry&&!selected.details.sketch&&!selected.details.veryRough)}
+          lineKnown={selected.media.some(m=>presentationForMedia(m,(selected.details.topoPresentations as Record<string,unknown>|undefined)?.[m.id])?.routes.some(r=>r.problemId===selected.id))}
+          imageUrl={photo=>sourceMapUrl({status:'READY',sha256:photo.sha256},offlineSnapshot)}/>
         <FacilityDetails item={selected}/>
         <RopedDetails item={selected} related={related.items} onSelect={select}/>
         {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:selected.kind==='CLIMBING_FACILITY'?null:<ExplorerCharacteristics item={selected}/>}
@@ -248,7 +253,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         {selected.geometry&&selected.details.sketch===true?<Alert type="warning" message={selected.details.veryRough===true?veryRoughText(VERY_ROUGH_NOTICE,t):t('Drawn from the guide\'s sketch: the arrangement is as drawn, but the real position is not known.')}/>:null}
         {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
-        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&key!=='facility'&&!ropedDetailKeys.has(key)&&!(isClimb(selected)&&GRADE_DETAIL_KEYS.has(key))&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending|connectorRanges)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
+        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&key!=='facility'&&key!=='climb'&&key!=='nameKnown'&&!ropedDetailKeys.has(key)&&!(isClimb(selected)&&GRADE_DETAIL_KEYS.has(key))&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending|connectorRanges)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
 
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>

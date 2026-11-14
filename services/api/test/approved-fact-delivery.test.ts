@@ -21,7 +21,7 @@ describe('approved fact delivery protocol',()=>{
         expect(response.statusCode).toBe(410);expect(response.headers['retry-after']).toBeUndefined();
       }
       const response=await server.inject({method:'POST',url:'/v1/catalog/approved-deliveries',headers:{authorization:'Bearer '+token},payload:{}});
-      expect(response.statusCode).toBe(410);expect(response.json()).toMatchObject({deliveryPath:'/v2/catalog/approved-deliveries'});
+      expect(response.statusCode).toBe(410);expect(response.json()).toMatchObject({error:'raw_fact_delivery_retired'});
       expect(unreachable).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
