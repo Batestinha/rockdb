@@ -3,8 +3,10 @@
 RockSuite is the official collective name for Rockingest, Rockexplorer, RockDev
 and RockDB; no separate repository is added. Follow the accepted
 [climb delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md):
-Rockingest assembles raw facts into the shared climbing model, Rockexplorer
-validates and maintains the authoritative records, and RockDB presents them.
+Rockingest retains **Raw Facts** internally and assembles **RockSuite Records**
+in the **RockSuite Language**. It enforces the rules before delivering one
+**RockSuite Climb**; no Raw Fact delivery or downstream source repair is allowed.
+Rockexplorer checks and maintains authoritative records, and RockDB presents them.
 One climb is an import, including a genuinely incomplete named climb whose
 omissions are shown. Processing still owed is pending or failed work, not absent
 information. This direction requires a versioned runtime migration; the current
@@ -48,7 +50,8 @@ reads or writes another domain's database or object-storage namespace.
 ## Catalog and media safety
 
 - Legacy proposals remain immutable, versioned history. Rockingest owns source
-  capture and review; Rockexplorer owns delivered claims and their interpretation.
+  capture, review, interpretation and RockSuite Climb assembly. Rockexplorer owns
+  accepted RockSuite Records and retains their provenance and corrections.
   RockDB reads those owner records without another source-curation gate. Preserve
   source-scoped identities and conflicting claims; do not silently merge them.
 - Preserve source provenance, proposal payload hashes, publication receipts,

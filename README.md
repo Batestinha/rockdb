@@ -3,7 +3,9 @@
 RockDB is part of **RockSuite**, the collective name for Rockingest,
 Rockexplorer, RockDev and RockDB. RockSuite has no separate repository.
 The [RockSuite climbing model and delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
-defines producer-owned climb assembly and one-climb imports. Genuine omissions
+defines internal Raw Facts, the shared RockSuite Language and delivery of one
+assembled RockSuite Climb. Rockingest enforces the rules before delivery; RockDB
+does not receive Raw Facts or finish source assembly. Genuine omissions
 must be visible, and processing delays or failures must remain distinct. That
 delivery migration is not yet implemented.
 
