@@ -6,6 +6,7 @@ import {Alert,Button,Space,Tag,Typography} from 'antd';
 import {CharacteristicTags,ProblemDetails,AccessCard,AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
 import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {catalogRequest} from './catalog-request.js';
+import {loadSectorAccess} from './explorer-access-loader.js';
 import {GradeSourceTag} from './ClimbCommunity.js';
 import {t} from './i18n.js';
 export function ExplorerCharacteristics({item}:{item:ExplorerItemV1}){
@@ -14,8 +15,15 @@ export function ExplorerCharacteristics({item}:{item:ExplorerItemV1}){
    {parsed.success?<CharacteristicTags values={parsed.data}/>:<Alert type="warning" message={t('Characteristics are temporarily unavailable.')}/>}
  </section>;
 }
-export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readonly ExplorerItemV1[],hideEmptyBoulders=false){
+export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readonly ExplorerItemV1[],hideEmptyBoulders=false,loadAccess=false){
  const [owner,setOwner]=useState<string>(),[items,setItems]=useState<ExplorerItemV1[]>([]),[error,setError]=useState(false),[retry,setRetry]=useState(0),[total,setTotal]=useState(0),[page,setPage]=useState(0);
+ const [access,setAccess]=useState<{owner:string;items:ExplorerItemV1[];error:boolean}>();
+ const needsAccess=loadAccess&&item?.kind==='SECTOR'&&!offlineItems;
+ useEffect(()=>{if(!needsAccess||!item)return;const controller=new AbortController(),id=item.id;
+   void loadSectorAccess(id,controller.signal).then(items=>{if(!controller.signal.aborted)setAccess({owner:id,items,error:false});})
+     .catch(()=>{if(!controller.signal.aborted)setAccess({owner:id,items:[],error:true});});
+   return()=>controller.abort();
+ },[item?.id,needsAccess,retry]);
  useEffect(()=>{setPage(0);setItems([]);setTotal(0);},[item?.id,hideEmptyBoulders]);
  useEffect(()=>{const controller=new AbortController();setError(false);if(!item||['PARKING','APPROACH'].includes(item.kind)){setItems([]);setTotal(0);setOwner(item?.id);return;}
    const relatedId=['PROBLEM','PITCH'].includes(item.kind)?item.parentId??item.id:item.id;
@@ -25,7 +33,9 @@ export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readon
      if(!controller.signal.aborted){setOwner(item.id);setItems(current=>page?[...new Map([...current,...result.items].map(i=>[i.id,i])).values()]:result.items);setTotal(result.total);}
    }).catch(()=>{if(!controller.signal.aborted)setError(true);});return()=>controller.abort();
  },[item?.id,page,retry,offlineItems,hideEmptyBoulders]);
- return {items:owner===item?.id?items:[],total:owner===item?.id?total:0,error,more:()=>setPage(p=>p+1),retry:()=>setRetry(n=>n+1)};
+ const accessError=Boolean(needsAccess&&access&&access.owner===item?.id&&access.error);
+ const related=owner===item?.id?items:[],accessItems=loadAccess&&access&&access.owner===item?.id?access.items:[];
+ return {ready:owner===item?.id&&!error&&(!needsAccess||Boolean(access&&access.owner===item?.id&&!access.error)),items:[...new Map([...related,...accessItems].map(item=>[item.id,item])).values()],total:owner===item?.id?total:0,error:error||accessError,more:()=>setPage(p=>p+1),retry:()=>setRetry(n=>n+1)};
 }
 export function ExplorerRelated({item,showAccess,items,total,error,more,retry,onSelect,onRoute}:{item:ExplorerItemV1;showAccess:boolean;items:ExplorerItemV1[];total:number;error:boolean;more:()=>void;retry:()=>void;onSelect:(id:string)=>void;onRoute:(coordinate:[number,number])=>void}){
  const parkingFor=(record:ExplorerItemV1)=>typeof record.details.parkingId==='string'?explorerReference(record,record.details.parkingId):undefined;
