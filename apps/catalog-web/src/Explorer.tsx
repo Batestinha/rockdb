@@ -1,3 +1,4 @@
+import {DiscoveryProvenance} from '@topomare/rockexplorer';
 import {FacilityDetailsSchema,facilityBoardLabels,facilitySearchText,facilityStatusLabels} from '@topomare/rockexplorer/climbing/facility';
 import {FacilityDetails} from '@topomare/rockexplorer';
 import {RopedDetails} from '@topomare/rockexplorer';
@@ -239,6 +240,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       {selected?<PlaceDetailContent>
         <PlaceBreadcrumb ancestors={(selected.path??[]).filter(p=>p.id!==selected.id).map(p=>({placeId:p.id,name:p.name}))} current={selected.name} onSelect={select}/>
         {selected.kind!=='BOULDER'?<PlaceChildList children={related.items.filter(i=>i.parentId===selected.id).map(i=>({...i,placeId:i.id}))} onSelect={select} onHighlight={setHighlightedChild}/>:null}
+        <DiscoveryProvenance origins={selected.provenance.discoveryOrigins}/>
         <PlaceSections kind={selected.kind} active={placeTab} onChange={tab=>{setPlaceTab(tab);if(tab==='access'&&selected.kind==='SECTOR'){setAppearance(a=>({...a,parking:true,access:true}));setAccessCameraRequest({placeId:selected.id,key:crypto.randomUUID()});}}}/>
         {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind==='CLIMBING_FACILITY'?'Climbing Gym':selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag>{placeCredits(selected).map(credit=><Tag key={credit.label}>{credit.url?<a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle&&selected.kind!=='CLIMBING_FACILITY'?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
         {isClimb(selected)?<GradeSummary item={selected} community={community.data} onChanged={()=>{community.reload();setRefresh(n=>n+1);}}/>:null}

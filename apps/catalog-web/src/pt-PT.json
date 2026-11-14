@@ -182,7 +182,7 @@
   "Type at least 2 characters": "Escreva pelo menos 2 caracteres",
   "Historical proposal": "Proposta histórica",
   "This retained proposal is read-only. Submit any new changes from the source review.": "Esta proposta guardada é só de leitura. Envie novas alterações a partir da revisão da fonte.",
-  "Source record": "Registo da fonte",
+  "Source record": "Registo de origem",
   "Source version": "Versão da fonte",
   "Submitted by": "Enviado por",
   "Immutable payload digest": "Resumo criptográfico imutável do conteúdo",
@@ -847,5 +847,10 @@
   "This is a scanner lead. Record an independent field observation before treating it as established.": "Esta é uma indicação do scanner. Registe uma observação de campo independente antes de a considerar confirmada.",
   "Complete": "Completa",
   "Pitch details (optional)": "Detalhes dos largos (opcional)",
-  "Traditional": "Clássica"
+  "Traditional": "Clássica",
+  "Discovery provenance": "Proveniência da descoberta",
+  "Found in a search area": "Encontrado numa área de prospeção",
+  "Converted or found through an opportunity": "Convertido ou encontrado através de uma oportunidade",
+  "Area opportunity": "Oportunidade de área",
+  "Direct opportunity": "Oportunidade direta"
 }

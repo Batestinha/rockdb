@@ -102,3 +102,7 @@ reads or writes another domain's database or object-storage namespace.
 User-facing Portuguese uses “Topo & Maré” without an article: “de Topo & Maré”,
 “em Topo & Maré”, and “para Topo & Maré”. Use “Hub” as the Hub header subtitle.
 Presentation names do not change stable application identifiers.
+
+## Discovery and climbing-place distinction
+
+Follow the shared [discovery lead contract](https://github.com/Batestinha/rockexplorer/blob/main/docs/discovery-leads.md). Boulders, cliffs and gyms are climbing places. Busted belongs only to opportunities and search areas. Successful area containment or direct conversion consumes the lead and retains provenance on the resulting place; successful leads have no map visibility toggle. Separate legend toggles expose only busted search areas and busted opportunities. Archived climbing places never appear on the map.
