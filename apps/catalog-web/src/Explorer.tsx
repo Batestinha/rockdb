@@ -43,8 +43,8 @@ const ropedDetailKeys=new Set(['roped','route','pitch','cliff','gradeConversion'
 const itemGradeRank=(item:ExplorerItemV1)=>['ROUTE','PITCH'].includes(item.kind)?frenchRouteRank(String(item.details.gradeValue??''))??Infinity:fontGradeRank(item.details.gradeValue??item.details.grade)??Infinity;
 const GRADE_DETAIL_KEYS=new Set(['grade','gradeValue','officialGradeValue','gradeSource','communityVotes']);
 const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':source==='CLIMBING_INGEST'?'RockIngest':'Rockexplorer';
-// Scouted is retired (user, 2026-11-12): a legacy record reads as Potential.
-const stages={POTENTIAL_UNVISITED:'Potential',SCOUTED:'Potential',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development',BUSTED:'Not suitable',ARCHIVED:'Archived'} as const;
+// Scouted is retired (user, 2026-11-12): a legacy record reads as Early.
+const stages={SCOUTED:'Development started',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development',BUSTED:'Not suitable',ARCHIVED:'Archived'} as const;
 /** Rockdev publishes explicitly approved places at any active stage; show the stage rather than assuming one. */
 const stageLabel=(item:ExplorerItemV1)=>item.lifecycle?t(stages[item.lifecycle]):t(item.source==='ROCKDEV'?'Rockdev place':'Source information');
 function ExplorerPhoto({src,alt}:{src:string;alt:string}){

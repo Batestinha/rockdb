@@ -1,3 +1,4 @@
+import {ContainerLegendHelp} from '@topomare/rockexplorer';
 import type {MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy';
 import {useAdministrativePlaces} from '@topomare/rockexplorer/map/administrative-places';
 import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas';
@@ -116,9 +117,8 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=
     if(!selected||selected.lifecycle==='ARCHIVED'||selected.id!==selectionId)return undefined;
     const place=hierarchyPlaces([selected])[0];if(!place)return undefined;
     const data=place.kind==='SECTOR'?catalogAccess(accessRecords,{id:selected.id,kind:'SECTOR'}):undefined;
-    // Frame the sector and its parkings plus where each approach starts, not the whole lines: a long winding
-    // trail pushed the frame far out (user 2026-11-10; same shape as rockexplorer accessFramePoints).
-    return placeSelection(place,data?[...data.parkings.map(p=>p.coordinate),...data.lines.flatMap(l=>l.coordinates.length?[l.coordinates[0]!]:[])]:[]);
+    // The owner supplies the same parking bounds used for natural sector opening.
+    return placeSelection(place,data?data.parkings.map(p=>p.coordinate):[]);
   },[selected,selectionId,accessRecords]);
   const accessRequest=useMemo(()=>{
     if(!accessCameraRequest||accessCameraRequest.placeId!==selectionId)return undefined;
@@ -140,7 +140,7 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=
       places:{kinds:placeKinds,toggle:{checked:placeKinds.some(kind=>!hiddenKinds.includes(kind)),onChange:on=>patch({hiddenKinds:on?[]:[...placeKinds]})},
         kindToggle:kind=>({checked:!hiddenKinds.includes(kind),onChange:on=>patch({hiddenKinds:on?hiddenKinds.filter(value=>value!==kind):[...hiddenKinds,kind]})}),containerColors,
         parking:{checked:appearance.parking!==false,onChange:parking=>patch({parking})},approaches:{checked:appearance.access,onChange:access=>patch({access})},
-        footer:<details><summary>{t('Container marker behavior')}</summary><p>{t('Opening a container reveals its immediate children. Neighboring containers remain available at each level.')}</p></details>},
+        footer:<ContainerLegendHelp/>},
       approaches:appearance.access,osmTrails:appearance.trails,rockdevTrails:appearance.rockdevTrails!==false,roads:appearance.roads,viaFerratas:appearance.viaFerratas??appearance.trails,officialRoutes:appearance.officialRoutes!==false,outdoor:sources.some(s=>s.outdoorContract),pois:appearance.pois,rasters:[]})}/>}
     layers={<MapLayers controls={{open:layersOpen,onOpenChange:open=>{setLayersOpen(open);if(open){setLegendOpen(false);route.giveWay();}},
       view:<Segmented block aria-label={t('Basemap')} value={appearance.basemap} onChange={basemap=>patch({basemap:basemap as MapAppearance['basemap']})} options={[{value:'TOPOGRAPHIC',label:t('Topographic')},{value:'PLAIN',label:t('Plain')}]}/>,
