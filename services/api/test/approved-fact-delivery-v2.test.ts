@@ -9,7 +9,7 @@ import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 const wire=JSON.parse(readFileSync(new URL('../../../packages/contracts/schemas/spatial-facts.fixtures.v1.json',import.meta.url),'utf8')).wire;
 afterEach(()=>vi.unstubAllGlobals());
 describe('version 2 approved delivery boundary',()=>{
-  it('forwards a citation-rich sealed delivery over 2 MiB unchanged and refuses bodies over 8 MiB',async()=>{
+  it('fences former Raw Fact endpoints even for previously valid sealed deliveries',async()=>{
     const never=vi.fn(async()=>{throw new Error('Unexpected dependency call');}),pool={query:never,connect:never} as unknown as DatabasePool;
     const deliver=vi.fn(async()=>({status:200,body:{accepted:true}}));
     const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:never},rockdevEvidence:{load:never},
@@ -20,11 +20,10 @@ describe('version 2 approved delivery boundary',()=>{
     expect(Buffer.byteLength(JSON.stringify(payload))).toBeGreaterThan(2*1024*1024);
     try{
       for(const url of ['/v2/catalog/approved-deliveries','/v2/catalog/system-deliveries']){
-        expect((await server.inject({method:'POST',url,headers:{authorization:'Bearer test-transport'},payload})).statusCode).toBe(200);
-        expect(deliver).toHaveBeenLastCalledWith('rockingest',url,payload);
+        expect((await server.inject({method:'POST',url,headers:{authorization:'Bearer test-transport'},payload})).statusCode).toBe(410);
         expect((await server.inject({method:'POST',url,headers:{authorization:'Bearer test-transport'},payload:{padding:'x'.repeat(8*1024*1024)}})).statusCode).toBe(413);
       }
-      expect(deliver).toHaveBeenCalledTimes(2);expect(never).not.toHaveBeenCalled();
+      expect(deliver).not.toHaveBeenCalled();expect(never).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
   it('binds the new seal to exact approved bytes and document versions',async()=>{

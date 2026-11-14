@@ -10,6 +10,7 @@ import {RockdevProjectionService,ProjectionError} from './rockdev-projection-ser
 import {ExplorerService} from './explorer-service.js';
 import {ClimbingExplorer} from './climbing-explorer.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {RockSuiteClimbDeliverySchema} from '@topomare/rockexplorer/climbing/climb-delivery';
 import type {ClimbingSourceTransport} from './climbing-source-transport.js';
 import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import {
@@ -98,6 +99,7 @@ import {CatalogPhotoReplacementError,CatalogPhotoReplacementService} from "./pho
 import {ApprovedFactDeliveryService,ApprovedFactDeliveryError,deliveryServiceAuthenticated,type ApprovedDeliveryVerifier} from './approved-fact-delivery.js';
 import {ApprovedSourceReviewService} from './approved-source-review.js';
 import {ApprovedSourceFactDispositionSchema} from '@topomare/rockdb-contracts';
+import {ClimbAssets,ClimbAssetConflict} from './climb-assets.js';
 import {SourceTopoConflictError,SourceTopoService} from './source-topos.js';
 import {SourceMapConflictError,SourceMapService,readSourceMapImage,registerSourceMapProvider} from './source-maps.js';
 import {SourceLabelService} from './source-labels.js';
@@ -166,7 +168,7 @@ export function createServer(input: {
   catalogMediaProviderToken?:string;
   explorerProvider?:ExplorerProvider;
   climbing?:ClimbingClient;
-  climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'|'correctedPositions'>;
+  climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'|'correctedPositions'|'assemblySnapshot'|'climbReceipt'>;
   communityMedia?:CommunityMediaClient;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
@@ -222,12 +224,17 @@ export function createServer(input: {
       if(sourceMapReads>=4)return reply.header('retry-after','1').code(429).send({error:'media_busy'});
       sourceMapReads++;
       try{
-        const image=await readSourceMapImage(input.readPool,p.assetId,p.sha256);
+        const image=await readSourceMapImage(input.readPool,p.assetId,p.sha256)??await new ClimbAssets(input.readPool).read(p.assetId,p.sha256);
         if(!image)return reply.code(404).send({error:'media_unavailable'});
         return reply.header('x-content-sha256',p.sha256).header('content-length',image.bytes.length).type(image.type).send(image.bytes);
       }finally{sourceMapReads--;}
     });
   }
+  if(input.catalogMediaProviderToken)server.get('/v1/climb-assets/:assetId/receipt',async(request,reply)=>{
+    if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.catalogMediaProviderToken!))return reply.code(401).send({error:'provider_authentication_required'});
+    const {assetId}=z.object({assetId:z.string().uuid()}).strict().parse(request.params);
+    const receipt=await new ClimbAssets(input.readPool).receipt(assetId);return receipt??reply.code(404).send({error:'asset_unavailable'});
+  });
   if(input.catalogMediaProviderToken)registerSourceMapProvider(server,new SourceMapService(input.writePool,input.readPool),input.readPool,input.catalogMediaProviderToken);
   const proposals = new CatalogProposalService(input.writePool);
   const sourceReviews=new ApprovedSourceReviewService(input.writePool);
@@ -243,6 +250,32 @@ export function createServer(input: {
     });
   }
   if(input.approvedDeliveryV2){
+    let stagingClimbAsset=false;
+    server.post('/v1/climbing/climb-deliveries',{bodyLimit:8*1024*1024},async(request,reply)=>{
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+      const body=RockSuiteClimbDeliverySchema.parse(request.body);
+      return forwardSource('rockingest','/v1/climbing/climb-deliveries',body,reply);
+    });
+    server.get('/v1/climbing/climb-deliveries/:id/receipt',async(request,reply)=>{
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+      const {id}=z.object({id:z.string().uuid()}).strict().parse(request.params);
+      const {payloadSha256}=z.object({payloadSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
+      if(!input.climbingSourceTransport)return ownerPending(reply);
+      const result=await input.climbingSourceTransport.climbReceipt(id,payloadSha256);return reply.code(result.status).send(result.body);
+    });
+    server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',async(request,reply)=>{
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+      const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
+      if(!input.climbingSourceTransport)return ownerPending(reply);
+      const result=await input.climbingSourceTransport.assemblySnapshot(sourceId);return reply.code(result.status).send(result.body);
+    });
+    server.post('/v1/climbing/assets',{bodyLimit:48*1024*1024},async(request,reply)=>{
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+      if(stagingClimbAsset)return reply.header('retry-after','2').code(429).send({error:'media_busy'});
+      stagingClimbAsset=true;
+      try{return await new ClimbAssets(input.writePool).stage(request.body);}catch(error){if(error instanceof ClimbAssetConflict)return reply.code(409).send({error:error.code});throw error;}
+      finally{stagingClimbAsset=false;}
+    });
     const delivery=new ApprovedFactDeliveryV2Service(input.writePool,input.approvedDeliveryV2.verifier,input.approvedDeliveryV2.sourceProof,input.approvedDeliveryV2.sourceCopy);
     const systemDelivery=new SystemFactDeliveryService(input.writePool);
     const sourceTopos=new SourceTopoService(input.writePool,input.readPool);
@@ -250,20 +283,20 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
-      return sourceTopos.receive(request.body);
+      return reply.code(410).send({error:'raw_fact_delivery_retired'});
     });
     // One place's complete set of original guide maps (rockingest.source-map.v1); up to six images.
     server.post('/v2/catalog/source-maps',{bodyLimit:64*1024*1024},async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
-      return new SourceMapService(input.writePool,input.readPool).receive(request.body);
+      return reply.code(410).send({error:'raw_fact_delivery_retired'});
     });
     server.put('/v2/catalog/source-labels',{bodyLimit:4*1024*1024},async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
-      return new SourceLabelService(input.writePool).receive(request.body);
+      return reply.code(410).send({error:'raw_fact_delivery_retired'});
     });
     // The producer reads back the points people gave its records, so its next drawing fit is anchored on them.
     server.get('/v2/catalog/sources/:sourceId/corrected-positions',async(request,reply)=>{
@@ -281,15 +314,13 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
-      if(input.climbing)return forwardSource('rockingest','/v2/catalog/system-deliveries',request.body,reply);
-      return systemDelivery.receive(request.body);
+      return reply.code(410).send({error:'raw_fact_delivery_retired'});
     });
     server.post('/v2/catalog/approved-deliveries',{bodyLimit:8*1024*1024},async(request,reply)=>{
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
         return reply.code(401).send({error:'delivery_service_required'});
-      if(input.climbing)return forwardSource('rockingest','/v2/catalog/approved-deliveries',request.body,reply);
-      return delivery.receive(request.body);
+      return reply.code(410).send({error:'raw_fact_delivery_retired'});
     });
   }
   if(input.approvedDelivery){
@@ -298,10 +329,7 @@ export function createServer(input: {
       reply.header('cache-control','no-store');
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDelivery!.token))
         return reply.code(401).send({error:'delivery_service_required'});
-      if(input.climbing)return reply.code(410).send({error:'approved_delivery_v1_retired',deliveryPath:'/v2/catalog/approved-deliveries'});
-      try{return await delivery.receive(request.body);}catch(error){
-        if(error instanceof CommunityMediaError){if(error.statusCode===429||error.statusCode===503)reply.header('retry-after','2');return reply.header('cache-control','no-store').code(error.statusCode).send({error:error.code});}
-    if(error instanceof ApprovedFactDeliveryError)return reply.code(error.statusCode).send({error:error.code});throw error;}
+      return reply.code(410).send({error:'raw_fact_delivery_retired'});
     });
   }
   const proposalReviews = new CatalogProposalReviewService(input.writePool);

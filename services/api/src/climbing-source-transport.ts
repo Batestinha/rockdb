@@ -4,12 +4,22 @@ export class ClimbingSourceTransport{
   constructor(private readonly origin:string,private readonly tokens:{rockingest:string;rockdev:string}){}
   async deliver(producer:'rockingest'|'rockdev',path:string,body:unknown):Promise<{status:number;body:unknown}>{
     const allowed=producer==='rockdev'?['/v1/catalog/reviewed-deliveries']:
-      ['/v2/catalog/approved-deliveries','/v2/catalog/system-deliveries'];
+      ['/v1/climbing/climb-deliveries'];
     if(!allowed.includes(path))throw Error('Unsupported climbing delivery');
     // A sealed batch can take longer than 30 seconds to project into the owner.
     // Keep the producer's two-minute delivery budget through this transport.
     return this.exchange(await fetch(new URL(path,this.origin),{method:'POST',redirect:'error',signal:AbortSignal.timeout(120000),
       headers:{authorization:'Bearer '+this.tokens[producer],'content-type':'application/json'},body:JSON.stringify(body)}));
+  }
+  async climbReceipt(id:string,hash:string):Promise<{status:number;body:unknown}>{
+    if(!/^[a-f0-9-]{36}$/u.test(id)||!/^[a-f0-9]{64}$/u.test(hash))throw Error('Invalid climb receipt identity');
+    return this.exchange(await fetch(new URL('/v1/climbing/climb-deliveries/'+id+'/receipt?payloadSha256='+hash,this.origin),
+      {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
+  }
+  async assemblySnapshot(sourceId:string):Promise<{status:number;body:unknown}>{
+    if(!/^[a-f0-9-]{36}$/u.test(sourceId))throw Error('Invalid source id');
+    return this.exchange(await fetch(new URL('/v1/climbing/sources/'+sourceId+'/assembly-snapshot',this.origin),
+      {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
   }
   /** The owner tells the ingest producer which of its records people have placed. */
   async correctedPositions(sourceId:string):Promise<{status:number;body:unknown}>{
@@ -22,7 +32,7 @@ export class ClimbingSourceTransport{
     let size=0;const chunks:Uint8Array[]=[];
     try{for(;;){const value=await reader.read();if(value.done)break;size+=value.value.length;
       // A corrected-positions list for a large source outgrows a delivery receipt.
-      if(size>8_388_608)throw Error('Climbing response exceeds its bound');chunks.push(value.value);}
+      if(size>32*1024*1024)throw Error('Climbing response exceeds its bound');chunks.push(value.value);}
       return {status:response.status,body:JSON.parse(Buffer.concat(chunks,size).toString('utf8'))};
     }finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
   }
