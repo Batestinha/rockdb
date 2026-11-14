@@ -1,8 +1,8 @@
 # RockDB
 
-RockDB is part of **Rocksuite**, the collective name for Rockingest,
-Rockexplorer, RockDev and RockDB. Rocksuite has no separate repository.
-The [Rocksuite climbing model and delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
+RockDB is part of **RockSuite**, the collective name for Rockingest,
+Rockexplorer, RockDev and RockDB. RockSuite has no separate repository.
+The [RockSuite climbing model and delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
 defines producer-owned climb assembly and one-climb imports. Genuine omissions
 must be visible, and processing delays or failures must remain distinct. That
 delivery migration is not yet implemented.
