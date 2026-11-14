@@ -13,7 +13,7 @@ import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplor
 import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {ClimbDeliveryDetails,SourceMaps,sourceMapViews,VERY_ROUGH_NOTICE,veryRoughText,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {IngestionDetails,ClimbDeliveryDetails,SourceMaps,sourceMapViews,VERY_ROUGH_NOTICE,veryRoughText,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -242,13 +242,14 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         {isClimb(selected)?<GradeSummary item={selected} community={community.data} onChanged={()=>{community.reload();setRefresh(n=>n+1);}}/>:null}
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(explorerReference(selected,id))}/></div></section>
         {/* The guide's own maps of this place only, not its sectors' (user, 2026-11-10). */}
-        {['AREA','SECTOR'].includes(selected.kind)?<SourceMaps maps={sourceMapViews<ExplorerItemV1['media'][number]>(selected.media,m=>sourceMapUrl(m,offlineSnapshot))}/>:null}
+        {['REGION','AREA','SECTOR'].includes(selected.kind)?<SourceMaps maps={sourceMapViews<ExplorerItemV1['media'][number]>(selected.media,m=>sourceMapUrl(m,offlineSnapshot))}/>:null}
+        <IngestionDetails container={selected.details.container} classification={selected.details.classification} topos={selected.details.topoPreparation}/>
         <ClimbDeliveryDetails nameKnown={selected.details.nameKnown===true} name={selected.name} details={selected.details.climb} media={selected.media} sources={selected.provenance.sources} locationKnown={Boolean(selected.geometry&&!selected.details.sketch&&!selected.details.veryRough)}
           lineKnown={selected.media.some(m=>presentationForMedia(m,(selected.details.topoPresentations as Record<string,unknown>|undefined)?.[m.id])?.routes.some(r=>r.problemId===selected.id))}
           imageUrl={photo=>sourceMapUrl({status:'READY',sha256:photo.sha256},offlineSnapshot)}/>
         <FacilityDetails item={selected}/>
         <RopedDetails item={selected} related={related.items} onSelect={select}/>
-        {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:selected.kind==='CLIMBING_FACILITY'?null:<ExplorerCharacteristics item={selected}/>}
+        {selected.kind==='APPROACH'?(selected.details.classification?null:<CatalogApproachRatings item={selected}/>):selected.kind==='CLIMBING_FACILITY'?null:<ExplorerCharacteristics item={selected}/>}
         {isClimb(selected)?<ClimbCommunitySection item={selected} community={community.data} communityError={community.error} user={session.user} offline={offline} onChanged={community.reload}/>:null}
         {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         {selected.geometry&&selected.details.sketch===true?<Alert type="warning" message={selected.details.veryRough===true?veryRoughText(VERY_ROUGH_NOTICE,t):t('Drawn from the guide\'s sketch: the arrangement is as drawn, but the real position is not known.')}/>:null}

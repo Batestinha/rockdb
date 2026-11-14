@@ -9,7 +9,7 @@ in the **RockSuite Language**. It enforces the rules before delivering one
 Rockexplorer checks and maintains authoritative records, and RockDB presents them.
 One climb is an import, including a genuinely incomplete, possibly unnamed climb whose
 omissions are shown and whose whereabouts are source-supported. Processing still owed is pending or failed work, not absent
-information. The versioned implementation uses shared package 1.27.0 and migration
+information. The versioned implementation uses shared package 1.28.0 and migration
 056. Raw Fact delivery is fenced. Report runtime activation separately from
 source implementation and test results.
 

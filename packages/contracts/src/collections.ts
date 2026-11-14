@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {ApproachClassificationSchema} from '@topomare/rockexplorer/climbing/ingestion-preparation';
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {ExplorerIdSchema,type ExplorerItemV1} from './explorer.js';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
@@ -86,6 +87,10 @@ export function directCharacteristics(item:ExplorerItemV1){
 }
 export function collectionApproachRatings(item:ExplorerItemV1){
   const values=directCharacteristics(item),revision=item.details.geometryRevision,manual=object(item.details.distanceRating),exposure=object(item.details.exposure);
+  const prepared=ApproachClassificationSchema.safeParse(item.details.classification);
+  if(prepared.success){const c=prepared.data;return {distance:c.distance.stars??undefined,
+    steepness:star(({GENTLE:3,MODERATE:2,STEEP:1,UNKNOWN:undefined})[c.steepness.rating]),
+    safety:star(values.get('APPROACH_SAFETY')?.stars),distanceMetres:c.distance.metres??undefined};}
   const distance=typeof item.details.distanceMetres==='number'&&Number.isFinite(item.details.distanceMetres)&&item.details.distanceMetres>0?item.details.distanceMetres:undefined;
   const override=revision!==undefined&&manual.geometryRevision===revision?star(manual.stars):undefined;
   const exposureStars=revision!==undefined&&exposure.geometryRevision===revision?exposure.rating==='LOW'?3:exposure.rating==='MODERATE'?2:exposure.rating==='HIGH'?1:undefined:undefined;
