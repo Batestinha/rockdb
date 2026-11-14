@@ -98,7 +98,7 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=
   const styleKey=JSON.stringify([appearance.basemap,appearance.roads,appearance.trails,appearance.viaFerratas,appearance.officialRoutes,appearance.names,appearance.pois,appearance.poiCategories]);
   const style=useMemo(()=>manifest?explorerStyle(manifest,appearance):buildCatalogStyle(undefined,undefined,[],{source:()=>{throw Error('No sources');}}),[manifest,styleKey]);
   const renderRevision=useMemo(()=>({appearance,retry:thematic.retry,trails:authored.features}),[appearance,thematic.retry,authored.features]);
-  const shownItems=useMemo(()=>appearance.hiddenKinds?.length?items.filter(item=>!appearance.hiddenKinds!.includes(item.kind)):items,[items,appearance.hiddenKinds]);
+  const shownItems=useMemo(()=>items.filter(item=>item.lifecycle!=='ARCHIVED'&&!(item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA')&&!appearance.hiddenKinds?.includes(item.kind)),[items,appearance.hiddenKinds]);
   const places=useAdministrativePlaces(useMemo(()=>hierarchyPlaces(shownItems),[shownItems]),getPreferences().language==='pt'?'pt':'en');
   const administrative=useMemo(()=>new Map(places.flatMap(place=>{
     const area=(place as typeof place&{administrative?:AdministrativeAssignment}).administrative;return area?[[place.placeId,area] as const]:[];})),[places]);
@@ -107,13 +107,13 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=
   const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?explorerRasters(manifest,!offline,appearance.geologyRockTypes&&appearance.geologyRockTypes.length<ROCK_TYPE_LEAVES.length?appearance.geologyRockTypes:undefined):[];
   const containerContext=useMemo(()=>hierarchyContext(places,selectionId,new Set(places.map(p=>p.placeId)),mapZoom,
     hierarchyViewport),[places,selectionId,mapZoom,hierarchyViewport]);
-  const accessPlace=accessActive&&selected?.kind==='SECTOR'?hierarchyPlaces([selected])[0]:undefined;
+  const accessPlace=accessActive&&selected?.kind==='SECTOR'&&selected.lifecycle!=='ARCHIVED'?hierarchyPlaces([selected])[0]:undefined;
   const footprints=accessPlace&&!containerContext.footprints.some(entry=>entry.place.placeId===accessPlace.placeId)
     ?[...containerContext.footprints,{place:accessPlace,active:true,interactive:false}]:containerContext.footprints;
   useEffect(()=>{if(routeRequest)route.routeTo(routeRequest.coordinate);},[routeRequest?.id]);
   const accessRecords=useMemo(()=>[...new Map([...items,...accessItems].map(item=>[item.id,item])).values()],[items,accessItems]);
   const selectionNode=useMemo(()=>{
-    if(!selected||selected.id!==selectionId)return undefined;
+    if(!selected||selected.lifecycle==='ARCHIVED'||selected.id!==selectionId)return undefined;
     const place=hierarchyPlaces([selected])[0];if(!place)return undefined;
     const data=place.kind==='SECTOR'?catalogAccess(accessRecords,{id:selected.id,kind:'SECTOR'}):undefined;
     // Frame the sector and its parkings plus where each approach starts, not the whole lines: a long winding
@@ -159,7 +159,7 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
   </>;
   if(!manifest)return <div role="status">Loading map coverage…</div>;
-  return <div className="explorer-map-shell"><MapView accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selectionId} selectionRevision={selectionRevision} selectedGeometry={selected&&selected.id===selectionId?selected.extent??selected.geometry:undefined} active={active}
+  return <div className="explorer-map-shell"><MapView accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selectionId} selectionRevision={selectionRevision} selectedGeometry={selected&&selected.lifecycle!=='ARCHIVED'&&selected.id===selectionId?selected.extent??selected.geometry:undefined} active={active}
     onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}

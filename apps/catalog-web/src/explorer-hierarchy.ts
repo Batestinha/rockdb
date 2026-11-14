@@ -5,6 +5,7 @@ import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model
 import type {PlaceLifecycle} from '@topomare/rockexplorer/map/presentation-types';
 import {DisciplineMixSchema} from '@topomare/rockexplorer/map/discipline-mix';
 export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.flatMap(item=>{
+  if(item.lifecycle==='ARCHIVED'||item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA'||(item.details.searchArea as {consumption?:{outcome?:string}}|undefined)?.consumption?.outcome==='SUCCEEDED')return [];
   if(!['REGION','AREA','SECTOR','BOULDER','CLIFF','SEARCH_AREA','CLIMBING_FACILITY'].includes(item.kind))return [];
   const point=item.geometry?.type==='Point'?{coordinates:item.geometry.coordinates as [number,number]}:null;
   return [{placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],location:point,labelPoint:point,footprint:item.extent?.type==='Polygon'||item.extent?.type==='MultiPolygon'?item.extent:null,

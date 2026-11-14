@@ -1,5 +1,8 @@
 # RockDB explorer
 
+The current climbing-place/discovery-lead distinction is defined by the [shared discovery contract](https://github.com/Batestinha/rockexplorer/blob/main/docs/discovery-leads.md): Busted is a negative lead outcome; successful containment/conversion retains lineage on the resulting climbing place. Archived climbing places are never map-visible.
+
+
 RockDB is the read-only exploration application at rockdb.topomare.de. Users
 browse climbing places on a synchronized 2D map and list, open the hierarchy,
 search and filter, inspect source details, photos and topos, and save areas for
