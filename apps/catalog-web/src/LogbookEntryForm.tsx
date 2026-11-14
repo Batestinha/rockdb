@@ -9,16 +9,17 @@ import {logbookErrorMessage} from './logbook-api.js';
 export type LogbookClimb={id:string;name:string;scale:GradeScale|null;kind?:string;pitchIds?:string[]};
 type Kind=LogbookEntryInput['kind'];
 type Draft={completion:LogbookEntryInput['completion'];role:LogbookEntryInput['role'];pitches:LogbookEntryInput['pitches'];kind:Kind;style:LogbookEntryInput['style'];climbedOn:string;attempts:number|null;highPoint:string;suggestedGrade:string|null;gradeFeel:LogbookEntryInput['gradeFeel'];
-  stars:number|null;comment:string;tags:LogbookEntryInput['tags'];visibility:LogbookEntryInput['visibility'];countPrivateVote:boolean};
+  stars:number|null;comment:string;tags:LogbookEntryInput['tags'];visibility:LogbookEntryInput['visibility'];countPrivateVote:boolean;countPrivateQualityVote:boolean};
 const fromEntry=(e:LogbookEntry|undefined,kind:Kind):Draft=>e?{completion:e.completion??'COMPLETE',role:e.role??null,pitches:e.pitches??[],kind:e.kind,style:e.style,climbedOn:e.climbedOn,attempts:e.attempts,highPoint:e.highPoint??'',suggestedGrade:e.suggestedGrade,
-  gradeFeel:e.gradeFeel,stars:e.stars,comment:e.comment,tags:e.tags,visibility:e.visibility,countPrivateVote:e.countPrivateVote}:
-  {completion:'COMPLETE',role:null,pitches:[],kind,style:kind==='ASCENT'?'REDPOINT':null,climbedOn:today(),attempts:null,highPoint:'',suggestedGrade:null,gradeFeel:null,stars:null,comment:'',tags:[],visibility:'MEMBERS',countPrivateVote:false};
+  gradeFeel:e.gradeFeel,stars:e.stars,comment:e.comment,tags:e.tags,visibility:e.visibility,countPrivateVote:e.countPrivateVote,countPrivateQualityVote:e.countPrivateQualityVote??false}:
+  {completion:'COMPLETE',role:null,pitches:[],kind,style:kind==='ASCENT'?'REDPOINT':null,climbedOn:today(),attempts:null,highPoint:'',suggestedGrade:null,gradeFeel:null,stars:null,comment:'',tags:[],visibility:'MEMBERS',countPrivateVote:false,countPrivateQualityVote:false};
 /** Only the fields that belong to the chosen kind are sent, so an attempt can later become an ascent. */
 export function draftToInput(climbId:string,d:Draft){
   const ascent=d.kind==='ASCENT',vote=ascent&&d.completion==='COMPLETE';
   return LogbookEntryInputSchema.safeParse({climbId,completion:d.completion,role:d.role,pitches:d.pitches,kind:d.kind,style:ascent?d.style:null,climbedOn:d.climbedOn,attempts:d.kind==='BETA_DEMO'?null:d.attempts,
     highPoint:d.kind==='ATTEMPT'&&d.highPoint.trim()?d.highPoint.trim():null,suggestedGrade:vote?d.suggestedGrade:null,gradeFeel:vote?d.gradeFeel:null,stars:ascent?d.stars:null,
-    comment:d.comment,tags:d.tags,visibility:d.visibility,countPrivateVote:vote&&d.visibility==='PRIVATE'&&d.countPrivateVote});
+    comment:d.comment,tags:d.tags,visibility:d.visibility,countPrivateVote:vote&&d.visibility==='PRIVATE'&&d.countPrivateVote,
+     countPrivateQualityVote:vote&&d.visibility==='PRIVATE'&&d.stars!==null&&d.countPrivateQualityVote});
 }
 
 export function LogbookEntryForm({open,onClose,userId,climb,entry,defaultKind='ASCENT',onSaved}:{open:boolean;onClose:()=>void;userId:string;climb:LogbookClimb;
@@ -69,8 +70,9 @@ export function LogbookEntryForm({open,onClose,userId,climb,entry,defaultKind='A
           onChange={v=>set({suggestedGrade:v??null})} options={grades.map(value=>({value,label:value}))}/>:<Typography.Text type="secondary">{t('This climb has no grade scale for votes.')}</Typography.Text>):null}
         {draft.completion==='COMPLETE'?field(t('How did the grade feel?'),<Segmented aria-label={t('How did the grade feel?')} value={draft.gradeFeel??'NONE'} onChange={v=>set({gradeFeel:v==='NONE'?null:v as Draft['gradeFeel']})}
           options={[{value:'NONE',label:t('Not rated')},...GRADE_FEELS.map(value=>({value,label:t(FEEL_LABELS[value])}))]}/>):null}
-        {field(t('Stars'),<Segmented aria-label={t('Stars')} value={draft.stars??0} onChange={v=>set({stars:Number(v)||null})}
-          options={[0,1,2,3].map(value=>({value,label:value?'★'.repeat(value):t('None')}))}/>)}
+        {field(t('Climb quality'),<Segmented aria-label={t('Climb quality')} value={draft.stars??'UNRATED'} onChange={v=>set({stars:v==='UNRATED'?null:Number(v)})}
+          options={[{value:'UNRATED',label:t('Not rated')},...[0,1,2,3].map(value=>({value,label:value?'★'.repeat(value):t('0 stars')}))]}/>)}
+        <Typography.Text type="secondary">{t('Rate the climb itself. Unrated repeats keep your earlier rating; clearing an existing rating withdraws it.')}</Typography.Text>
       </>:null}
       {draft.kind!=='BETA_DEMO'?field(draft.kind==='ASCENT'?t('Number of tries (optional)'):t('Number of tries'),
         <InputNumber aria-label={t('Number of tries')} min={1} max={999} value={draft.attempts} onChange={v=>set({attempts:typeof v==='number'?v:null})} style={{width:'100%'}}/>):null}
@@ -81,6 +83,7 @@ export function LogbookEntryForm({open,onClose,userId,climb,entry,defaultKind='A
       {field(t('Who can see this'),<Select aria-label={t('Who can see this')} value={draft.visibility} onChange={visibility=>set({visibility})}
         options={LOGBOOK_VISIBILITIES.map(value=>({value,label:t(VISIBILITY_LABELS[value])}))}/>)}
       {draft.kind==='ASCENT'&&draft.completion==='COMPLETE'&&draft.visibility==='PRIVATE'?<Checkbox checked={draft.countPrivateVote} onChange={e=>set({countPrivateVote:e.target.checked})}>{t('Count my grade vote anonymously')}</Checkbox>:null}
+      {draft.kind==='ASCENT'&&draft.completion==='COMPLETE'&&draft.visibility==='PRIVATE'&&draft.stars!==null?<Checkbox checked={draft.countPrivateQualityVote} onChange={e=>set({countPrivateQualityVote:e.target.checked})}>{t('Count my quality rating anonymously')}</Checkbox>:null}
       {entry&&entry.visibility!==draft.visibility&&entry.videos.length?<Alert type="info" showIcon message={t('Lowering visibility also lowers the visibility of this entry’s videos.')}/>:null}
       {error?<Alert type="error" showIcon message={error}/>:null}
     </Space>

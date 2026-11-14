@@ -58,6 +58,9 @@ describe("migration transaction ownership", () => {
       "050_source_topo_provisional.sql",
       "051_source_maps.sql",
       "052_roped_logbook.sql",
+      "053_community_quality_events.sql",
+      "054_quality_opinions_index.sql",
+      "055_community_outbox_index.sql",
     ]);
     for (const migration of migrations) {
       expect(sqlForRunnerTransaction(migration.version, migration.sql)).toBe(migration.sql);

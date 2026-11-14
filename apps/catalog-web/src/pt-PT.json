@@ -847,5 +847,13 @@
   "This is a scanner lead. Record an independent field observation before treating it as established.": "Esta é uma indicação do scanner. Registe uma observação de campo independente antes de a considerar confirmada.",
   "Complete": "Completa",
   "Pitch details (optional)": "Detalhes dos largos (opcional)",
-  "Traditional": "Clássica"
+  "Traditional": "Clássica",
+  "Climb quality": "Qualidade da via",
+  "0 stars": "0 estrelas",
+  "Count my quality rating anonymously": "Contar a minha avaliação de qualidade anonimamente",
+  "Rate the climb itself. Unrated repeats keep your earlier rating; clearing an existing rating withdraws it.": "Avalia a via em si. Repetições sem avaliação mantêm a anterior; limpar uma avaliação existente retira-a.",
+  "Community quality": "Qualidade segundo a comunidade",
+  "Quality ratings": "Avaliações de qualidade",
+  "Quality appears from 5 ratings ({count} so far).": "A qualidade é apresentada a partir de 5 avaliações ({count} até agora).",
+  "{rating}/3 from {count} climbers": "{rating}/3 segundo {count} escaladores"
 }

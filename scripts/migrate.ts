@@ -1,6 +1,7 @@
 import pg from "pg";
 import { readMigrationFiles } from "./migration-files.js";
 import { sqlForRunnerTransaction } from "./migration-transaction.js";
+import {concurrentIndex,applyConcurrentIndex} from './concurrent-index.js';
 
 const { Client } = pg;
 const databaseUrl = process.env.ROCKDB_MIGRATOR_DATABASE_URL;
@@ -43,6 +44,12 @@ try {
       continue;
     }
 
+    if(concurrentIndex(migration.sql)){
+      await applyConcurrentIndex(client,migration.sql);
+      await client.query('INSERT INTO rockdb.schema_migrations(version,sha256) VALUES($1,$2)',[migration.version,migration.sha256]);
+      process.stdout.write(`applied ${migration.version}\n`);
+      continue;
+    }
     await client.query("BEGIN");
     try {
       await client.query(migration.runnerSql);

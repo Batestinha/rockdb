@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {CommunityQualitySchema} from './community-events.js';
 import {FRENCH_ROUTE_GRADES,frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {ExplorerIdSchema} from './explorer.js';
 import {FONT_GRADES,fontGradeRank} from './collections.js';
@@ -49,8 +50,8 @@ export const RopedLogSchema=z.object({completion:z.enum(['COMPLETE','PARTIAL']).
 export type RopedLog=z.infer<typeof RopedLogSchema>;
 /** Legacy defaults do not change the hash of a queued pre-upgrade create. */
 export function logbookPayload(input:LogbookEntryInput){
- const {completion,role,pitches,...legacy}=input;
- return {...legacy,...(completion==='PARTIAL'?{completion}:{}),...(role?{role}:{}),...(pitches.length?{pitches}:{})};
+  const {completion,role,pitches,countPrivateQualityVote,...legacy}=input;
+  return {...legacy,...(countPrivateQualityVote?{countPrivateQualityVote}:{}),...(completion==='PARTIAL'?{completion}:{}),...(role?{role}:{}),...(pitches.length?{pitches}:{})};
 }
 
 /** Client-generated IDs make offline replays idempotent. */
@@ -71,9 +72,12 @@ export const LogbookEntryInputSchema=z.object({
   visibility:z.enum(LOGBOOK_VISIBILITIES).default('MEMBERS'),
   /** Opt-in: a PRIVATE ascent may still count, anonymously, in the grade vote. */
   countPrivateVote:z.boolean().default(false),
+  countPrivateQualityVote:z.boolean().default(false),
 }).strict().superRefine((e,c)=>{
   if(new Set(e.pitches.map(p=>p.pitchId)).size!==e.pitches.length)c.addIssue({code:'custom',path:['pitches'],message:'Log each pitch once'});
   if(e.completion==='PARTIAL'&&(e.suggestedGrade!==null||e.gradeFeel!==null||e.countPrivateVote))c.addIssue({code:'custom',message:'Only a complete ascent can vote on the whole climb'});
+  if(e.countPrivateQualityVote&&(e.kind!=='ASCENT'||e.completion!=='COMPLETE'||e.visibility!=='PRIVATE'||e.stars===null))
+    c.addIssue({code:'custom',path:['countPrivateQualityVote'],message:'Private quality participation needs a rated, complete private ascent'});
   if(e.completion==='COMPLETE'&&e.kind==='ASCENT'&&e.pitches.some(p=>!p.completed))c.addIssue({code:'custom',message:'A complete ascent includes every logged pitch'});
   if(e.kind==='ASCENT'&&!e.style)c.addIssue({code:'custom',path:['style'],message:'Choose how you climbed it'});
   if(e.kind!=='ASCENT'){
@@ -109,6 +113,7 @@ export const LogbookEntrySchema=z.object({
   attempts:z.number().int().nullable(),highPoint:z.string().nullable(),suggestedGrade:z.string().nullable(),
   gradeFeel:z.enum(GRADE_FEELS).nullable(),stars:z.number().int().nullable(),comment:z.string(),
   tags:z.array(z.enum(CLIMB_TAGS)),visibility:z.enum(LOGBOOK_VISIBILITIES),countPrivateVote:z.boolean(),
+  countPrivateQualityVote:z.boolean().default(false),
   owner:z.object({id:Uuid,displayName:z.string()}),mine:z.boolean(),
   voteIgnored:z.boolean(),version:z.number().int().positive(),createdAt:z.string(),updatedAt:z.string(),
   videos:z.array(EntryVideoSummarySchema),
@@ -162,6 +167,7 @@ export const VoteIgnoreSchema=z.object({ignored:z.boolean(),reason:z.string().tr
 
 export const ClimbCommunitySchema=z.object({
   climbId:ExplorerIdSchema,grade:CommunityGradeSchema,officialBeta:OfficialBetaSchema.nullable(),
+  quality:CommunityQualitySchema,
   ascents:z.array(LogbookEntrySchema),attempts:z.array(LogbookEntrySchema),
   ascentCount:z.number().int().nonnegative(),canCurate:z.boolean(),
 });

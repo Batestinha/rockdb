@@ -40,3 +40,4 @@ export * from './explorer-navigation.js';
 export * from './explorer-layers.js';
 export * from './collections.js';
 export * from './logbook.js';
+export * from './community-events.js';

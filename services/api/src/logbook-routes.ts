@@ -4,6 +4,7 @@ import {VIDEO_CHUNK_BYTES} from '@topomare/rockdb-contracts';
 import type {CatalogAuthorization} from './platform-authorization-provider.js';
 import {PlatformAuthorizationError} from './platform-authorization-provider.js';
 import {LogbookService} from './logbook-service.js';
+import {CommunityEventsService} from './community-events.js';
 
 /** Community permission: official beta, moderation and grade controls. */
 export const COMMUNITY_CURATE_PERMISSION='catalog.community.curate';
@@ -13,6 +14,7 @@ const id=(r:FastifyRequest)=>z.object({id:z.string().uuid()}).passthrough().pars
 const ClimbQuery=z.object({id:z.string().min(1).max(1000)}).strict();
 
 export function registerLogbookRoutes(server:FastifyInstance,service:LogbookService,authorize:Authorize){
+  const events=new CommunityEventsService(service.pool,service);
   const view=async(r:FastifyRequest,p:FastifyReply)=>{p.header('cache-control','private, no-store');return authorize(r,'catalog.view');};
   const curate=async(r:FastifyRequest,p:FastifyReply)=>{p.header('cache-control','private, no-store');return authorize(r,COMMUNITY_CURATE_PERMISSION);};
   /** Curator status only changes presentation; a denial is not an error here. */
@@ -21,6 +23,7 @@ export function registerLogbookRoutes(server:FastifyInstance,service:LogbookServ
 
   // Personal logbook
   server.get('/v1/logbook/entries',async(r,p)=>service.listMine(await view(r,p),r.query));
+  server.get('/v1/logbook/entries/:id',async(r,p)=>service.getOwnEntry(id(r),await view(r,p)));
   server.put('/v1/logbook/entries/:id',async(r,p)=>service.putEntry(id(r),r.body,await view(r,p)));
   server.delete('/v1/logbook/entries/:id',async(r,p)=>service.deleteEntry(id(r),await view(r,p)));
 
@@ -55,6 +58,12 @@ export function registerLogbookRoutes(server:FastifyInstance,service:LogbookServ
 
   // Problem page: ascents, attempts, official beta and community grade
   server.get('/v1/community/climb',async(r,p)=>{const a=await view(r,p);return service.climbCommunity(ClimbQuery.parse(r.query).id,a,await mayCurate(r));});
+  server.get('/v1/community/state',async(r,p)=>service.communityState(ClimbQuery.parse(r.query).id,await view(r,p)));
+  server.get('/v1/community/snapshot',async(r,p)=>events.snapshot(r.query,await view(r,p)));
+  server.get('/v1/community/changes',async(r,p)=>events.changes(r.query,await view(r,p)));
+  const consumer=(r:FastifyRequest)=>z.object({name:z.string()}).parse(r.params).name;
+  server.post('/v1/community/consumers/:name',async(r,p)=>events.bootstrap(consumer(r),r.body,await view(r,p)));
+  server.put('/v1/community/consumers/:name',async(r,p)=>events.acknowledge(consumer(r),r.body,await view(r,p)));
 
   // Curators
   server.get('/v1/community/curation',async(r,p)=>service.curationQueue(await curate(r,p)));
