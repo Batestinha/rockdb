@@ -162,9 +162,10 @@ then emits any derived grade/quality change in its own transaction.
 
 Deploy the additive owner V2 endpoint and shared package first (V1 remains
 compatible), then Platform's route catalogue, migrations 053–055 and RockDB API/web.
-For the first migration, quiesce RockDB writes from the start of migration 053
-until the new API is active: the previous API does not maintain opinions or emit
-events, so writes during the backfill/activation gap would otherwise be missed.
+For the first migration, stop the old RockDB API and its replica worker before
+migration 053, and keep writes paused until the new API is active. The previous
+API neither maintains opinions nor fills the V2 cache; it must not advance the
+reset replica cursor or accept writes during the backfill/activation gap.
 The two secondary indexes use explicit, single-statement concurrent migrations;
 failed index builds can be retried without rewriting applied migrations.
 Migration 053 resets only the disposable community replica cursor to bootstrap
