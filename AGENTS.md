@@ -1,5 +1,15 @@
 # RockDB Repository Rules
 
+RockSuite is the official collective name for Rockingest, Rockexplorer, RockDev
+and RockDB; no separate repository is added. Follow the accepted
+[climb delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md):
+Rockingest assembles raw facts into the shared climbing model, Rockexplorer
+validates and maintains the authoritative records, and RockDB presents them.
+One climb is an import, including a genuinely incomplete named climb whose
+omissions are shown. Processing still owed is pending or failed work, not absent
+information. This direction requires a versioned runtime migration; the current
+fact-delivery path does not yet implement it.
+
 ## Purpose and boundaries
 
 RockDB is the viewer of Rockexplorer climbing records. Rockexplorer owns shared
