@@ -111,12 +111,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const waitingToSync=useLogbookQueue(session.user.id).length;
   const offlineProblemParents=useMemo(()=>bouldersWithProblems(offlineSnapshot?.items??[]),[offlineSnapshot]);
   const camera=useRef(readCamera()),offline=Boolean(offlineSnapshot);
-  const related=useExplorerRelated(selected,offlineSnapshot?.items,hideEmptyBoulders);
   const community=useClimbCommunity(selected,offline),curator=useCuratorAccess(offline);
   const [routeRequest,setRouteRequest]=useState<{coordinate:[number,number];id:string}>();
   const [highlightedChild,setHighlightedChild]=useState<ExplorerItemV1>();
   useEffect(()=>setHighlightedChild(undefined),[selected?.id]);
   const [placeTab,setPlaceTab]=useState(()=>new URLSearchParams(location.search).get('tab')??'overview');
+  const related=useExplorerRelated(selected,offlineSnapshot?.items,hideEmptyBoulders,placeTab==='access');
+  const [accessCameraRequest,setAccessCameraRequest]=useState<{placeId:string;key:string}>();
   useEffect(()=>{if(selected&&placeTab==='access'&&!['REGION','AREA','SECTOR'].includes(selected.kind)||selected&&placeTab==='media'&&!['BOULDER','SECTOR','CLIFF','ROUTE'].includes(selected.kind))setPlaceTab('overview');},[selected?.id,selected?.kind]);
   const patch=(p:Partial<State>)=>setState(s=>({...s,...p,...(!('offset' in p)&&!('selected' in p)?{offset:0}:{})}));
   useEffect(()=>{const q=new URLSearchParams();for(const [key,value] of Object.entries(state))if(value!==''&&value!==0)q.set(key,String(value));if(filterBounds)q.set('bounds',filterBounds.join(','));
@@ -175,11 +176,12 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const closeSelection=()=>{setCloseInspectionRevision(n=>n+1);setPanelStack([]);setSearchOpen(false);setInspectionOpen(false);patch({selected:''});};
   const [selectionRevision,setSelectionRevision]=useState(0);
   const select=(id:string)=>{
+    setAccessCameraRequest(undefined);
     setSelectionRevision(n=>n+1);
     setPanelStack(stack=>pushPanelSnapshot(stack,{id:state.selected,search:searchOpen,tab:placeTab,...(selected?.name?{name:selected.name}:{})},searchOpen?'search':state.selected||undefined,id));
     setSearchOpen(false);setInspectionOpen(false);patch({selected:id});
   };
-  const backPanel=()=>{const previous=panelStack.at(-1);if(!previous)return;setPanelStack(stack=>stack.slice(0,-1));setSearchOpen(previous.search);setInspectionOpen(false);setPlaceTab(previous.tab);patch({selected:previous.id});};
+  const backPanel=()=>{setAccessCameraRequest(undefined);const previous=panelStack.at(-1);if(!previous)return;setPanelStack(stack=>stack.slice(0,-1));setSearchOpen(previous.search);setInspectionOpen(false);setPlaceTab(previous.tab);patch({selected:previous.id});};
   const panelBack=panelStack.length?{label:panelStack.at(-1)?.search?t('Back to results'):t('Previous object'),onBack:backPanel}:undefined;
 
   const setMobile=(view:'MAP'|'LIST')=>patch({view:view==='MAP'?'map':'list'});
@@ -210,7 +212,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
           {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>}
       </ListSurface>}
-      map={<><ExplorerMap routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} selectionId={state.selected} selectionRevision={selectionRevision} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
+      map={<><ExplorerMap accessActive={placeTab==='access'} accessCameraRequest={accessCameraRequest} accessReady={related.ready} routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} selectionId={state.selected} selectionRevision={selectionRevision} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<ExplorerPanelHost open={Boolean(selected||inspectionOpen||searchOpen&&state.view==='map')} onClose={closeSelection}/>} />
     {error?<Alert className="explorer-request-error" type="warning" message={error} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
@@ -237,7 +239,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       {selected?<PlaceDetailContent>
         <PlaceBreadcrumb ancestors={(selected.path??[]).filter(p=>p.id!==selected.id).map(p=>({placeId:p.id,name:p.name}))} current={selected.name} onSelect={select}/>
         {selected.kind!=='BOULDER'?<PlaceChildList children={related.items.filter(i=>i.parentId===selected.id).map(i=>({...i,placeId:i.id}))} onSelect={select} onHighlight={setHighlightedChild}/>:null}
-        <PlaceSections kind={selected.kind} active={placeTab} onChange={setPlaceTab}/>
+        <PlaceSections kind={selected.kind} active={placeTab} onChange={tab=>{setPlaceTab(tab);if(tab==='access'&&selected.kind==='SECTOR'){setAppearance(a=>({...a,parking:true,access:true}));setAccessCameraRequest({placeId:selected.id,key:crypto.randomUUID()});}}}/>
         {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind==='CLIMBING_FACILITY'?'Climbing Gym':selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag>{placeCredits(selected).map(credit=><Tag key={credit.label}>{credit.url?<a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle&&selected.kind!=='CLIMBING_FACILITY'?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
         {isClimb(selected)?<GradeSummary item={selected} community={community.data} onChanged={()=>{community.reload();setRefresh(n=>n+1);}}/>:null}
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(explorerReference(selected,id))}/></div></section>
