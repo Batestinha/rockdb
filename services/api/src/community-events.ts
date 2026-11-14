@@ -23,7 +23,7 @@ export async function appendCommunityEvent(db:Db,event:{type:CommunityEvent['typ
 export async function retainCommunityEvents(db:Db){
   await lockCommunityEvents(db);
   const rows=(await db.query(`SELECT sequence::text,occurred_at<clock_timestamp()-interval '30 days' expired
-    FROM community.outbox ORDER BY sequence LIMIT 1000`)).rows;
+    FROM community.outbox o ORDER BY o.sequence LIMIT 1000`)).rows;
   let through:string|undefined;
   for(const row of rows){if(!row.expired)break;through=row.sequence;}
   if(through!==undefined){
@@ -72,9 +72,9 @@ export class CommunityEventsService{
     const consumer=(await this.pool.query('SELECT acknowledged::text FROM community.event_consumers WHERE owner_id=$1 AND name=$2',[owner,q.consumer])).rows[0];
     if(!consumer)throw new ProjectionError('community_consumer_bootstrap_required',409);
     const {cursor,through:head}=await this.cursor(q.after??consumer.acknowledged);
-    const rows=(await this.pool.query(`SELECT *,sequence::text,revision::text FROM community.outbox
+    const rows=(await this.pool.query(`SELECT id,sequence::text,revision::text,type,subject_id,climb_id,owner_id,climbed_on,occurred_at FROM community.outbox o
       WHERE sequence>$1::bigint AND sequence<=$2::bigint AND (owner_id IS NULL OR owner_id=$3)
-      ORDER BY sequence LIMIT $4`,[cursor,head,owner,q.limit])).rows;
+      ORDER BY o.sequence LIMIT $4`,[cursor,head,owner,q.limit])).rows;
     const visible=await this.logbook.visibleCommunityClimbs([...new Set(rows.filter(r=>r.owner_id===null).map(r=>r.climb_id as string))],auth);
     let invalidateClimbs=false;
     const events=rows.flatMap(row=>{

@@ -1,5 +1,5 @@
 import pg from 'pg';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {afterAll,describe,expect,it,vi} from 'vitest';
 import {LogbookService} from '../src/logbook-service.js';
 import {ExplorerService} from '../src/explorer-service.js';
@@ -12,7 +12,7 @@ const url=process.env.ROCKDB_QUALITY_TEST_DATABASE_URL,suite=url?describe:descri
 const pool=new pg.Pool({connectionString:url}),writer=new pg.Pool({connectionString:url,options:'-c role=rockdb_api_write'});
 const records=new Map<string,any>();
 const auth=():CatalogAuthorization=>({actor:{topomareUserId:randomUUID(),displayName:'Fixture climber',credentialKind:'BEARER',
-  providerDecisionId:randomUUID(),providerDecisionSha256:'a'.repeat(64)},catalogVisibilities:['PUBLIC','MEMBERS']});
+  providerDecisionId:randomUUID(),providerDecisionSha256:createHash('sha256').update(randomUUID()).digest('hex')},catalogVisibilities:['PUBLIC','MEMBERS']});
 const logbook=new LogbookService(writer),events=new CommunityEventsService(writer,logbook);
 const climb=()=>{const id=randomUUID();records.set(id,{id,kind:'PROBLEM',name:'Quality fixture',revision:1,path:[],details:{gradeValue:'6A',gradeSystem:'FONT',
   characteristics:[{key:'QUALITY',valueSchemaVersion:1,value:{stars:3}}]},provenance:{sources:['fixture-guide']}});return id;};
@@ -111,6 +111,7 @@ suite('quality and the transactional consumer interface',()=>{
     expect(await logbook.getOwnEntry(entryId,a)).toMatchObject({id:entryId,stars:2});
     await expect(logbook.getOwnEntry(entryId,other)).rejects.toMatchObject({statusCode:404});
     const first=await events.changes({consumer:'test'},a),again=await events.changes({consumer:'test'},a);
+    expect(first.events.map(e=>e.sequence)).toEqual([...first.events].sort((x,y)=>BigInt(x.sequence)<BigInt(y.sequence)?-1:1).map(e=>e.sequence));
     expect(again.events.map(e=>e.id)).toEqual(first.events.map(e=>e.id));
     expect(first.events.some(e=>e.subjectId===entryId&&e.type==='logbook.entry.created')).toBe(true);
     expect((await events.changes({consumer:'test'},other)).events.some(e=>e.subjectId===entryId)).toBe(false);
@@ -142,6 +143,7 @@ suite('quality and the transactional consumer interface',()=>{
     expect(page.invalidateClimbs).toBe(true);expect(JSON.stringify(page)).not.toContain(id);
     await pool.query("UPDATE community.outbox SET occurred_at=clock_timestamp()-interval '31 days'");
     await transaction(retainCommunityEvents);
+    expect((await pool.query('SELECT floor::text FROM community.event_clock WHERE singleton')).rows[0].floor).toBe(await head());
     await expect(events.changes({consumer:'retention'},a)).rejects.toMatchObject({statusCode:410});
     const snap=await events.snapshot({kind:'LOGBOOK'},a);await events.bootstrap('retention',{through:snap.through},a);
     expect((await events.changes({consumer:'retention'},a)).events).toEqual([]);
