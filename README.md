@@ -1,8 +1,15 @@
 # RockDB
 
+RockDB is part of **Rocksuite**, the collective name for Rockingest,
+Rockexplorer, RockDev and RockDB. Rocksuite has no separate repository.
+The [Rocksuite climbing model and delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
+defines producer-owned climb assembly and one-climb imports. Genuine omissions
+must be visible, and processing delays or failures must remain distinct. That
+delivery migration is not yet implemented.
+
 RockDB explores climbing places on a synchronized map and list. Advanced
 Rockdev places appear automatically with their supporting context; Rockingest
-facts keep their source review and visibility. There is no RockDB acceptance
+facts retain their source review and evidence; climbing records are public. There is no RockDB acceptance
 step. See [the active explorer architecture](docs/explorer.md).
 
 The material below documents retained compatibility contracts and operations.
