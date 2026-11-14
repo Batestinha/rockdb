@@ -19,7 +19,7 @@ export const ProjectionNodeV1Schema=z.object({
   id:UuidSchema,parentId:UuidSchema.nullable(),
   kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PROBLEM','PARKING','APPROACH']),
   name:z.string().trim().min(1).max(500),description:z.string().max(100000).default(''),
-  lifecycle:z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED']).nullable(),
+  lifecycle:z.enum(['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED']).nullable(),
   rootIds:z.array(UuidSchema).min(1).max(10000),context:z.boolean(),
   geometry:SpatialGeometryV1Schema.nullable(),extent:DisplayExtentV1Schema.nullable(),
   revision:z.number().int().positive().safe(),updatedAt:z.string().datetime({offset:true}),

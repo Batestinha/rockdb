@@ -117,9 +117,8 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=
     if(!selected||selected.lifecycle==='ARCHIVED'||selected.id!==selectionId)return undefined;
     const place=hierarchyPlaces([selected])[0];if(!place)return undefined;
     const data=place.kind==='SECTOR'?catalogAccess(accessRecords,{id:selected.id,kind:'SECTOR'}):undefined;
-    // Frame the sector and its parkings plus where each approach starts, not the whole lines: a long winding
-    // trail pushed the frame far out (user 2026-11-10; same shape as rockexplorer accessFramePoints).
-    return placeSelection(place,data?[...data.parkings.map(p=>p.coordinate),...data.lines.flatMap(l=>l.coordinates.length?[l.coordinates[0]!]:[])]:[]);
+    // The owner supplies the same parking bounds used for natural sector opening.
+    return placeSelection(place,data?data.parkings.map(p=>p.coordinate):[]);
   },[selected,selectionId,accessRecords]);
   const accessRequest=useMemo(()=>{
     if(!accessCameraRequest||accessCameraRequest.placeId!==selectionId)return undefined;

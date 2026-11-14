@@ -13,7 +13,7 @@ const publication={approvalId:'10000000-0000-4000-8000-000000000003',approvedRev
 const cutoverId='10000000-0000-4000-8000-000000000004',sha=(c:string)=>c.repeat(64);
 const v2={...payload,schemaVersion:2,contract:'rockdev.catalog-projection.v2',transition:null,nodes:[{...node,publication}]};
 describe('approved projection boundary',()=>{
-  it.each(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'])('accepts an approved root at %s',lifecycle=>{
+  it.each(['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'])('accepts an approved root at %s',lifecycle=>{
     expect(RockdevCatalogProjectionV2Schema.safeParse({...v2,nodes:[{...node,lifecycle,publication}]}).success).toBe(true);});
   it('requires approval on roots and none on context',()=>{
     expect(RockdevCatalogProjectionV2Schema.safeParse({...v2,nodes:[{...node,publication:null}]}).success).toBe(false);

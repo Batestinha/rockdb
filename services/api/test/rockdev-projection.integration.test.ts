@@ -149,10 +149,10 @@ suite('automatic Rockdev projection and explorer',()=>{
     expect(receipt.head).toBeNull();
     const payload:RockdevCatalogProjectionV2={schemaVersion:2,contract:'rockdev.catalog-projection.v2',sourceId,snapshotId:randomUUID(),revision:1,previousSha256:null,createdAt:now,
       transition:{fromContract:'rockdev.catalog-projection.v1',cutoverId,confirmedRevision:0,confirmedSha256:null,skippedRevisions:[]},
-      nodes:[{id:root,parentId:null,kind:'BOULDER',name:'Unvisited block',description:'',lifecycle:'POTENTIAL_UNVISITED',rootIds:[root],context:false,geometry:null,extent:null,revision:1,
+      nodes:[{id:root,parentId:null,kind:'BOULDER',name:'Unvisited block',description:'',lifecycle:'DEVELOPMENT_STARTED',rootIds:[root],context:false,geometry:null,extent:null,revision:1,
         updatedAt:now,details:{},media:[],provenance:{source:'DIRECT',scannerDerived:false},publication:{approvalId:randomUUID(),approvedRevision:1,approvedAt:now,origin:'CURATOR'}}]};
     expect(await receiver.receiveV2(payload)).toMatchObject({revision:1,skippedRevisions:0,nodeCount:1});
-    expect((await explorer.detail(`rockdev:${sourceId}:${root}`,['PUBLIC'])).lifecycle).toBe('POTENTIAL_UNVISITED');
+    expect((await explorer.detail(`rockdev:${sourceId}:${root}`,['PUBLIC'])).lifecycle).toBe('DEVELOPMENT_STARTED');
   });
   it('filters Rockingest claims before search, spatial counts and offline snapshots',async()=>{
     const example=JSON.parse(readFileSync(new URL('../../../packages/contracts/schemas/spatial-facts.fixtures.v1.json',import.meta.url),'utf8')).wire.payload;

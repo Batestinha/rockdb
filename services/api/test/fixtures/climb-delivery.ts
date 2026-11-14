@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {RockSuiteClimbDelivery} from '@topomare/rockexplorer/climbing/climb-delivery';
 import type {ClimbingKind,RecordFields} from '@topomare/rockexplorer/climbing/model';
 function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
- return {kind,name,description:'',parentId:null,visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:false,
+ return {kind,name,description:'',parentId:null,visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
   spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
 }
