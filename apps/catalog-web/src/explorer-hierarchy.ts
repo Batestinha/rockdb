@@ -3,11 +3,13 @@ import type {HierarchyPlace} from '@topomare/rockexplorer/map/hierarchy';
 import {FacilityDetailsSchema} from '@topomare/rockexplorer/climbing/facility';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
 import type {PlaceLifecycle} from '@topomare/rockexplorer/map/presentation-types';
+import {DisciplineMixSchema} from '@topomare/rockexplorer/map/discipline-mix';
 export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.flatMap(item=>{
   if(!['REGION','AREA','SECTOR','BOULDER','CLIFF','SEARCH_AREA','CLIMBING_FACILITY'].includes(item.kind))return [];
   const point=item.geometry?.type==='Point'?{coordinates:item.geometry.coordinates as [number,number]}:null;
   return [{placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],location:point,labelPoint:point,footprint:item.extent?.type==='Polygon'||item.extent?.type==='MultiPolygon'?item.extent:null,
     sketch:item.details.sketch===true,facility:FacilityDetailsSchema.safeParse(item.details.facility).data,protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
+    disciplineMix:DisciplineMixSchema.safeParse(item.details.disciplineMix).data,
     // Very rough (Rockexplorer isVeryRough, user 2026-11-10): faded, with a dashed ring, drawn inside its sector.
     veryRough:item.details.sketch===true&&item.details.veryRough===true,
     lifecycle:(item.lifecycle&&item.lifecycle!=='SCOUTED'?item.lifecycle:'POTENTIAL_UNVISITED') as PlaceLifecycle}];

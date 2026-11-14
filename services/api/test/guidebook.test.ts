@@ -3,7 +3,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {describe,it,expect} from 'vitest';
 import {chromium} from 'playwright-core';
 import {CollectionIndex,collectionCoverage,type ExplorerItemV1,type CollectionEditionManifest} from '@topomare/rockdb-contracts';
-import {verifiedGuideTopo,guidebookHtml,guideMapPlans,guideMapMediaKey,escapeHtml,guideDistance,guideGradeRank,unnamedPlace} from '../src/guidebook-template.js';
+import {guideClimbDrawings,verifiedGuideTopo,guidebookHtml,guideMapPlans,guideMapMediaKey,escapeHtml,guideDistance,guideGradeRank,unnamedPlace} from '../src/guidebook-template.js';
 import {renderGuidebook,guidebookFilename,guidebookDisposition} from '../src/guidebook-service.js';
 const source=randomUUID(),id=(v:string)=>`rockdev:${source}:${v}`,now='2026-10-24T12:00:00.000Z';
 const node=(kind:string,name:string,parent:ExplorerItemV1|null,details:Record<string,unknown>={}):ExplorerItemV1=>{const subjectId=randomUUID();return {id:id(subjectId),subjectId,sourceId:source,source:'ROCKDEV',kind,name,parentId:parent?.id??null,description:'',details,media:[],context:false,revision:1,updatedAt:now,rootIds:[],provenance:{},geometry:{type:'Point',coordinates:[-9,38]},extent:null};};
@@ -17,6 +17,14 @@ describe('frozen guidebook presentation',()=>{
   for(const changed of [{...media,sha256:'b'.repeat(64)},{...media,revisionId:randomUUID()}])expect(verifiedGuideTopo(boulder,changed,[p1,p2])).toBeUndefined();
   expect(verifiedGuideTopo(boulder,media,[{...p1,details:{...p1.details,number:8}},p2])).toBeUndefined();
   expect(verifiedGuideTopo(boulder,media,[p1])).toBeUndefined();
+ });
+ it('exports only the accepted lines bound to the exact climb photograph',()=>{
+  const photo={...media,id:randomUUID(),kind:'PHOTO' as const};
+  const details={schemaVersion:1,ownership:'ROCK',sectorId:sector.id,areaId:null,regionId:null,rockId:boulder.id,routeId:null,omissions:[],
+   drawings:[{photoId:photo.id,photoSha256:photo.sha256,points:[{x:.1,y:.8},{x:.6,y:.2}]}]};
+  const climb={...p1,media:[photo],details:{...p1.details,climb:details}};
+  expect(guideClimbDrawings(climb)).toHaveLength(1);
+  expect(guideClimbDrawings({...climb,media:[{...photo,sha256:'0'.repeat(64)}]})).toEqual([]);
  });
  it('escapes recorded content without translating it',()=>expect(escapeHtml('<img src=x onerror="x">')).toBe('&lt;img src=x onerror=&quot;x&quot;&gt;'));
  it('labels unselected topo lines, uses the shared filter count, and generates A4/A5 from one edition',async()=>{
