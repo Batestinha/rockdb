@@ -27,7 +27,7 @@ try{
     const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(`${server.resolvedUrls.local[0]}?language=${language}`);
-    const legend=page.getByRole('button',{name:language==='pt'?'Legenda do mapa':'Map legend',exact:true});
+    const legend=page.locator('details.rockdev-map-key > summary');
     await legend.click();
     const section=page.locator('[data-legend-section="lifecycle"]');
     const early=section.getByRole('switch',{name:language==='pt'?'Mostrar Inicial':'Show Early',exact:true});
