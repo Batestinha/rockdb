@@ -5,6 +5,14 @@ import {FacilityDetailsSchema} from '@topomare/rockexplorer/climbing/facility';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
 import type {PlaceLifecycle} from '@topomare/rockexplorer/map/presentation-types';
 import {DisciplineMixSchema} from '@topomare/rockexplorer/map/discipline-mix';
+import type {MapAppearance} from './explorer-map-style.js';
+const mapStage=(item:ExplorerItemV1)=>(item.lifecycle&&item.lifecycle!=='SCOUTED'?item.lifecycle:'DEVELOPMENT_STARTED') as PlaceLifecycle;
+/** Legend visibility applies before markers, groups and container outlines are built.
+ * As in RockDev, gyms and search areas have their own kind controls, not development stages. */
+export function filterMapItems(items:readonly ExplorerItemV1[],appearance:Pick<MapAppearance,'hiddenKinds'|'hiddenStages'>):ExplorerItemV1[]{
+  return items.filter(item=>item.lifecycle!=='ARCHIVED'&&!(item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA')&&
+    !appearance.hiddenKinds?.includes(item.kind)&&(item.kind==='CLIMBING_FACILITY'||item.kind==='SEARCH_AREA'||!appearance.hiddenStages?.includes(mapStage(item))));
+}
 export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.flatMap(item=>{
   if(item.lifecycle==='ARCHIVED'||item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA'||(item.details.searchArea as {consumption?:{outcome?:string}}|undefined)?.consumption?.outcome==='SUCCEEDED')return [];
   if(!['REGION','AREA','SECTOR','BOULDER','CLIFF','SEARCH_AREA','CLIMBING_FACILITY'].includes(item.kind))return [];
@@ -15,5 +23,5 @@ export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.fl
     disciplineMix:DisciplineMixSchema.safeParse(item.details.disciplineMix).data,
     // Very rough (Rockexplorer isVeryRough, user 2026-11-10): faded, with a dashed ring, drawn inside its sector.
     veryRough:item.details.sketch===true&&item.details.veryRough===true,
-    lifecycle:(item.lifecycle&&item.lifecycle!=='SCOUTED'?item.lifecycle:'DEVELOPMENT_STARTED') as PlaceLifecycle}];
+    lifecycle:mapStage(item)}];
 });}
