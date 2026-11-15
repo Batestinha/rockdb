@@ -14,7 +14,7 @@
   "dependencies": {
     "@topomare/geography-client": "file:../../vendor/geography-client-0.1.0-a79702ced8510ebb.tgz",
     "@topomare/rockdb-contracts": "0.1.0",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.30.1-4640d1791bf0e3f2.tgz",
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.30.2-6b5bca46b7430067.tgz",
     "fastify": "^5.8.5",
     "pg": "^8.22.0",
     "playwright-core": "1.63.0",
