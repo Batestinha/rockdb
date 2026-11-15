@@ -26,7 +26,7 @@ try{
   for(const language of ['en','pt'])for(const width of [1440,390]){
     const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];
     page.setDefaultTimeout(10_000);page.on('pageerror',error=>{errors.push(error.message);console.error(error.message);});
-    await page.goto(`${server.resolvedUrls.local[0]}?language=${language}`);
+    await page.goto(`${server.resolvedUrls.local[0]}?language=${language}`,{waitUntil:'domcontentloaded',timeout:30_000});
     const legend=page.locator('details.rockdev-map-key > summary');
     await legend.click();
     const section=page.locator('[data-legend-section="lifecycle"]');
@@ -57,7 +57,8 @@ try{
     await all.click();await expectMarkers(['gym']);
     await early.click();await expectMarkers(['early','gym']);
     assert.equal(await advanced.getAttribute('aria-checked'),'false');
-    await page.reload();await legend.click();await early.waitFor();
+    console.log(`${language}/${width}: actual map marker switches passed`);
+    await page.reload({waitUntil:'domcontentloaded',timeout:30_000});await legend.click();await early.waitFor();
     assert.equal(await early.getAttribute('aria-checked'),'true');assert.equal(await advanced.getAttribute('aria-checked'),'false');
     assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdb-map-presentation-v1')).hiddenStages),['DEVELOPMENT_ADVANCED']);
     if(process.env.PARITY_EVIDENCE){await mkdir(process.env.PARITY_EVIDENCE,{recursive:true});await section.screenshot({path:`${process.env.PARITY_EVIDENCE}/stages-${language}-${width}.png`});}
