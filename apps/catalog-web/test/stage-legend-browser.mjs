@@ -25,7 +25,7 @@ try{
   await server.listen();browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   for(const language of ['en','pt'])for(const width of [1440,390]){
     const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];
-    page.on('pageerror',error=>errors.push(error.message));
+    page.setDefaultTimeout(10_000);page.on('pageerror',error=>{errors.push(error.message);console.error(error.message);});
     await page.goto(`${server.resolvedUrls.local[0]}?language=${language}`);
     const legend=page.locator('details.rockdev-map-key > summary');
     await legend.click();
@@ -61,7 +61,7 @@ try{
     assert.equal(await early.getAttribute('aria-checked'),'true');assert.equal(await advanced.getAttribute('aria-checked'),'false');
     assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdb-map-presentation-v1')).hiddenStages),['DEVELOPMENT_ADVANCED']);
     if(process.env.PARITY_EVIDENCE){await mkdir(process.env.PARITY_EVIDENCE,{recursive:true});await section.screenshot({path:`${process.env.PARITY_EVIDENCE}/stages-${language}-${width}.png`});}
-    assert.deepEqual(errors,[]);await page.close();
+    assert.deepEqual(errors,[]);console.log(`${language}/${width}: stage controls and saved preferences passed`);await page.close();
   }
   console.log('RockDB stage switches hide/restore actual map markers, combine correctly, and persist across reload in English/Portuguese at desktop/phone widths.');
 }finally{await browser?.close();await server.close();}
