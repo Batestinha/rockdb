@@ -8,17 +8,20 @@ import {publishPreferences} from '../../../src/workspace-preferences.js';
 import 'antd/dist/reset.css';
 import '../../../src/styles.css';
 
-const language=new URLSearchParams(location.search).get('language')==='pt'?'pt':'en';
+const query=new URLSearchParams(location.search),language=query.get('language')==='pt'?'pt':'en';
+const kind=query.get('kind')==='PROBLEM'?'PROBLEM':'ROUTE';
 publishPreferences({language,theme:'dark'});
 const base={source:'ROCKEXPLORER',sourceId:'source',description:'',context:false,geometry:null,extent:null,
  revision:1,updatedAt:'2026-11-16T00:00:00Z',details:{},rootIds:['region'],media:[],lifecycle:'DEVELOPMENT_ADVANCED',provenance:{}};
 const path=[['region','REGION','Cabo da Roca'],['area','AREA','Farol Sul'],['sector','SECTOR','Arribas Direitas'],['rock','CLIFF','Penedo do Boi'],['climb','ROUTE','Cinc segons']]
  .map(([id,kind,name])=>({id,kind,name}));
+if(kind==='PROBLEM'){path[3]={id:'rock',kind:'BOULDER',name:'Boulder fixture'};path[4]={id:'climb',kind,name:'Problem fixture'};}
 const items=path.map((p,index)=>({...base,...p,subjectId:p.id,parentId:path[index-1]?.id??null,path:path.slice(0,index+1)})) as ExplorerItemV1[];
 const sha='a'.repeat(64),climb=items[4]!;
+climb.geometry={type:'Point',coordinates:[-9,38]};items[3]!.geometry=climb.geometry;
 climb.media=[{id:'photo',kind:'PHOTO',sha256:sha,status:'READY',attribution:'Synthetic browser fixture'}] as ExplorerItemV1['media'];
 climb.details={gradeValue:'6b',roped:{...emptyRopedClimb(),protectionStyle:'TRAD'},route:emptyRouteStructure(),
- climb:{schemaVersion:1,ownership:'ROCK',rockId:'rock',routeId:null,regionId:'region',areaId:'area',sectorId:'sector',omissions:[],
+ climb:{schemaVersion:1,ownership:'ROCK',rockId:'rock',routeId:null,regionId:'region',areaId:'area',sectorId:'sector',omissions:[],locationHint:{description:'Synthetic region whereabouts',evidenceIds:['source']},
  drawings:[{photoId:'photo',photoSha256:sha,points:[{x:.2,y:.9},{x:.6,y:.1}],label:'1'}]}};
 const image='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#64756d"/></svg>');
 createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:theme.darkAlgorithm}}>

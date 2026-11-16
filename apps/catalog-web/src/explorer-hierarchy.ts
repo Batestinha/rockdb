@@ -7,6 +7,10 @@ import type {PlaceLifecycle} from '@topomare/rockexplorer/map/presentation-types
 import {DisciplineMixSchema} from '@topomare/rockexplorer/map/discipline-mix';
 import type {MapAppearance} from './explorer-map-style.js';
 const mapStage=(item:ExplorerItemV1)=>(item.lifecycle&&item.lifecycle!=='SCOUTED'?item.lifecycle:'DEVELOPMENT_STARTED') as PlaceLifecycle;
+/** A line's retained source point is not another geographic place marker. */
+export function geographicSelectionGeometry(item:ExplorerItemV1|null|undefined){
+ return !item||item.lifecycle==='ARCHIVED'||['PROBLEM','ROUTE','PITCH'].includes(item.kind)?undefined:item.extent??item.geometry??undefined;
+}
 /** Legend visibility applies before markers, groups and container outlines are built.
  * As in RockDev, gyms and search areas have their own kind controls, not development stages. */
 export function filterMapItems(items:readonly ExplorerItemV1[],appearance:Pick<MapAppearance,'hiddenKinds'|'hiddenStages'>):ExplorerItemV1[]{
