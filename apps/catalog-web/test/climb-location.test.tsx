@@ -7,16 +7,19 @@ import {publishPreferences} from '../src/workspace-preferences.js';
 const region={id:'region',kind:'REGION',name:'Cabo da Roca'},area={id:'area',kind:'AREA',name:'Farol Sul'},
  sector={id:'sector',kind:'SECTOR',name:'Arribas Direitas'},rock={id:'rock',kind:'CLIFF',name:'Penedo do Boi'};
 function render(kind:string){
+ const host=kind==='PROBLEM'?{...rock,kind:'BOULDER',name:'Test boulder'}:rock;
  const item=(kind==='CLIFF'?{...rock,parentId:'sector',path:[region,area,sector,rock]}:
-  {id:'climb',kind,name:'Cinc segons',parentId:'rock',path:[region,area,sector,rock,{id:'climb',kind,name:'Cinc segons'}]}) as ExplorerItemV1;
+  {id:'climb',kind,name:'Cinc segons',parentId:'rock',path:[region,area,sector,host,{id:'climb',kind,name:'Cinc segons'}]}) as ExplorerItemV1;
  return renderToStaticMarkup(<ExplorerDetailNavigation item={item} related={[]} active="media"
   onChange={()=>{}} onSelect={()=>{}} onHighlight={()=>{}}/>);
 }
 describe('climbs are lines on a physical rock',()=>{
  beforeEach(()=>publishPreferences({language:'en'}));
- it.each(['PROBLEM','ROUTE','PITCH'])('gives %s the same rock location without container tabs or a geographic child level',kind=>{
+ it.each(['PROBLEM','ROUTE','PITCH'])('gives %s one physical host link without a geographic breadcrumb or container tabs',kind=>{
   const html=render(kind);
-  for(const name of ['Cabo da Roca','Farol Sul','Arribas Direitas','Penedo do Boi'])expect(html).toContain(name);
+  expect(html).toContain(kind==='PROBLEM'?'Test boulder':'Penedo do Boi');
+  for(const name of ['Cabo da Roca','Farol Sul','Arribas Direitas'])expect(html).not.toContain(name);
+  expect(html).not.toContain('rockexplorer-breadcrumb');
   expect(html).not.toContain('Cinc segons');
   expect(html).not.toContain('Place sections');
   expect(html).not.toContain('Photos &amp; Topos');

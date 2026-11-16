@@ -3,7 +3,7 @@ import type {MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy
 import {useAdministrativePlaces} from '@topomare/rockexplorer/map/administrative-places';
 import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas';
 import {getPreferences} from './workspace-preferences.js';
-import {filterMapItems,hierarchyPlaces} from './explorer-hierarchy.js';
+import {filterMapItems,geographicSelectionGeometry,hierarchyPlaces} from './explorer-hierarchy.js';
 import {hierarchyContext,containerFootprintStyle} from '@topomare/rockexplorer/map/container-footprints';
 import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useContainerColors} from './use-container-colors.js';
@@ -162,7 +162,7 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
   </>;
   if(!manifest)return <div role="status">Loading map coverage…</div>;
-  return <div className="explorer-map-shell"><MapView accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selectionId} selectionRevision={selectionRevision} selectedGeometry={selected&&selected.lifecycle!=='ARCHIVED'&&selected.id===selectionId?selected.extent??selected.geometry:undefined} active={active}
+  return <div className="explorer-map-shell"><MapView accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selectionId} selectionRevision={selectionRevision} selectedGeometry={selected?.id===selectionId?geographicSelectionGeometry(selected):undefined} active={active}
     onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}
