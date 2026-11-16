@@ -126,7 +126,7 @@ describe('source maps as the owner\'s CATALOG media',()=>{
     const parsed=ClimbingRecordSchema.safeParse(record);
     expect(parsed.success).toBe(true);
     const boulder=ClimbingRecordSchema.safeParse({...record,kind:'BOULDER'});
-    expect(boulder.success?[]:boulder.error.issues.map(issue=>issue.message)).toContain('A guide map belongs to an area or a sector');
+    expect(boulder.success?[]:boulder.error.issues.map(issue=>issue.message)).toContain('A guide map belongs to a region, area or sector');
     expect(MediaSnapshotContentSchema.safeParse({...proof.content,provider:'ROCKDEV'}).success).toBe(false);
   });
   it('gives a page shared by two places, or re-rendered, its own media identity',()=>{
