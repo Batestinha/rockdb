@@ -1,0 +1,28 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {ConfigProvider,theme} from 'antd';
+import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {emptyRopedClimb,emptyRouteStructure} from '@topomare/rockexplorer/climbing/roped-model';
+import {Explorer} from '../../../src/Explorer.js';
+import {publishPreferences} from '../../../src/workspace-preferences.js';
+import 'antd/dist/reset.css';
+import '../../../src/styles.css';
+
+const language=new URLSearchParams(location.search).get('language')==='pt'?'pt':'en';
+publishPreferences({language,theme:'dark'});
+const base={source:'ROCKEXPLORER',sourceId:'source',description:'',context:false,geometry:null,extent:null,
+ revision:1,updatedAt:'2026-11-16T00:00:00Z',details:{},rootIds:['region'],media:[],lifecycle:'DEVELOPMENT_ADVANCED',provenance:{}};
+const path=[['region','REGION','Cabo da Roca'],['area','AREA','Farol Sul'],['sector','SECTOR','Arribas Direitas'],['rock','CLIFF','Penedo do Boi'],['climb','ROUTE','Cinc segons']]
+ .map(([id,kind,name])=>({id,kind,name}));
+const items=path.map((p,index)=>({...base,...p,subjectId:p.id,parentId:path[index-1]?.id??null,path:path.slice(0,index+1)})) as ExplorerItemV1[];
+const sha='a'.repeat(64),climb=items[4]!;
+climb.media=[{id:'photo',kind:'PHOTO',sha256:sha,status:'READY',attribution:'Synthetic browser fixture'}] as ExplorerItemV1['media'];
+climb.details={gradeValue:'6b',roped:{...emptyRopedClimb(),protectionStyle:'TRAD'},route:emptyRouteStructure(),
+ climb:{schemaVersion:1,ownership:'ROCK',rockId:'rock',routeId:null,regionId:'region',areaId:'area',sectorId:'sector',omissions:[],
+ drawings:[{photoId:'photo',photoSha256:sha,points:[{x:.2,y:.9},{x:.6,y:.1}],label:'1'}]}};
+const image='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#64756d"/></svg>');
+createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:theme.darkAlgorithm}}>
+ <Explorer session={{authenticated:true,user:{id:'11111111-1111-4111-8111-111111111111',displayName:'Browser fixture'}}}
+  offlineSnapshot={{items,maps:{schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:1,sources:[]},
+   savedAt:'2026-11-16T00:00:00Z',revision:'fixture',savedMediaSha256:[sha],mediaUrls:{[sha]:image}}}/>
+</ConfigProvider>);

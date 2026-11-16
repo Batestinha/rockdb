@@ -1,7 +1,10 @@
 import {DiscoveryProvenance} from '@topomare/rockexplorer';
+import {climbPlaceTrail,ExplorerDetailNavigation} from './ClimbLocation.js';
+import {PreparedRockTopos} from './PreparedRockTopos.js';
 import {FacilityDetailsSchema,facilityBoardLabels,facilitySearchText,facilityStatusLabels} from '@topomare/rockexplorer/climbing/facility';
 import {FacilityDetails} from '@topomare/rockexplorer';
-import {RopedDetails} from '@topomare/rockexplorer';
+import {ClimbRopedDetails} from './ClimbRopedDetails.js';
+import {ClimbDetailsSchema} from '@topomare/rockexplorer/climbing/climb-details';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
 import {matchesClimbingFilters} from '@topomare/rockexplorer/climbing/explorer';
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
@@ -14,7 +17,7 @@ import {ExplorerCharacteristics,CatalogApproachRatings,ExplorerRelated,useExplor
 import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {IngestionDetails,ClimbDeliveryDetails,SourceMaps,sourceMapViews,VERY_ROUGH_NOTICE,veryRoughText,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,PlaceSections,MediaGroups,PlaceBreadcrumb,PlaceChildList,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {IngestionDetails,ClimbDeliveryDetails,SourceMaps,sourceMapViews,VERY_ROUGH_NOTICE,veryRoughText,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,TopoViewer,TopoCard,ProblemDescription,MediaGroups,PlaceDetailContent,type GeographicEntry,orderedExplorerMedia,presentationForMedia,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,CatalogCharacteristicV3Schema,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -41,7 +44,6 @@ function climbingFilters(state:State){const facility={...(state.facilityClimbing
 function appendClimbingFilters(query:URLSearchParams,state:State){for(const [key,value] of Object.entries(climbingFilters(state)))query.set(key,String(value));}
 const ropedDetailKeys=new Set(['roped','route','pitch','cliff','gradeConversion','protectionStyle','pitchCount','pitchSequenceComplete','lengthMetres','gradeDerived','lengthDerived']);
 const itemGradeRank=(item:ExplorerItemV1)=>['ROUTE','PITCH'].includes(item.kind)?frenchRouteRank(String(item.details.gradeValue??''))??Infinity:fontGradeRank(item.details.gradeValue??item.details.grade)??Infinity;
-const GRADE_DETAIL_KEYS=new Set(['grade','gradeValue','officialGradeValue','gradeSource','communityVotes']);
 const sourceLabel=(source:string)=>source==='ROCKDEV'?'Rockdev':source==='CLIMBING_INGEST'?'RockIngest':'Rockexplorer';
 // Scouted is retired (user, 2026-11-12): a legacy record reads as Early.
 const stages={SCOUTED:'Development started',DEVELOPMENT_STARTED:'Development started',DEVELOPMENT_ADVANCED:'Advanced development',BUSTED:'Not suitable',ARCHIVED:'Archived'} as const;
@@ -56,13 +58,15 @@ function pretty(value:unknown):string{if(value===null||value===undefined)return 
   if(Array.isArray(value))return value.map(pretty).filter(Boolean).join(' · ');return Object.entries(value as Record<string,unknown>).filter(([k])=>!/(id|sha256|contract|schemaVersion)$/iu.test(k)).map(([k,v])=>`${k.replace(/_/gu,' ')}: ${pretty(v)}`).join(' · ');}
   return String(value);}
 export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerItemV1[]):ExplorerNode {
-  return {id:item.id,parentId:item.parentId,name:item.name,kind:item.kind,
+  const path=item.path??[...parents.filter(p=>p.id!==item.id),item].map(p=>({id:p.id,name:p.name,kind:p.kind}));
+  const places=isClimb(item)?climbPlaceTrail(path):null;
+  return {id:item.id,parentId:places?places.at(-1)?.id??item.parentId:item.parentId,name:item.name,kind:item.kind,
     facility:FacilityDetailsSchema.safeParse(item.details.facility).data,protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
-    path:item.path??[...parents.filter(p=>p.id!==item.id),item].map(p=>({id:p.id,name:p.name,kind:p.kind})),
+    path:places?[...places,{id:item.id,name:item.name,kind:item.kind}]:path,
     updatedAt:item.updatedAt,grade:typeof item.details.grade==='string'?item.details.grade:typeof item.details.gradeValue==='string'?item.details.gradeValue:null,
     mapTargetId:item.geometry?item.id:null,mediaTargetId:item.media.some(m=>m.kind==='TOPO')?item.id:null,
-    hasChildren:item.hasChildren??!['PROBLEM','PITCH','PARKING','APPROACH'].includes(item.kind),matched:true,
-    badges:[...placeCredits(item).map(({label})=>({label})),{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):item.kind==='CLIMBING_FACILITY'?t(facilityStatusLabels[FacilityDetailsSchema.safeParse(item.details.facility).data?.status??'UNKNOWN']):stageLabel(item)}]};
+    hasChildren:isClimb(item)?false:item.hasChildren??!['PARKING','APPROACH'].includes(item.kind),matched:true,
+    badges:[...placeCredits(item).map(({label})=>({label})),...(!isClimb(item)?[{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):item.kind==='CLIMBING_FACILITY'?t(facilityStatusLabels[FacilityDetailsSchema.safeParse(item.details.facility).data?.status??'UNKNOWN']):stageLabel(item)}]:[])]};
 }
 /** The Media tab shows photos and topos; a guide's own maps are on the Overview. */
 type ShownMedia=ExplorerItemV1['media'][number]&{kind:'PHOTO'|'TOPO'};
@@ -91,10 +95,10 @@ function ExplorerMedia({item,related,snapshot,onSelect}:{item:ExplorerItemV1;rel
         error={states?.[m.id]==='EMPTY'?t('No route line is visible yet.'):undefined} onRetry={()=>setRetry(n=>n+1)}/>:
       url?<ExplorerPhoto src={url} alt={`${item.name} · ${t('Original photo')}`}/>:<Alert type="info" message={t('Media is still being prepared.')}/>}</>}/>;
   };
-  return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><MediaGroups expanded groups={[{id:item.id,name:item.name,count:topos.length||photos.length,content:<div className="site-detail-stack" style={{display:'grid',gap:16}}>
+  return <ExplorerProvider t={t} locale={getPreferences().language==='pt'?'pt-PT':'en-GB'}><PreparedRockTopos rock={item} related={related} snapshot={snapshot} onSelect={onSelect}/>{media.length?<MediaGroups expanded groups={[{id:item.id,name:item.name,count:topos.length||photos.length,content:<div className="site-detail-stack" style={{display:'grid',gap:16}}>
     {topos.map(render)}{!topos.length&&photos.length?<Alert type="info" message={t('No annotated topo is available yet.')}/>:null}
     {!topos.length?photos.map(render):photos.length?<Collapse items={[{key:'originals',label:t('Original photos'),children:<Space direction="vertical">{photos.map(render)}</Space>}]}/>:null}
-  </div>}]} /></ExplorerProvider>;
+  </div>}]} />:null}</ExplorerProvider>;
 }
 function readCamera(){
   const p=new URLSearchParams(location.search),lng=Number(p.get('lng')),lat=Number(p.get('lat')),zoom=Number(p.get('zoom'));
@@ -247,34 +251,35 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     <WorkspacePanel title={selected?.name??t('Place details')} open={Boolean(state.selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
       {detailPending?<div role="status" aria-live="polite">{t('Loading…')}</div>:detailError?<Alert type="warning" message={detailError}/>:null}
       {selected?<PlaceDetailContent>
-        <PlaceBreadcrumb ancestors={(selected.path??[]).filter(p=>p.id!==selected.id).map(p=>({placeId:p.id,name:p.name}))} current={selected.name} onSelect={select}/>
-        {selected.kind!=='BOULDER'?<PlaceChildList children={related.items.filter(i=>i.parentId===selected.id).map(i=>({...i,placeId:i.id}))} onSelect={select} onHighlight={setHighlightedChild}/>:null}
+        <ExplorerDetailNavigation item={selected} related={related.items} active={placeTab} onSelect={select} onHighlight={setHighlightedChild}
+          onChange={tab=>{setPlaceTab(tab);if(tab==='access'&&selected.kind==='SECTOR'){setAppearance(a=>({...a,parking:true,access:true}));setAccessCameraRequest({placeId:selected.id,key:crypto.randomUUID()});}}}/>
         <DiscoveryProvenance origins={selected.provenance.discoveryOrigins}/>
-        <PlaceSections kind={selected.kind} active={placeTab} onChange={tab=>{setPlaceTab(tab);if(tab==='access'&&selected.kind==='SECTOR'){setAppearance(a=>({...a,parking:true,access:true}));setAccessCameraRequest({placeId:selected.id,key:crypto.randomUUID()});}}}/>
-        {placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind==='CLIMBING_FACILITY'?'Climbing Gym':selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag>{placeCredits(selected).map(credit=><Tag key={credit.label}>{credit.url?<a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}{selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle&&selected.kind!=='CLIMBING_FACILITY'?<Tag>{stageLabel(selected)}</Tag>:null}</Space>
+        {isClimb(selected)||placeTab==='overview'?<><Space wrap><Tag color="green">{t(selected.kind==='CLIMBING_FACILITY'?'Climbing Gym':selected.kind.charAt(0)+selected.kind.slice(1).toLowerCase())}</Tag>{placeCredits(selected).map(credit=><Tag key={credit.label}>{credit.url?<a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}{!isClimb(selected)&&(selected.context?<Tag>{t('Supporting context')}</Tag>:selected.lifecycle&&selected.kind!=='CLIMBING_FACILITY'?<Tag>{stageLabel(selected)}</Tag>:null)}</Space>
         {isClimb(selected)?<GradeSummary item={selected} community={community.data} onChanged={()=>{community.reload();setRefresh(n=>n+1);}}/>:null}
         <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(explorerReference(selected,id))}/></div></section>
         {/* The guide's own maps of this place only, not its sectors' (user, 2026-11-10). */}
         {['REGION','AREA','SECTOR'].includes(selected.kind)?<SourceMaps maps={sourceMapViews<ExplorerItemV1['media'][number]>(selected.media,m=>sourceMapUrl(m,offlineSnapshot))}/>:null}
-        <IngestionDetails container={selected.details.container} classification={selected.details.classification} topos={selected.details.topoPreparation}/>
+        {!isClimb(selected)?<IngestionDetails container={selected.details.container} classification={selected.details.classification} topos={selected.details.topoPreparation}/>:null}
         <ClimbDeliveryDetails nameKnown={selected.details.nameKnown===true} name={selected.name} details={selected.details.climb} media={selected.media} sources={selected.provenance.sources} locationKnown={Boolean(selected.geometry&&!selected.details.sketch&&!selected.details.veryRough)}
           lineKnown={selected.media.some(m=>presentationForMedia(m,(selected.details.topoPresentations as Record<string,unknown>|undefined)?.[m.id])?.routes.some(r=>r.problemId===selected.id))}
           imageUrl={photo=>sourceMapUrl({status:'READY',sha256:photo.sha256},offlineSnapshot)}/>
+        {isClimb(selected)&&selected.media.length&&!ClimbDetailsSchema.safeParse(selected.details.climb).success?<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>:null}
+        {isClimb(selected)&&Array.isArray(selected.details.topoPreparation)&&selected.details.topoPreparation.length?<details><summary>{t('Source evidence')}</summary><IngestionDetails topos={selected.details.topoPreparation}/></details>:null}
         <FacilityDetails item={selected}/>
-        <RopedDetails item={selected} related={related.items} onSelect={select}/>
+        <ClimbRopedDetails item={selected} related={related.items} onSelect={select}/>
         {selected.kind==='APPROACH'?(selected.details.classification?null:<CatalogApproachRatings item={selected}/>):selected.kind==='CLIMBING_FACILITY'?null:<ExplorerCharacteristics item={selected}/>}
         {isClimb(selected)?<ClimbCommunitySection item={selected} community={community.data} communityError={community.error} user={session.user} offline={offline} onChanged={community.reload}/>:null}
-        {!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
+        {!isClimb(selected)&&!selected.geometry?<Alert type="info" message={t('This item has no recorded position. Its parent location is not used as its own.')}/>:null}
         {selected.geometry&&selected.details.sketch===true?<Alert type="warning" message={selected.details.veryRough===true?veryRoughText(VERY_ROUGH_NOTICE,t):t('Drawn from the guide\'s sketch: the arrangement is as drawn, but the real position is not known.')}/>:null}
-        {!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
-        <Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&key!=='facility'&&key!=='climb'&&key!=='nameKnown'&&!['container','classification','topoPreparation','disciplineMix'].includes(key)&&!ropedDetailKeys.has(key)&&!(isClimb(selected)&&GRADE_DETAIL_KEYS.has(key))&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending|connectorRanges)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>
+        {!offline&&!isClimb(selected)?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:null}
+        {!isClimb(selected)?<Descriptions size="small" column={1} items={Object.entries(selected.details).filter(([key,value])=>value!==null&&key!=='facility'&&key!=='climb'&&key!=='nameKnown'&&!['container','classification','topoPreparation','disciplineMix'].includes(key)&&!ropedDetailKeys.has(key)&&!/(Id|Ids|sha256|spatial_observation|subject_relation|topoPresentations|topoStates|characteristics|places|sectors|photoOrder|mediaOrder|numberingRevision|numberingPending|connectorRanges)$/u.test(key)).map(([key,value])=>({key,label:t(key.replace(/_/gu,' ')),children:pretty(value)}))}/>:null}
 
         {Array.isArray(selected.provenance.facts)?<section><Typography.Title level={5}>{t('Source evidence')}</Typography.Title>{selected.provenance.facts.map((raw,index)=>{const fact=raw as {field?:string;value?:unknown;citation?:{sourceText?:string;pageNumber?:number}};return <div key={index}>{fact.field&&!['spatial_observation','subject_relation'].includes(fact.field)?<Typography.Paragraph><strong>{t(fact.field.replace(/_/gu,' '))}</strong>: {pretty(fact.value)}</Typography.Paragraph>:null}{fact.citation?.sourceText?<Typography.Paragraph>{fact.citation.sourceText}{fact.citation.pageNumber!==undefined?` · ${t('Page')} ${fact.citation.pageNumber}`:''}</Typography.Paragraph>:null}</div>;})}</section>:null}
         <Typography.Text type="secondary">{t('Updated')} {new Date(selected.updatedAt).toLocaleString()}</Typography.Text>
         </>:null}
-        {placeTab==='media'?<>{['BOULDER','CLIFF','ROUTE'].includes(selected.kind)?<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>:null}
-          {related.items.filter(i=>['BOULDER','CLIFF','ROUTE'].includes(i.kind)).map(item=><ExplorerMedia key={item.id} item={item} related={mapItems} snapshot={offlineSnapshot} onSelect={select}/>)}</>:null}
-        {placeTab==='access'||placeTab==='overview'?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>:null}
+        {!isClimb(selected)&&placeTab==='media'?<>{['BOULDER','CLIFF'].includes(selected.kind)?<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>:null}
+          {related.items.filter(i=>['BOULDER','CLIFF'].includes(i.kind)).map(item=><ExplorerMedia key={item.id} item={item} related={mapItems} snapshot={offlineSnapshot} onSelect={select}/>)}</>:null}
+        {!isClimb(selected)&&(placeTab==='access'||placeTab==='overview')?<ExplorerRelated item={selected} showAccess={placeTab==='access'} {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>:null}
       </PlaceDetailContent>:null}
     </WorkspacePanel>
     {logbookOpen?<Logbook open onClose={()=>setLogbookOpen(false)} user={session.user} offline={offline} onSelect={select}/>:null}
