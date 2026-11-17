@@ -6,6 +6,7 @@ import {Alert} from 'antd';
 import {sourceMapUrl} from './source-map-url.js';
 import type {OfflineSnapshot} from './OfflineDownloads.js';
 import {t} from './i18n.js';
+import {topoProblemItems} from './topo-problems.js';
 
 /** The canonical climb already owns verified image bytes and registered lines.
  * Display them on their physical rock while native editing prepares its copy.
@@ -31,6 +32,19 @@ export function preparedRockTopos(rock:ExplorerItemV1,related:readonly ExplorerI
   }
  }
  return [...groups.values()];
+}
+
+/** Keep undrawn climbs in the list, without repeating climbs already on a
+ * native topo (including undrawn variants) or a prepared source photo. */
+export function rockTopoClimbIds(rock:ExplorerItemV1,related:readonly ExplorerItemV1[]){
+ const ids=new Set(rock.media.filter(media=>media.kind==='TOPO').flatMap(media=>{
+  const presentation=presentationForMedia(media,(rock.details.topoPresentations as Record<string,unknown>|undefined)?.[media.id]);
+  const drawn=new Set(presentation?.routes.map(route=>route.problemId)??[]);
+  return [...topoProblemItems(related,media.id,drawn).map(row=>row.item.id),
+   ...related.filter(climb=>drawn.has(climb.id)||drawn.has(climb.subjectId)).map(climb=>climb.id)];
+ }));
+ for(const group of preparedRockTopos(rock,related))for(const climb of group.climbs)ids.add(climb.id);
+ return ids;
 }
 
 export function PreparedRockTopos({rock,related,snapshot,onSelect}:{rock:ExplorerItemV1;related:readonly ExplorerItemV1[];

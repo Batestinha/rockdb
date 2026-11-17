@@ -1,7 +1,7 @@
 import {ClimbingCatalogCharacteristicSchema as CatalogCharacteristicV3Schema} from '@topomare/rockexplorer/climbing/characteristics';
 import {ClimbingInformation,PlaceChildList,GradeChip,normalizePlaceSection,DiscoveryProvenance} from '@topomare/rockexplorer';
 import {climbPlaceTrail,ExplorerDetailNavigation} from './ClimbLocation.js';
-import {PreparedRockTopos} from './PreparedRockTopos.js';
+import {PreparedRockTopos,rockTopoClimbIds} from './PreparedRockTopos.js';
 import {FacilityDetailsSchema,facilityBoardLabels,facilitySearchText,facilityStatusLabels} from '@topomare/rockexplorer/climbing/facility';
 import {FacilityDetails} from '@topomare/rockexplorer';
 import {ClimbRopedDetails} from './ClimbRopedDetails.js';
@@ -271,7 +271,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           {!['BOULDER','CLIFF'].includes(selected.kind)?<PlaceChildList children={related.items.filter(i=>i.parentId===selected.id&&!['PROBLEM','ROUTE','PITCH'].includes(i.kind)).map(i=>({...i,placeId:i.id}))} onSelect={select} onHighlight={setHighlightedChild}/>:null}
           <ClimbingInformation kind={selected.kind} characteristics={selected.details.characteristics} information={selected.details.information} section="climbing"/>
           <ClimbRopedDetails item={selected} related={related.items} onSelect={select} section="climbing"/>
-          <ExplorerRelated item={selected} showAccess={false} {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>
+          <ExplorerRelated item={selected} showAccess={false} {...related} excludeClimbIds={['BOULDER','CLIFF'].includes(selected.kind)?rockTopoClimbIds(selected,related.items):undefined} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>
           {['BOULDER','CLIFF'].includes(selected.kind)?<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>:null}
           {related.items.filter(i=>['BOULDER','CLIFF'].includes(i.kind)).map(item=><ExplorerMedia key={item.id} item={item} related={mapItems} snapshot={offlineSnapshot} onSelect={select}/>)}
         </>:null}

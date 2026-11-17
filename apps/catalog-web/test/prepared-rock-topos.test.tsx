@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from 'react-dom/server';
 import {beforeEach,describe,expect,it} from 'vitest';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
-import {PreparedRockTopos,preparedRockTopos} from '../src/PreparedRockTopos.js';
+import {PreparedRockTopos,preparedRockTopos,rockTopoClimbIds} from '../src/PreparedRockTopos.js';
 import {publishPreferences} from '../src/workspace-preferences.js';
 
 const sha='a'.repeat(64),rock={id:'rock',kind:'CLIFF',name:'Penedo do Boi',media:[],details:{}} as unknown as ExplorerItemV1;
@@ -21,6 +21,12 @@ describe('verified climb topos on the physical rock',()=>{
  });
  it('does not borrow another rock, mismatched image bytes or unfinished media',()=>{
   expect(preparedRockTopos(rock,[climb('other rock','elsewhere'),climb('wrong bytes','rock','b'.repeat(64)),climb('pending','rock',sha,'PENDING')])).toEqual([]);
+ });
+ it('omits only topo rows from the separate climb list, preserving undrawn climbs',()=>{
+  const host={...rock,media:[{id:'topo',kind:'TOPO',status:'READY'}]} as ExplorerItemV1;
+  const problem=(id:string,details:Record<string,unknown>)=>({id,subjectId:id,kind:'PROBLEM',details,media:[]}) as unknown as ExplorerItemV1;
+  const related=[problem('drawn',{topoId:'topo'}),problem('variant',{variantOfId:'drawn'}),problem('undrawn',{}),climb('prepared')];
+  expect(rockTopoClimbIds(host,related)).toEqual(new Set(['drawn','variant','prepared']));
  });
  it('respects an offline download that omitted the accepted image',()=>{
   const html=renderToStaticMarkup(<PreparedRockTopos rock={rock} related={[climb('Cinc segons')]}
