@@ -35,7 +35,7 @@ export function ClimbDetail({item,related,community,user,offline,snapshot,onSele
   {section==='overview'?<><GradeSummary item={item} community={community.data} onChanged={onGradeChanged}/>
    <p style={{whiteSpace:'pre-wrap'}}>{item.description||t('Not recorded')}</p></>:null}
   {section==='climbing'?<>
-  {details?<ClimbDeliveryDetails name={item.name} nameKnown={item.details.nameKnown===true} details={details} media={item.media}
+  {details?<ClimbDeliveryDetails name={item.name} nameKnown={item.details.nameKnown===true} details={details} media={item.media} preparations={item.details.topoPreparation}
    lineKnown={item.media.some(m=>presentationForMedia(m,(item.details.topoPresentations as Record<string,unknown>|undefined)?.[m.id])?.routes.some(r=>r.problemId===item.id))}
    imageUrl={photo=>sourceMapUrl({status:'READY',sha256:photo.sha256},snapshot)}/>:media}
   <ClimbRopedDetails item={item} related={related} onSelect={onSelect} section="climbing"/>

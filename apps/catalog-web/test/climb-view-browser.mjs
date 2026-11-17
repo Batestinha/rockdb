@@ -64,6 +64,15 @@ try{
   await rockPanel.locator('img').waitFor();assert.equal(await rockPanel.locator('polyline').count(),1);
   await rockPanel.getByRole('button',{name:climbName,exact:true}).first().click();
   await routePanel.locator('img').waitFor();assert.equal(await routePanel.locator('.rockexplorer-place-section-buttons button').nth(1).getAttribute('aria-current'),'page');
+  if(language==='en'&&width===390)for(const preparation of ['ORIGINAL_PRESERVED','MISSING','STALE']){
+   await page.goto(`${server.resolvedUrls.local[0]}?kind=${kind}&language=en&preparation=${preparation}&view=list&selected=climb&tab=climbing`,{waitUntil:'domcontentloaded'});
+   await routePanel.locator('img').waitFor();
+   assert.equal(await routePanel.locator('polyline').count(),0,preparation+' must not add lines over the source photo');
+   await routePanel.getByText('Source photo · cleanup not verified',{exact:true}).waitFor();
+   await routePanel.getByRole('button',{name:hostName,exact:true}).click();
+   await choose(rockPanel,'climbing');await rockPanel.locator('img').waitFor();
+   assert.equal(await rockPanel.locator('polyline').count(),0,'Cliff/boulder view must use the same cleanup rule');
+  }
   assert.deepEqual(errors,[]);console.log(`${kind}/${language}/${width}: dedicated climb card; no geographic trail or position; host topo and source evidence remain available`);
   await page.close();
  }

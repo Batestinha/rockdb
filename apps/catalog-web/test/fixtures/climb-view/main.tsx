@@ -21,7 +21,11 @@ const sha='a'.repeat(64),climb=items[4]!;
 climb.provenance={owner:'ROCKEXPLORER',sources:[{sourceId:'guide',subjectId:'climb',title:'Cabo da Roca'}],humanEdited:kind==='ROUTE'};
 climb.geometry={type:'Point',coordinates:[-9,38]};items[3]!.geometry=climb.geometry;
 climb.media=[{id:'photo',kind:'PHOTO',sha256:sha,status:'READY',attribution:'Synthetic browser fixture'}] as ExplorerItemV1['media'];
+const proofId='11111111-1111-4111-8111-111111111111',preparation=query.get('preparation')??'CLEANED';
 climb.details={gradeValue:'6b',roped:{...emptyRopedClimb(),protectionStyle:'TRAD'},route:emptyRouteStructure(),
+ topoPreparation:preparation==='MISSING'?[]:[{schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',sourceId:proofId,sourceDocumentId:proofId,
+  originalSha256:'b'.repeat(64),outputSha256:preparation==='STALE'?'c'.repeat(64):sha,sourcePages:[1],cleanupId:proofId,verificationId:proofId,
+  outcome:preparation==='ORIGINAL_PRESERVED'?'ORIGINAL_PRESERVED':'CLEANED',reason:'Synthetic browser proof',lineMatchingSha256:'d'.repeat(64)}],
  information:{schemaVersion:1,descents:[{id:'exit',kind:'DOWNCLIMB',text:'Downclimb the slab on the right.'}],
   history:[{id:'fa',kind:'FIRST_ASCENT',text:'First climbed by Ana.',dateText:'about 1998'}],
   accessRules:[{id:'rule',kind:'SITE_PRACTICE',text:'Keep the gate closed.'}]},
