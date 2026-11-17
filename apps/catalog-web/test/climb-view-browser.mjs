@@ -51,7 +51,7 @@ try{
   assert((await rockPanel.innerText()).includes('Two or three days after rain.'));
   await choose(rockPanel,'climbing');
   await rockPanel.locator('img').waitFor();assert.equal(await rockPanel.locator('polyline').count(),1);
-  await rockPanel.getByRole('button',{name:climbName,exact:true}).click();
+  await rockPanel.getByRole('button',{name:climbName,exact:true}).first().click();
   await routePanel.locator('img').waitFor();assert.equal(await routePanel.locator('.rockexplorer-place-section-select select').inputValue(),'climbing');
   assert.deepEqual(errors,[]);console.log(`${kind}/${language}/${width}: dedicated climb card; no geographic trail or position; host topo and source evidence remain available`);
   await page.close();
