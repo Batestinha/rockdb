@@ -38,7 +38,7 @@ export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readon
    }).catch(()=>{if(!controller.signal.aborted)setError(true);});return()=>controller.abort();
  },[item?.id,page,retry,offlineItems,hideEmptyBoulders,loadAccess,accessOwner?.id]);
  const accessError=Boolean(needsAccess&&access&&access.owner===accessOwner?.id&&access.error);
- const related=owner===item?.id?items:[],accessItems=loadAccess&&access&&access.owner===accessOwner?.id?access.items:[];
+ const related=owner===item?.id?items:[],accessItems=needsAccess&&access&&access.owner===accessOwner?.id?access.items:[];
  return {ready:owner===item?.id&&!error&&(!needsAccess||Boolean(access&&access.owner===accessOwner?.id&&!access.error)),items:[...new Map([...related,...accessItems].map(item=>[item.id,item])).values()],total:owner===item?.id?total:0,error:error||accessError,more:()=>setPage(p=>p+1),retry:()=>setRetry(n=>n+1)};
 }
 /** A rock or climb opens its known container's access directly, without
