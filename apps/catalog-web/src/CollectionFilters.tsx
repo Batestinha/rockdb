@@ -35,7 +35,7 @@ export function CollectionFilters({value,onChange,places=[]}:{value:CollectionFi
    {tag.key==='TIDE_DEPENDENT'&&!tag.present?<Typography.Text type="secondary">{t('An absent tide tag means no recorded tidal dependency.')}</Typography.Text>:null}</>:null}
   {value.type==='APPROACH'?<ApproachFilterEditor value={value.where} onChange={where=>onChange({...value,where})}/>:null}
   {value.type==='TEXT'?<Input aria-label={t('Problem text')} value={value.value} onChange={e=>onChange({...value,value:e.target.value})}/>:null}
-  {value.type==='SOURCE'?<Select mode="multiple" aria-label={t('Sources')} style={full} value={value.values} options={[{value:'ROCKDEV',label:'Rockdev'},{value:'CLIMBING_INGEST',label:'RockIngest'},{value:'ROCKEXPLORER',label:'Rockexplorer'}]} onChange={values=>onChange({...value,values})}/>:null}
+  {value.type==='SOURCE'?<Select mode="multiple" aria-label={t('Sources')} style={full} value={value.values} options={[{value:'ROCKDEV',label:'RockDev'},{value:'CLIMBING_INGEST',label:t('Imported sources')},{value:'ROCKEXPLORER',label:t('Other sources')}]} onChange={values=>onChange({...value,values})}/>:null}
   {value.type==='PLACE'?<Select mode="multiple" showSearch optionFilterProp="label" aria-label={t('Within places')} style={full} value={value.ids} options={places.filter(i=>['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(i.kind)).map(i=>({value:i.id,label:i.name}))} onChange={ids=>onChange({...value,ids})}/>:null}
   <Button size="small" onClick={()=>onChange({type:'NOT',child:value})}>{t('Negate')}</Button>
  </Space>;
