@@ -5,9 +5,13 @@ import {PreparedRockTopos,preparedRockTopos,rockTopoClimbIds} from '../src/Prepa
 import {publishPreferences} from '../src/workspace-preferences.js';
 
 const sha='a'.repeat(64),rock={id:'rock',kind:'CLIFF',name:'Penedo do Boi',media:[],details:{}} as unknown as ExplorerItemV1;
+const proofId='10000000-0000-4000-8000-000000000001';
+const preparation={schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',sourceId:proofId,sourceDocumentId:proofId,
+ originalSha256:'b'.repeat(64),outputSha256:sha,sourcePages:[1],cleanupId:proofId,verificationId:proofId,
+ outcome:'CLEANED',reason:'Verified synthetic cleanup',lineMatchingSha256:'c'.repeat(64)};
 function climb(id:string,rockId='rock',photoSha=sha,status='READY'):ExplorerItemV1{
  return {id,kind:'ROUTE',name:id,description:'Source route',media:[{id:'photo',kind:'PHOTO',sha256:photoSha,status}],
-  details:{gradeValue:'6b',climb:{schemaVersion:1,ownership:'ROCK',rockId,routeId:null,sectorId:'sector',areaId:'area',regionId:'region',omissions:[],
+  details:{gradeValue:'6b',topoPreparation:[preparation],climb:{schemaVersion:1,ownership:'ROCK',rockId,routeId:null,sectorId:'sector',areaId:'area',regionId:'region',omissions:[],
    drawings:[{photoId:'photo',photoSha256:sha,points:[{x:.1,y:.9},{x:.2,y:.1}],label:'1'}]}}} as unknown as ExplorerItemV1;
 }
 describe('verified climb topos on the physical rock',()=>{
@@ -18,6 +22,14 @@ describe('verified climb topos on the physical rock',()=>{
   const html=renderToStaticMarkup(<PreparedRockTopos rock={rock} related={routes} onSelect={()=>{}}/>);
   expect(html.match(/<img /gu)).toHaveLength(1);expect(html.match(/<polyline /gu)).toHaveLength(2);
   expect(html).toContain('/api/v1/explorer/media/'+sha);expect(html).toContain('Cinc segons');expect(html).toContain('Another route');
+ });
+ it('retains the original image and climb list without adding lines when cleanup is unverified',()=>{
+  for(const proofs of [[],[{...preparation,outcome:'ORIGINAL_PRESERVED'}],[{...preparation,outputSha256:'d'.repeat(64)}]]){
+   const route=climb('Unverified route');route.details.topoPreparation=proofs;
+   const html=renderToStaticMarkup(<PreparedRockTopos rock={rock} related={[route]} onSelect={()=>{}}/>);
+   expect(html).toContain('<img ');expect(html).not.toContain('<polyline ');
+   expect(html).toContain('Unverified route');expect(html).toContain('cleanup not verified');
+  }
  });
  it('does not borrow another rock, mismatched image bytes or unfinished media',()=>{
   expect(preparedRockTopos(rock,[climb('other rock','elsewhere'),climb('wrong bytes','rock','b'.repeat(64)),climb('pending','rock',sha,'PENDING')])).toEqual([]);
