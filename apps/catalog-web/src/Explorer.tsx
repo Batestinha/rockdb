@@ -257,6 +257,8 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
         <ExplorerDetailNavigation item={selected} related={related.items} active={placeTab} onSelect={select} onHighlight={setHighlightedChild}
           onChange={tab=>{setPlaceTab(tab);if(tab==='access'&&selected.kind==='SECTOR'){setAppearance(a=>({...a,parking:true,access:true}));setAccessCameraRequest({placeId:selected.id,key:crypto.randomUUID()});}}}/>
         <Space wrap>
+          {placeCredits(selected).map(credit=><Tag key={JSON.stringify([credit.label,credit.url])}>{credit.url?
+            <a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}
           {selected.lifecycle&&selected.kind!=='CLIMBING_FACILITY'?<Tag>{stageLabel(selected)}</Tag>:null}
         </Space>
         {placeTab==='overview'?<>
