@@ -1,4 +1,5 @@
 import type {ReactNode} from 'react';
+import {Space,Tag} from 'antd';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {BrowserSession} from '@topomare/rockdb-web-ui';
 import {ClimbDetailsSchema} from '@topomare/rockexplorer/climbing/climb-details';
@@ -10,6 +11,7 @@ import {ClimbCommunitySection,GradeSummary,type useClimbCommunity} from './Climb
 import {sourceMapUrl} from './source-map-url.js';
 import type {OfflineSnapshot} from './OfflineDownloads.js';
 import {t} from './i18n.js';
+import {placeCredits} from './placeCredits.js';
 
 /** Source geography remains evidence on the host rock. It is not a second
  * place definition on the climb's card. This projection never edits records. */
@@ -31,6 +33,9 @@ export function ClimbDetail({item,related,community,user,offline,snapshot,onSele
  const sources=SourceReferenceSchema.array().safeParse(item.provenance.sources).data??[];
  return <article className="rockdb-climb-detail" data-climb-id={item.id} aria-label={t('Climb details')}>
   <ClimbLocation item={item} onSelect={onSelect}/>
+  <Space wrap aria-label={t('Sources')}>{placeCredits(item).map(credit=><Tag key={JSON.stringify([credit.label,credit.url])}>
+   {credit.url?<a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}
+  </Tag>)}</Space>
   <PlaceSections kind={item.kind} active={section} onChange={onSection}/>
   {section==='overview'?<><GradeSummary item={item} community={community.data} onChanged={onGradeChanged}/>
    <p style={{whiteSpace:'pre-wrap'}}>{item.description||t('Not recorded')}</p></>:null}
