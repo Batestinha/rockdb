@@ -1,5 +1,5 @@
 import {Button} from 'antd';
-import {PlaceBreadcrumb,PlaceChildList,PlaceSections} from '@topomare/rockexplorer';
+import {PlaceBreadcrumb,PlaceSections} from '@topomare/rockexplorer';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {t} from './i18n.js';
 
@@ -20,7 +20,6 @@ export function ExplorerDetailNavigation({item,related,active,onChange,onSelect,
  if(['PROBLEM','ROUTE','PITCH'].includes(item.kind))return <ClimbLocation item={item} onSelect={onSelect}/>;
  return <>
   <PlaceBreadcrumb ancestors={(item.path??[]).filter(p=>p.id!==item.id).map(p=>({placeId:p.id,name:p.name}))} current={item.name} onSelect={onSelect}/>
-  {!['BOULDER','CLIFF'].includes(item.kind)?<PlaceChildList children={related.filter(i=>i.parentId===item.id).map(i=>({...i,placeId:i.id}))} onSelect={onSelect} onHighlight={onHighlight}/>:null}
   <PlaceSections kind={item.kind} active={active} onChange={onChange}/>
  </>;
 }

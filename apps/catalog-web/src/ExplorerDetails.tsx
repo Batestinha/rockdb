@@ -1,10 +1,11 @@
+import {ClimbingCatalogCharacteristicSchema as CatalogCharacteristicV3Schema} from '@topomare/rockexplorer/climbing/characteristics';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
 import {bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
 import {explorerReference,explorerRelated} from '@topomare/rockexplorer/climbing/explorer';
 import {useEffect,useState} from 'react';
 import {Alert,Button,Space,Tag,Typography} from 'antd';
 import {CharacteristicTags,ProblemDetails,AccessCard,AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
-import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {catalogRequest} from './catalog-request.js';
 import {loadSectorAccess} from './explorer-access-loader.js';
 import {GradeSourceTag} from './ClimbCommunity.js';
@@ -37,9 +38,9 @@ export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readon
  const related=owner===item?.id?items:[],accessItems=loadAccess&&access&&access.owner===item?.id?access.items:[];
  return {ready:owner===item?.id&&!error&&(!needsAccess||Boolean(access&&access.owner===item?.id&&!access.error)),items:[...new Map([...related,...accessItems].map(item=>[item.id,item])).values()],total:owner===item?.id?total:0,error:error||accessError,more:()=>setPage(p=>p+1),retry:()=>setRetry(n=>n+1)};
 }
-export function ExplorerRelated({item,showAccess,items,total,error,more,retry,onSelect,onRoute}:{item:ExplorerItemV1;showAccess:boolean;items:ExplorerItemV1[];total:number;error:boolean;more:()=>void;retry:()=>void;onSelect:(id:string)=>void;onRoute:(coordinate:[number,number])=>void}){
+export function ExplorerRelated({item,showAccess,items,total,error,more,retry,onSelect,onRoute,excludeClimbIds}:{item:ExplorerItemV1;showAccess:boolean;items:ExplorerItemV1[];total:number;error:boolean;more:()=>void;retry:()=>void;onSelect:(id:string)=>void;onRoute:(coordinate:[number,number])=>void;excludeClimbIds?:ReadonlySet<string>|undefined}){
  const parkingFor=(record:ExplorerItemV1)=>typeof record.details.parkingId==='string'?explorerReference(record,record.details.parkingId):undefined;
- const problems=showAccess?[]:items.filter(i=>['PROBLEM','ROUTE'].includes(i.kind)),access=showAccess?items.filter(i=>['PARKING','APPROACH'].includes(i.kind)):[];
+ const problems=showAccess?[]:items.filter(i=>['PROBLEM','ROUTE'].includes(i.kind)&&!excludeClimbIds?.has(i.id)),access=showAccess?items.filter(i=>['PARKING','APPROACH'].includes(i.kind)):[];
  const parkings=access.filter(i=>i.kind==='PARKING'),approaches=access.filter(i=>i.kind==='APPROACH');
  const approachCard=(record:ExplorerItemV1)=><AccessCard key={record.id} kind="approach" name={record.name} onOpen={()=>onSelect(record.id)}>
    {record.geometry?.type!=='LineString'?<Tag>{t('Route not mapped')}</Tag>:null}
