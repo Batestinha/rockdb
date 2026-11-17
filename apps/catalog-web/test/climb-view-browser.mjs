@@ -18,6 +18,9 @@ try{
   await page.goto(`${server.resolvedUrls.local[0]}?kind=${kind}&language=${language}&view=list&selected=climb&tab=media`,{waitUntil:'domcontentloaded',timeout:45_000});
   const routePanel=page.locator('.rockdb-climb-panel');
   await routePanel.locator('img').waitFor();
+  await routePanel.getByText('Cabo da Roca',{exact:true}).first().waitFor();
+  assert.equal(await routePanel.getByText('RockDev',{exact:true}).count(),kind==='ROUTE'?1:0);
+  assert.equal(await routePanel.getByText('RockIngest',{exact:true}).count(),0);
   assert.equal(await routePanel.locator('polyline').count(),1);
   assert.equal(await routePanel.locator('.rockexplorer-breadcrumb').count(),0);
   const choose=(panel,key)=>panel.locator('.rockexplorer-place-section-buttons button').nth(['overview','climbing','access','history','sources'].indexOf(key)).click();
@@ -39,7 +42,7 @@ try{
   assert((await routePanel.innerText()).includes('First climbed by Ana.'));
   assert((await routePanel.innerText()).includes('about 1998'));
   await choose(routePanel,'climbing');
-  for(const place of ['Cabo da Roca','Farol Sul','Arribas Direitas','Synthetic region whereabouts'])assert(!(await routePanel.innerText()).includes(place));
+  for(const place of ['Farol Sul','Arribas Direitas','Synthetic region whereabouts'])assert(!(await routePanel.innerText()).includes(place));
   await choose(routePanel,'sources');
   assert((await routePanel.innerText()).includes('Synthetic region whereabouts'));
   await choose(routePanel,'climbing');

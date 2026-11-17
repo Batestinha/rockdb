@@ -18,6 +18,7 @@ const path=[['region','REGION','Cabo da Roca'],['area','AREA','Farol Sul'],['sec
 if(kind==='PROBLEM'){path[3]={id:'rock',kind:'BOULDER',name:'Boulder fixture'};path[4]={id:'climb',kind,name:'Problem fixture'};}
 const items=path.map((p,index)=>({...base,...p,subjectId:p.id,parentId:path[index-1]?.id??null,path:path.slice(0,index+1)})) as ExplorerItemV1[];
 const sha='a'.repeat(64),climb=items[4]!;
+climb.provenance={owner:'ROCKEXPLORER',sources:[{sourceId:'guide',subjectId:'climb',title:'Cabo da Roca'}],humanEdited:kind==='ROUTE'};
 climb.geometry={type:'Point',coordinates:[-9,38]};items[3]!.geometry=climb.geometry;
 climb.media=[{id:'photo',kind:'PHOTO',sha256:sha,status:'READY',attribution:'Synthetic browser fixture'}] as ExplorerItemV1['media'];
 climb.details={gradeValue:'6b',roped:{...emptyRopedClimb(),protectionStyle:'TRAD'},route:emptyRouteStructure(),
