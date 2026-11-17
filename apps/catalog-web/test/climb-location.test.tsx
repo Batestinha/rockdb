@@ -25,6 +25,6 @@ describe('climbs are lines on a physical rock',()=>{
   expect(html).not.toContain('Photos &amp; Topos');
  });
  it('retains the place tabs for a physical cliff',()=>{
-  const html=render('CLIFF');expect(html).toContain('Place sections');expect(html).toContain('Climbing');expect(html).toContain('Parking and Approach');expect(html).toContain('History');expect(html).toContain('Sources');
+  const html=render('CLIFF');expect(html).toContain('Place sections');expect(html).toContain('Topos');expect(html).toContain('Parking and Approach');expect(html).toContain('History');expect(html).toContain('Sources');
  });
 });

@@ -27,6 +27,10 @@ climb.details={gradeValue:'6b',roped:{...emptyRopedClimb(),protectionStyle:'TRAD
  climb:{schemaVersion:1,ownership:'ROCK',rockId:'rock',routeId:null,regionId:'region',areaId:'area',sectorId:'sector',omissions:[],locationHint:{description:'Synthetic region whereabouts',evidenceIds:['source']},
  drawings:[{photoId:'photo',photoSha256:sha,points:[{x:.2,y:.9},{x:.6,y:.1}],label:'1'}]}};
 items[3]!.details={characteristics:[{key:'DRYING_TIME',valueSchemaVersion:1,resolution:'DIRECT',value:{observations:[{text:'Two or three days after rain.',minimumHours:48,maximumHours:72}]}}]};
+items.push({...base,id:'parking',subjectId:'parking',kind:'PARKING',name:'Sector parking',parentId:null,
+ description:'Park beside the old wall.',details:{places:['sector']},provenance:{owner:'ROCKEXPLORER'}},
+ {...base,id:'approach',subjectId:'approach',kind:'APPROACH',name:'Sector approach',parentId:null,
+ description:'Follow the signed path to the sector.',details:{sectors:['sector'],parkingId:'parking'},provenance:{owner:'ROCKEXPLORER'}});
 const image='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#64756d"/></svg>');
 createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:theme.darkAlgorithm}}>
  <Explorer session={{authenticated:true,user:{id:'11111111-1111-4111-8111-111111111111',displayName:'Browser fixture'}}}

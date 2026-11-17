@@ -253,12 +253,12 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       {detailPending?<div role="status" aria-live="polite">{t('Loading…')}</div>:detailError?<Alert type="warning" message={detailError}/>:null}
       {selected?isClimb(selected)?<ClimbDetail section={placeTab} onSection={setPlaceTab} item={selected} related={related.items} community={community} user={session.user}
         offline={offline} snapshot={offlineSnapshot} onSelect={select} onGradeChanged={()=>{community.reload();setRefresh(n=>n+1);}}
-        media={<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>}/>:<PlaceDetailContent>
+        media={<ExplorerMedia item={selected} related={related.items} snapshot={offlineSnapshot} onSelect={select}/>}
+        access={<>{!related.ready&&!related.error?<div role="status">{t('Loading…')}</div>:null}<ExplorerRelated item={selected} showAccess {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/></>}/>:<PlaceDetailContent>
         <ExplorerDetailNavigation item={selected} related={related.items} active={placeTab} onSelect={select} onHighlight={setHighlightedChild}
           onChange={tab=>{setPlaceTab(tab);if(tab==='access'&&selected.kind==='SECTOR'){setAppearance(a=>({...a,parking:true,access:true}));setAccessCameraRequest({placeId:selected.id,key:crypto.randomUUID()});}}}/>
         <Space wrap>
           {selected.lifecycle&&selected.kind!=='CLIMBING_FACILITY'?<Tag>{stageLabel(selected)}</Tag>:null}
-          {['SECTOR','BOULDER','CLIFF'].includes(selected.kind)?<Button onClick={()=>setPlaceTab('climbing')}>{t('View topo')}</Button>:null}
         </Space>
         {placeTab==='overview'?<>
           <section aria-label={t('Description')}><Typography.Title level={5}>{t('Description')}</Typography.Title><div style={{whiteSpace:'pre-wrap'}}><ProblemDescription value={selected.description||t('Not recorded')} references={related.items.filter(p=>p.kind==='PROBLEM').map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>select(explorerReference(selected,id))}/></div></section>
@@ -276,11 +276,11 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           {related.items.filter(i=>['BOULDER','CLIFF'].includes(i.kind)).map(item=><ExplorerMedia key={item.id} item={item} related={mapItems} snapshot={offlineSnapshot} onSelect={select}/>)}
         </>:null}
         {placeTab==='access'?<>
+          {!related.ready&&!related.error?<div role="status">{t('Loading…')}</div>:null}
           <ClimbingInformation kind={selected.kind} characteristics={selected.details.characteristics} information={selected.details.information} section="access"/>
           {selected.kind==='APPROACH'?<CatalogApproachRatings item={selected}/>:null}
           {['REGION','AREA','SECTOR'].includes(selected.kind)?<SourceMaps maps={sourceMapViews<ExplorerItemV1['media'][number]>(selected.media,m=>sourceMapUrl(m,offlineSnapshot))}/>:null}
           <ExplorerRelated item={selected} showAccess {...related} onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}/>
-          {!['REGION','AREA','SECTOR'].includes(selected.kind)&&selected.path?.find(p=>p.kind==='SECTOR')?<Button onClick={()=>select(selected.path!.find(p=>p.kind==='SECTOR')!.id)}>{t('Parking and Approach')} · {selected.path!.find(p=>p.kind==='SECTOR')!.name}</Button>:null}
         </>:null}
         {placeTab==='history'?<ClimbingInformation kind={selected.kind} information={selected.details.information} section="history"/>:null}
         {placeTab==='sources'?<>

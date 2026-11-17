@@ -4,7 +4,6 @@ import type {BrowserSession} from '@topomare/rockdb-web-ui';
 import {ClimbDetailsSchema} from '@topomare/rockexplorer/climbing/climb-details';
 import {SourceReferenceSchema} from '@topomare/rockexplorer/climbing/model';
 import {ClimbDeliveryDetails,IngestionDetails,ClimbingInformation,PlaceSections,presentationForMedia} from '@topomare/rockexplorer';
-import {Button} from 'antd';
 import {ClimbLocation} from './ClimbLocation.js';
 import {ClimbRopedDetails} from './ClimbRopedDetails.js';
 import {ClimbCommunitySection,GradeSummary,type useClimbCommunity} from './ClimbCommunity.js';
@@ -21,18 +20,16 @@ export function climbLineDetails(value:unknown){
  return {...details,omissions:details.omissions.filter(o=>['name','photograph','line'].includes(o.element))};
 }
 
-export function ClimbDetail({item,related,community,user,offline,snapshot,onSelect,onGradeChanged,media,section,onSection}:{
+export function ClimbDetail({item,related,community,user,offline,snapshot,onSelect,onGradeChanged,media,access,section,onSection}:{
  item:ExplorerItemV1;related:readonly ExplorerItemV1[];community:ReturnType<typeof useClimbCommunity>;
  user:BrowserSession['user'];offline:boolean;snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void;
- onGradeChanged:()=>void;media:ReactNode;
+ onGradeChanged:()=>void;media:ReactNode;access?:ReactNode;
  section:string;onSection:(section:string)=>void;
 }){
  const details=climbLineDetails(item.details.climb);
  const evidence=ClimbDetailsSchema.safeParse(item.details.climb).data;
  const sources=SourceReferenceSchema.array().safeParse(item.provenance.sources).data??[];
- const sector=item.path?.find(part=>part.kind==='SECTOR');
  return <article className="rockdb-climb-detail" data-climb-id={item.id} aria-label={t('Climb details')}>
-  <Button onClick={()=>onSection('climbing')}>{t('View topo')}</Button>
   <ClimbLocation item={item} onSelect={onSelect}/>
   <PlaceSections kind={item.kind} active={section} onChange={onSection}/>
   {section==='overview'?<><GradeSummary item={item} community={community.data} onChanged={onGradeChanged}/>
@@ -46,7 +43,7 @@ export function ClimbDetail({item,related,community,user,offline,snapshot,onSele
   <ClimbCommunitySection item={item} community={community.data} communityError={community.error} user={user} offline={offline} onChanged={community.reload}/>
   </>:null}
   {section==='access'?<><ClimbingInformation kind={item.kind} characteristics={item.details.characteristics} information={item.details.information} section="access" sources={sources}/>
-   {sector?<Button onClick={()=>onSelect(sector.id)}>{t('Parking and Approach')} · {sector.name}</Button>:null}</>:null}
+   {access}</>:null}
   {section==='history'?<><ClimbRopedDetails item={item} section="history"/>
    <ClimbingInformation kind={item.kind} information={item.details.information} section="history" sources={sources}/></>:null}
   {section==='sources'?<section className="rockdb-climb-evidence" aria-label={t('Source evidence')}>
