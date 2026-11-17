@@ -19,24 +19,36 @@ export function ExplorerCharacteristics({item}:{item:ExplorerItemV1}){
 export function useExplorerRelated(item:ExplorerItemV1|null,offlineItems?:readonly ExplorerItemV1[],hideEmptyBoulders=false,loadAccess=false){
  const [owner,setOwner]=useState<string>(),[items,setItems]=useState<ExplorerItemV1[]>([]),[error,setError]=useState(false),[retry,setRetry]=useState(0),[total,setTotal]=useState(0),[page,setPage]=useState(0);
  const [access,setAccess]=useState<{owner:string;items:ExplorerItemV1[];error:boolean}>();
- const needsAccess=loadAccess&&item?.kind==='SECTOR'&&!offlineItems;
- useEffect(()=>{if(!needsAccess||!item)return;const controller=new AbortController(),id=item.id;
+ const accessOwner=accessContext(item);
+ const needsAccess=loadAccess&&Boolean(accessOwner)&&!offlineItems;
+ useEffect(()=>{if(!needsAccess||!accessOwner)return;const controller=new AbortController(),id=accessOwner.id;
    void loadSectorAccess(id,controller.signal).then(items=>{if(!controller.signal.aborted)setAccess({owner:id,items,error:false});})
      .catch(()=>{if(!controller.signal.aborted)setAccess({owner:id,items:[],error:true});});
    return()=>controller.abort();
- },[item?.id,needsAccess,retry]);
+ },[accessOwner?.id,needsAccess,retry]);
  useEffect(()=>{setPage(0);setItems([]);setTotal(0);},[item?.id,hideEmptyBoulders]);
  useEffect(()=>{const controller=new AbortController();setError(false);if(!item||['PARKING','APPROACH'].includes(item.kind)){setItems([]);setTotal(0);setOwner(item?.id);return;}
    const relatedId=['PROBLEM','PITCH'].includes(item.kind)?item.parentId??item.id:item.id;
-   if(offlineItems){const parents=bouldersWithProblems(offlineItems),values=offlineItems.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,parents)&&explorerRelated(i,{id:relatedId,rootIds:item.rootIds,details:item.details}));setOwner(item.id);setItems(values);setTotal(values.length);return;}
+   if(offlineItems){const parents=bouldersWithProblems(offlineItems),values=offlineItems.filter(i=>matchesProblemFilter(i,hideEmptyBoulders,parents)&&(
+     explorerRelated(i,{id:relatedId,rootIds:item.rootIds,details:item.details})||loadAccess&&accessOwner&&['PARKING','APPROACH'].includes(i.kind)&&explorerRelated(i,{id:accessOwner.id,rootIds:item.rootIds})));
+     setOwner(item.id);setItems(values);setTotal(values.length);return;}
    const query=new URLSearchParams({hideEmptyBoulders:String(hideEmptyBoulders),related:relatedId,mode:'FLAT',limit:'100',offset:String(page*100)});
    void catalogRequest('/v1/explorer/items?'+query,{signal:controller.signal}).then(value=>{const result=ExplorerPageV1Schema.parse(value);
      if(!controller.signal.aborted){setOwner(item.id);setItems(current=>page?[...new Map([...current,...result.items].map(i=>[i.id,i])).values()]:result.items);setTotal(result.total);}
    }).catch(()=>{if(!controller.signal.aborted)setError(true);});return()=>controller.abort();
- },[item?.id,page,retry,offlineItems,hideEmptyBoulders]);
- const accessError=Boolean(needsAccess&&access&&access.owner===item?.id&&access.error);
- const related=owner===item?.id?items:[],accessItems=loadAccess&&access&&access.owner===item?.id?access.items:[];
- return {ready:owner===item?.id&&!error&&(!needsAccess||Boolean(access&&access.owner===item?.id&&!access.error)),items:[...new Map([...related,...accessItems].map(item=>[item.id,item])).values()],total:owner===item?.id?total:0,error:error||accessError,more:()=>setPage(p=>p+1),retry:()=>setRetry(n=>n+1)};
+ },[item?.id,page,retry,offlineItems,hideEmptyBoulders,loadAccess,accessOwner?.id]);
+ const accessError=Boolean(needsAccess&&access&&access.owner===accessOwner?.id&&access.error);
+ const related=owner===item?.id?items:[],accessItems=loadAccess&&access&&access.owner===accessOwner?.id?access.items:[];
+ return {ready:owner===item?.id&&!error&&(!needsAccess||Boolean(access&&access.owner===accessOwner?.id&&!access.error)),items:[...new Map([...related,...accessItems].map(item=>[item.id,item])).values()],total:owner===item?.id?total:0,error:error||accessError,more:()=>setPage(p=>p+1),retry:()=>setRetry(n=>n+1)};
+}
+/** A rock or climb opens its known container's access directly, without
+ * changing the selected object or assigning the container's facts to it. */
+export function accessContext(item:ExplorerItemV1|null){
+ if(!item)return undefined;
+ if(['REGION','AREA','SECTOR'].includes(item.kind))return item;
+ if(['BOULDER','CLIFF','CLIMBING_FACILITY','PROBLEM','ROUTE','PITCH'].includes(item.kind))
+  return item.path?.filter(part=>['REGION','AREA','SECTOR'].includes(part.kind)).at(-1);
+ return undefined;
 }
 export function ExplorerRelated({item,showAccess,items,total,error,more,retry,onSelect,onRoute,excludeClimbIds}:{item:ExplorerItemV1;showAccess:boolean;items:ExplorerItemV1[];total:number;error:boolean;more:()=>void;retry:()=>void;onSelect:(id:string)=>void;onRoute:(coordinate:[number,number])=>void;excludeClimbIds?:ReadonlySet<string>|undefined}){
  const parkingFor=(record:ExplorerItemV1)=>typeof record.details.parkingId==='string'?explorerReference(record,record.details.parkingId):undefined;
@@ -51,7 +63,7 @@ export function ExplorerRelated({item,showAccess,items,total,error,more,retry,on
     return <ProblemDetails key={problem.id} id={problem.id} name={problem.name} protectionStyle={problem.kind==='ROUTE'?ProtectionStyleSchema.safeParse(problem.details.protectionStyle).data??'UNKNOWN':undefined} onOpen={()=>onSelect(problem.id)}
       grade={typeof problem.details.gradeValue==='string'?problem.details.gradeValue:undefined} description={problem.description} references={items.filter(p=>['PROBLEM','ROUTE','PITCH'].includes(p.kind)).map(p=>({id:p.subjectId,name:p.name}))} onReference={id=>onSelect(explorerReference(item,id))} characteristics={values.success?values.data:[]} badges={<GradeSourceTag item={problem}/>}/>;})}
  </Space></section>:null}
- {access.length?<section aria-label={t('Parking & approaches')}><Typography.Title level={5}>{t('Parking & approaches')}</Typography.Title>
+ {access.length?<section aria-label={t('Parking and Approach')}><Typography.Title level={5}>{t('Parking and Approach')}{accessContext(item)?.id!==item.id&&accessContext(item)?.name?` · ${accessContext(item)!.name}`:''}</Typography.Title>
    {parkings.map(parking=><AccessCard key={parking.id} id={`access-parking-${parking.id}`} kind="parking" name={parking.name} onOpen={()=>onSelect(parking.id)}
      {...(parking.geometry?.type==='Point'?{onRoute:()=>onRoute(parking.geometry!.coordinates as [number,number])}:{})}>
      {parking.geometry?.type!=='Point'?<Tag>{t('Location not mapped')}</Tag>:null}<p style={{whiteSpace:'pre-wrap'}}>{parking.description}</p>
