@@ -20,15 +20,24 @@ try{
   await routePanel.locator('img').waitFor();
   assert.equal(await routePanel.locator('polyline').count(),1);
   assert.equal(await routePanel.locator('.rockexplorer-breadcrumb').count(),0);
-  assert.equal(await routePanel.locator('[aria-label="'+(language==='pt'?'Secções do local':'Place sections')+'"]').count(),0);
+  const choose=async(panel,key)=>{const selector=panel.locator('.rockexplorer-place-section-select select');if(await selector.isVisible())await selector.selectOption(key);else await panel.locator('.rockexplorer-place-section-buttons button').nth(['overview','climbing','access','history','sources'].indexOf(key)).click();};
+  assert.deepEqual(await routePanel.locator('.rockexplorer-place-section-select option').allTextContents(),language==='pt'?['Visão geral','Escalada','Estacionamento e Aproximação','Histórico','Fontes']:['Overview','Climbing','Parking and Approach','History','Sources']);
   assert.equal(await routePanel.getByText(language==='pt'?'Desenvolvimento avançado':'Advanced development',{exact:true}).count(),0);
   assert.equal(await routePanel.getByText(language==='pt'?'Sequência de largos incompleta':'Pitch sequence incomplete',{exact:true}).count(),0);
   assert.match(await routePanel.innerText(),/6b/);
-  assert.equal(await routePanel.locator('.rockdb-climb-detail > .rockexplorer-problem').count(),1);
+  assert.equal(await routePanel.locator('.explorer-panel-title h4').innerText(),climbName);
+  assert((await routePanel.innerText()).includes('Downclimb the slab on the right.'));
+  await choose(routePanel,'access');
+  assert(!(await routePanel.innerText()).includes('Downclimb the slab on the right.'));
+  assert((await routePanel.innerText()).includes('Keep the gate closed.'));
+  await choose(routePanel,'history');
+  assert((await routePanel.innerText()).includes('First climbed by Ana.'));
+  assert((await routePanel.innerText()).includes('about 1998'));
+  await choose(routePanel,'climbing');
   for(const place of ['Cabo da Roca','Farol Sul','Arribas Direitas','Synthetic region whereabouts'])assert(!(await routePanel.innerText()).includes(place));
-  await routePanel.locator('.rockdb-climb-evidence > summary').click();
+  await choose(routePanel,'sources');
   assert((await routePanel.innerText()).includes('Synthetic region whereabouts'));
-  await routePanel.locator('.rockdb-climb-evidence > summary').click();
+  await choose(routePanel,'climbing');
   if(kind==='ROUTE'&&width===390&&language==='en'&&process.env.CLIMB_VIEW_SCREENSHOT){
    await page.locator('#workspace-context').evaluate(panel=>{panel.scrollTop=0;});
    await page.screenshot({path:process.env.CLIMB_VIEW_SCREENSHOT});console.log('Saved climb-card visual evidence');
@@ -38,10 +47,12 @@ try{
   assert.equal(await row.getByRole('button',{name:language==='pt'?'Mostrar no mapa':'Show on map',exact:true}).count(),0);
   await routePanel.getByRole('button',{name:hostName,exact:true}).click();
   const rockPanel=page.locator('.explorer-detail-panel[aria-label="'+hostName+'"]');
-  await rockPanel.getByText(language==='pt'?'Fotografias e topos':'Photos & Topos',{exact:true}).click();
+  await choose(rockPanel,'access');
+  assert((await rockPanel.innerText()).includes('Two or three days after rain.'));
+  await choose(rockPanel,'climbing');
   await rockPanel.locator('img').waitFor();assert.equal(await rockPanel.locator('polyline').count(),1);
   await rockPanel.getByRole('button',{name:climbName,exact:true}).click();
-  await routePanel.locator('img').waitFor();assert.equal(await routePanel.locator('[aria-label="'+(language==='pt'?'Secções do local':'Place sections')+'"]').count(),0);
+  await routePanel.locator('img').waitFor();assert.equal(await routePanel.locator('.rockexplorer-place-section-select select').inputValue(),'climbing');
   assert.deepEqual(errors,[]);console.log(`${kind}/${language}/${width}: dedicated climb card; no geographic trail or position; host topo and source evidence remain available`);
   await page.close();
  }

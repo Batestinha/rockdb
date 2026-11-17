@@ -21,8 +21,12 @@ const sha='a'.repeat(64),climb=items[4]!;
 climb.geometry={type:'Point',coordinates:[-9,38]};items[3]!.geometry=climb.geometry;
 climb.media=[{id:'photo',kind:'PHOTO',sha256:sha,status:'READY',attribution:'Synthetic browser fixture'}] as ExplorerItemV1['media'];
 climb.details={gradeValue:'6b',roped:{...emptyRopedClimb(),protectionStyle:'TRAD'},route:emptyRouteStructure(),
+ information:{schemaVersion:1,descents:[{id:'exit',kind:'DOWNCLIMB',text:'Downclimb the slab on the right.'}],
+  history:[{id:'fa',kind:'FIRST_ASCENT',text:'First climbed by Ana.',dateText:'about 1998'}],
+  accessRules:[{id:'rule',kind:'SITE_PRACTICE',text:'Keep the gate closed.'}]},
  climb:{schemaVersion:1,ownership:'ROCK',rockId:'rock',routeId:null,regionId:'region',areaId:'area',sectorId:'sector',omissions:[],locationHint:{description:'Synthetic region whereabouts',evidenceIds:['source']},
  drawings:[{photoId:'photo',photoSha256:sha,points:[{x:.2,y:.9},{x:.6,y:.1}],label:'1'}]}};
+items[3]!.details={characteristics:[{key:'DRYING_TIME',valueSchemaVersion:1,resolution:'DIRECT',value:{observations:[{text:'Two or three days after rain.',minimumHours:48,maximumHours:72}]}}]};
 const image='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#64756d"/></svg>');
 createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:theme.darkAlgorithm}}>
  <Explorer session={{authenticated:true,user:{id:'11111111-1111-4111-8111-111111111111',displayName:'Browser fixture'}}}

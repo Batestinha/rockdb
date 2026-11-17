@@ -1,10 +1,11 @@
+import {ClimbingCatalogCharacteristicSchema as CatalogCharacteristicV3Schema} from '@topomare/rockexplorer/climbing/characteristics';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
 import {bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
 import {explorerReference,explorerRelated} from '@topomare/rockexplorer/climbing/explorer';
 import {useEffect,useState} from 'react';
 import {Alert,Button,Space,Tag,Typography} from 'antd';
 import {CharacteristicTags,ProblemDetails,AccessCard,AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
-import {CatalogCharacteristicV3Schema,ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {catalogRequest} from './catalog-request.js';
 import {loadSectorAccess} from './explorer-access-loader.js';
 import {GradeSourceTag} from './ClimbCommunity.js';
