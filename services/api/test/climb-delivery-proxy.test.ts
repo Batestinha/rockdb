@@ -18,6 +18,19 @@ function fixture(){
 }
 const headers={authorization:'Bearer climb-transport'};
 describe('RockSuite Climb transport',()=>{
+ it('forwards bounded immutable pages and commits only under the producer credential',async()=>{
+  const f=fixture(),binding={idempotencyKey:randomUUID(),wireSha256:'a'.repeat(64),payloadSha256:'b'.repeat(64),pageCount:2};
+  try{
+   const page={...binding,contract:'rocksuite.delivery-page.v1',index:1,sha256:'c'.repeat(64),data:'eA=='};
+   const commit={...binding,contract:'rocksuite.delivery-commit.v1'};
+   for(const [path,payload] of [['/v1/climbing/climb-delivery-pages',page],['/v1/climbing/climb-delivery-commit',commit]] as const){
+    expect((await f.server.inject({method:'POST',url:path,payload})).statusCode).toBe(401);
+    expect((await f.server.inject({method:'POST',url:path,headers,payload})).statusCode).toBe(200);
+    expect(f.deliver).toHaveBeenCalledWith('rockingest',path,payload);
+   }
+   expect(f.never).not.toHaveBeenCalled();
+  }finally{await f.server.close();}
+ });
  it('forwards one validated climb intact and rejects Raw Facts before forwarding',async()=>{
   const f=fixture(),climb=completeDelivery();
   try{

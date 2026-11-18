@@ -5,7 +5,7 @@ export class ClimbingSourceTransport{
   constructor(private readonly origin:string,private readonly tokens:{rockingest:string;rockdev:string}){}
   async deliver(producer:'rockingest'|'rockdev',path:string,body:unknown):Promise<{status:number;body:unknown}>{
     const allowed=producer==='rockdev'?['/v1/catalog/reviewed-deliveries']:
-      ['/v1/climbing/climb-deliveries'];
+      ['/v1/climbing/climb-deliveries','/v1/climbing/climb-delivery-pages','/v1/climbing/climb-delivery-commit'];
     if(!allowed.includes(path))throw Error('Unsupported climbing delivery');
     // A sealed batch can take longer than 30 seconds to project into the owner.
     // Keep the producer's two-minute delivery budget through this transport.

@@ -1,3 +1,4 @@
+import {DeliveryPageSchema,DeliveryCommitSchema} from '@topomare/rockexplorer/climbing/delivery-pages';
 import {CollectionService} from './collection-service.js';
 import {registerCollectionRoutes} from './collection-routes.js';
 import {registerLogbookRoutes} from './logbook-routes.js';
@@ -230,6 +231,11 @@ export function createServer(input: {
       }finally{sourceMapReads--;}
     });
   }
+  if(input.catalogMediaProviderToken)server.post('/v1/climb-assets/receipts',{bodyLimit:8192},async(request,reply)=>{
+    if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.catalogMediaProviderToken!))return reply.code(401).send({error:'provider_authentication_required'});
+    const {ids}=z.object({ids:z.array(z.string().uuid()).min(1).max(128)}).strict().parse(request.body);
+    return new ClimbAssets(input.readPool).receipts(ids);
+  });
   if(input.catalogMediaProviderToken)server.get('/v1/climb-assets/:assetId/receipt',async(request,reply)=>{
     if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.catalogMediaProviderToken!))return reply.code(401).send({error:'provider_authentication_required'});
     const {assetId}=z.object({assetId:z.string().uuid()}).strict().parse(request.params);
@@ -256,6 +262,13 @@ export function createServer(input: {
       const body=RockSuiteClimbDeliverySchema.parse(request.body);
       return forwardSource('rockingest','/v1/climbing/climb-deliveries',body,reply);
     });
+    for(const [path,schema,bodyLimit] of [['/v1/climbing/climb-delivery-pages',DeliveryPageSchema,384*1024],
+        ['/v1/climbing/climb-delivery-commit',DeliveryCommitSchema,2048]] as const){
+      server.post(path,{bodyLimit},async(request,reply)=>{
+        if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+        return forwardSource('rockingest',path,schema.parse(request.body),reply);
+      });
+    }
     server.get('/v1/climbing/climb-deliveries/:id/receipt',async(request,reply)=>{
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
       const {id}=z.object({id:z.string().uuid()}).strict().parse(request.params);
@@ -269,7 +282,7 @@ export function createServer(input: {
       if(!input.climbingSourceTransport)return ownerPending(reply);
       const result=await input.climbingSourceTransport.assemblySnapshot(sourceId);return reply.code(result.status).send(result.body);
     });
-    server.post('/v1/climbing/sources/:sourceId/approach-evidence',{bodyLimit:1024},async(request,reply)=>{
+    server.post('/v1/climbing/sources/:sourceId/approach-evidence',{bodyLimit:32768},async(request,reply)=>{
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
       const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
       reply.header('cache-control','private, no-store');

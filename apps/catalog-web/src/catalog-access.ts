@@ -18,7 +18,7 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
   for(const line of lines)if(line.parkingId){const owners=parkingOwners.get(line.parkingId)??new Set<string>();
     line.ownerSectorIds.forEach(id=>owners.add(id));parkingOwners.set(line.parkingId,owners);}
   const parkings=items.flatMap(item=>item.kind==='PARKING'&&item.geometry?.type==='Point'?[{
-    id:item.id,name:item.name,coordinate:item.geometry.coordinates as [number,number],properties:{...item.details,notes:item.description},
+    id:item.id,name:item.name,estimated:item.details.estimated===true,coordinate:item.geometry.coordinates as [number,number],properties:{...item.details,notes:item.description},
     ownerSectorIds:[...ids(item.details.places).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[]),...(parkingOwners.get(item.id)??[])],
   }]:[]);
   return sectorAccess({parkings,lines},selection,openSectorIds,openParkingPlaceIds);

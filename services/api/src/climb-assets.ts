@@ -29,11 +29,15 @@ export class ClimbAssets{
     return receipt;
   }
   async receipt(assetId:string){
-    const row=(await this.pool.query('SELECT asset_id,sha256,mime_type,width,height,octet_length(bytes) byte_size FROM catalog.climb_assets WHERE asset_id=$1',[assetId])).rows[0];
-    if(!row)return undefined;
-    const unsigned={schemaVersion:1,contract:'rocksuite.photo-asset.receipt.v1',assetId:row.asset_id,sha256:row.sha256,mimeType:row.mime_type,
-      width:row.width,height:row.height,byteSize:row.byte_size};
-    return {...unsigned,receiptSha256:digest(unsigned)};
+    return (await this.receipts([assetId]))[0];
+  }
+  async receipts(ids:string[]){
+    const rows=(await this.pool.query('SELECT asset_id,sha256,mime_type,width,height,octet_length(bytes) byte_size FROM catalog.climb_assets WHERE asset_id=ANY($1::uuid[]) ORDER BY asset_id',[ids])).rows;
+    return rows.map(row=>{
+      const unsigned={schemaVersion:1,contract:'rocksuite.photo-asset.receipt.v1',assetId:row.asset_id,sha256:row.sha256,mimeType:row.mime_type,
+        width:row.width,height:row.height,byteSize:row.byte_size};
+      return {...unsigned,receiptSha256:digest(unsigned)};
+    });
   }
   async read(assetId:string,sha256:string){
     const row=(await this.pool.query('SELECT bytes,mime_type FROM catalog.climb_assets WHERE asset_id=$1 AND sha256=$2',[assetId,sha256])).rows[0];
