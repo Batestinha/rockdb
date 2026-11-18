@@ -1,4 +1,4 @@
-import {ApproachTrailRequestSchema} from '@topomare/rockexplorer/climbing/approach-network';
+import {ApproachEvidenceRequestSchema} from '@topomare/rockexplorer/climbing/approach-evidence';
 /** Preserve the producer's approved envelope and the owner's receipt. The
  * viewer's historical delivery URL remains a transport during the cutover. */
 export class ClimbingSourceTransport{
@@ -24,7 +24,8 @@ export class ClimbingSourceTransport{
   }
   async approachEvidence(sourceId:string,raw:unknown):Promise<{status:number;body:unknown}>{
     if(!/^[a-f0-9-]{36}$/u.test(sourceId))throw Error('Invalid source id');
-    const body=ApproachTrailRequestSchema.parse(raw);
+    // Approach evidence v2 asks for one trace or one route between two known endpoints.
+    const body=ApproachEvidenceRequestSchema.parse(raw);
     return this.exchange(await fetch(new URL('/v1/climbing/sources/'+sourceId+'/approach-evidence',this.origin),
       {method:'POST',headers:{authorization:'Bearer '+this.tokens.rockingest,'content-type':'application/json'},body:JSON.stringify(body),
         redirect:'error',signal:AbortSignal.timeout(30000)}),48*1024*1024);

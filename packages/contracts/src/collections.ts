@@ -193,7 +193,7 @@ export type GuidebookMapStyle='VECTOR'|'IMAGERY';
 export type GuidebookMapRender={bounds:[number,number,number,number];width:number;height:number;pixelRatio:number;padding:number;mapStyle:GuidebookMapStyle;manifest:unknown;timeoutMs:number;
  colors?:{REGION:string;AREA:string;SECTOR:string};
  footprints:{id:string;name:string;kind:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon;active:boolean;faded:boolean}[];
- lines:{id:string;name:string;coordinates:[number,number][];connectorRanges:unknown;preferred:boolean}[];
+ lines:{id:string;name:string;coordinates:[number,number][];connectorRanges:unknown;unverifiedRanges?:unknown;preferred:boolean}[];
  parkings:{name:string;coordinate:[number,number]}[];markers:{label?:string;coordinate:[number,number]}[]};
 export type GuidebookJob={id:string;editionId:string;format:'A4'|'A5'|'BOTH';mapStyle:GuidebookMapStyle;language:'en'|'pt';state:CollectionEdition['state'];progress:number;error:string|null;createdAt:string};
 /** Separate places stay separate: never download the rectangle between distant selections. */

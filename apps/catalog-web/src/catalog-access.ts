@@ -10,6 +10,8 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
   const lines=items.flatMap(item=>item.kind==='APPROACH'&&item.geometry?.type==='LineString'?[{
     id:item.id,name:item.name,coordinates:item.geometry.coordinates as [number,number][],
     connectorRanges:readConnectorRanges(item.details.connectorRanges,item.geometry.coordinates.length),
+    // Connectors Valhalla definitely could not route: dashed and labelled "Unverified" by the shared map.
+    unverifiedRanges:readConnectorRanges(item.details.unverifiedRanges,item.geometry.coordinates.length),
     preferred:item.details.preferred===true,properties:{...item.details,notes:item.description},
     ownerSectorIds:[...ids(item.details.sectors).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[])],
     parkingId:typeof item.details.parkingId==='string'?identity(item,item.details.parkingId):undefined,

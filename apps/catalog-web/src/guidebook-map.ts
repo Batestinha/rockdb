@@ -18,7 +18,7 @@ const appearanceFor=(imagery:boolean):MapAppearance=>({...defaultAppearance,imag
 
 function addOverlays(map:LibreMap,spec:GuidebookMapRender){
   updateContainerFootprints(map,spec.footprints.map(f=>({place:{placeId:f.id,parentPlaceId:null,name:f.name,kind:f.kind as 'SECTOR',location:null,labelPoint:null,footprint:f.geometry},active:f.active,interactive:false,faded:f.faded})),spec.colors);
-  attachAccessPresentation(map).update({parkings:[],lines:spec.lines.map(line=>({id:line.id,name:line.name,coordinates:line.coordinates,connectorRanges:readConnectorRanges(line.connectorRanges,line.coordinates.length),preferred:line.preferred,properties:{},ownerSectorIds:[]}))},{interactive:false});
+  attachAccessPresentation(map).update({parkings:[],lines:spec.lines.map(line=>({id:line.id,name:line.name,coordinates:line.coordinates,connectorRanges:readConnectorRanges(line.connectorRanges,line.coordinates.length),unverifiedRanges:readConnectorRanges(line.unverifiedRanges,line.coordinates.length),preferred:line.preferred,properties:{},ownerSectorIds:[]}))},{interactive:false});
   const collection=(features:GeoJSON.Feature[]):GeoJSON.FeatureCollection=>({type:'FeatureCollection',features});
   const named=spec.markers.filter(m=>m.label),spread=spreadMarkers(named.map(m=>map.project(m.coordinate)),21);
   const leaders:GeoJSON.Feature[]=[],numbered:GeoJSON.Feature[]=[];

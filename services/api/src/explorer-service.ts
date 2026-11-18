@@ -138,11 +138,12 @@ export class ExplorerService {
         .flatMap(value=>value?[value]:[]).sort((a,b)=>b.edge+b.fraction-(a.edge+a.fraction))[0];
       if(!arrival)return item;
       const clipped=clipLineAtArrival(line,arrival.coordinate);if(!clipped.reached||clipped.coordinates.length<2)return item;
-      const ranges=(Array.isArray(item.details.connectorRanges)?item.details.connectorRanges:[]).flatMap((range):[number,number][]=>
+      const clip=(value:unknown)=>(Array.isArray(value)?value:[]).flatMap((range):[number,number][]=>
         Array.isArray(range)&&typeof range[0]==='number'&&typeof range[1]==='number'&&range[0]<clipped.lastVertex?[[range[0],Math.min(range[1],clipped.lastVertex)]]:[]);
       return ExplorerItemV1Schema.parse({...item,geometry:{type:'LineString',coordinates:clipped.coordinates},
         details:{...item.details,arrival:arrival.coordinate,distanceMetres:lineMetres(clipped.coordinates),
-          ...(Array.isArray(item.details.connectorRanges)?{connectorRanges:ranges}:{})}});
+          ...(Array.isArray(item.details.connectorRanges)?{connectorRanges:clip(item.details.connectorRanges)}:{}),
+          ...(Array.isArray(item.details.unverifiedRanges)?{unverifiedRanges:clip(item.details.unverifiedRanges)}:{})}});
     });
   }
   async imageryExtents(){
