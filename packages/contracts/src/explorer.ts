@@ -17,7 +17,7 @@ const LegacyExplorerItemV1Schema=z.object({
   hasChildren:z.boolean().optional(),
   hasProblems:z.boolean().optional(),
 });
-export const ExplorerItemV1Schema=z.union([LegacyExplorerItemV1Schema,ClimbingExplorerItemSchema]);
+export const ExplorerItemV1Schema=z.union([ClimbingExplorerItemSchema,LegacyExplorerItemV1Schema]);
 export const ExplorerPageV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdb.explorer-page.v1'),
   items:z.array(ExplorerItemV1Schema),total:z.number().int().nonnegative(),offset:z.number().int().nonnegative(),
   limit:z.number().int().positive(),revision:z.string(),unlocated:z.number().int().nonnegative()});

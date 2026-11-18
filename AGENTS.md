@@ -9,8 +9,8 @@ in the **RockSuite Language**. It enforces the rules before delivering one
 Rockexplorer checks and maintains authoritative records, and RockDB presents them.
 One climb is an import, including a genuinely incomplete, possibly unnamed climb whose
 omissions are shown and whose whereabouts are source-supported. Processing still owed is pending or failed work, not absent
-information. The versioned implementation uses shared package 1.28.0 and migration
-056. Raw Fact delivery is fenced. Report runtime activation separately from
+information. The v2 implementation uses shared package 2.0.0 and migration
+057. Raw Fact delivery is fenced. Report runtime activation separately from
 source implementation and test results.
 
 ## Purpose and boundaries
@@ -27,9 +27,7 @@ contracts and receipts remain compatibility evidence.
 
 RockDB also owns account-scoped community data (`community` schema, see
 `docs/logbook.md`): personal logbook entries, entry videos, the official RockDB
-beta selection and community grades. This data never changes delivered
-catalog facts. The displayed grade is a derived RockDB value that always
-carries its source, and the delivered grade stays recorded and visible.
+beta selection and consented voting. RockExplorer computes authoritative grade and quality from one current eligible vote per person and field, with five completed-ascent voters required to establish consensus. RockDB transports the durable vote outbox and displays the shared owner-issued RecordView. Retain historical manual overrides without applying them. Neither this app nor its offline cache resolves climbing facts or grades independently.
 It does not implement Topomare IAM, grants, sessions, the application hub,
 Rockdev working state, Mergin projects, protected working media, Drawpile,
 Piwigo, WhatsApp, or source extraction. Cross-domain input is accepted only

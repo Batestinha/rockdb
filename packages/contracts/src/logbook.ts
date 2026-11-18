@@ -73,7 +73,7 @@ export const LogbookEntryInputSchema=z.object({
   countPrivateVote:z.boolean().default(false),
 }).strict().superRefine((e,c)=>{
   if(new Set(e.pitches.map(p=>p.pitchId)).size!==e.pitches.length)c.addIssue({code:'custom',path:['pitches'],message:'Log each pitch once'});
-  if(e.completion==='PARTIAL'&&(e.suggestedGrade!==null||e.gradeFeel!==null||e.countPrivateVote))c.addIssue({code:'custom',message:'Only a complete ascent can vote on the whole climb'});
+  if(e.completion==='PARTIAL'&&(e.suggestedGrade!==null||e.gradeFeel!==null||e.stars!==null||e.countPrivateVote))c.addIssue({code:'custom',message:'Only a complete ascent can vote on the whole climb'});
   if(e.completion==='COMPLETE'&&e.kind==='ASCENT'&&e.pitches.some(p=>!p.completed))c.addIssue({code:'custom',message:'A complete ascent includes every logged pitch'});
   if(e.kind==='ASCENT'&&!e.style)c.addIssue({code:'custom',path:['style'],message:'Choose how you climbed it'});
   if(e.kind!=='ASCENT'){
@@ -139,7 +139,7 @@ export const CommunityGradeSchema=z.object({
   scale:z.enum(['FONT','FRENCH']).nullable(),
   /** The grade every view shows. */
   displayed:z.string().nullable(),
-  source:z.enum(['CONSENSUS','OFFICIAL','LOCKED','NONE']),
+  source:z.enum(['CONSENSUS','PROVISIONAL','OFFICIAL','LOCKED','NONE']),
   official:z.string().nullable(),
   voteCount:z.number().int().nonnegative(),
   /** Withheld below the minimum vote count so a vote cannot be attributed. */

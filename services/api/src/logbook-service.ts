@@ -15,6 +15,8 @@ import type {CommunityMediaClient} from './community-media-client.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingExplorer} from './climbing-explorer.js';
 import {climbingCanonical,climbingKeys,requireClimbingCache} from './climbing-community-cache.js';
+import {enqueueOwnerVotes,deliverOwnerVotes} from './owner-votes.js';
+import {ResolvedRatingsSchema} from '@topomare/rockexplorer/climbing/ratings';
 
 type Querier=Pick<PoolClient,'query'>;
 type Row=Record<string,any>;
@@ -49,7 +51,11 @@ export class LogbookService{
   }
   private async tx<T>(work:(client:PoolClient)=>Promise<T>):Promise<T>{
     const client=await this.pool.connect();
-    try{await client.query('BEGIN');const result=await work(client);await client.query('COMMIT');return result;}
+    try{await client.query('BEGIN');const result=await work(client);await client.query('COMMIT');
+      // The logbook write and its outbox event already committed. An unavailable
+      // owner leaves the exact event for the existing delivery worker to retry.
+      if(this.climbing)await deliverOwnerVotes(client,this.climbing).catch(()=>undefined);
+      return result;}
     catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}finally{client.release();}
   }
   private async climb(client:Querier,id:string,auth:CatalogAuthorization):Promise<ExplorerItemV1>{
@@ -191,73 +197,27 @@ export class LogbookService{
     return {revision:row.revision,videoId:row.video_id,entryId:row.entry_id,entryKind:row.entry_kind,climber:row.climber,selectedBy:row.selector,selectedAt:iso(row.created_at)!,reason:row.reason};
   }
   async grade(climbId:string,item?:ExplorerItemV1):Promise<CommunityGrade>{
-    const keys=await this.keys(this.pool,climbId);
-    const g=(await this.pool.query('SELECT * FROM community.displayed_grades WHERE climb_id=$1',[climbId])).rows[0];
-    const lock=(await this.pool.query(`SELECT c.*,coalesce((SELECT display_name FROM catalog.actor_snapshots a WHERE a.topomare_user_id=c.actor_id ORDER BY observed_at DESC LIMIT 1),'RockDB') actor
-      FROM community.grade_controls c WHERE climb_id=ANY($1::text[]) AND action IN('LOCK','UNLOCK') ORDER BY created_at DESC,id DESC LIMIT 1`,[keys])).rows[0];
-    const reset=(await this.pool.query(`SELECT max(effective_on) d FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action='RESET'`,[keys])).rows[0]?.d;
-    const official=item?officialGrade(item):g?.official_grade??null;
-    const enough=(g?.vote_count??0)>=GRADE_CONSENSUS_RULES.minimumVotes;
-    return {
-      scale:g?.scale??(item?gradeScaleOf(item.details.gradeSystem,item.kind):null),displayed:g?.grade??official,source:g?.source??(official?'OFFICIAL':'NONE'),official,
-      voteCount:g?.vote_count??0,distribution:enough?g.distribution:null,feel:enough?g.feel:null,tags:enough?g.tags:{},
-      pending:g?.pending_grade?{grade:g.pending_grade,since:iso(g.pending_since)!,votesNeeded:Math.max(0,GRADE_CONSENSUS_RULES.stabilityVotes-(g.vote_count-g.pending_votes)),
-        availableOn:new Date(new Date(g.pending_since).getTime()+GRADE_CONSENSUS_RULES.stabilityDays*86_400_000).toISOString()}:null,
-      locked:lock?.action==='LOCK'?{grade:lock.grade,by:lock.actor,reason:lock.reason,at:iso(lock.created_at)!}:null,
-      resetOn:reset?day(reset):null,updatedAt:iso(g?.updated_at),
-    };
+    if(this.climbing){
+      const ratings=ResolvedRatingsSchema.safeParse(item?.details.ratings).data,g=ratings?.grade;
+      return {scale:item?gradeScaleOf(item.details.gradeSystem,item.kind):null,displayed:g?.value?.value??null,
+        source:g?.status==='CONSENSUS'?'CONSENSUS':g?.status==='PROVISIONAL'?'PROVISIONAL':g?.value?'OFFICIAL':'NONE',
+        official:g?.baseline?.value??null,voteCount:g?.voters??0,distribution:null,feel:null,tags:{},pending:null,locked:null,resetOn:null,updatedAt:null};
+    }
+    throw new ProjectionError('climbing_owner_required',503);
   }
 
   // ---------- consensus ----------
   /** Recompute one canonical climb's displayed grade. Caller owns the transaction. */
   async recompute(client:Querier,climbId:string){
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,7331))',[climbId]);
-    let item:GradeClimb|null=null;
     if(this.climbing){
-      await requireClimbingCache(client);const canonical=await this.canonicalOf(client,climbId);
-      const row=(await client.query('SELECT * FROM community.climbing_cache WHERE id=$1 AND available',[canonical])).rows[0];
-      if(row&&CLIMB_KINDS.has(row.kind))item={id:row.id,kind:row.kind,details:{gradeValue:row.grade?.value??null,gradeSystem:row.grade?.system??null}};
-    }else try{item=await new ExplorerService(client as DatabasePool).detail(climbId,ALL_VISIBILITIES);}catch(e){if(!(e instanceof ProjectionError))throw e;}
-    const previousRow=(await client.query('SELECT * FROM community.displayed_grades WHERE climb_id=$1 FOR UPDATE',[climbId])).rows[0];
-    if(!item||item.id!==climbId){ // Withdrawn or now known under another identity: keep history, stop displaying.
-      if(previousRow&&previousRow.source!=='NONE')await client.query(`UPDATE community.displayed_grades SET grade=NULL,source='NONE',pending_grade=NULL,pending_since=NULL,pending_votes=NULL,updated_at=clock_timestamp() WHERE climb_id=$1`,[climbId]);
-      if(item&&item.id!==climbId)await this.recompute(client,item.id);
+      await requireClimbingCache(client);
+      const canonical=await this.canonicalOf(client,climbId);
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,7331))',[canonical]);
+      const row=(await client.query('SELECT kind FROM community.climbing_cache WHERE id=$1',[canonical])).rows[0];
+      if(row&&CLIMB_KINDS.has(row.kind))await enqueueOwnerVotes(client,canonical,await this.keys(client,canonical),row.kind==='PROBLEM'?'FONT':'FRENCH');
       return;
     }
-    const scale=gradeScaleOf(item.details.gradeSystem,item.kind),official=officialGrade(item),officialRank=scale&&official?gradeRank(official,scale):null;
-    const keys=await this.keys(client,climbId);
-    const reset=(await client.query(`SELECT max(effective_on) d FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action='RESET'`,[keys])).rows[0]?.d??null;
-    const control=(await client.query(`SELECT action,grade FROM community.grade_controls WHERE climb_id=ANY($1::text[]) AND action IN('LOCK','UNLOCK') ORDER BY created_at DESC,id DESC LIMIT 1`,[keys])).rows[0];
-    // One vote per climber: their most recent eligible ascent.
-    const votes=(await client.query(`SELECT DISTINCT ON(owner_id) owner_id,suggested_grade,grade_feel,tags FROM community.logbook_entries
-      WHERE climb_id=ANY($1::text[]) AND kind='ASCENT' AND coalesce(roped_log->>'completion','COMPLETE')='COMPLETE' AND deleted_at IS NULL AND vote_ignored_at IS NULL
-        AND (visibility<>'PRIVATE' OR count_private_vote) AND ($2::date IS NULL OR climbed_on>=$2::date)
-      ORDER BY owner_id,climbed_on DESC,updated_at DESC`,[keys,reset])).rows;
-    const ranks:number[]=[],distribution:Record<string,number>={},feel:Record<string,number>={},tags:Record<string,number>={};
-    for(const v of votes){
-      const r=scale&&v.suggested_grade?gradeRank(v.suggested_grade,scale):null;
-      if(r!==null){ranks.push(r);const key=gradeScaleValues(scale!)[r]!;distribution[key]=(distribution[key]??0)+1;}
-      if(v.grade_feel)feel[v.grade_feel]=(feel[v.grade_feel]??0)+1;
-      for(const t of v.tags as string[])tags[t]=(tags[t]??0)+1;
-    }
-    const values=scale?gradeScaleValues(scale):[];
-    const toRank=(g:string|null|undefined)=>scale&&g?gradeRank(g,scale):null;
-    const previous:ConsensusState={displayedRank:toRank(previousRow?.grade),source:previousRow?.source??'NONE',pendingRank:toRank(previousRow?.pending_grade),
-      pendingSince:previousRow?.pending_since?new Date(previousRow.pending_since):null,pendingVotes:previousRow?.pending_votes??null};
-    const next=nextConsensusState({votes:ranks,officialRank,locked:control?.action==='LOCK',lockedRank:toRank(control?.grade),previous,now:this.now()});
-    const grade=next.source==='OFFICIAL'?official:next.source==='LOCKED'?(control?.grade??official):next.displayedRank===null?null:values[next.displayedRank]??null;
-    await client.query(`INSERT INTO community.displayed_grades(climb_id,scale,grade,source,official_grade,vote_count,distribution,feel,tags,pending_grade,pending_since,pending_votes,updated_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp()) ON CONFLICT(climb_id) DO UPDATE SET scale=EXCLUDED.scale,grade=EXCLUDED.grade,source=EXCLUDED.source,
-      official_grade=EXCLUDED.official_grade,vote_count=EXCLUDED.vote_count,distribution=EXCLUDED.distribution,feel=EXCLUDED.feel,tags=EXCLUDED.tags,
-      pending_grade=EXCLUDED.pending_grade,pending_since=EXCLUDED.pending_since,pending_votes=EXCLUDED.pending_votes,updated_at=clock_timestamp()`,
-      [climbId,scale,grade,next.source,official,votes.filter(v=>v.suggested_grade||v.grade_feel).length,distribution,feel,tags,
-        next.pendingRank===null?null:values[next.pendingRank],next.pendingSince,next.pendingVotes]);
-    const before=previousRow?.grade??official??null,beforeSource=previousRow?.source??(official?'OFFICIAL':'NONE');
-    if(before!==grade||beforeSource!==next.source){
-      const reason=next.source==='LOCKED'?'LOCK':beforeSource==='LOCKED'?'UNLOCK':next.source==='CONSENSUS'?'CONSENSUS':previousRow&&previousRow.official_grade!==official?'OFFICIAL_CHANGED':reset?'RESET':'FALLBACK';
-      await client.query(`INSERT INTO community.displayed_grade_revisions(climb_id,previous_grade,grade,source,vote_count,reason) VALUES($1,$2,$3,$4,$5,$6)`,
-        [climbId,before,grade,next.source,ranks.length,reason]);
-    }
+    throw new ProjectionError('climbing_owner_required',503);
   }
   /** Stability timers, rebinding and withdrawn climbs. Bounded per run. */
   async recomputeDue(){
@@ -265,13 +225,9 @@ export class LogbookService{
       await requireClimbingCache(this.pool);
       const queued=(await this.pool.query('SELECT id FROM community.climbing_recompute_queue ORDER BY id LIMIT 100')).rows;
       for(const {id} of queued)await this.tx(async c=>{await this.recompute(c,id);await c.query('DELETE FROM community.climbing_recompute_queue WHERE id=$1',[id]);});
+      return queued.length;
     }
-    const due=(await this.pool.query(`SELECT climb_id FROM community.displayed_grades WHERE pending_grade IS NOT NULL
-      UNION SELECT DISTINCT e.climb_id FROM community.logbook_entries e WHERE e.deleted_at IS NULL AND e.kind='ASCENT'
-        AND NOT EXISTS(SELECT 1 FROM community.displayed_grades g WHERE g.climb_id=e.climb_id)
-      UNION SELECT g.climb_id FROM community.displayed_grades g WHERE g.updated_at<clock_timestamp()-interval '1 day' LIMIT 500`)).rows;
-    for(const {climb_id} of due)await this.tx(async c=>this.recompute(c,await this.canonicalOf(c,climb_id)));
-    return due.length;
+    throw new ProjectionError('climbing_owner_required',503);
   }
 
   // ---------- videos ----------
@@ -459,31 +415,24 @@ export class LogbookService{
       return {ignored:body.ignored};
     });
   }
-  async gradeControl(climbId:string,raw:unknown,auth:CatalogAuthorization){
-    const body=GradeControlSchema.parse(raw);
-    return this.tx(async client=>{
-      const item=await this.climb(client,climbId,auth);
-      if(body.action==='LOCK'&&body.grade!==null){const scale=gradeScaleOf(item.details.gradeSystem,item.kind);
-        if(!scale||gradeRank(body.grade,scale)===null)throw new ProjectionError('Use a grade from this climb’s scale',400);}
-      await recordActorSnapshot(client as unknown as DatabasePool,auth.actor);
-      await client.query(`INSERT INTO community.grade_controls(id,climb_id,action,grade,effective_on,actor_id,reason) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-        [randomUUID(),item.id,body.action,body.action==='LOCK'?body.grade:null,body.action==='RESET'?body.effectiveOn:null,auth.actor.topomareUserId,body.reason]);
-      await this.audit(client,auth.actor,'grade.'+body.action.toLowerCase(),'community.climb',item.id,body);
-      await this.recompute(client,item.id);
-      return {ok:true};
-    });
+  async gradeControl(_climbId:string,_raw:unknown,_auth:CatalogAuthorization){
+    throw new ProjectionError('Direct grade overrides are retired; grades follow eligible community votes',410);
   }
+
   async curationQueue(auth:CatalogAuthorization){
     let allowed:string[]|null=null;
     if(this.climbing){
       const explorer=new ClimbingExplorer(this.climbing,auth.climbingCredential,this.pool),keys=new Set<string>();let revision:string|undefined;
-      for(let offset=0;;offset+=1000){
-        const page=await explorer.page({kind:'PROBLEM',mode:'FLAT',offset,limit:1000});
-        if(revision!==undefined&&revision!==page.revision)throw new ProjectionError('climbing_changed_during_read',409);
-        revision=page.revision;
-        for(const item of page.items)for(const id of [item.id,...(Array.isArray(item.provenance.aliases)?item.provenance.aliases:[])])if(typeof id==='string')keys.add(id);
-        if(offset+page.items.length>=page.total)break;
-        if(offset>=50000||!page.items.length||keys.size>250000)throw new ProjectionError('community_scope_too_large',413);
+      for(const kind of CLIMB_KINDS){
+        for(let offset=0;;offset+=1000){
+          const page=await explorer.page({kind,mode:'FLAT',offset,limit:1000});
+          if(revision!==undefined&&revision!==page.revision)throw new ProjectionError('climbing_changed_during_read',409);
+          revision=page.revision;
+          for(const item of page.items)for(const id of [item.id,...(Array.isArray(item.provenance.aliases)?item.provenance.aliases:[])])if(typeof id==='string')keys.add(id);
+          if(keys.size>250000)throw new ProjectionError('community_scope_too_large',413);
+          if(offset+page.items.length>=page.total)break;
+          if(offset>=50000||!page.items.length)throw new ProjectionError('community_scope_too_large',413);
+        }
       }
       allowed=[...keys];
     }
@@ -499,13 +448,10 @@ export class LogbookService{
       FROM community.video_reports r JOIN community.entry_videos v ON v.id=r.video_id JOIN community.logbook_entries e ON e.id=v.entry_id
       WHERE r.resolved_at IS NULL AND v.deleted_at IS NULL AND ($1::text[] IS NULL OR e.climb_id=ANY($1::text[]))
       GROUP BY r.video_id ORDER BY min(r.created_at) LIMIT 200`,[allowed])).rows;
-    const pending=(await this.pool.query(`SELECT g.climb_id,g.grade,g.pending_grade,g.pending_since,g.vote_count,(SELECT max(climb_name) FROM community.logbook_entries e WHERE e.climb_id=g.climb_id) climb_name
-      FROM community.displayed_grades g WHERE (g.pending_grade IS NOT NULL OR (g.source='CONSENSUS' AND g.official_grade IS NOT NULL AND g.grade<>g.official_grade))
-        AND ($1::text[] IS NULL OR g.climb_id=ANY($1::text[])) ORDER BY g.updated_at DESC LIMIT 200`,[allowed])).rows;
     return {
       officialBeta:candidates.map(r=>({climbId:r.climb_id,climbName:r.climb_name,path:r.path,videos:r.videos,latestAt:iso(r.latest),hasOfficial:r.has_official})),
       reports:reports.map(r=>({videoId:r.video_id,reports:r.reports,firstAt:iso(r.first_at),climbId:r.climb_id,climbName:r.climb_name,reasons:r.reasons})),
-      grades:pending.map(r=>({climbId:r.climb_id,climbName:r.climb_name,displayed:r.grade,pending:r.pending_grade,pendingSince:iso(r.pending_since),voteCount:r.vote_count})),
+      grades:[],
     };
   }
   private requireMedia(){if(!this.media)throw new ProjectionError('community_media_unavailable',503);return this.media;}

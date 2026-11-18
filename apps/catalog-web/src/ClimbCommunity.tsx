@@ -1,3 +1,4 @@
+import {ResolvedRatingsSchema} from '@topomare/rockexplorer/climbing/ratings';
 import {useEffect,useMemo,useState} from 'react';
 import {Alert,Button,Collapse,Divider,Input,List,Modal,Popconfirm,Select,Space,Tag,Typography,message} from 'antd';
 import {Ban,CheckCircle2,Lock,LockOpen,Pencil,RotateCcw,Trash2,Video} from 'lucide-react';
@@ -23,27 +24,28 @@ export function useClimbCommunity(item:ExplorerItemV1|null,offline:boolean){
   return {data:data&&data.id===id?data.value:null,error:id?error:'',reload:()=>setTick(n=>n+1)};
 }
 
-/** Explorer details carry the displayed grade; the guidebook grade stays separate whenever the community grade applies. */
+/** List badges use the same owner-resolved ratings as the shared detail view. */
 export function gradeFacts(item:ExplorerItemV1,grade?:CommunityGrade|null){
   const d=item.details,str=(v:unknown)=>typeof v==='string'&&v.trim()?v.trim():null;
-  const displayed=grade?.displayed??str(d.gradeValue)??str(d.grade);
-  const source=grade?.source??(d.gradeSource==='CONSENSUS'||d.gradeSource==='LOCKED'?d.gradeSource:displayed?'OFFICIAL':'NONE');
-  const official=grade?grade.official:source==='CONSENSUS'||source==='LOCKED'?str(d.officialGradeValue):displayed;
-  const votes=grade?.voteCount??(typeof d.communityVotes==='number'?d.communityVotes:0);
+  const ratings=ResolvedRatingsSchema.safeParse(d.ratings).data,g=ratings?.grade;
+  const displayed=g?.value?.value??str(d.gradeValue)??str(d.grade);
+  const source=g?.status??(d.gradeSource==='CONSENSUS'||d.gradeSource==='PROVISIONAL'?d.gradeSource:displayed?'SOURCE':'NONE');
+  const official=g?.baseline?.value??grade?.official??str(d.officialGradeValue);
+  const votes=g?.voters??grade?.voteCount??(typeof d.communityVotes==='number'?d.communityVotes:0);
   return {displayed,source,official,votes};
 }
 export function gradeText(f:ReturnType<typeof gradeFacts>){
   const votes=f.votes===1?t('1 vote'):t('{count} votes',{count:f.votes});
-  if(f.source==='CONSENSUS')return `${f.displayed} ${t('community')} (${votes})${f.official?` · ${t('guidebook')} ${f.official}`:''}`;
-  if(f.source==='LOCKED')return `${f.displayed??'?'} ${t('set by RockDB')}${f.official&&f.official!==f.displayed?` · ${t('guidebook')} ${f.official}`:''}`;
-  if(!f.displayed)return f.votes?`${t('No guidebook grade')} · ${votes}`:t('No grade recorded');
-  return `${f.displayed} ${t('guidebook')}${f.votes?` · ${votes}`:''}`;
+  if(f.source==='CONSENSUS')return `${f.displayed} ${t('community')} (${votes})${f.official?` · ${t('Starting/source grade')} ${f.official}`:''}`;
+  if(f.source==='PROVISIONAL')return `${f.displayed??'?'} ${t('Provisional community grade')}${f.official&&f.official!==f.displayed?` · ${t('Starting/source grade')} ${f.official}`:''}`;
+  if(!f.displayed)return f.votes?`${t('No current grade')} · ${votes}`:t('No grade recorded');
+  return `${f.displayed} ${t(f.source==='CREATION'?'Starting grade':'Source')}${f.votes?` · ${votes}`:''}`;
 }
 /** Compact marker for problem lists, only when the shown grade is not the guidebook's. */
 export function GradeSourceTag({item}:{item:ExplorerItemV1}){
   const f=gradeFacts(item);
-  if(f.source==='CONSENSUS')return <Tag title={gradeText(f)}>{t('community')} · {f.votes}{f.official&&f.official!==f.displayed?` · ${t('guidebook')} ${f.official}`:''}</Tag>;
-  if(f.source==='LOCKED')return <Tag title={gradeText(f)}>{t('set by RockDB')}</Tag>;
+  if(f.source==='CONSENSUS')return <Tag title={gradeText(f)}>{t('community')} · {f.votes}{f.official&&f.official!==f.displayed?` · ${t('Starting/source grade')} ${f.official}`:''}</Tag>;
+  if(f.source==='PROVISIONAL')return <Tag title={gradeText(f)}>{t('Provisional community grade')}</Tag>;
   return null;
 }
 
@@ -63,45 +65,18 @@ function GradeDetails({item,community,onClose,onChanged}:{item:ExplorerItemV1;co
     <Space direction="vertical" style={{width:'100%'}}>
       <Typography.Text strong>{gradeText(gradeFacts(item,grade))}</Typography.Text>
       {!community?<Alert type="info" message={t('Community votes appear when you are connected.')}/>:<>
-        {grade?.locked?<Alert type="info" showIcon icon={<Lock size={16}/>} message={grade.locked.grade?t('RockDB fixed this grade at {grade}.',{grade:grade.locked.grade}):t('RockDB fixed this grade at the guidebook grade.')}
-          description={`${grade.locked.by} · ${formatDay(grade.locked.at)} · ${grade.locked.reason}`}/>:null}
-        {grade?.pending?<Alert type="warning" showIcon message={grade.pending.votesNeeded>0?t('May change to {grade} after {count} more votes, not before {date}.',{grade:grade.pending.grade,count:grade.pending.votesNeeded,date:formatDay(grade.pending.availableOn)})
-          :t('May change to {grade} on {date}.',{grade:grade.pending.grade,date:formatDay(grade.pending.availableOn)})}/>:null}
-        {grade?.resetOn?<Typography.Text type="secondary">{t('Only votes from {date} onwards count (the problem changed).',{date:formatDay(grade.resetOn)})}</Typography.Text>:null}
-        <Typography.Title level={5}>{t('Suggested grades')}</Typography.Title>
-        {grade?.distribution?<CountBars label={t('Suggested grades')} rows={distribution.map(([key,count])=>({key,label:key,count}))}/>:
-          <Typography.Text type="secondary">{t('The vote breakdown appears from 5 votes ({count} so far).',{count:grade?.voteCount??0})}</Typography.Text>}
+        <Typography.Text type="secondary">{t('One current vote per person and field. Consensus requires five completed-ascent voters.')}</Typography.Text>
         {grade?.feel?<><Typography.Title level={5}>{t('How it felt')}</Typography.Title>
           <CountBars label={t('How it felt')} rows={(['SOFT','FAIR','HARD'] as const).map(key=>({key,label:t(FEEL_LABELS[key]),count:grade.feel?.[key]??0}))}/></>:null}
         {grade&&Object.keys(grade.tags).length?<><Typography.Title level={5}>{t('Climbers noted')}</Typography.Title>
           <Space wrap>{Object.entries(grade.tags).map(([key,count])=><Tag key={key}>{t(TAG_LABELS[key as keyof typeof TAG_LABELS]??key)} · {count}</Tag>)}</Space></>:null}
-        {community.canCurate?<GradeControls item={item} grade={grade!} scale={scale} onChanged={onChanged}/>:null}
+
       </>}
     </Space>
   </Modal>;
 }
 
-function GradeControls({item,grade,scale,onChanged}:{item:ExplorerItemV1;grade:CommunityGrade;scale:GradeScale|null;onChanged:()=>void}){
-  const [lockGrade,setLockGrade]=useState<string>(''),[resetOn,setResetOn]=useState(today()),[reason,setReason]=useState(''),[busy,setBusy]=useState(false);
-  const send=async(control:Parameters<typeof logbookApi.gradeControl>[1])=>{setBusy(true);try{await logbookApi.gradeControl(item.id,control);void message.success(t('Grade control saved.'));setReason('');onChanged();}
-    catch(e){void message.error(logbookErrorMessage(e));}finally{setBusy(false);}};
-  const ok=reason.trim().length>=3&&!busy;
-  return <section aria-label={t('Curator grade controls')}><Divider/>
-    <Typography.Title level={5}>{t('Curator grade controls')}</Typography.Title>
-    <label className="logbook-field"><span>{t('Reason')}</span><Input.TextArea aria-label={t('Reason')} value={reason} maxLength={500} autoSize={{minRows:2}} onChange={e=>setReason(e.target.value)}/></label>
-    {grade.locked?<Button icon={<LockOpen size={16}/>} disabled={!ok} onClick={()=>void send({action:'UNLOCK',reason:reason.trim()})}>{t('Unlock grade')}</Button>:
-      <Space wrap><Select aria-label={t('Grade to fix')} style={{minWidth:180}} value={lockGrade} onChange={setLockGrade}
-        options={[{value:'',label:t('Guidebook grade')},...(scale?gradeScaleValues(scale):[]).map(value=>({value,label:value}))]}/>
-        <Button icon={<Lock size={16}/>} disabled={!ok} onClick={()=>void send({action:'LOCK',grade:lockGrade||null,reason:reason.trim()})}>{t('Lock grade')}</Button></Space>}
-    <Space wrap style={{marginTop:8}}>
-      <label className="logbook-field" style={{marginBottom:0}}><span>{t('Hold broke on')}</span><Input type="date" aria-label={t('Hold broke on')} value={resetOn} max={today()} onChange={e=>setResetOn(e.target.value)}/></label>
-      <Popconfirm title={t('Ignore every vote before this date?')} okText={t('Reset votes')} cancelText={t('Cancel')} onConfirm={()=>void send({action:'RESET',effectiveOn:resetOn,reason:reason.trim()})}>
-        <Button icon={<RotateCcw size={16}/>} disabled={!ok||!resetOn} style={{alignSelf:'end'}}>{t('Reset votes')}</Button></Popconfirm>
-    </Space>
-  </section>;
-}
 
-/** Problem page: my entries, official beta, ascent videos, attempts and the ascent list. */
 export function ClimbCommunitySection({item,community,communityError,user,offline,onChanged}:{item:ExplorerItemV1;community:ClimbCommunity|null;communityError:string;
   user:{id:string;displayName:string};offline:boolean;onChanged:()=>void}){
   const climb=useMemo(()=>climbOf(item),[item.id,item.details.gradeSystem]);

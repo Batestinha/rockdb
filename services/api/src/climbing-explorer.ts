@@ -16,18 +16,9 @@ export class ClimbingExplorer{
     }
   }
   private async annotate(items:ClimbingExplorerItem[]):Promise<ExplorerItemV1[]>{
-    const keys=[...new Set(items.filter(i=>['PROBLEM','ROUTE','PITCH'].includes(i.kind)).map(item=>item.id))];
-    const grades=keys.length?(await this.community.query(`SELECT climb_id,grade,source,vote_count FROM community.displayed_grades
-      WHERE climb_id=ANY($1::text[]) AND source IN('CONSENSUS','LOCKED') AND grade IS NOT NULL`,[keys])).rows:[];
-    const byId=new Map(grades.map(row=>[row.climb_id,row]));
-    return items.map(item=>{
-      // Consensus gathers retained votes and controls through owner aliases.
-      // Never pick an arbitrary old displayed grade when identities converge.
-      const grade=byId.get(item.id);
-      return ExplorerItemV1Schema.parse({...item,...(grade?{details:{...item.details,officialGradeValue:item.details.gradeValue,
-        grade:grade.grade,gradeValue:grade.grade,gradeSource:grade.source,communityVotes:grade.vote_count}}:{})});
-    });
+    return items.map(item=>ExplorerItemV1Schema.parse(item));
   }
+
   async page(query:unknown){return this.read(async credential=>{
     const page=await this.client.explorerPage(credential,query);
     return ExplorerPageV1Schema.parse({...page,contract:'rockdb.explorer-page.v1',items:await this.annotate(page.items)});

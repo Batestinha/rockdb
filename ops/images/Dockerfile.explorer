@@ -1,5 +1,6 @@
 # Repackage compiled, tested outputs on each currently deployed immutable base.
-# API runtime dependencies are unchanged. The shared 2D package is bundled by Vite.
+# Supply the verified unpacked RockExplorer package in the payload for every Node runtime.
+# Vite bundles the same package into the web application.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE} AS base
 ARG SOURCE_COMMIT
@@ -7,9 +8,11 @@ ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE}
 FROM base AS api
 COPY --from=payload --chown=0:0 /contracts/ /app/packages/contracts/dist/
+COPY --from=payload --chown=0:0 /rockexplorer/ /app/node_modules/@topomare/rockexplorer/
 COPY --from=payload --chown=0:0 /api/ /app/services/api/dist/
 FROM base AS media
 COPY --from=payload --chown=0:0 /contracts/ /app/packages/contracts/dist/
+COPY --from=payload --chown=0:0 /rockexplorer/ /app/node_modules/@topomare/rockexplorer/
 COPY --from=payload --chown=0:0 /media/ /app/services/media-gateway/dist/
 FROM base AS web
 USER 0:0
@@ -19,5 +22,6 @@ COPY ops/images/nginx.conf /etc/nginx/conf.d/default.conf
 USER 101:101
 FROM base AS operator
 COPY --from=payload --chown=0:0 /contracts/ /app/packages/contracts/dist/
+COPY --from=payload --chown=0:0 /rockexplorer/ /app/node_modules/@topomare/rockexplorer/
 COPY --from=payload --chown=0:0 /operator/ /app/operator/
 COPY --from=payload --chown=0:0 /migrations/ /app/db/migrations/

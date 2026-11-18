@@ -4,14 +4,14 @@ import {randomUUID,createHash} from 'node:crypto';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {VIDEO_CHUNK_BYTES} from '@topomare/rockdb-contracts';
 import {LogbookService} from '../src/logbook-service.js';
-import {ExplorerService} from '../src/explorer-service.js';
+import {ownerFixture,fixtureRecord} from './owner-fixture.js';
 import type {CommunityMediaClient,CommunityUploadStatus} from '../src/community-media-client.js';
 import type {CatalogAuthorization} from '../src/platform-authorization-provider.js';
 
 const url=process.env.ROCKDB_TEST_DATABASE_URL,suite=url?describe:describe.skip;
 const pool=new pg.Pool({connectionString:url}),writer=new pg.Pool({connectionString:url,options:'-c role=rockdb_api_write'});
 const auth=(id=randomUUID(),name='Climber '+id.slice(0,4)):CatalogAuthorization=>({actor:{topomareUserId:id,displayName:name,credentialKind:'BROWSER_SESSION',providerDecisionId:randomUUID(),
-  providerDecisionSha256:createHash('sha256').update(randomUUID()).digest('hex')},catalogVisibilities:['PUBLIC','MEMBERS']});
+  providerDecisionSha256:createHash('sha256').update(randomUUID()).digest('hex')},catalogVisibilities:['PUBLIC','MEMBERS'],climbingCredential:'synthetic-human'});
 const refresh=(a:CatalogAuthorization):CatalogAuthorization=>({...a,actor:{...a.actor,providerDecisionId:randomUUID(),providerDecisionSha256:createHash('sha256').update(randomUUID()).digest('hex')}});
 
 class FakeMedia implements CommunityMediaClient{
@@ -24,20 +24,16 @@ class FakeMedia implements CommunityMediaClient{
   async open(){return {status:200,headers:{},body:Readable.from([])};}
   async remove(sha:string){this.removed.push(sha);}
 }
-const media=new FakeMedia(),service=new LogbookService(writer,media);
+const media=new FakeMedia();
 const source=randomUUID(),region=randomUUID(),boulder=randomUUID(),problem=randomUUID(),privateProblem=randomUUID(),snapshot=randomUUID();
 const climb=`rockdev:${source}:${problem}`;
+const owner=ownerFixture([fixtureRecord(`rockdev:${source}:${boulder}`,'BOULDER'),fixtureRecord(climb,'PROBLEM',`rockdev:${source}:${boulder}`,'7A')]);
+const service=new LogbookService(writer,media,undefined,owner.client);
 let n=0;const ascent=(grade:string|null,extra:Record<string,unknown>={})=>({entry:{climbId:climb,kind:'ASCENT',style:'FLASH',climbedOn:'2026-10-2'+(n++%9),suggestedGrade:grade,...extra},version:0});
 
 beforeAll(async()=>{
   if(!url)return;
-  await pool.query(`INSERT INTO catalog.rockdev_projection_snapshots(snapshot_id,source_id,revision,sha256,payload,receipt,received_at,contract_version,skipped_revisions) VALUES($1,$2,1,$3,'{}','{}',now(),1,'{}')`,
-    [snapshot,source,createHash('sha256').update(snapshot).digest('hex')]);
-  const node=(id:string,kind:string,parentId:string|null,details:Record<string,unknown>={})=>({id,parentId,kind,name:kind+' '+id.slice(0,4),description:'',context:false,lifecycle:null,
-    rootIds:[region],revision:1,updatedAt:new Date().toISOString(),geometry:null,extent:null,media:[],provenance:{},details});
-  const rows=[node(region,'REGION',null),node(boulder,'BOULDER',region),node(problem,'PROBLEM',boulder,{gradeValue:'7A'}),node(privateProblem,'PROBLEM',boulder,{gradeValue:'6A',visibility:'PRIVATE'})];
-  await pool.query(`INSERT INTO catalog.rockdev_explorer_nodes(source_id,id,parent_id,kind,name,root_ids,context,body,snapshot_id)
-    SELECT $1,(body->>'id')::uuid,(body->>'parentId')::uuid,body->>'kind',body->>'name',ARRAY[$2::uuid],false,body,$3 FROM jsonb_array_elements($4::jsonb) body`,[source,region,snapshot,JSON.stringify(rows)]);
+  await owner.cache(pool);
 });
 afterAll(async()=>{await writer.end();await pool.end();});
 
@@ -67,25 +63,24 @@ suite('personal logbook, entry videos, official beta and community grades',()=>{
     expect((await service.climbCommunity(climb,climbers[0]!,false)).grade.voteCount).toBe(4);
     await service.putEntry(randomUUID(),ascent('7A+',{visibility:'PRIVATE',countPrivateVote:true}),climbers[5]!);
     community=await service.climbCommunity(climb,climbers[0]!,false);
-    expect(community.grade).toMatchObject({displayed:'7A+',source:'CONSENSUS',official:'7A',voteCount:5,distribution:{'7A':1,'7A+':3,'7B':1}});
+    expect(community.grade).toMatchObject({displayed:'7A+',source:'CONSENSUS',official:'7A',voteCount:5,distribution:null});
     // Other climbers never see private entries, even when the vote counts.
     expect(community.ascents.some(e=>e.owner.id===climbers[5]!.actor.topomareUserId)).toBe(false);
-    const item=await new ExplorerService(pool).detail(climb,['PUBLIC','MEMBERS']);
+    const item=owner.item(climb)!;
     expect(item.details).toMatchObject({gradeValue:'7A+',officialGradeValue:'7A',gradeSource:'CONSENSUS',communityVotes:5});
     const revisions=(await pool.query('SELECT previous_grade,grade,reason FROM community.displayed_grade_revisions WHERE climb_id=$1 ORDER BY id',[climb])).rows;
-    expect(revisions.at(-1)).toEqual({previous_grade:'7A',grade:'7A+',reason:'CONSENSUS'});
+    expect(revisions).toEqual([]);
+    expect(owner.votes).toHaveLength(6);
+    expect(owner.votes.every(v=>!('comment' in v)&&!('climbedOn' in v))).toBe(true);
   });
-  it('lets curators lock, unlock, reset and ignore votes, with immutable history',async()=>{
+  it('retires manual grade controls while retaining audited vote moderation',async()=>{
     const curator=auth(randomUUID(),'Curator');
-    await service.gradeControl(climb,{action:'LOCK',grade:'7A',reason:'Disputed after a hold change'},curator);
-    expect((await service.climbCommunity(climb,curator,true)).grade).toMatchObject({displayed:'7A',source:'LOCKED',locked:{grade:'7A',by:'Curator'}});
-    await service.gradeControl(climb,{action:'UNLOCK',reason:'Resolved'},curator);
-    expect((await service.climbCommunity(climb,curator,true)).grade.displayed).toBe('7A+');
+    for(const action of ['LOCK','UNLOCK','RESET'])await expect(service.gradeControl(climb,{action,grade:'7A',reason:'Historical override'},curator))
+      .rejects.toMatchObject({statusCode:410});
     const troll=await service.putEntry(randomUUID(),ascent('8A'),climbers[6]!);
     await service.ignoreVote(troll.id,{ignored:true,reason:'Obvious sandbag troll'},curator);
-    expect((await service.climbCommunity(climb,curator,true)).grade.distribution).not.toHaveProperty('8A');
-    await service.gradeControl(climb,{action:'RESET',effectiveOn:'2026-10-31',reason:'Crimp broke'},curator);
-    expect((await service.climbCommunity(climb,curator,true)).grade).toMatchObject({displayed:'7A',source:'OFFICIAL',voteCount:0,resetOn:'2026-10-31'});
+    expect(owner.votes.at(-1)).toMatchObject({voterId:climbers[6]!.actor.topomareUserId,operation:'WITHDRAW',grade:null});
+    expect((await service.climbCommunity(climb,curator,true)).grade).toMatchObject({source:'CONSENSUS',voteCount:5,locked:null,pending:null,resetOn:null});
     await expect(writer.query('UPDATE community.grade_controls SET reason=$1',['x'])).rejects.toThrow();
     await expect(writer.query('DELETE FROM community.displayed_grade_revisions')).rejects.toThrow();
   });

@@ -3,6 +3,7 @@ import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingReplicaSchema,type ClimbingReplica} from '@topomare/rockexplorer/climbing/replica';
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
+import {deliverOwnerVotes} from './owner-votes.js';
 
 export async function requireClimbingCache(db:Pick<PoolClient,'query'>){
   if(!(await db.query(`SELECT ready AND refreshed_at>clock_timestamp()-interval '60 seconds' current
@@ -44,7 +45,8 @@ export class ClimbingCommunityCache{
     if(!(await c.query("SELECT pg_try_advisory_xact_lock(hashtextextended('rockdb:climbing-cache',0)) locked")).rows[0].locked){await c.query('ROLLBACK');return false;}
     const state=(await c.query('SELECT through::text FROM community.climbing_cache_state WHERE singleton FOR UPDATE')).rows[0];
     const page=await this.client.replica('rockdb-community',{after:state.through,limit:100});
-    await applyCommunityReplica(c,state.through,page);await c.query('COMMIT');return page.hasMore;
+    await applyCommunityReplica(c,state.through,page);await c.query('COMMIT');
+    const votesPending=await deliverOwnerVotes(c,this.client);return page.hasMore||votesPending;
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}
 }
 export function startClimbingCommunityCache(service:ClimbingCommunityCache,onError:(error:unknown)=>void){
