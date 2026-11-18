@@ -855,5 +855,10 @@
   "Found in a search area": "Encontrado numa área de prospeção",
   "Converted or found through an opportunity": "Convertido ou encontrado através de uma oportunidade",
   "Area opportunity": "Oportunidade de área",
-  "Direct opportunity": "Oportunidade direta"
+  "Direct opportunity": "Oportunidade direta",
+  "Starting/source grade": "Grau inicial ou indicado pela fonte",
+  "Provisional community grade": "Grau provisório da comunidade",
+  "No current grade": "Sem grau atual",
+  "One current vote per person and field. Consensus requires five completed-ascent voters.": "Conta um voto por pessoa em cada campo. Para haver consenso, são precisos votos de cinco pessoas que tenham completado a ascensão.",
+  "Refresh this saved place to load the shared record view.": "Atualize este local guardado para carregar a ficha partilhada."
 }

@@ -1,8 +1,8 @@
-import {RecordDetails,RecordNavigation,normalizePlaceSection} from '@topomare/rockexplorer';
+import {PlaceDetailContent,RecordDetails,RecordNavigation,normalizePlaceSection} from '@topomare/rockexplorer';
+import type {ReactNode} from 'react';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
-import type {BrowserSession} from '@topomare/rockdb-web-ui';
 import {ClimbDetailsSchema} from '@topomare/rockexplorer/climbing/climb-details';
-import {ClimbCommunitySection,type useClimbCommunity} from './ClimbCommunity.js';
+import {isClimb} from './ClimbCommunity.js';
 import {sourceMapUrl} from './source-map-url.js';
 import type {OfflineSnapshot} from './OfflineDownloads.js';
 import {t} from './i18n.js';
@@ -16,17 +16,14 @@ export function climbLineDetails(value:unknown){
  return {...details,omissions:details.omissions.filter(o=>['name','photograph','line'].includes(o.element))};
 }
 
-export function ClimbDetail({item,related,community,user,offline,snapshot,onSelect,onGradeChanged,section,onSection}:{
- item:ExplorerItemV1;related:readonly ExplorerItemV1[];community:ReturnType<typeof useClimbCommunity>;
- user:BrowserSession['user'];offline:boolean;snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void;
- onGradeChanged:()=>void;
- section:string;onSection:(section:string)=>void;
+export function CatalogRecordDetail({item,snapshot,onSelect,onRoute,section,onSection,actions}:{
+ item:ExplorerItemV1;snapshot?:OfflineSnapshot|undefined;onSelect:(id:string)=>void;
+ onRoute?:(coordinate:[number,number])=>void;section:string;onSection:(section:string)=>void;actions?:ReactNode;
 }){
- if('view' in item&&item.view)return <article className="rockdb-climb-detail" data-climb-id={item.id}>
-  <RecordNavigation view={item.view} section={normalizePlaceSection(section)} onSection={onSection} onSelect={onSelect}/>
-  <RecordDetails view={item.view} section={normalizePlaceSection(section)} onSelect={onSelect}
-    imageUrl={m=>m.sha256?sourceMapUrl({status:m.status==='READY'?'READY':'PENDING',sha256:m.sha256},snapshot):undefined}
-    actions={section==='climbing'?<ClimbCommunitySection item={item} community={community.data} communityError={community.error} user={user} offline={offline} onChanged={community.reload}/>:undefined}/>
- </article>;
- return <div role="status">{t('Refresh this saved place to load the shared record view.')}</div>;
+ if(!('view' in item)||!item.view)return <div role="status">{t('Refresh this saved place to load the shared record view.')}</div>;
+ const selectedSection=normalizePlaceSection(section);
+ const content=<><RecordNavigation view={item.view} section={selectedSection} onSection={onSection} onSelect={onSelect}/>
+  <RecordDetails view={item.view} section={selectedSection} onSelect={onSelect} {...(onRoute?{onRoute}:{})}
+    imageUrl={m=>m.sha256?sourceMapUrl({status:m.status==='READY'?'READY':'PENDING',sha256:m.sha256},snapshot):undefined} actions={actions}/></>;
+ return isClimb(item)?<article className="rockdb-climb-detail" data-climb-id={item.id}>{content}</article>:<PlaceDetailContent>{content}</PlaceDetailContent>;
 }

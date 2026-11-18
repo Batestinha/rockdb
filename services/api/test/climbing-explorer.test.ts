@@ -19,14 +19,14 @@ function fixture(respond:(path:string)=>unknown,status=200){
   return {fetcher,pool,service:new ClimbingExplorer(new ClimbingClient('https://core.test','a'.repeat(43),fetcher),credential,pool)};
 }
 describe('viewer climbing owner transport',()=>{
-  it('uses one permanent identity and limits local reads to community annotations',async()=>{
+  it('preserves the owner identity and grade when a legacy local grade disagrees',async()=>{
     const {service,pool,fetcher}=fixture(()=>index.page({}));
     vi.mocked(pool.query).mockResolvedValue({rows:[{climb_id:record.id,grade:'6B',source:'CONSENSUS',vote_count:5}]} as never);
     const page=await service.page({});
     expect(page.contract).toBe('rockdb.explorer-page.v1');
-    expect(page.items[0]).toMatchObject({id:record.id,details:{gradeValue:'6B',officialGradeValue:'6A',characteristics:[{key:'HIGHBALL',value:{heightMetres:7}}]}});
+    expect(page.items[0]).toMatchObject({id:record.id,details:{gradeValue:'6A',characteristics:[{key:'HIGHBALL',value:{heightMetres:7}}]}});
     expect(fetcher.mock.calls[0]![1]?.headers).toMatchObject({'x-topomare-climbing-credential':credential});
-    expect(pool.query).toHaveBeenCalledTimes(1);expect(String(vi.mocked(pool.query).mock.calls[0]![0])).toContain('community.displayed_grades');
+    expect(pool.query).not.toHaveBeenCalled();
   });
   it('fails closed on owner failure instead of reading old application authority',async()=>{
     const {service,pool}=fixture(()=>({private:'database detail'}),503);

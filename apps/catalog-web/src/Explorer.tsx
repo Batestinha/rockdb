@@ -1,18 +1,16 @@
-import {RecordDetails,RecordNavigation,normalizePlaceSection} from '@topomare/rockexplorer';
 import {climbPlaceTrail} from './ClimbLocation.js';
 import {FacilityDetailsSchema,facilityBoardLabels,facilitySearchText,facilityStatusLabels} from '@topomare/rockexplorer/climbing/facility';
-import {ClimbDetail} from './ClimbDetail.js';
+import {CatalogRecordDetail} from './ClimbDetail.js';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
 import {matchesClimbingFilters} from '@topomare/rockexplorer/climbing/explorer';
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {placeCredits} from './placeCredits.js';
-import {sourceMapUrl} from './source-map-url.js';
 import {readProblemFilter,saveProblemFilter,bouldersWithProblems,matchesProblemFilter} from './explorer-problem-filter.js';
 import {useExplorerRelated} from './ExplorerDetails.js';
 import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,PlaceDetailContent,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {normalizePlaceSection,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -25,7 +23,7 @@ import {t} from './i18n.js';
 import {ExplorerMap,readAppearance,type MapAppearance,type MapManifest} from './ExplorerMap.js';
 import {OfflineDownloads,type OfflineSnapshot} from './OfflineDownloads.js';
 import {GuidebookPanel} from './GuidebookPanel.js';
-import {isClimb,useClimbCommunity} from './ClimbCommunity.js';
+import {ClimbCommunitySection,isClimb,useClimbCommunity} from './ClimbCommunity.js';
 import {Logbook} from './Logbook.js';
 import {Curation,useCuratorAccess} from './Curation.js';
 import {useLogbookQueue,useLogbookSync} from './logbook-store.js';
@@ -203,14 +201,11 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     </WorkspacePanel>
     <WorkspacePanel scrollKey={selected?selected.id+':'+placeTab:undefined} title={selected?.name??t('Place details')} className={isClimb(selected)?'rockdb-climb-panel':''} open={Boolean(state.selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
       {detailPending?<div role="status" aria-live="polite">{t('Loading…')}</div>:detailError?<Alert type="warning" message={detailError}/>:null}
-      {selected?isClimb(selected)?<ClimbDetail section={placeTab} onSection={setPlaceTab} item={selected} related={related.items} community={community} user={session.user}
-        offline={offline} snapshot={offlineSnapshot} onSelect={selectFromRecord} onGradeChanged={()=>{community.reload();setRefresh(n=>n+1);}}
-        />:'view' in selected&&selected.view?<PlaceDetailContent>
-        <RecordNavigation view={selected.view} section={normalizePlaceSection(placeTab)} onSection={setPlaceTab} onSelect={selectFromRecord}/>
-        <RecordDetails onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}} view={selected.view} section={normalizePlaceSection(placeTab)} onSelect={selectFromRecord}
-          imageUrl={m=>m.sha256?sourceMapUrl({status:m.status==='READY'?'READY':'PENDING',sha256:m.sha256},offlineSnapshot):undefined}
-          actions={placeTab==='overview'&&!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:undefined}/>
-      </PlaceDetailContent>:<div role="status">{t('Refresh this saved place to load the shared record view.')}</div>:null}
+      {selected?<CatalogRecordDetail item={selected} section={placeTab} onSection={setPlaceTab} snapshot={offlineSnapshot}
+        onSelect={selectFromRecord} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}
+        actions={isClimb(selected)?placeTab==='climbing'&&<ClimbCommunitySection item={selected} community={community.data}
+          communityError={community.error} user={session.user} offline={offline} onChanged={community.reload}/>:
+          placeTab==='overview'&&!offline&&<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>}/>:null}
     </WorkspacePanel>
     {logbookOpen?<Logbook open onClose={()=>setLogbookOpen(false)} user={session.user} offline={offline} onSelect={select}/>:null}
     {curationOpen?<Curation open onClose={()=>setCurationOpen(false)} onSelect={select}/>:null}
