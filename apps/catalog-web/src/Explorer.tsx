@@ -146,6 +146,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     setPanelStack(stack=>pushPanelSnapshot(stack,{id:state.selected,search:searchOpen,tab:placeTab,...(selected?.name?{name:selected.name}:{})},searchOpen?'search':state.selected||undefined,id));
     setSearchOpen(false);setInspectionOpen(false);patch({selected:id});
   };
+  const selectFromRecord=(id:string)=>{select(id);setPlaceTab('overview');};
   const backPanel=()=>{setAccessCameraRequest(undefined);const previous=panelStack.at(-1);if(!previous)return;setPanelStack(stack=>stack.slice(0,-1));setSearchOpen(previous.search);setInspectionOpen(false);setPlaceTab(previous.tab);patch({selected:previous.id});};
   const panelBack=panelStack.length?{label:panelStack.at(-1)?.search?t('Back to results'):t('Previous object'),onBack:backPanel}:undefined;
 
@@ -203,10 +204,10 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     <WorkspacePanel scrollKey={selected?selected.id+':'+placeTab:undefined} title={selected?.name??t('Place details')} className={isClimb(selected)?'rockdb-climb-panel':''} open={Boolean(state.selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
       {detailPending?<div role="status" aria-live="polite">{t('Loading…')}</div>:detailError?<Alert type="warning" message={detailError}/>:null}
       {selected?isClimb(selected)?<ClimbDetail section={placeTab} onSection={setPlaceTab} item={selected} related={related.items} community={community} user={session.user}
-        offline={offline} snapshot={offlineSnapshot} onSelect={select} onGradeChanged={()=>{community.reload();setRefresh(n=>n+1);}}
+        offline={offline} snapshot={offlineSnapshot} onSelect={selectFromRecord} onGradeChanged={()=>{community.reload();setRefresh(n=>n+1);}}
         />:'view' in selected&&selected.view?<PlaceDetailContent>
-        <RecordNavigation view={selected.view} section={normalizePlaceSection(placeTab)} onSection={setPlaceTab} onSelect={select}/>
-        <RecordDetails onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}} view={selected.view} section={normalizePlaceSection(placeTab)} onSelect={select}
+        <RecordNavigation view={selected.view} section={normalizePlaceSection(placeTab)} onSection={setPlaceTab} onSelect={selectFromRecord}/>
+        <RecordDetails onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}} view={selected.view} section={normalizePlaceSection(placeTab)} onSelect={selectFromRecord}
           imageUrl={m=>m.sha256?sourceMapUrl({status:m.status==='READY'?'READY':'PENDING',sha256:m.sha256},offlineSnapshot):undefined}
           actions={placeTab==='overview'&&!offline?<Button icon={<Download size={17}/>} onClick={()=>setDownloads(true)}>{t('Download this place')}</Button>:undefined}/>
       </PlaceDetailContent>:<div role="status">{t('Refresh this saved place to load the shared record view.')}</div>:null}
