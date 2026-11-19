@@ -12,6 +12,7 @@ import {ExplorerService} from './explorer-service.js';
 import {ClimbingExplorer} from './climbing-explorer.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {RockSuiteClimbDeliverySchema} from '@topomare/rockexplorer/climbing/climb-delivery';
+import {ClimbObsoleteNoticeSchema} from '@topomare/rockexplorer/climbing/obsolete';
 import {RockSuiteFacilityContributionSchema} from '@topomare/rockexplorer/climbing/facility-contribution';
 import type {ClimbingSourceTransport} from './climbing-source-transport.js';
 import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
@@ -277,6 +278,13 @@ export function createServer(input: {
       const {payloadSha256}=z.object({payloadSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
       if(!input.climbingSourceTransport)return ownerPending(reply);
       const result=await input.climbingSourceTransport.climbReceipt(id,payloadSha256);return reply.code(result.status).send(result.body);
+    });
+    // Producer announcements (rocksuite.climb-obsolete.v1): the climbs a Rockingest release changes stay shown, marked
+    // obsolete, until delivered again. Checked here, relayed unchanged; the owner answers 503 while the feature is off.
+    server.post('/v1/climbing/climb-obsolete-notices',{bodyLimit:256*1024},async(request,reply)=>{
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+      ClimbObsoleteNoticeSchema.parse(request.body);
+      return forwardSource('rockingest','/v1/climbing/climb-obsolete-notices',request.body,reply);
     });
     // Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). The owner checks the producer's seal over
     // the payload exactly as sent, so a valid body is relayed unchanged, never re-serialized from its parsed form.

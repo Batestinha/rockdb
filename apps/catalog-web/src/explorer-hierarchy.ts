@@ -1,3 +1,4 @@
+import {isObsolete} from '@topomare/rockexplorer/map/obsolete-presentation';
 import {placeOpeningFields} from '@topomare/rockexplorer/climbing/editor-places';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {HierarchyPlace} from '@topomare/rockexplorer/map/hierarchy';
@@ -28,5 +29,7 @@ export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.fl
     disciplineMix:DisciplineMixSchema.safeParse(item.details.disciplineMix).data,
     // Very rough (Rockexplorer isVeryRough, user 2026-11-10): faded, with a dashed ring, drawn inside its sector.
     veryRough:item.details.sketch===true&&item.details.veryRough===true,
+    // Obsolete (awaiting an update from its producer): drawn faded with a clock badge by the shared map, never hidden.
+    obsolete:isObsolete(item.details.obsolete),
     lifecycle:mapStage(item)}];
 });}
