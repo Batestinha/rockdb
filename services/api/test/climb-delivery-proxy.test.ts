@@ -55,6 +55,23 @@ describe('RockSuite Climb transport',()=>{
    expect(f.never).not.toHaveBeenCalled();
   }finally{await f.server.close();}
  });
+ it("relays the owner's conditional snapshot: If-None-Match out, 304 and ETag back, and today's body without a validator",async()=>{
+  const f=fixture(),id=randomUUID(),etag='"as1-'+'b'.repeat(32)+'"';
+  try{
+   f.assemblySnapshot.mockResolvedValueOnce({status:304,etag} as never);
+   const cached=await f.server.inject({method:'GET',url:`/v1/climbing/sources/${id}/assembly-snapshot`,headers:{...headers,'if-none-match':etag}});
+   expect(cached.statusCode).toBe(304);expect(cached.headers.etag).toBe(etag);expect(cached.body).toBe('');
+   expect(f.assemblySnapshot).toHaveBeenLastCalledWith(id,etag);
+   const bytes='{"records":[],"heads":[]}';
+   f.assemblySnapshot.mockResolvedValueOnce({status:200,raw:Buffer.from(bytes),etag} as never);
+   const fresh=await f.server.inject({method:'GET',url:`/v1/climbing/sources/${id}/assembly-snapshot`,headers:{...headers,'if-none-match':'"stale"'}});
+   expect(fresh.statusCode).toBe(200);expect(fresh.body).toBe(bytes);expect(fresh.headers.etag).toBe(etag);
+   expect(fresh.headers['cache-control']).toBe('private, no-cache');
+   const plain=await f.server.inject({method:'GET',url:`/v1/climbing/sources/${id}/assembly-snapshot`,headers});
+   expect(plain.json()).toEqual({records:[],heads:[]});expect(f.assemblySnapshot).toHaveBeenLastCalledWith(id);
+   expect(f.never).not.toHaveBeenCalled();
+  }finally{await f.server.close();}
+ });
  it('refuses browser credentials and unauthenticated producer requests',async()=>{
   const f=fixture(),id=randomUUID();
   try{

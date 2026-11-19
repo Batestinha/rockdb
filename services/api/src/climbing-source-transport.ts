@@ -27,10 +27,16 @@ export class ClimbingSourceTransport{
     return this.exchange(await fetch(new URL('/v1/climbing/facility-snapshot',this.origin),
       {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
   }
-  async assemblySnapshot(sourceId:string):Promise<{status:number;body:unknown}>{
+  /** Conditional (Rockexplorer 2.7.0): the producer's If-None-Match goes to the owner, and the owner's 304 or body
+   * comes back with its ETag, unchanged. The body passes as the owner's bytes; nothing here parses or re-encodes it. */
+  async assemblySnapshot(sourceId:string,ifNoneMatch?:string):Promise<{status:number;body?:unknown;raw?:Buffer;etag?:string}>{
     if(!/^[a-f0-9-]{36}$/u.test(sourceId))throw Error('Invalid source id');
-    return this.exchange(await fetch(new URL('/v1/climbing/sources/'+sourceId+'/assembly-snapshot',this.origin),
-      {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
+    if(ifNoneMatch!==undefined&&(ifNoneMatch.length>1024||!/^[\x20-\x7e]*$/u.test(ifNoneMatch)))throw Error('Invalid snapshot validator');
+    const response=await fetch(new URL('/v1/climbing/sources/'+sourceId+'/assembly-snapshot',this.origin),
+      {headers:{authorization:'Bearer '+this.tokens.rockingest,...(ifNoneMatch?{'if-none-match':ifNoneMatch}:{})},redirect:'error',signal:AbortSignal.timeout(30000)});
+    const etag=response.headers.get('etag')??undefined;
+    if(response.status===304){await response.body?.cancel();return {status:304,...(etag?{etag}:{})};}
+    return {status:response.status,raw:await this.bytes(response),...(etag?{etag}:{})};
   }
   async approachEvidence(sourceId:string,raw:unknown):Promise<{status:number;body:unknown}>{
     if(!/^[a-f0-9-]{36}$/u.test(sourceId))throw Error('Invalid source id');
@@ -47,12 +53,15 @@ export class ClimbingSourceTransport{
       {method:'GET',redirect:'error',signal:AbortSignal.timeout(30000),headers:{authorization:'Bearer '+this.tokens.rockingest}}));
   }
   private async exchange(response:Response,maximum=32*1024*1024):Promise<{status:number;body:unknown}>{
+    return {status:response.status,body:JSON.parse((await this.bytes(response,maximum)).toString('utf8'))};
+  }
+  private async bytes(response:Response,maximum=32*1024*1024):Promise<Buffer>{
     const reader=response.body?.getReader();if(!reader)throw Error('Missing climbing receipt');
     let size=0;const chunks:Uint8Array[]=[];
     try{for(;;){const value=await reader.read();if(value.done)break;size+=value.value.length;
       // A corrected-positions list for a large source outgrows a delivery receipt.
       if(size>maximum)throw Error('Climbing response exceeds its bound');chunks.push(value.value);}
-      return {status:response.status,body:JSON.parse(Buffer.concat(chunks,size).toString('utf8'))};
+      return Buffer.concat(chunks,size);
     }finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
   }
 }

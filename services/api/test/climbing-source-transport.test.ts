@@ -12,6 +12,19 @@ describe('source delivery forwarding',()=>{
     await expect(new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'}).approachEvidence(sourceId,{...payload,point:[Infinity,40]})).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+  it('passes the conditional assembly snapshot through: validator out, 304 or the owner bytes and ETag back, unchanged',async()=>{
+    const sourceId='33333333-3333-4333-8333-333333333333',etag='"as1-'+'a'.repeat(32)+'"',bytes='{"sourceId":"x","records":[ 1 ]}';
+    const transport=()=>new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'});
+    const notModified=vi.fn(async()=>new Response(null,{status:304,headers:{etag}}));vi.stubGlobal('fetch',notModified);
+    expect(await transport().assemblySnapshot(sourceId,etag)).toEqual({status:304,etag});
+    expect(notModified).toHaveBeenCalledWith(expect.any(URL),expect.objectContaining({headers:{authorization:'Bearer ingest-token','if-none-match':etag}}));
+    const full=vi.fn(async()=>new Response(bytes,{status:200,headers:{etag,'content-type':'application/json'}}));vi.stubGlobal('fetch',full);
+    const result=await transport().assemblySnapshot(sourceId);
+    expect(result.status).toBe(200);expect(result.etag).toBe(etag);expect(result.raw!.toString('utf8')).toBe(bytes);
+    expect(full).toHaveBeenCalledWith(expect.any(URL),expect.objectContaining({headers:{authorization:'Bearer ingest-token'}}));
+    await expect(transport().assemblySnapshot(sourceId,'"bad\nvalidator"')).rejects.toThrow('Invalid snapshot validator');
+    expect(full).toHaveBeenCalledTimes(1);
+  });
   it('fences Raw Fact delivery instead of forwarding it',async()=>{
     const transport=new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'});
     await expect(transport.deliver('rockingest','/v2/catalog/approved-deliveries',{})).rejects.toThrow();

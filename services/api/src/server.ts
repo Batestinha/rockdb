@@ -302,7 +302,13 @@ export function createServer(input: {
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
       const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
       if(!input.climbingSourceTransport)return ownerPending(reply);
-      const result=await input.climbingSourceTransport.assemblySnapshot(sourceId);return reply.code(result.status).send(result.body);
+      // The producer's validator and the owner's ETag or 304 pass through unchanged (Rockexplorer 2.7.0).
+      const offered=request.headers['if-none-match'],validator=Array.isArray(offered)?offered.join(', '):offered;
+      const result=await input.climbingSourceTransport.assemblySnapshot(sourceId,...(validator?[validator]:[]));
+      if(result.etag)reply.header('etag',result.etag).header('cache-control','private, no-cache');
+      if(result.status===304)return reply.code(304).send();
+      if(result.raw)return reply.code(result.status).type('application/json; charset=utf-8').send(result.raw);
+      return reply.code(result.status).send(result.body);
     });
     server.post('/v1/climbing/sources/:sourceId/approach-evidence',{bodyLimit:32768},async(request,reply)=>{
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
