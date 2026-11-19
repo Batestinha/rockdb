@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
-import {ExplorerParkingsSchema,ExplorerTrailsSchema,ExplorerTrailsQuerySchema,GeographicOfflineRequestSchema,GeographicOfflineRegionSchema,ExplorerToolCapabilitiesSchema,ExplorerGeographicQuerySchema,ExplorerGeographicResultSchema,ExplorerRouteRequestSchema,
+import {ExplorerTrailsSchema,ExplorerTrailsQuerySchema,GeographicOfflineRequestSchema,GeographicOfflineRegionSchema,ExplorerToolCapabilitiesSchema,ExplorerGeographicQuerySchema,ExplorerGeographicResultSchema,ExplorerRouteRequestSchema,
   LnegContextResponseSchema,CoordinateContextRequestSchema,IcnfIdentifyRequestSchema,IcnfIdentifyResponseSchema,LandContextResponseSchema,CadastralContextSchema} from '@topomare/rockdb-contracts';
 import type {ExplorerProvider} from './explorer-provider.js';
 /** Catalog permission is checked before forwarding to the machine-only geographic provider. */
@@ -9,9 +9,6 @@ export function registerExplorerTools(server:FastifyInstance,provider:Pick<Explo
   server.get('/v1/explorer/trails',async(request,reply)=>{await authorize(request);const query=ExplorerTrailsQuerySchema.parse(request.query),params=new URLSearchParams();
     for(const [key,value] of Object.entries(query))if(value!==undefined)params.set(key,String(value));
     return reply.header('cache-control','private, no-store').send(ExplorerTrailsSchema.parse(await provider.tool('trails?'+params)));});
-  server.get('/v1/explorer/parkings',async(request,reply)=>{await authorize(request);const query=ExplorerTrailsQuerySchema.parse(request.query),params=new URLSearchParams();
-    for(const [key,value] of Object.entries(query))if(value!==undefined)params.set(key,String(value));
-    return reply.header('cache-control','private, no-store').send(ExplorerParkingsSchema.parse(await provider.tool('parkings?'+params)));});
   server.get('/v1/explorer/search',async(request,reply)=>{
     await authorize(request);const q=ExplorerGeographicQuerySchema.parse(request.query),params=new URLSearchParams();
     for(const [key,value] of Object.entries(q))if(value!==undefined)params.set(key,String(value));

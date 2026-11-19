@@ -42,7 +42,7 @@ export class ExplorerProvider {
     }else this.mediaReads++;
     try{return await read();}finally{const next=this.mediaWaiters.shift();if(next)next();else this.mediaReads--;}
   }
-  private async source(path:string,body?:unknown,signal?:AbortSignal){if(this.sharedGeography&&!path.startsWith('media/')&&!/^tools\/(trails|parkings)(?:\?|$)/u.test(path))return this.sharedGeography.response('/v1/'+path,body,signal);const timeout=AbortSignal.timeout(60000);const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{authorization:`Bearer ${this.token}`,...(body===undefined?{}:{'content-type':'application/json'})},redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
+  private async source(path:string,body?:unknown,signal?:AbortSignal){if(this.sharedGeography&&!path.startsWith('media/')&&!/^tools\/trails(?:\?|$)/u.test(path))return this.sharedGeography.response('/v1/'+path,body,signal);const timeout=AbortSignal.timeout(60000);const response=await fetch(new URL('/api/v1/providers/rockdb-explorer/'+path,this.origin),{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{authorization:`Bearer ${this.token}`,...(body===undefined?{}:{'content-type':'application/json'})},redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
     if(!response.ok){await response.body?.cancel();throw new ProjectionError('explorer_provider_unavailable',[400,401,403,404,422,429].includes(response.status)?response.status:503);}return response;}
   async tool(path:string,body?:unknown){
     const regional=this.geography?.profile.regional;
