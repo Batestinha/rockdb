@@ -12,6 +12,7 @@ import {ExplorerService} from './explorer-service.js';
 import {ClimbingExplorer} from './climbing-explorer.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {RockSuiteClimbDeliverySchema} from '@topomare/rockexplorer/climbing/climb-delivery';
+import {RockSuiteFacilityContributionSchema} from '@topomare/rockexplorer/climbing/facility-contribution';
 import type {ClimbingSourceTransport} from './climbing-source-transport.js';
 import {ReviewedFactDeliveryService,type ReviewedDeliveryVerifier} from './reviewed-fact-delivery.js';
 import {
@@ -169,7 +170,8 @@ export function createServer(input: {
   catalogMediaProviderToken?:string;
   explorerProvider?:ExplorerProvider;
   climbing?:ClimbingClient;
-  climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'|'correctedPositions'|'assemblySnapshot'|'climbReceipt'|'approachEvidence'>;
+  climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'|'correctedPositions'|'assemblySnapshot'|'climbReceipt'|'approachEvidence'>&
+    Partial<Pick<ClimbingSourceTransport,'facilityReceipt'|'facilitySnapshot'>>;
   communityMedia?:CommunityMediaClient;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
@@ -275,6 +277,26 @@ export function createServer(input: {
       const {payloadSha256}=z.object({payloadSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
       if(!input.climbingSourceTransport)return ownerPending(reply);
       const result=await input.climbingSourceTransport.climbReceipt(id,payloadSha256);return reply.code(result.status).send(result.body);
+    });
+    // Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). The owner checks the producer's seal over
+    // the payload exactly as sent, so a valid body is relayed unchanged, never re-serialized from its parsed form.
+    server.post('/v1/climbing/facility-deliveries',{bodyLimit:1024*1024},async(request,reply)=>{
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+      RockSuiteFacilityContributionSchema.parse(request.body);
+      return forwardSource('rockingest','/v1/climbing/facility-deliveries',request.body,reply);
+    });
+    server.get('/v1/climbing/facility-deliveries/:id/receipt',async(request,reply)=>{
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+      const {id}=z.object({id:z.string().uuid()}).strict().parse(request.params);
+      const {payloadSha256}=z.object({payloadSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
+      if(!input.climbingSourceTransport?.facilityReceipt)return ownerPending(reply);
+      const result=await input.climbingSourceTransport.facilityReceipt(id,payloadSha256);return reply.code(result.status).send(result.body);
+    });
+    server.get('/v1/climbing/facility-snapshot',async(request,reply)=>{
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
+      z.object({}).strict().parse(request.query);
+      if(!input.climbingSourceTransport?.facilitySnapshot)return ownerPending(reply);
+      const result=await input.climbingSourceTransport.facilitySnapshot();return reply.code(result.status).send(result.body);
     });
     server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',async(request,reply)=>{
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});

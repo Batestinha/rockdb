@@ -5,7 +5,7 @@ export class ClimbingSourceTransport{
   constructor(private readonly origin:string,private readonly tokens:{rockingest:string;rockdev:string}){}
   async deliver(producer:'rockingest'|'rockdev',path:string,body:unknown):Promise<{status:number;body:unknown}>{
     const allowed=producer==='rockdev'?['/v1/catalog/reviewed-deliveries']:
-      ['/v1/climbing/climb-deliveries','/v1/climbing/climb-delivery-pages','/v1/climbing/climb-delivery-commit'];
+      ['/v1/climbing/climb-deliveries','/v1/climbing/climb-delivery-pages','/v1/climbing/climb-delivery-commit','/v1/climbing/facility-deliveries'];
     if(!allowed.includes(path))throw Error('Unsupported climbing delivery');
     // A sealed batch can take longer than 30 seconds to project into the owner.
     // Keep the producer's two-minute delivery budget through this transport.
@@ -15,6 +15,16 @@ export class ClimbingSourceTransport{
   async climbReceipt(id:string,hash:string):Promise<{status:number;body:unknown}>{
     if(!/^[a-f0-9-]{36}$/u.test(id)||!/^[a-f0-9]{64}$/u.test(hash))throw Error('Invalid climb receipt identity');
     return this.exchange(await fetch(new URL('/v1/climbing/climb-deliveries/'+id+'/receipt?payloadSha256='+hash,this.origin),
+      {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
+  }
+  /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1): the receipt and the producer snapshot. */
+  async facilityReceipt(id:string,hash:string):Promise<{status:number;body:unknown}>{
+    if(!/^[a-f0-9-]{36}$/u.test(id)||!/^[a-f0-9]{64}$/u.test(hash))throw Error('Invalid facility receipt identity');
+    return this.exchange(await fetch(new URL('/v1/climbing/facility-deliveries/'+id+'/receipt?payloadSha256='+hash,this.origin),
+      {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
+  }
+  async facilitySnapshot():Promise<{status:number;body:unknown}>{
+    return this.exchange(await fetch(new URL('/v1/climbing/facility-snapshot',this.origin),
       {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
   }
   async assemblySnapshot(sourceId:string):Promise<{status:number;body:unknown}>{
