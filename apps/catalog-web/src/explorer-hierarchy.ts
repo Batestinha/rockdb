@@ -1,4 +1,4 @@
-import {ParkingBoundsSchema} from '@topomare/rockexplorer/climbing/editor-places';
+import {placeOpeningFields} from '@topomare/rockexplorer/climbing/editor-places';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {HierarchyPlace} from '@topomare/rockexplorer/map/hierarchy';
 import {FacilityDetailsSchema} from '@topomare/rockexplorer/climbing/facility';
@@ -23,7 +23,8 @@ export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.fl
   const point=item.geometry?.type==='Point'?{coordinates:item.geometry.coordinates as [number,number]}:null;
   return [{placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],location:point,labelPoint:point,footprint:item.extent?.type==='Polygon'||item.extent?.type==='MultiPolygon'?item.extent:null,
     sketch:item.details.sketch===true,facility:FacilityDetailsSchema.safeParse(item.details.facility).data,protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
-    parkingBounds:ParkingBoundsSchema.safeParse(item.details.parkingBounds).data,
+    // The owner's opening box (outline, sector parkings, child containers): read once, by Rockexplorer.
+    ...placeOpeningFields(item.details),
     disciplineMix:DisciplineMixSchema.safeParse(item.details.disciplineMix).data,
     // Very rough (Rockexplorer isVeryRough, user 2026-11-10): faded, with a dashed ring, drawn inside its sector.
     veryRough:item.details.sketch===true&&item.details.veryRough===true,

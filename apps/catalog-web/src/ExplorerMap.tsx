@@ -71,8 +71,8 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=true,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
-  accessActive?:boolean;accessCameraRequest?:{placeId:string;key:string}|undefined;accessReady?:boolean;
+export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+  accessActive?:boolean;accessCameraRequest?:{placeId:string;key:string}|undefined;
   routeRequest?:{coordinate:[number,number];id:string}|undefined;highlightedPlaceGeometry?:GeoJSON.Geometry|undefined;highlightedPlaceKind?:string|undefined;closeInspectionRevision?:number;items:ExplorerItemV1[];accessItems?:readonly ExplorerItemV1[];manifest:MapManifest|null;selected:ExplorerItemV1|null;selectionId?:string|undefined;selectionRevision?:number|undefined;onSelect:(id:string)=>void;onBounds:(bounds:number[])=>void;
   appearance:MapAppearance;onAppearance:(a:MapAppearance)=>void;initialCamera?:{lng:number;lat:number;zoom:number};onCamera:(camera:{lng:number;lat:number;zoom:number})=>void;offline?:boolean;active?:boolean;
   savedTrails?:readonly ExplorerTrail[]|undefined;savedParkings?:readonly ExplorerParking[]|undefined;navigationDatasets?:NavigationDataset[]|undefined;onInspectOpen:(open:boolean)=>void;geographicSelection?:GeographicEntry|undefined;
@@ -117,16 +117,14 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,accessReady=
   const selectionNode=useMemo(()=>{
     if(!selected||selected.lifecycle==='ARCHIVED'||selected.id!==selectionId)return undefined;
     const place=hierarchyPlaces([selected])[0];if(!place)return undefined;
-    const data=place.kind==='SECTOR'?catalogAccess(accessRecords,{id:selected.id,kind:'SECTOR'}):undefined;
-    // The owner supplies the same parking bounds used for natural sector opening.
-    return placeSelection(place,data?data.parkings.map(p=>p.coordinate):[]);
-  },[selected,selectionId,accessRecords]);
+    // Rockexplorer frames the owner's opening box, the same one its opening rule uses; RockDB adds nothing.
+    return placeSelection(place);
+  },[selected,selectionId]);
   const accessRequest=useMemo(()=>{
     if(!accessCameraRequest||accessCameraRequest.placeId!==selectionId)return undefined;
     const place=selected&&selected.id===selectionId?hierarchyPlaces([selected])[0]:undefined;
-    const data=catalogAccess(accessRecords,{id:accessCameraRequest.placeId,kind:'SECTOR'});
-    return {...accessCameraRequest,place,points:accessReady?data.parkings.map(parking=>parking.coordinate):undefined};
-  },[accessCameraRequest,selectionId,selected,accessRecords,accessReady]);
+    return {...accessCameraRequest,place};
+  },[accessCameraRequest,selectionId,selected]);
   const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,accessActive&&selectionId?{id:selectionId,kind:selected?.kind??''}:undefined,containerContext.accessSectorIds,containerContext.parkingPlaceIds);
     return {parkings:appearance.parking===false?[]:data.parkings,lines:appearance.access?data.lines:[]};
   },[accessActive,selectionId,selected?.kind,accessRecords,containerContext.accessSectorIds,containerContext.parkingPlaceIds,appearance.parking,appearance.access]);
