@@ -61,11 +61,9 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
       if(available)try{return await read();}catch(error){if([401,403].includes((error as {status?:number}).status??0))throw error;}
       omissions.push(label);return fallback;
     };
-    const [trails,parkings]=await Promise.all([
-      optional('Trails',appearance.rockdevTrails!==false,regionalArea&&(!maps.geography||regional?.access===true),async()=>{const results=await Promise.all(parts.map(p=>loadExplorerAccess('trails',p.join(','),AbortSignal.timeout(8000))));return {records:[...new Map(results.flatMap(r=>r.records).map(r=>[r.id,r])).values()],limited:results.some(r=>r.limited)};},{records:[] as ExplorerTrail[],limited:false}),
-      optional('Parking',appearance.parking!==false,regionalArea&&(!maps.geography||regional?.access===true),async()=>{const results=await Promise.all(parts.map(p=>loadExplorerAccess('parkings',p.join(','),AbortSignal.timeout(8000))));return {records:[...new Map(results.flatMap(r=>r.records).map(r=>[r.id,r])).values()],limited:results.some(r=>r.limited)};},{records:[] as ExplorerParking[],limited:false}),
-    ]);
-    if(trails.limited||parkings.limited)throw Error('Choose a smaller area to include all parking and Rockdev trails.');
+    // Parkings travel as owner PARKING records in the snapshot items; no separate feed is saved.
+    const trails=await optional('Trails',appearance.rockdevTrails!==false,regionalArea&&(!maps.geography||regional?.access===true),async()=>{const results=await Promise.all(parts.map(p=>loadExplorerAccess('trails',p.join(','),AbortSignal.timeout(8000))));return {records:[...new Map(results.flatMap(r=>r.records).map(r=>[r.id,r])).values()],limited:results.some(r=>r.limited)};},{records:[] as ExplorerTrail[],limited:false});
+    if(trails.limited)throw Error('Choose a smaller area to include all Rockdev trails.');
     const searchRegions:GeographicOfflineRegion[]=[];
     for(const [i,part] of parts.entries()){
       const [west,south,east,north]=part;
@@ -80,7 +78,7 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
     for(const dataset of routeDatasets)for(const [index,asset] of dataset.assets.entries()){const url=navigationAssetUrl(dataset,index);if(!assets.some(a=>a.url===url))assets.push({url,sha:asset.sha256,bytes:asset.byteSize});}
     const search=searchRegions[0];
     const bytes=offlineDownloadBytes(assets);await assertOfflineCapacity(bytes);
-    return {collection:edition?.manifest?.definition,editionId:edition?.id,parts,omissions,trails:trails.records,parkings:parkings.records,items,coverage,search,searchRegions,navigation:routeDatasets,maps:{...maps,sources},revision:raw.revision,assets,bytes,fingerprint:await digest(encoder.encode(JSON.stringify({trails:trails.records.map(t=>[t.id,t.revision]),parkings:parkings.records.map(p=>[p.id,p.revision]),query:edition?.id??String(query),sources,detail,photos,imagery,geography,navigation,searchSnapshots:searchRegions.map(r=>r.snapshot.snapshotId),navigationHashes:routeDatasets.map(d=>d.bundle.sha256),revision:raw.revision})))};
+    return {collection:edition?.manifest?.definition,editionId:edition?.id,parts,omissions,trails:trails.records,items,coverage,search,searchRegions,navigation:routeDatasets,maps:{...maps,sources},revision:raw.revision,assets,bytes,fingerprint:await digest(encoder.encode(JSON.stringify({trails:trails.records.map(t=>[t.id,t.revision]),query:edition?.id??String(query),sources,detail,photos,imagery,geography,navigation,searchSnapshots:searchRegions.map(r=>r.snapshot.snapshotId),navigationHashes:routeDatasets.map(d=>d.bundle.sha256),revision:raw.revision})))};
   };
   const download=async(resume?:SavedPack)=>{if(!vault)return;setBusy(true);setError('');setProgress(0);try{await checkDevice(vault);const saved=resume?await vaultGet(vault,'download-plan:'+resume.id):null;const p=saved?JSON.parse(new TextDecoder().decode(saved)) as Awaited<ReturnType<typeof plan>>:await plan();setEstimate(`${p.assets.length} ${t('files')} · ~${size(p.bytes)}`);
     const previous=(await records<SavedPack>('pack:')).find(x=>x.userId===session.user.id&&x.deviceId===vault.device.id&&x.fingerprint===p.fingerprint&&!x.complete);
@@ -93,7 +91,7 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
         const meta=encoder.encode(JSON.stringify({status:response.status,type:response.type})),combined=new Uint8Array(4+meta.length+response.bytes.length);
         new DataView(combined.buffer).setUint32(0,meta.length);combined.set(meta,4);combined.set(response.bytes,4+meta.length);await vaultPut(vault,key(url),combined);}},
         {start:{done:pack.done,total:pack.total,bytes:pack.bytes},onProgress:async progress=>{pack.done=progress.done;pack.bytes=progress.bytes;if(progress.done%10===0)await saveRecord('pack:'+pack.id,pack);setProgress(Math.round(progress.done/Math.max(1,progress.total)*100));}});
-      const snapshot:OfflineSnapshot={...(p.collection?{collection:p.collection}:{}),...(p.editionId?{editionId:p.editionId}:{}),coverageParts:p.parts,omittedRegionalDatasets:p.omissions,trails:p.trails,parkings:p.parkings,...(p.search?{geography:p.search}:{}),geographyRegions:p.searchRegions,navigation:p.navigation,items:p.items,maps:p.maps,appearance,coverage:p.coverage,savedMediaSha256:p.assets.flatMap(a=>a.sha?[a.sha]:[]),revision:p.revision,savedAt:new Date().toISOString()};await vaultPut(vault,'snapshot:'+pack.id,encoder.encode(JSON.stringify(snapshot)));
+      const snapshot:OfflineSnapshot={...(p.collection?{collection:p.collection}:{}),...(p.editionId?{editionId:p.editionId}:{}),coverageParts:p.parts,omittedRegionalDatasets:p.omissions,trails:p.trails,...(p.search?{geography:p.search}:{}),geographyRegions:p.searchRegions,navigation:p.navigation,items:p.items,maps:p.maps,appearance,coverage:p.coverage,savedMediaSha256:p.assets.flatMap(a=>a.sha?[a.sha]:[]),revision:p.revision,savedAt:new Date().toISOString()};await vaultPut(vault,'snapshot:'+pack.id,encoder.encode(JSON.stringify(snapshot)));
       await prepareOfflineApplication();pack.complete=true;pack.savedAt=snapshot.savedAt;await saveRecord('pack:'+pack.id,pack);
     });await reload();
     // A browser permission prompt may remain unanswered after the pack is saved.

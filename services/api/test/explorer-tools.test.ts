@@ -7,9 +7,9 @@ describe('catalog geographic tool boundary',()=>{
   const server=Fastify(),tool=vi.fn(),navigationDatasets=vi.fn(),navigationAsset=vi.fn(),authorize=vi.fn(async()=>{throw Object.assign(Error('denied'),{statusCode:403});});
   registerExplorerTools(server,{tool,navigationDatasets,navigationAsset},authorize);
   try{
-   for(const [method,url] of [['GET','tools'],['GET','trails'],['GET','parkings'],['GET','search?q=beach'],['GET','search-region'],['GET','navigation'],['GET','navigation/bad/0'],['POST','route'],['POST','inspect/icnf']] as const)
+   for(const [method,url] of [['GET','tools'],['GET','trails'],['GET','search?q=beach'],['GET','search-region'],['GET','navigation'],['GET','navigation/bad/0'],['POST','route'],['POST','inspect/icnf']] as const)
     expect((await server.inject({method,url:'/v1/explorer/'+url,...(method==='POST'?{payload:{}}:{})})).statusCode).toBe(403);
-   expect(authorize).toHaveBeenCalledTimes(9);expect(tool).not.toHaveBeenCalled();expect(navigationDatasets).not.toHaveBeenCalled();expect(navigationAsset).not.toHaveBeenCalled();
+   expect(authorize).toHaveBeenCalledTimes(8);expect(tool).not.toHaveBeenCalled();expect(navigationDatasets).not.toHaveBeenCalled();expect(navigationAsset).not.toHaveBeenCalled();
   }finally{await server.close();}
  });
  it('allows only bounded geographic inputs and validates producer responses',async()=>{
@@ -32,7 +32,7 @@ it('bounds access feeds and rejects private producer fields',async()=>{
  server.setErrorHandler((e,_r,reply)=>reply.code(e instanceof z.ZodError?400:e.statusCode??500).send({error:'rejected'}));
  registerExplorerTools(server,{tool,navigationDatasets:vi.fn(),navigationAsset:vi.fn()},async()=>({}));
  try{
-  for(const kind of ['trails','parkings']){
+  for(const kind of ['trails']){
    tool.mockResolvedValue({schemaVersion:1,contract:'topomare.explorer-'+kind+'.v1',records:[],nextCursor:null});
    expect((await server.inject({url:'/v1/explorer/'+kind+'?bbox=-10,37,-8,39&limit=100'})).statusCode).toBe(200);
    tool.mockClear();
@@ -41,5 +41,8 @@ it('bounds access feeds and rejects private producer fields',async()=>{
    tool.mockResolvedValue({schemaVersion:1,contract:'topomare.explorer-'+kind+'.v1',records:[],nextCursor:null,workingPlaceIds:['private']});
    expect((await server.inject({url:'/v1/explorer/'+kind})).statusCode).toBe(400);
   }
+  // Parkings are owner PARKING records in explorer items and offline snapshots, never a Rockdev table feed.
+  expect((await server.inject({url:'/v1/explorer/parkings?bbox=-10,37,-8,39'})).statusCode).toBe(404);
+  expect(tool).not.toHaveBeenCalledWith(expect.stringMatching(/^parkings/u));
  }finally{await server.close();}
 });

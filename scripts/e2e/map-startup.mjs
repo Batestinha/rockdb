@@ -9,12 +9,13 @@ export async function mapStartup(ctx){
   const bounds='bbox=-9.2,38.3,-8.9,38.6&limit=100';
   const maps=await api(page,'/api/v1/explorer/maps');
   const capabilities=await api(page,'/api/v1/explorer/tools');
-  const parkings=await api(page,'/api/v1/explorer/parkings?'+bounds);
+  // Parkings are owner PARKING records, read like every other explorer item.
+  const parkings=await api(page,'/api/v1/explorer/items?kind=PARKING&mode=FLAT&limit=5');
   const trails=await api(page,'/api/v1/explorer/trails?'+bounds);
   const search=await api(page,'/api/v1/explorer/search?q=Sesimbra&limit=5');
   const navigation=await api(page,'/api/v1/explorer/navigation');
   assert(capabilities.search&&capabilities.inspect);
-  assert(parkings.records.length&&trails.records.length&&search.entries.length&&navigation.length);
+  assert(parkings.items.length&&trails.records.length&&search.entries.length&&navigation.length);
   for(const key of ['geology.rock-types','land.classification','land.ownership'])assert(maps.sources.some(s=>s.overlay?.key===key));
   const tileStart=ctx.network.length;
   const target=ORIGIN+'/?view=map&mode=FLAT&lng=-9.10&lat=38.44&zoom=12';
