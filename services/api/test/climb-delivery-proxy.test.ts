@@ -42,6 +42,15 @@ describe('RockSuite Climb transport',()=>{
    expect(f.never).not.toHaveBeenCalled();
   }finally{await f.server.close();}
  });
+ it('forwards a climb whose readings are marked unverified intact (core 2.6.0; the owner decides on them)',async()=>{
+  const f=fixture(),climb=completeDelivery(),record=climb.records.at(-1)! as typeof climb.records[number]&{unverified?:unknown};
+  record.unverified=[{field:'name',reason:'DOUBTFUL',note:'name read from a blurred page'}];
+  try{
+   const result=await f.server.inject({method:'POST',url:'/v1/climbing/climb-deliveries',headers,payload:climb});
+   expect(result.statusCode,result.body).toBe(200);
+   expect(f.deliver).toHaveBeenCalledExactlyOnceWith('rockingest','/v1/climbing/climb-deliveries',climb);
+  }finally{await f.server.close();}
+ });
  it('reconciles by exact receipt identity and reads the owner snapshot',async()=>{
   const f=fixture(),id=randomUUID(),sha='a'.repeat(64);
   try{
