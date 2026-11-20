@@ -21,6 +21,13 @@ describe('catalog access ownership adapter',()=>{
   expect(lines.find(line=>line.id===key('short'))?.endsShortMetres).toBe(170.4);
   expect(lines.find(line=>line.id===key('plain'))).not.toHaveProperty('endsShortMetres');
  });
+ it('passes an unverified approach or parking name to the shared map (core 2.6.1)',()=>{
+  const marked=item('marked','APPROACH',{sectors:['s1'],parkingId:'parking',unverifiedName:true}),named={...parking,details:{...parking.details,unverifiedName:true}};
+  const access=catalogAccess([named,marked],{id:key('s1'),kind:'SECTOR'});
+  expect(access.lines.find(line=>line.id===key('marked'))?.unverifiedName).toBe(true);
+  expect(access.parkings.find(p=>p.id===key('parking'))?.unverifiedName).toBe(true);
+  expect(catalogAccess([parking,path],{id:key('s1'),kind:'SECTOR'}).lines[0]).not.toHaveProperty('unverifiedName');
+ });
  it('retains connector ranges for the shared renderer without changing sector ownership',()=>{
   const connected=item('connected','APPROACH',{sectors:['s1'],parkingId:'parking',connectorRanges:[[0,1]]});
   expect(catalogAccess([parking,connected],{id:key('s1'),kind:'SECTOR'}).lines[0]?.connectorRanges).toEqual([[0,1]]);

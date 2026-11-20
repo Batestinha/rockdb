@@ -1,4 +1,5 @@
 import {climbPlaceTrail} from './ClimbLocation.js';
+import {explorerItemVerification} from './explorer-hierarchy.js';
 import {FacilityDetailsSchema,facilityBoardLabels,facilitySearchText,facilityStatusLabels} from '@topomare/rockexplorer/climbing/facility';
 import {CatalogRecordDetail} from './ClimbDetail.js';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
@@ -42,7 +43,10 @@ const stageLabel=(item:ExplorerItemV1)=>item.lifecycle?t(stages[item.lifecycle])
 export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerItemV1[]):ExplorerNode {
   const path=item.path??[...parents.filter(p=>p.id!==item.id),item].map(p=>({id:p.id,name:p.name,kind:p.kind}));
   const places=isClimb(item)?climbPlaceTrail(path):null;
+  // The owner's marks of unverified readings (core 2.6.0): the shared list tags the row's name and grade.
+  const verification=explorerItemVerification(item);
   return {id:item.id,parentId:places?places.at(-1)?.id??item.parentId:item.parentId,name:item.name,kind:item.kind,
+    ...(verification?{verification}:{}),
     facility:FacilityDetailsSchema.safeParse(item.details.facility).data,protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
     path:places?[...places,{id:item.id,name:item.name,kind:item.kind}]:path,
     updatedAt:item.updatedAt,grade:typeof item.details.grade==='string'?item.details.grade:typeof item.details.gradeValue==='string'?item.details.gradeValue:null,

@@ -1,4 +1,5 @@
 import {isObsolete} from '@topomare/rockexplorer/map/obsolete-presentation';
+import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {placeOpeningFields} from '@topomare/rockexplorer/climbing/editor-places';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {HierarchyPlace} from '@topomare/rockexplorer/map/hierarchy';
@@ -18,6 +19,8 @@ export function filterMapItems(items:readonly ExplorerItemV1[],appearance:Pick<M
   return items.filter(item=>item.lifecycle!=='ARCHIVED'&&!(item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA')&&
     !appearance.hiddenKinds?.includes(item.kind)&&(item.kind==='CLIMBING_FACILITY'||item.kind==='SEARCH_AREA'||!appearance.hiddenStages?.includes(mapStage(item))));
 }
+/** The owner's marks of unverified readings on an item (core 2.6.0), for the shared list and record views; anything else is none. */
+export function explorerItemVerification(item:Pick<ExplorerItemV1,'details'>){return VerificationSchema.safeParse(item.details.verification).data;}
 export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.flatMap(item=>{
   if(item.lifecycle==='ARCHIVED'||item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA'||(item.details.searchArea as {consumption?:{outcome?:string}}|undefined)?.consumption?.outcome==='SUCCEEDED')return [];
   if(!['REGION','AREA','SECTOR','BOULDER','CLIFF','SEARCH_AREA','CLIMBING_FACILITY'].includes(item.kind))return [];
@@ -31,5 +34,7 @@ export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.fl
     veryRough:item.details.sketch===true&&item.details.veryRough===true,
     // Obsolete (awaiting an update from its producer): drawn faded with a clock badge by the shared map, never hidden.
     obsolete:isObsolete(item.details.obsolete),
+    // Its name is an unverified reading (core 2.6.0): the shared map labels it "<name> · Não verificado".
+    ...(item.details.unverifiedName===true?{unverifiedName:true}:{}),
     lifecycle:mapStage(item)}];
 });}
