@@ -21,6 +21,12 @@ describe('catalog access ownership adapter',()=>{
   expect(lines.find(line=>line.id===key('short'))?.endsShortMetres).toBe(170.4);
   expect(lines.find(line=>line.id===key('plain'))).not.toHaveProperty('endsShortMetres');
  });
+ it('gives each walk its start parking\'s name, for "Aproximação desde <parking>" (core 2.8.2)',()=>{
+  const unnamed={...item('unnamed','APPROACH',{sectors:['s1'],parkingId:'parking'}),name:'Approach'},lost=item('lost','APPROACH',{sectors:['s1'],parkingId:'gone'});
+  const lines=catalogAccess([parking,unnamed,lost],{id:key('s1'),kind:'SECTOR'}).lines;
+  expect(lines.find(line=>line.id===key('unnamed'))?.parkingName).toBe('parking');
+  expect(lines.find(line=>line.id===key('lost'))).not.toHaveProperty('parkingName');
+ });
  it('passes an unverified approach or parking name to the shared map (core 2.6.1)',()=>{
   const marked=item('marked','APPROACH',{sectors:['s1'],parkingId:'parking',unverifiedName:true}),named={...parking,details:{...parking.details,unverifiedName:true}};
   const access=catalogAccess([named,marked],{id:key('s1'),kind:'SECTOR'});

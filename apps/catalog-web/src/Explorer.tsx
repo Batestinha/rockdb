@@ -10,7 +10,9 @@ import {useExplorerRelated} from './ExplorerDetails.js';
 import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
-import {useRecordSection,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {recordDisplayName} from '@topomare/rockexplorer/climbing/approach-name';
+import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
+import {explorerTranslator,useRecordSection,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -137,6 +139,15 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       .catch(e=>{if(!c.signal.aborted){setSelected(null);setSelectedFor(state.selected);setDetailError(e.message);}});
     return()=>c.abort();
   },[state.selected,offlineSnapshot,refresh]);
+  // A climb is located by its rock (core items carry no climb geometry): a link to a climb opens the map on its boulder or cliff
+  // (e7 for the user, 2026-11-20). A pitch's rock is its route's.
+  const [rock,setRock]=useState<{climbId:string;item:ExplorerItemV1|null}>();
+  useEffect(()=>{const parentId=selected&&['PROBLEM','ROUTE','PITCH'].includes(selected.kind)?selected.parentId:null;
+    if(!selected||!parentId){setRock(undefined);return;}const c=new AbortController(),climbId=selected.id;
+    void (async()=>{let item=await detail(parentId,c.signal);if(item&&['ROUTE','PITCH'].includes(item.kind)&&item.parentId)item=await detail(item.parentId,c.signal);
+      if(!c.signal.aborted)setRock({climbId,item});})().catch(()=>{if(!c.signal.aborted)setRock({climbId,item:null});});
+    return()=>c.abort();
+  },[selected?.id,selected?.parentId,offlineSnapshot]);
   useEffect(()=>{if(!state.parent)return;const c=new AbortController();
     void detail(state.parent,c.signal).then(item=>{if(item&&!c.signal.aborted){setPendingChildren(explorerListNode(item,[]));patch({parent:'',view:'list',mode:'TREE'});}}).catch(()=>undefined);
     return()=>c.abort();
@@ -186,7 +197,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
           {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>}
       </ListSurface>}
-      map={<><ExplorerMap accessActive={placeTab==='access'} accessCameraRequest={accessCameraRequest} routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} selectionId={state.selected} selectionRevision={selectionRevision} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
+      map={<><ExplorerMap accessActive={placeTab==='access'} accessCameraRequest={accessCameraRequest} routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} selectionRock={rock&&rock.climbId===selected?.id?rock.item:null} selectionId={state.selected} selectionRevision={selectionRevision} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<ExplorerPanelHost open={Boolean(state.selected||inspectionOpen||searchOpen&&state.view==='map')} onClose={closeSelection}/>} />
     {error?<Alert className="explorer-request-error" type="warning" message={error} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
@@ -209,7 +220,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     <WorkspacePanel title={t('Search results')} open={searchOpen&&state.view==='map'} onClose={()=>setSearchOpen(false)}>
       {searchResults}
     </WorkspacePanel>
-    <WorkspacePanel scrollKey={selected?selected.id+':'+placeTab:undefined} title={selected?.name??t('Place details')} className={isClimb(selected)?'rockdb-climb-panel':''} open={Boolean(state.selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
+    <WorkspacePanel scrollKey={selected?selected.id+':'+placeTab:undefined} title={selected?panelTitle(selected,[...related.items,...mapItems],explorerTranslator(getPreferences().language==='pt'?'pt-PT':'en-GB',t)):t('Place details')} className={isClimb(selected)?'rockdb-climb-panel':''} open={Boolean(state.selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
       {detailPending?<div role="status" aria-live="polite">{t('Loading…')}</div>:detailError?<Alert type="warning" message={detailError}/>:null}
       {selected?<CatalogRecordDetail item={selected} section={recordSection.requested} onSection={recordSection.choose} snapshot={offlineSnapshot}
         onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}
@@ -224,4 +235,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     {guidebooksOpen?<GuidebookPanel open onClose={()=>setGuidebooksOpen(false)} selected={selected} onSelect={id=>{setGuidebooksOpen(false);select(id);}} offlineSnapshot={offlineSnapshot}/>:null}
     <OfflineDownloads open={downloads} onClose={()=>setDownloads(false)} session={session} selected={selected} bounds={bounds} maps={manifest} appearance={appearance} offline={offline} onSelect={id=>{setDownloads(false);select(id);}} offlineSnapshot={offlineSnapshot}/>
   </AppShell></div></PanelBackContext.Provider></ExplorerProvider>;
+}
+
+/** The panel's title (core 2.8.2): an approach without a name of its own reads "Aproximação desde <parking>", an unnamed rock or
+ * climb its kind's "sem nome" label; anything else its name. */
+function panelTitle(item:ExplorerItemV1,known:readonly ExplorerItemV1[],t:(key:string,values?:Record<string,string|number>)=>string){
+  const parkingId=typeof item.details.parkingId==='string'?explorerReference(item,item.details.parkingId):undefined;
+  const parking=parkingId?known.find(other=>other.id===parkingId):undefined;
+  return recordDisplayName({record:{kind:item.kind,name:item.name,printedLabel:typeof item.details.printedLabel==='string'?item.details.printedLabel:null,
+    parkingId:parking?.id??null},access:parking?[{id:parking.id,name:parking.name}]:[]},t);
 }
