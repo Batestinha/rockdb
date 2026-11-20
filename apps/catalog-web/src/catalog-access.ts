@@ -16,6 +16,8 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
     // The owner's terminal stops short of the sector (core 2.5.1): the shared map labels it "Termina a N m do setor".
     ...(typeof item.details.endsShortMetres==='number'&&Number.isFinite(item.details.endsShortMetres)?{endsShortMetres:item.details.endsShortMetres}:{}),
     preferred:item.details.preferred===true,obsolete:isObsolete(item.details.obsolete),properties:{...item.details,notes:item.description},
+    // Its name is an unverified reading (core 2.6.1): the shared map labels it "<name> · Não verificado".
+    ...(item.details.unverifiedName===true?{unverifiedName:true}:{}),
     ownerSectorIds:[...ids(item.details.sectors).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[])],
     parkingId:typeof item.details.parkingId==='string'?identity(item,item.details.parkingId):undefined,
   }]:[]);
@@ -23,7 +25,8 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
   for(const line of lines)if(line.parkingId){const owners=parkingOwners.get(line.parkingId)??new Set<string>();
     line.ownerSectorIds.forEach(id=>owners.add(id));parkingOwners.set(line.parkingId,owners);}
   const parkings=items.flatMap(item=>item.kind==='PARKING'&&item.geometry?.type==='Point'?[{
-    id:item.id,name:item.name,estimated:item.details.estimated===true,obsolete:isObsolete(item.details.obsolete),coordinate:item.geometry.coordinates as [number,number],properties:{...item.details,notes:item.description},
+    id:item.id,name:item.name,estimated:item.details.estimated===true,obsolete:isObsolete(item.details.obsolete),
+    ...(item.details.unverifiedName===true?{unverifiedName:true}:{}),coordinate:item.geometry.coordinates as [number,number],properties:{...item.details,notes:item.description},
     ownerSectorIds:[...ids(item.details.places).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[]),...(parkingOwners.get(item.id)??[])],
   }]:[]);
   return sectorAccess({parkings,lines},selection,openSectorIds,openParkingPlaceIds);
