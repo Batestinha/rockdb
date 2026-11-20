@@ -10,7 +10,7 @@ const item=(id:string,kind:string,details:Record<string,unknown>,geometry:unknow
   lifecycle:'DEVELOPMENT_ADVANCED'}) as unknown as ExplorerItemV1;
 describe('obsolete records on the RockDB map',()=>{
   it('marks only the obsolete place; its children inherit nothing',()=>{
-    const places=hierarchyPlaces([item('area',{obsolete},null),{...item('sector',{}),kind:'SECTOR'}]);
+    const places=hierarchyPlaces([item('area','AREA',{obsolete},null),item('sector','SECTOR',{})]);
     expect(Object.fromEntries(places.map(p=>[p.placeId,p.obsolete]))).toEqual({area:true,sector:false});
   });
   it('passes the mark to the shared access overlay for parkings and approaches',()=>{
