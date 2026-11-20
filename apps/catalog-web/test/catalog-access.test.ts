@@ -15,6 +15,12 @@ describe('catalog access ownership adapter',()=>{
  it('clears everything at country/container/boulder level and when the panel closes',()=>{
   for(const selection of [null,{id:key('root'),kind:'REGION'},{id:key('s1'),kind:'BOULDER'}])expect(catalogAccess(records,selection)).toEqual({parkings:[],lines:[]});
  });
+ it('passes a walk that stops short of its sector to the shared map (core 2.5.1)',()=>{
+  const short=item('short','APPROACH',{sectors:['s1'],parkingId:'parking',endsShortMetres:170.4}),plain=item('plain','APPROACH',{sectors:['s1'],parkingId:'parking'});
+  const lines=catalogAccess([parking,short,plain],{id:key('s1'),kind:'SECTOR'}).lines;
+  expect(lines.find(line=>line.id===key('short'))?.endsShortMetres).toBe(170.4);
+  expect(lines.find(line=>line.id===key('plain'))).not.toHaveProperty('endsShortMetres');
+ });
  it('retains connector ranges for the shared renderer without changing sector ownership',()=>{
   const connected=item('connected','APPROACH',{sectors:['s1'],parkingId:'parking',connectorRanges:[[0,1]]});
   expect(catalogAccess([parking,connected],{id:key('s1'),kind:'SECTOR'}).lines[0]?.connectorRanges).toEqual([[0,1]]);
