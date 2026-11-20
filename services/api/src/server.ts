@@ -310,7 +310,11 @@ export function createServer(input: {
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
       const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
       if(!input.climbingSourceTransport)return ownerPending(reply);
-      const result=await input.climbingSourceTransport.assemblySnapshot(sourceId);return reply.code(result.status).send(result.body);
+      const header=request.headers['if-none-match'];
+      const result=await input.climbingSourceTransport.assemblySnapshot(sourceId,typeof header==='string'?header:undefined);
+      if(result.etag){reply.header('etag',result.etag);reply.header('cache-control','no-cache');}
+      if(result.status===304)return reply.code(304).send();
+      return reply.code(result.status).send(result.body);
     });
     server.post('/v1/climbing/sources/:sourceId/approach-evidence',{bodyLimit:32768},async(request,reply)=>{
       if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))return reply.code(401).send({error:'delivery_service_required'});
