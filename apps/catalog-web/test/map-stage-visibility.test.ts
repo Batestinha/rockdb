@@ -16,6 +16,23 @@ describe('RockDB development stage visibility',()=>{
     expect(ids([early,advanced])).toEqual(['gym','search']);
     expect(ids()).toEqual(['early','advanced','legacy','unstaged','sector','gym','search']);
   });
+  it('never leaves a shown place containerless: a started chain over advanced boulders stays (Praia da Califórnia, 11-21)',()=>{
+    const child=(id:string,lifecycle:string,kind:string,parentId:string)=>({...item(id,lifecycle,kind),parentId});
+    const sesimbra=[item('Sesimbra',early,'REGION'),child('Praia da Califórnia e Cabo de Ares',early,'AREA','Sesimbra'),
+      child('Praia da Califórnia',early,'SECTOR','Praia da Califórnia e Cabo de Ares'),
+      ...[1,2,3,4,5,6].map(n=>child(`advanced ${n}`,advanced,'BOULDER','Praia da Califórnia')),
+      ...[1,2].map(n=>child(`started ${n}`,early,'BOULDER','Praia da Califórnia')),
+      // A started region with nothing advanced under it (Serra da Arrábida) is still hidden with its stage.
+      item('Serra da Arrábida',early,'REGION'),child('Praias da Arrábida',early,'AREA','Serra da Arrábida'),child('rock',early,'BOULDER','Praias da Arrábida'),
+      // An archived boulder never holds its container up.
+      item('Empty',early,'SECTOR'),{...child('archived',advanced,'BOULDER','Empty'),lifecycle:'ARCHIVED'}];
+    const shown=(hiddenStages:string[],hiddenKinds:string[]=[])=>hierarchyPlaces(filterMapItems(sesimbra,{hiddenStages,hiddenKinds})).map(p=>p.placeId);
+    expect(shown([early])).toEqual(['Sesimbra','Praia da Califórnia e Cabo de Ares','Praia da Califórnia',...[1,2,3,4,5,6].map(n=>`advanced ${n}`)]);
+    // Turning a kind off hides that kind, and the chain above it still shows.
+    expect(shown([early],['AREA'])).toEqual(['Sesimbra','Praia da Califórnia',...[1,2,3,4,5,6].map(n=>`advanced ${n}`)]);
+    expect(shown([early,advanced])).toEqual([]);
+    expect(shown([]).length).toBe(15);
+  });
   it('combines with kind controls without restoring archived or busted climbing places',()=>{
     expect(ids([early],['CLIFF'])).toEqual(['gym','search']);
     expect(ids([] ,['BOULDER','CLIMBING_FACILITY','SEARCH_AREA'])).toEqual(['advanced','sector']);
