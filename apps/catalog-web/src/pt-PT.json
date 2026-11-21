@@ -860,5 +860,8 @@
   "Provisional community grade": "Grau provisório da comunidade",
   "No current grade": "Sem grau atual",
   "One current vote per person and field. Consensus requires five completed-ascent voters.": "Conta um voto por pessoa em cada campo. Para haver consenso, são precisos votos de cinco pessoas que tenham completado a ascensão.",
-  "Refresh this saved place to load the shared record view.": "Atualize este local guardado para carregar a ficha partilhada."
+  "Refresh this saved place to load the shared record view.": "Atualize este local guardado para carregar a ficha partilhada.",
+  "This place is being updated. Try again in a moment.": "Este local está a ser atualizado. Tente novamente dentro de momentos.",
+  "Could not load this place.": "Não foi possível carregar este local.",
+  "Place is unavailable.": "O local não está disponível."
 }

@@ -3,6 +3,16 @@ import { apiRequest } from "@topomare/rockdb-web-ui";
 export class CatalogRequestError extends Error {
   constructor(message:string,readonly status:number){super(message);this.name="CatalogRequestError";}
 }
+/** The owner saw the record change between its two reads, every time it tried: worth another try in a moment. */
+export const changedDuringRead=(error:unknown)=>error instanceof CatalogRequestError&&error.status===409&&error.message==='climbing_changed_during_read';
+/** A person never reads an error code (user's screenshot 11-21: "climbing_changed_during_read" in the place panel):
+ * known failures in words, a server's own sentence as it is, any other code as the fallback. */
+export function catalogFailureText(error:unknown,fallback:string):string{
+  if(changedDuringRead(error))return 'This place is being updated. Try again in a moment.';
+  if(error instanceof CatalogRequestError&&error.status===404)return 'Place is unavailable.';
+  const message=error instanceof Error?error.message:'';
+  return message&&!/^[\p{Ll}\d_.:-]+$/u.test(message)?message:fallback;
+}
 
 // The deadline covers both headers and the body. Keep the session/CSRF handling
 // in apiRequest, and apply these bounds to every current RockDB request.

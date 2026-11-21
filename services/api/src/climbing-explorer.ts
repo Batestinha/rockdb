@@ -4,6 +4,7 @@ import {ExplorerQueryV1Schema,ExplorerItemV1Schema,ExplorerPageV1Schema,type Exp
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
 
+export const DETAIL_ATTEMPTS=3,DETAIL_BACKOFF_MS=250;
 /** Compatibility transport for the viewer. The owner resolves identities,
  * hierarchy, evidence and geometry; only community annotations live here. */
 export class ClimbingExplorer{
@@ -30,7 +31,10 @@ export class ClimbingExplorer{
     return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',items:snapshot.items,total:snapshot.items.length,limit:10000,offset:0,revision:snapshot.revision,unlocated:0});
   }
   async detail(id:string){return this.read(async credential=>{
-    for(let attempt=0;attempt<2;attempt++){
+    // A record the producers are rewriting (11-21: Dinossauros, 36 revisions an hour) can change between the two reads;
+    // a short backoff lets the owner settle before the panel is told it changed.
+    for(let attempt=0;attempt<DETAIL_ATTEMPTS;attempt++){
+      if(attempt)await new Promise(resolve=>setTimeout(resolve,DETAIL_BACKOFF_MS*attempt));
       const item=await this.client.explorerDetail(credential,id),evidence=await this.client.evidence(credential,item.id);
       if(item.revision!==evidence.revision)continue;
       return (await this.annotate([{...item,provenance:{...item.provenance,facts:evidence.facts.map(row=>({

@@ -37,4 +37,11 @@ describe('viewer climbing owner transport',()=>{
     let reads=0;const {service,fetcher}=fixture(path=>path.endsWith('/evidence')?{id:record.id,revision:++reads===1?3:2,facts:[]}:index.item(record.id));
     const item=await service.detail('saved-climb');expect(item.id).toBe(record.id);expect(fetcher).toHaveBeenCalledTimes(4);
   });
+  it('waits for a record being rewritten, and says it changed only after three tries (Dinossauros, 11-21)',async()=>{
+    let reads=0;const settled=fixture(path=>path.endsWith('/evidence')?{id:record.id,revision:++reads<3?3:2,facts:[]}:index.item(record.id));
+    expect((await settled.service.detail('saved-climb')).id).toBe(record.id);expect(settled.fetcher).toHaveBeenCalledTimes(6);
+    const churning=fixture(path=>path.endsWith('/evidence')?{id:record.id,revision:9,facts:[]}:index.item(record.id));
+    await expect(churning.service.detail('saved-climb')).rejects.toMatchObject({statusCode:409,code:'climbing_changed_during_read'});
+    expect(churning.fetcher).toHaveBeenCalledTimes(6);
+  });
 });

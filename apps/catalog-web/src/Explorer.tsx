@@ -19,7 +19,7 @@ import {fontGradeRank,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerIte
 import {AppShell,type BrowserSession} from '@topomare/rockdb-web-ui';
 import {Alert,Button,Checkbox,Drawer,Input,Select,Space,Tag} from 'antd';
 import {BookOpen,Download,FileText,ShieldCheck,Search} from 'lucide-react';
-import {catalogRequest} from './catalog-request.js';
+import {catalogFailureText,catalogRequest,changedDuringRead} from './catalog-request.js';
 import {WorkspacePreferences} from './WorkspacePreferences.js';
 import {t} from './i18n.js';
 import {ExplorerMap,readAppearance,type MapAppearance,type MapManifest} from './ExplorerMap.js';
@@ -68,7 +68,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     [manifest,setManifest]=useState<MapManifest|null>(offlineSnapshot?.maps??null),[loadedSelected,setSelected]=useState<ExplorerItemV1|null>(null),
     [error,setError]=useState(''),[filtersOpen,setFiltersOpen]=useState(false),[inspectionOpen,setInspectionOpen]=useState(false),[searchOpen,setSearchOpen]=useState(Boolean(state.q)),[geographicSelection,setGeographicSelection]=useState<GeographicEntry>(),[manifestError,setManifestError]=useState(''),[appearance,setAppearance]=useState<MapAppearance>(offlineSnapshot?.appearance??readAppearance()),
     [bounds,setBounds]=useState<number[]>([]),[filterBounds,setFilterBounds]=useState<number[]|null>(()=>{const q=new URLSearchParams(location.search).get('bounds')?.split(',').map(Number);return q?.length===4&&q.every(Number.isFinite)&&q[0]!<q[2]!&&q[1]!<q[3]!?q:null;}),[downloads,setDownloads]=useState(false),[refresh,setRefresh]=useState(0);
-  const [selectedFor,setSelectedFor]=useState(''),[detailError,setDetailError]=useState('');
+  const [selectedFor,setSelectedFor]=useState(''),[detailError,setDetailError]=useState(''),[detailRetry,setDetailRetry]=useState(0);
   const selected=selectedFor===state.selected?loadedSelected:null;
   const detailPending=Boolean(state.selected&&selectedFor!==state.selected);
   const [hideEmptyBoulders,setHideEmptyBoulders]=useState(readProblemFilter);
@@ -140,10 +140,13 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const detail=async(id:string,signal?:AbortSignal)=>offlineSnapshot?offlineSnapshot.items.find(i=>i.id===id)??null:ExplorerItemV1Schema.parse(await catalogRequest('/v1/explorer/detail?'+new URLSearchParams({id}),signal?{signal}:{}));
   useEffect(()=>{const c=new AbortController();setDetailError('');setSelectedFor('');
     if(!state.selected){setSelected(null);return;}
-    void detail(state.selected,c.signal).then(n=>{if(!c.signal.aborted){setSelected(n);setSelectedFor(state.selected);if(!n)setDetailError(t('Place is unavailable.'));}})
-      .catch(e=>{if(!c.signal.aborted){setSelected(null);setSelectedFor(state.selected);setDetailError(e.message);}});
+    // A record being rewritten is read again after a moment (1 s, then 3 s) before the panel says so (11-21).
+    const load=async()=>{for(let attempt=0;;attempt++){try{return await detail(state.selected,c.signal);}catch(e){
+      if(c.signal.aborted||!changedDuringRead(e)||attempt>=2)throw e;await new Promise(resolve=>setTimeout(resolve,attempt?3000:1000));}}};
+    void load().then(n=>{if(!c.signal.aborted){setSelected(n);setSelectedFor(state.selected);if(!n)setDetailError(t('Place is unavailable.'));}})
+      .catch(e=>{if(!c.signal.aborted){setSelected(null);setSelectedFor(state.selected);setDetailError(t(catalogFailureText(e,'Could not load this place.')));}});
     return()=>c.abort();
-  },[state.selected,offlineSnapshot,refresh]);
+  },[state.selected,offlineSnapshot,refresh,detailRetry]);
   // A climb is located by its rock (core items carry no climb geometry): a link to a climb opens the map on its boulder or cliff
   // (e7 for the user, 2026-11-20). A pitch's rock is its route's. A record nothing places (core 2.9.0 "Por localizar", e7
   // 11-21) opens on its nearest located ancestor instead of world zoom, with no pin: ancestorFrames says which ancestor counts.
@@ -167,7 +170,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const select=(id:string)=>{
     setAccessCameraRequest(undefined);
     setSelectionRevision(n=>n+1);
-    setPanelStack(stack=>pushPanelSnapshot(stack,{id:state.selected,search:searchOpen,...(recordSection.requested?{tab:recordSection.requested}:{}),...(selected?.name?{name:selected.name}:{})},searchOpen?'search':state.selected||undefined,id));
+    setPanelStack(stack=>pushPanelSnapshot(stack,{id:state.selected,search:searchOpen,...(recordSection.requested?{tab:recordSection.requested}:{}),...(selected?.name&&selectedFor===state.selected?{name:selected.name}:{})},searchOpen?'search':state.selected||undefined,id));
     setSearchOpen(false);setInspectionOpen(false);patch({selected:id});
   };
   /** Open a record on a chosen section (the list's "show topos"). */
@@ -228,7 +231,7 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       {searchResults}
     </WorkspacePanel>
     <WorkspacePanel scrollKey={selected?selected.id+':'+placeTab:undefined} title={selected?panelTitle(selected,[...related.items,...mapItems],explorerTranslator(getPreferences().language==='pt'?'pt-PT':'en-GB',t)):t('Place details')} className={isClimb(selected)?'rockdb-climb-panel':''} open={Boolean(state.selected)&&!downloads&&!searchOpen&&!inspectionOpen} onClose={closeSelection}>
-      {detailPending?<div role="status" aria-live="polite">{t('Loading…')}</div>:detailError?<Alert type="warning" message={detailError}/>:null}
+      {detailPending?<div role="status" aria-live="polite">{t('Loading…')}</div>:detailError?<Alert type="warning" message={detailError} action={offlineSnapshot?undefined:<Button size="small" onClick={()=>setDetailRetry(n=>n+1)}>{t('Retry')}</Button>}/>:null}
       {selected?<CatalogRecordDetail item={selected} section={recordSection.requested} onSection={recordSection.choose} snapshot={offlineSnapshot}
         onSelect={select} onRoute={coordinate=>{patch({view:'map'});setRouteRequest({coordinate,id:crypto.randomUUID()});}}
         onHighlight={id=>setHighlightedChild(id?related.items.find(i=>i.id===id):undefined)}
