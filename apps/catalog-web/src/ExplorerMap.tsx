@@ -127,7 +127,9 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
     return {...accessCameraRequest,place};
   },[accessCameraRequest,selectionId,selected]);
   const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,accessActive&&selectionId?{id:selectionId,kind:selected?.kind??''}:undefined,containerContext.accessSectorIds,containerContext.parkingPlaceIds);
-    return {parkings:appearance.parking===false?[]:data.parkings,lines:appearance.access?data.lines:[]};
+    // The walks' technical passages (core 2.8.1) are drawn with their walks: hidden when the access layer is off (11-21: they
+    // were computed and then dropped here, so no marker reached the map).
+    return {parkings:appearance.parking===false?[]:data.parkings,lines:appearance.access?data.lines:[],...(appearance.access&&data.passages?{passages:data.passages}:{})};
   },[accessActive,selectionId,selected?.kind,accessRecords,containerContext.accessSectorIds,containerContext.parkingPlaceIds,appearance.parking,appearance.access]);
   const highlightHit=useCallback((hit:MapHit|undefined)=>{setHighlight(hit?.geometry);setHighlightKind(hit?.kind==='PLACE'?hit.objectType:undefined);},[]);
   const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'||(hit.kind==='PARKING'||hit.kind==='APPROACH')&&accessRecords.some(item=>item.id===hit.id)){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlightKind(undefined);setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
