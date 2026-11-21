@@ -12,6 +12,30 @@ describe('source delivery forwarding',()=>{
     await expect(new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'}).approachEvidence(sourceId,{...payload,point:[Infinity,40]})).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+  describe('the tagged assembly snapshot (owner 2.8.3, 11-20)',()=>{
+    const sourceId='33333333-3333-4333-8333-333333333333',tag='"'+'b'.repeat(64)+'"',transport=()=>new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'});
+    it('passes the owner\'s ETag back with the body',async()=>{
+      const fetch=vi.fn(async()=>Response.json({records:[]},{headers:{etag:tag}}));vi.stubGlobal('fetch',fetch);
+      expect(await transport().assemblySnapshot(sourceId)).toEqual({status:200,body:{records:[]},etag:tag});
+      expect(fetch.mock.calls[0]![1]).toMatchObject({headers:{authorization:'Bearer ingest-token'}});
+    });
+    it('forwards a well-formed If-None-Match and relays a bodiless 304',async()=>{
+      const fetch=vi.fn(async()=>new Response(null,{status:304,headers:{etag:'W/'+tag}}));vi.stubGlobal('fetch',fetch);
+      expect(await transport().assemblySnapshot(sourceId,'W/'+tag)).toEqual({status:304,body:null,etag:'W/'+tag});
+      expect(fetch.mock.calls[0]![1]).toMatchObject({headers:{authorization:'Bearer ingest-token','if-none-match':'W/'+tag}});
+    });
+    it('drops a malformed If-None-Match and a malformed owner tag',async()=>{
+      const fetch=vi.fn(async()=>Response.json({records:[]},{headers:{etag:'"not-a-digest"'}}));vi.stubGlobal('fetch',fetch);
+      for(const header of ['*','"abc"',tag+', '+tag,'"'+'B'.repeat(64)+'"','W/"'+'b'.repeat(65)+'"'])
+        expect(await transport().assemblySnapshot(sourceId,header)).toEqual({status:200,body:{records:[]}});
+      for(const [,options] of fetch.mock.calls)expect((options as RequestInit).headers).toEqual({authorization:'Bearer ingest-token'});
+    });
+    it('leaves the other owner calls unchanged',async()=>{
+      vi.stubGlobal('fetch',vi.fn(async()=>Response.json({ok:true},{headers:{etag:tag}})));
+      expect(await transport().facilitySnapshot()).toEqual({status:200,body:{ok:true}});
+      expect(await transport().climbReceipt(sourceId,'a'.repeat(64))).toEqual({status:200,body:{ok:true}});
+    });
+  });
   it('fences Raw Fact delivery instead of forwarding it',async()=>{
     const transport=new ClimbingSourceTransport('https://owner.example',{rockingest:'ingest-token',rockdev:'editor-token'});
     await expect(transport.deliver('rockingest','/v2/catalog/approved-deliveries',{})).rejects.toThrow();

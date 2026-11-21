@@ -29,7 +29,8 @@ export function describeCollectionFilter(f:CollectionFilter,language:'en'|'pt',i
  return f.type==='APPROACH'?`${t('Matching approach')}: ${describe(f.where)}`:'';
 }
 export function verifiedGuideTopo(item:ExplorerItemV1,media:ExplorerItemV1['media'][number],problems:ExplorerItemV1[]):TopoPresentation|undefined{
- if(media.status!=='READY')return;const presentation=presentationForMedia(media,object(item.details.topoPresentations)[media.id]);if(!presentation||!presentation.routes.length)return;
+ // A guide's drawn topo (core 2.7.1) has no drawn routes of its own: it is never a verified guide topo.
+ if(media.status!=='READY'||media.kind==='GUIDE_DRAWING')return;const presentation=presentationForMedia({...media,kind:media.kind},object(item.details.topoPresentations)[media.id]);if(!presentation||!presentation.routes.length)return;
  const bySubject=new Map(problems.map(p=>[p.subjectId,p]));
  // Numbers are meaningful only inside this exact document, rendered revision and hash.
  if(presentation.routes.some(route=>{const problem=bySubject.get(route.problemId);return !problem||problem.details.topoId!==media.id||problem.details.number!==route.number;}))return;

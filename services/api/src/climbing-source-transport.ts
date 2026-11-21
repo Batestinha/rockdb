@@ -1,6 +1,8 @@
 import {ApproachEvidenceRequestSchema} from '@topomare/rockexplorer/climbing/approach-evidence';
 /** Preserve the producer's approved envelope and the owner's receipt. The
  * viewer's historical delivery URL remains a transport during the cutover. */
+/** The owner's snapshot tag: a quoted sha256, optionally weak. Anything else is neither forwarded nor passed back. */
+const SNAPSHOT_TAG=/^(W\/)?"[a-f0-9]{64}"$/u;
 export class ClimbingSourceTransport{
   constructor(private readonly origin:string,private readonly tokens:{rockingest:string;rockdev:string}){}
   async deliver(producer:'rockingest'|'rockdev',path:string,body:unknown):Promise<{status:number;body:unknown}>{
@@ -28,10 +30,15 @@ export class ClimbingSourceTransport{
     return this.exchange(await fetch(new URL('/v1/climbing/facility-snapshot',this.origin),
       {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
   }
-  async assemblySnapshot(sourceId:string):Promise<{status:number;body:unknown}>{
+  /** The producer's assembly snapshot (about 10 MB, about 11 a minute). The owner tags it (owner 2.8.3, a2): a matching
+   * If-None-Match gets a bodiless 304, so the relay forwards a well-formed tag and passes the owner's ETag back (11-20). */
+  async assemblySnapshot(sourceId:string,ifNoneMatch?:string|undefined):Promise<{status:number;body:unknown;etag?:string|undefined}>{
     if(!/^[a-f0-9-]{36}$/u.test(sourceId))throw Error('Invalid source id');
-    return this.exchange(await fetch(new URL('/v1/climbing/sources/'+sourceId+'/assembly-snapshot',this.origin),
-      {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
+    const conditional=typeof ifNoneMatch==='string'&&ifNoneMatch.length<=80&&SNAPSHOT_TAG.test(ifNoneMatch)?ifNoneMatch:undefined;
+    const response=await fetch(new URL('/v1/climbing/sources/'+sourceId+'/assembly-snapshot',this.origin),
+      {headers:{authorization:'Bearer '+this.tokens.rockingest,...(conditional?{'if-none-match':conditional}:{})},redirect:'error',signal:AbortSignal.timeout(30000)});
+    const tag=response.headers.get('etag'),etag=tag&&tag.length<=80&&SNAPSHOT_TAG.test(tag)?tag:undefined;
+    return {...await this.exchange(response),...(etag?{etag}:{})};
   }
   async approachEvidence(sourceId:string,raw:unknown):Promise<{status:number;body:unknown}>{
     if(!/^[a-f0-9-]{36}$/u.test(sourceId))throw Error('Invalid source id');
@@ -48,6 +55,8 @@ export class ClimbingSourceTransport{
       {method:'GET',redirect:'error',signal:AbortSignal.timeout(30000),headers:{authorization:'Bearer '+this.tokens.rockingest}}));
   }
   private async exchange(response:Response,maximum=32*1024*1024):Promise<{status:number;body:unknown}>{
+    // Not modified: nothing to read (only the snapshot is ever asked conditionally).
+    if(response.status===304){await response.body?.cancel().catch(()=>undefined);return {status:304,body:null};}
     const reader=response.body?.getReader();if(!reader)throw Error('Missing climbing receipt');
     let size=0;const chunks:Uint8Array[]=[];
     try{for(;;){const value=await reader.read();if(value.done)break;size+=value.value.length;

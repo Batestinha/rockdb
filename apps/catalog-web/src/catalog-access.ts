@@ -1,3 +1,4 @@
+import {accessPassageMarkers,readApproachPassages} from '@topomare/rockexplorer';
 import {isObsolete} from '@topomare/rockexplorer/map/obsolete-presentation';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
@@ -21,6 +22,9 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
     ownerSectorIds:[...ids(item.details.sectors).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[])],
     parkingId:typeof item.details.parkingId==='string'?identity(item,item.details.parkingId):undefined,
   }]:[]);
+  // A walk without a name of its own is labelled "Aproximação desde <parking>" by the shared map (core 2.8.2).
+  const parkingNames=new Map(items.flatMap(item=>item.kind==='PARKING'&&item.name?[[item.id,item.name] as const]:[]));
+  for(const line of lines){const parkingName=line.parkingId?parkingNames.get(line.parkingId):undefined;if(parkingName)Object.assign(line,{parkingName});}
   const parkingOwners=new Map<string,Set<string>>();
   for(const line of lines)if(line.parkingId){const owners=parkingOwners.get(line.parkingId)??new Set<string>();
     line.ownerSectorIds.forEach(id=>owners.add(id));parkingOwners.set(line.parkingId,owners);}
@@ -29,5 +33,10 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
     ...(item.details.unverifiedName===true?{unverifiedName:true}:{}),coordinate:item.geometry.coordinates as [number,number],properties:{...item.details,notes:item.description},
     ownerSectorIds:[...ids(item.details.places).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[]),...(parkingOwners.get(item.id)??[])],
   }]:[]);
-  return sectorAccess({parkings,lines},selection,openSectorIds,openParkingPlaceIds);
+  const access=sectorAccess({parkings,lines},selection,openSectorIds,openParkingPlaceIds);
+  // Technical passages of the walks shown (core 2.8.1): a marker at each, with a dashed drop to its bottom when known.
+  const shown=new Set(access.lines.map(line=>line.id));
+  const passages=items.flatMap(item=>item.kind==='APPROACH'&&shown.has(item.id)?
+    accessPassageMarkers(readApproachPassages(item.details.passages),{obsolete:isObsolete(item.details.obsolete)}):[]);
+  return passages.length?{...access,passages}:access;
 }

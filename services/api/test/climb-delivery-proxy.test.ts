@@ -57,7 +57,16 @@ describe('RockSuite Climb transport',()=>{
    const result=await f.server.inject({method:'GET',url:`/v1/climbing/climb-deliveries/${id}/receipt?payloadSha256=${sha}`,headers});
    expect(result.statusCode).toBe(200);expect(f.climbReceipt).toHaveBeenCalledExactlyOnceWith(id,sha);
    const snapshot=await f.server.inject({method:'GET',url:`/v1/climbing/sources/${id}/assembly-snapshot`,headers});
-   expect(snapshot.json()).toEqual({records:[],heads:[]});expect(f.assemblySnapshot).toHaveBeenCalledExactlyOnceWith(id);
+   expect(snapshot.json()).toEqual({records:[],heads:[]});expect(f.assemblySnapshot).toHaveBeenCalledExactlyOnceWith(id,undefined);
+   // Owner 2.8.3 tags the snapshot: the relay passes the tag back and a matching request gets a bodiless 304 (11-20).
+   const tag='"'+'c'.repeat(64)+'"';
+   f.assemblySnapshot.mockResolvedValueOnce({status:200,body:{records:[],heads:[]},etag:tag} as never);
+   const tagged=await f.server.inject({method:'GET',url:`/v1/climbing/sources/${id}/assembly-snapshot`,headers});
+   expect(tagged.headers.etag).toBe(tag);expect(tagged.headers['cache-control']).toBe('no-cache');
+   f.assemblySnapshot.mockResolvedValueOnce({status:304,body:null,etag:tag} as never);
+   const unchanged=await f.server.inject({method:'GET',url:`/v1/climbing/sources/${id}/assembly-snapshot`,headers:{...headers,'if-none-match':tag}});
+   expect(unchanged.statusCode).toBe(304);expect(unchanged.body).toBe('');expect(unchanged.headers.etag).toBe(tag);
+   expect(f.assemblySnapshot).toHaveBeenLastCalledWith(id,tag);
    const payload={requestId:randomUUID(),point:[-8,40]},evidence=await f.server.inject({method:'POST',url:`/v1/climbing/sources/${id}/approach-evidence`,headers,payload});
    expect(evidence.statusCode).toBe(200);expect(evidence.json()).toEqual({contract:'rocksuite.approach-evidence.v1'});
    expect(f.approachEvidence).toHaveBeenCalledExactlyOnceWith(id,payload);
