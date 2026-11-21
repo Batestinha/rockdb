@@ -1,6 +1,7 @@
 import {isObsolete} from '@topomare/rockexplorer/map/obsolete-presentation';
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {placeOpeningFields} from '@topomare/rockexplorer/climbing/editor-places';
+import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {HierarchyPlace} from '@topomare/rockexplorer/map/hierarchy';
 import {FacilityDetailsSchema} from '@topomare/rockexplorer/climbing/facility';
@@ -13,6 +14,22 @@ const mapStage=(item:ExplorerItemV1)=>(item.lifecycle&&item.lifecycle!=='SCOUTED
 export function geographicSelectionGeometry(item:ExplorerItemV1|null|undefined){
  return !item||item.lifecycle==='ARCHIVED'||['PROBLEM','ROUTE','PITCH'].includes(item.kind)?undefined:item.extent??item.geometry??undefined;
 }
+/** Whether the map can frame this record by itself: its own outline or point, or (a container) its opening box. */
+export function framesItself(item:ExplorerItemV1){
+ if(geographicSelectionGeometry(item))return true;const place=hierarchyPlaces([item])[0];return Boolean(place&&placeSelection(place));
+}
+/** Whether an ancestor frames a record that nothing places (core 2.9.0 "Por localizar"; e7 for the user, 2026-11-21): the
+ * nearest one with a real extent, never world zoom and never a pin. A climb's rock frames it by any geometry, as since 2.8.2.
+ * A container frames it by its outline or opening box, or by its own point unless that point is a sketch: a SKETCH point
+ * (or a withheld one) never counts as located for framing. Routes and pitches are passed through to their rock. */
+export function ancestorFrames(item:ExplorerItemV1):boolean{
+ if(item.lifecycle==='ARCHIVED')return false;
+ if(['BOULDER','CLIFF'].includes(item.kind))return Boolean(geographicSelectionGeometry(item));
+ if(!['REGION','AREA','SECTOR','SEARCH_AREA'].includes(item.kind))return false;
+ if(item.extent||placeOpeningFields(item.details).openingBounds)return true;
+ return item.geometry?.type==='Point'&&item.details.sketch!==true;
+}
+
 /** Legend visibility applies before markers, groups and container outlines are built.
  * As in RockDev, gyms and search areas have their own kind controls, not development stages. */
 export function filterMapItems(items:readonly ExplorerItemV1[],appearance:Pick<MapAppearance,'hiddenKinds'|'hiddenStages'>):ExplorerItemV1[]{

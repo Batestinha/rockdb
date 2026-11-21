@@ -1,4 +1,4 @@
-import {explorerItemVerification} from './explorer-hierarchy.js';
+import {ancestorFrames,explorerItemVerification,framesItself} from './explorer-hierarchy.js';
 import {FacilityDetailsSchema,facilityBoardLabels,facilitySearchText,facilityStatusLabels} from '@topomare/rockexplorer/climbing/facility';
 import {CatalogRecordDetail} from './ClimbDetail.js';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
@@ -140,12 +140,14 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     return()=>c.abort();
   },[state.selected,offlineSnapshot,refresh]);
   // A climb is located by its rock (core items carry no climb geometry): a link to a climb opens the map on its boulder or cliff
-  // (e7 for the user, 2026-11-20). A pitch's rock is its route's.
+  // (e7 for the user, 2026-11-20). A pitch's rock is its route's. A record nothing places (core 2.9.0 "Por localizar", e7
+  // 11-21) opens on its nearest located ancestor instead of world zoom, with no pin: ancestorFrames says which ancestor counts.
   const [rock,setRock]=useState<{climbId:string;item:ExplorerItemV1|null}>();
-  useEffect(()=>{const parentId=selected&&['PROBLEM','ROUTE','PITCH'].includes(selected.kind)?selected.parentId:null;
-    if(!selected||!parentId){setRock(undefined);return;}const c=new AbortController(),climbId=selected.id;
-    void (async()=>{let item=await detail(parentId,c.signal);if(item&&['ROUTE','PITCH'].includes(item.kind)&&item.parentId)item=await detail(item.parentId,c.signal);
-      if(!c.signal.aborted)setRock({climbId,item});})().catch(()=>{if(!c.signal.aborted)setRock({climbId,item:null});});
+  useEffect(()=>{const climb=selected&&['PROBLEM','ROUTE','PITCH'].includes(selected.kind);
+    if(!selected||!selected.parentId||!climb&&framesItself(selected)){setRock(undefined);return;}const c=new AbortController(),climbId=selected.id;
+    void (async()=>{let id:string|null=selected.parentId,found:ExplorerItemV1|null=null;
+      for(let steps=0;id&&steps<8&&!found;steps++){const item=await detail(id,c.signal);if(!item)break;if(ancestorFrames(item))found=item;else id=item.parentId;}
+      if(!c.signal.aborted)setRock({climbId,item:found});})().catch(()=>{if(!c.signal.aborted)setRock({climbId,item:null});});
     return()=>c.abort();
   },[selected?.id,selected?.parentId,offlineSnapshot]);
   useEffect(()=>{if(!state.parent)return;const c=new AbortController();

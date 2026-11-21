@@ -66,6 +66,23 @@ describe('frozen guidebook presentation',()=>{
   expect(name).toBe('Praia da Califórnia - Test #1 · A5 · 2026-11-01.pdf');expect(guidebookFilename('a/b:c','A4',null)).toBe('a b c · A4.pdf');
   const header=guidebookDisposition(name);expect(header).toContain('filename="Praia da California - Test #1 - A5 - 2026-11-01.pdf"');expect(header).toContain("filename*=UTF-8''Praia%20da%20Calif%C3%B3rnia");
  });
+ it('lists a sector\'s own climbs that nothing places under their sector, as Por localizar, and nowhere else',async()=>{
+  // 11-21: sector-owned climbs (on no rock, no point) were printed after the whole guide with nothing saying where they are.
+  const r=node('REGION','Region',null),s=node('SECTOR','Bosque Encantado',r),b=node('BOULDER','Placed boulder',s);
+  const placed=node('PROBLEM','On the boulder',b,{gradeValue:'6A'}),listed=node('PROBLEM','Choupana',s,{gradeValue:'6B'});
+  placed.geometry=null;listed.geometry=null;listed.description='Listed in the guide without a position.';
+  const items=[r,s,b,placed,listed],definition={schemaVersion:1 as const,contract:'rockdb.collection.v1' as const,name:'Listed only',places:[r.id],filter:{type:'ALL' as const,children:[]}},index=new CollectionIndex(items),selection=index.evaluate(definition);
+  const manifest:CollectionEditionManifest={schemaVersion:1,contract:'rockdb.collection-edition.v1',id:randomUUID(),definition,createdAt:now,revision:'a'.repeat(64),chunks:[],itemCount:items.length,problemCount:selection.problemCount,matches:selection.matches,coverageParts:collectionCoverage(index,[r.id]),media:[],byteSize:0};
+  const html=await guidebookHtml(manifest,items,new Map(),'A5','pt');
+  const heading=html.indexOf('<h2>Por localizar</h2>'),sectorAt=html.indexOf('>Bosque Encantado</h1>'),climbAt=html.indexOf('Choupana');
+  expect(heading).toBeGreaterThan(sectorAt);expect(climbAt).toBeGreaterThan(heading);expect(sectorAt).toBeGreaterThan(0);
+  // Its body heading is the one its index entries link to, and it is printed once.
+  expect(html.match(new RegExp(`<h3 id="[^"]+">Choupana`,'gu'))).toHaveLength(1);
+  expect(html.indexOf('Choupana')).toBeLessThan(html.indexOf('id="problem-index"'));
+  expect(html).toContain('Listed in the guide without a position.');
+  // A climb on its rock is not listed as unlocated.
+  expect(html.slice(heading,html.indexOf('id="problem-index"'))).not.toContain('On the boulder');
+ });
  it('states the tide once, resolves problem mentions, labels index entries with their boulder and numbers only named places',async()=>{
   const r=node('REGION','Region',null),b=node('BOULDER','High Tide',r,{characteristics:[{key:'TIDE_DEPENDENT',value:{}}]}),unnamed=node('BOULDER','Boulder 38.440000, -9.090118',r);
   const a=node('PROBLEM','Problem 1',b,{gradeValue:'6A',characteristics:[{key:'TIDE_DEPENDENT',value:{}}]}),c=node('PROBLEM','Problem 1',unnamed,{gradeValue:'V'});

@@ -74,7 +74,8 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
 export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
   accessActive?:boolean;accessCameraRequest?:{placeId:string;key:string}|undefined;
   routeRequest?:{coordinate:[number,number];id:string}|undefined;highlightedPlaceGeometry?:GeoJSON.Geometry|undefined;highlightedPlaceKind?:string|undefined;closeInspectionRevision?:number;items:ExplorerItemV1[];accessItems?:readonly ExplorerItemV1[];manifest:MapManifest|null;selected:ExplorerItemV1|null;
-  /** A selected climb's rock (2.8.2): the camera frames it, since climbs carry no geometry of their own. */selectionRock?:ExplorerItemV1|null|undefined;selectionId?:string|undefined;selectionRevision?:number|undefined;onSelect:(id:string)=>void;onBounds:(bounds:number[])=>void;
+  /** What frames a selected record with no geometry of its own: a climb's rock (2.8.2), or the nearest located ancestor of a
+   * record nothing places (2.9.0). The camera frames it; the selection stays the record. */selectionRock?:ExplorerItemV1|null|undefined;selectionId?:string|undefined;selectionRevision?:number|undefined;onSelect:(id:string)=>void;onBounds:(bounds:number[])=>void;
   appearance:MapAppearance;onAppearance:(a:MapAppearance)=>void;initialCamera?:{lng:number;lat:number;zoom:number};onCamera:(camera:{lng:number;lat:number;zoom:number})=>void;offline?:boolean;active?:boolean;
   savedTrails?:readonly ExplorerTrail[]|undefined;savedParkings?:readonly ExplorerParking[]|undefined;navigationDatasets?:NavigationDataset[]|undefined;onInspectOpen:(open:boolean)=>void;geographicSelection?:GeographicEntry|undefined;
   /** Turn-by-turn guidance is showing; the workspace hides its chrome around it on phones. */onNavigating?:((value:boolean)=>void)|undefined;
@@ -117,10 +118,13 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
   const accessRecords=useMemo(()=>[...new Map([...items,...accessItems].map(item=>[item.id,item])).values()],[items,accessItems]);
   const selectionNode=useMemo(()=>{
     if(!selected||selected.lifecycle==='ARCHIVED'||selected.id!==selectionId)return undefined;
-    const place=hierarchyPlaces([selected])[0];if(!place)return undefined;
     // Rockexplorer frames the owner's opening box, the same one its opening rule uses; RockDB adds nothing.
-    return placeSelection(place);
-  },[selected,selectionId]);
+    const place=hierarchyPlaces([selected])[0],own=place?placeSelection(place):undefined;if(own)return own;
+    // Nothing places it (core 2.9.0): its nearest located container frames the camera by that container's own opening rule.
+    // The map's selection stays the record itself, so the container is not shown as selected and no pin is drawn.
+    const frame=selectionRock&&['REGION','AREA','SECTOR','SEARCH_AREA'].includes(selectionRock.kind)?hierarchyPlaces([selectionRock])[0]:undefined;
+    return frame?placeSelection(frame):undefined;
+  },[selected,selectionId,selectionRock]);
   const accessRequest=useMemo(()=>{
     if(!accessCameraRequest||accessCameraRequest.placeId!==selectionId)return undefined;
     const place=selected&&selected.id===selectionId?hierarchyPlaces([selected])[0]:undefined;
@@ -163,7 +167,7 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" type="info" message={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>}/>:null}
   </>;
   if(!manifest)return <div role="status">Loading map coverage…</div>;
-  return <div className="explorer-map-shell"><MapView accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selectionId} selectionRevision={selectionRevision} selectedGeometry={selected?.id===selectionId?geographicSelectionGeometry(selected)??geographicSelectionGeometry(selectionRock):undefined} active={active}
+  return <div className="explorer-map-shell"><MapView accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selectionId} selectionRevision={selectionRevision} selectedGeometry={selected?.id===selectionId?geographicSelectionGeometry(selected)??(selectionRock&&['BOULDER','CLIFF'].includes(selectionRock.kind)?geographicSelectionGeometry(selectionRock):undefined):undefined} active={active}
     onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}
