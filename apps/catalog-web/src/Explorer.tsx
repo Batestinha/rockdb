@@ -1,4 +1,4 @@
-import {ancestorFrames,explorerItemVerification,framesItself} from './explorer-hierarchy.js';
+import {ancestorFrames,explorerItemVerification,framesItself,missingAncestorIds,withMatchedAncestors} from './explorer-hierarchy.js';
 import {FacilityDetailsSchema,facilityBoardLabels,facilitySearchText,facilityStatusLabels} from '@topomare/rockexplorer/climbing/facility';
 import {CatalogRecordDetail} from './ClimbDetail.js';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
@@ -127,7 +127,12 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
       const mq=new URLSearchParams({hideEmptyBoulders:String(hideEmptyBoulders),mode:'FLAT',sort:'NAME',limit:'5000',offset:'0'});
       appendClimbingFilters(mq,state);
       if(state.kind)mq.set('kind',state.kind);if(state.source)mq.set('source',state.source);if(filterBounds)mq.set('bounds',filterBounds.join(','));
-      const points=ExplorerPageV1Schema.parse(await catalogRequest('/v1/explorer/map?'+mq,{signal}));return {items:points.items,total:points.total};
+      const points=ExplorerPageV1Schema.parse(await catalogRequest('/v1/explorer/map?'+mq,{signal}));
+      // A narrowed read returns the matches alone; their chain comes from the unnarrowed map (never containerless, 11-21).
+      const narrowed=[...mq.keys()].some(key=>!['hideEmptyBoulders','mode','sort','limit','offset'].includes(key));
+      if(!narrowed||!missingAncestorIds(points.items).size)return {items:points.items,total:points.total};
+      const context=ExplorerPageV1Schema.parse(await catalogRequest('/v1/explorer/map?'+new URLSearchParams({hideEmptyBoulders:'false',mode:'FLAT',sort:'NAME',limit:'5000',offset:'0'}),{signal}));
+      return {items:withMatchedAncestors(points.items,context.items),total:points.total};
     },[state.kind,state.source,state.discipline,state.facilityClimbing,state.facilityBoard,state.protectionStyle,state.minimumGrade,state.maximumGrade,state.minimumPitches,state.maximumPitches,filterBounds,refresh,offlineSnapshot,hideEmptyBoulders,offlineProblemParents]);
   const mapFeed=useExplorerMapItems(mapLoad,[mapLoad],{partial:t('Zoom in or narrow the filters to show every result on the map.'),unavailable:t('Map places are unavailable. You can still browse the list.')});
   const mapItems=useMemo(()=>[...mapFeed.items],[mapFeed.items]),mapError=mapFeed.notice;

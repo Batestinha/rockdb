@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
-import {filterMapItems,hierarchyPlaces} from '../src/explorer-hierarchy.js';
+import {filterMapItems,hierarchyPlaces,missingAncestorIds,withMatchedAncestors} from '../src/explorer-hierarchy.js';
 
 const early='DEVELOPMENT_STARTED',advanced='DEVELOPMENT_ADVANCED';
 const item=(id:string,lifecycle:string|null,kind='BOULDER')=>({id,name:id,parentId:null,kind,lifecycle,details:{},
@@ -28,10 +28,31 @@ describe('RockDB development stage visibility',()=>{
       item('Empty',early,'SECTOR'),{...child('archived',advanced,'BOULDER','Empty'),lifecycle:'ARCHIVED'}];
     const shown=(hiddenStages:string[],hiddenKinds:string[]=[])=>hierarchyPlaces(filterMapItems(sesimbra,{hiddenStages,hiddenKinds})).map(p=>p.placeId);
     expect(shown([early])).toEqual(['Sesimbra','Praia da Califórnia e Cabo de Ares','Praia da Califórnia',...[1,2,3,4,5,6].map(n=>`advanced ${n}`)]);
-    // Turning a kind off hides that kind, and the chain above it still shows.
-    expect(shown([early],['AREA'])).toEqual(['Sesimbra','Praia da Califórnia',...[1,2,3,4,5,6].map(n=>`advanced ${n}`)]);
+    // A kind control never orphans what is shown either (e7's ruling, 11-21): the area above shown boulders stays.
+    expect(shown([early],['AREA'])).toEqual(shown([early]));
+    // It hides its own kind only where nothing under it is shown: the sector holding only an archived boulder.
+    expect(shown([],['SECTOR'])).toEqual(shown([]).filter(id=>id!=='Empty'));
+    expect(shown([],['BOULDER'])).toEqual(['Sesimbra','Praia da Califórnia e Cabo de Ares','Praia da Califórnia','Serra da Arrábida','Praias da Arrábida','Empty']);
     expect(shown([early,advanced])).toEqual([]);
     expect(shown([]).length).toBe(15);
+  });
+  it("keeps a narrowed read's matches on the map with their whole chain: a climb's rock, sector, area and region",()=>{
+    const at=(id:string,kind:string,lifecycle:string,path:string[])=>({...item(id,lifecycle,kind),parentId:path.at(-2)??null,
+      path:path.map(part=>({id:part,name:part,kind:part===id?kind:'PLACE'}))} as ExplorerItemV1);
+    const chain=['Sesimbra','Praia da Califórnia e Cabo de Ares','Praia da Califórnia','started boulder'];
+    const problem=at('advanced problem','PROBLEM',advanced,[...chain,'advanced problem']);
+    const context=[at('Sesimbra','REGION',early,['Sesimbra']),at('Praia da Califórnia e Cabo de Ares','AREA',early,chain.slice(0,2)),
+      at('Praia da Califórnia','SECTOR',early,chain.slice(0,3)),at('started boulder','BOULDER',early,chain),
+      {...at('gone','BOULDER','ARCHIVED',[...chain.slice(0,3),'gone'])},at('elsewhere','REGION',early,['elsewhere'])];
+    expect([...missingAncestorIds([problem])]).toEqual(chain);
+    const items=withMatchedAncestors([problem],context);
+    expect(items.map(i=>i.id)).toEqual(['advanced problem',...chain]);
+    // The legend still applies to what the feed brought; the chain above the rock is never orphaned by it.
+    expect(hierarchyPlaces(filterMapItems(items,{hiddenStages:[],hiddenKinds:[]})).map(p=>p.placeId)).toEqual(chain);
+    // Nothing missing, nothing added; an archived ancestor never comes back.
+    expect(withMatchedAncestors(context.slice(0,4),context)).toHaveLength(4);
+    const orphan=at('lost problem','PROBLEM',advanced,[...chain.slice(0,3),'gone','lost problem']);
+    expect(withMatchedAncestors([orphan],context).map(i=>i.id)).toEqual(['lost problem',...chain.slice(0,3)]);
   });
   it('combines with kind controls without restoring archived or busted climbing places',()=>{
     expect(ids([early],['CLIFF'])).toEqual(['gym','search']);

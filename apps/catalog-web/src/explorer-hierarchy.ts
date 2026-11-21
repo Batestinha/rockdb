@@ -32,24 +32,39 @@ export function ancestorFrames(item:ExplorerItemV1):boolean{
 
 const MAP_PLACE_KINDS=new Set(['REGION','AREA','SECTOR','BOULDER','CLIFF','SEARCH_AREA','CLIMBING_FACILITY']);
 const CONTAINER_KINDS=new Set(['REGION','AREA','SECTOR']);
+const liveOnMap=(item:ExplorerItemV1)=>item.lifecycle!=='ARCHIVED'&&!(item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA');
 /** Legend visibility applies before markers, groups and container outlines are built.
  * As in RockDev, gyms and search areas have their own kind controls, not development stages.
  * A shown place is never containerless (user, 2026-11-21: Praia da Califórnia's advanced boulders lost their started
- * sector, area and region): every container above a shown place stays, whatever its own stage. A stage control hides a
- * container only when nothing under it is shown. Kind controls still hide their kind. */
+ * sector, area and region; e7's ruling for every filter): every container above a shown place stays, whatever its own
+ * stage or kind. A stage or kind control hides a container only when nothing under it is shown. */
 export function filterMapItems(items:readonly ExplorerItemV1[],appearance:Pick<MapAppearance,'hiddenKinds'|'hiddenStages'>):ExplorerItemV1[]{
-  const live=items.filter(item=>item.lifecycle!=='ARCHIVED'&&!(item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA')&&!appearance.hiddenKinds?.includes(item.kind));
-  if(!appearance.hiddenStages?.length)return live;
-  const passes=(item:ExplorerItemV1)=>item.kind==='CLIMBING_FACILITY'||item.kind==='SEARCH_AREA'||!appearance.hiddenStages?.includes(mapStage(item));
+  const live=items.filter(liveOnMap);
+  if(!appearance.hiddenStages?.length&&!appearance.hiddenKinds?.length)return live;
+  const passes=(item:ExplorerItemV1)=>!appearance.hiddenKinds?.includes(item.kind)&&
+    (item.kind==='CLIMBING_FACILITY'||item.kind==='SEARCH_AREA'||!appearance.hiddenStages?.includes(mapStage(item)));
   const shown=new Set(live.filter(passes).map(item=>item.id));
-  const containers=new Map(items.filter(item=>CONTAINER_KINDS.has(item.kind)).map(item=>[item.id,item])),liveIds=new Set(live.map(item=>item.id));
-  for(const item of live){
-    if(!shown.has(item.id)||!MAP_PLACE_KINDS.has(item.kind))continue;
-    // Up the whole chain: a container whose kind is turned off is skipped, not a stop, so its own container still shows.
-    const seen=new Set([item.id]);let parent=item.parentId?containers.get(item.parentId):undefined;
-    while(parent&&!seen.has(parent.id)){seen.add(parent.id);if(liveIds.has(parent.id))shown.add(parent.id);parent=parent.parentId?containers.get(parent.parentId):undefined;}
-  }
+  const containers=new Map(live.filter(item=>CONTAINER_KINDS.has(item.kind)).map(item=>[item.id,item]));
+  // Climbs are not markers: a climb never holds up its rock against the legend (the boulder control would do nothing).
+  for(const item of live)if(shown.has(item.id)&&MAP_PLACE_KINDS.has(item.kind))
+    for(const id of containerChain(item,containers))shown.add(id);
   return live.filter(item=>shown.has(item.id));
+}
+function containerChain(item:ExplorerItemV1,containers:ReadonlyMap<string,ExplorerItemV1>):string[]{
+  const chain:string[]=[],seen=new Set([item.id]);let parent=item.parentId?containers.get(item.parentId):undefined;
+  while(parent&&!seen.has(parent.id)){seen.add(parent.id);chain.push(parent.id);parent=parent.parentId?containers.get(parent.parentId):undefined;}
+  return chain;
+}
+/** The owner answers a narrowed map read (a content type or source in the results panel) with the matches alone. Each match
+ * keeps its whole chain on the map, from the owner's path: for a climb its rock, then its sector, area and region (e7 for
+ * the user, 2026-11-21). `context` is the unnarrowed map; what is already there is not repeated. */
+export function missingAncestorIds(items:readonly ExplorerItemV1[]):Set<string>{
+  const present=new Set(items.map(item=>item.id));
+  return new Set(items.flatMap(item=>(item.path??[]).map(part=>part.id).filter(id=>id!==item.id&&!present.has(id))));
+}
+export function withMatchedAncestors(items:readonly ExplorerItemV1[],context:readonly ExplorerItemV1[]):ExplorerItemV1[]{
+  const missing=missingAncestorIds(items);
+  return missing.size?[...items,...context.filter(item=>missing.has(item.id)&&liveOnMap(item))]:[...items];
 }
 /** The owner's marks of unverified readings on an item (core 2.6.0), for the shared list and record views; anything else is none. */
 export function explorerItemVerification(item:Pick<ExplorerItemV1,'details'>){return VerificationSchema.safeParse(item.details.verification).data;}
