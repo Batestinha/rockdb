@@ -123,7 +123,7 @@ export class SourceMapService{
           FROM catalog.source_map_deliveries ORDER BY source_id,source_subject_id,sequence DESC),
         due AS (SELECT newest.* FROM newest WHERE NOT EXISTS(SELECT 1 FROM catalog.source_map_media_places offered
             WHERE offered.place_key=newest.place_key AND offered.delivery_sequence>=newest.sequence)
-          AND EXISTS(SELECT 1 FROM community.climbing_cache owner WHERE owner.id=newest.place_key OR owner.aliases@>ARRAY[newest.place_key])
+          AND EXISTS(SELECT 1 FROM community.climbing_cache owner WHERE owner.available AND (owner.id=newest.place_key OR owner.aliases@>ARRAY[newest.place_key]))
           ORDER BY newest.sequence)
         INSERT INTO catalog.source_map_media_places(place_key,delivery_sequence,revision)
         SELECT place_key,sequence,nextval('catalog.source_map_media_revision') FROM due
