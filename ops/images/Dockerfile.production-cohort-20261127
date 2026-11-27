@@ -1,0 +1,37 @@
+# Assemble the coordinated release from the qualified production role images.
+# Each base supplies the role filesystem and process configuration. The image
+# revision and source tree identify this recipe. The base labels record the
+# component revision and Git tree independently of the assembly.
+
+FROM 169.254.74.1:5055/topomare/rocksuite-pending-review-20261125-rockdb-api@sha256:f55f117d483c2862dded813a62b92f54cc7de6977db236d0d91bcce12c26edc6 AS api
+ARG ASSEMBLY_REVISION
+ARG ASSEMBLY_TREE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
+      org.opencontainers.image.revision="${ASSEMBLY_REVISION}" \
+      de.topomare.source.tree="${ASSEMBLY_TREE}" \
+      org.opencontainers.image.base.name="169.254.74.1:5055/topomare/rocksuite-pending-review-20261125-rockdb-api" \
+      org.opencontainers.image.base.digest="sha256:f55f117d483c2862dded813a62b92f54cc7de6977db236d0d91bcce12c26edc6" \
+      de.topomare.base.revision="0ed439ad412fce0725b318340c3c9808b3412343" \
+      de.topomare.base.source-tree="cd8c80d971ce7098d0d30aeebb07bd70da608102"
+
+FROM 169.254.74.1:5055/topomare/record-panels-20261120-rockdb-web@sha256:a242f3cbc29811e4cd72d964391d684d2d50ed617761235e1bb90e4120427258 AS web
+ARG ASSEMBLY_REVISION
+ARG ASSEMBLY_TREE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
+      org.opencontainers.image.revision="${ASSEMBLY_REVISION}" \
+      de.topomare.source.tree="${ASSEMBLY_TREE}" \
+      org.opencontainers.image.base.name="169.254.74.1:5055/topomare/record-panels-20261120-rockdb-web" \
+      org.opencontainers.image.base.digest="sha256:a242f3cbc29811e4cd72d964391d684d2d50ed617761235e1bb90e4120427258" \
+      de.topomare.base.revision="9c378bffa85708bdba7cc591c6fa74f4f47be9ab" \
+      de.topomare.base.source-tree="6e33cd6083c8ddb09455c6080552a9e6a2eaab66"
+
+FROM 169.254.74.1:5055/topomare/record-panels-20261120-rockdb-operator@sha256:6fb8e2ff9cfe053a979c5a1665c96d0502a2e1925609ef720dced0393c7849ae AS operator
+ARG ASSEMBLY_REVISION
+ARG ASSEMBLY_TREE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
+      org.opencontainers.image.revision="${ASSEMBLY_REVISION}" \
+      de.topomare.source.tree="${ASSEMBLY_TREE}" \
+      org.opencontainers.image.base.name="169.254.74.1:5055/topomare/record-panels-20261120-rockdb-operator" \
+      org.opencontainers.image.base.digest="sha256:6fb8e2ff9cfe053a979c5a1665c96d0502a2e1925609ef720dced0393c7849ae" \
+      de.topomare.base.revision="9c378bffa85708bdba7cc591c6fa74f4f47be9ab" \
+      de.topomare.base.source-tree="6e33cd6083c8ddb09455c6080552a9e6a2eaab66"
