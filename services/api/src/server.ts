@@ -172,7 +172,7 @@ export function createServer(input: {
   explorerProvider?:ExplorerProvider;
   climbing?:ClimbingClient;
   climbingSourceTransport?:Pick<ClimbingSourceTransport,'deliver'|'correctedPositions'|'assemblySnapshot'|'climbReceipt'|'approachEvidence'>&
-    Partial<Pick<ClimbingSourceTransport,'facilityReceipt'|'facilitySnapshot'|'climbDeliveryCapabilities'>>;
+    Partial<Pick<ClimbingSourceTransport,'facilityReceipt'|'facilitySnapshot'|'climbDeliveryCapabilities'|'climbDocumentaryCapability'>>;
   communityMedia?:CommunityMediaClient;
   reviewedDelivery?:{token:string;verifier:ReviewedDeliveryVerifier};
   approvedDeliveryV2?:{token:string;verifier:ApprovedDeliveryV2Verifier;sourceProof:ApprovedSourceV2Verifier;sourceCopy:SourceCopyVerifier};
@@ -267,6 +267,15 @@ export function createServer(input: {
       z.object({}).strict().parse(request.query);
       if(!input.climbingSourceTransport?.climbDeliveryCapabilities)return ownerPending(reply);
       const result=await input.climbingSourceTransport.climbDeliveryCapabilities();
+      return reply.code(result.status).send(result.body);
+    });
+    server.get('/v1/climbing/climb-delivery-documentary-capability',async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      if(request.headers.cookie||!deliveryServiceAuthenticated(request.headers.authorization,input.approvedDeliveryV2!.token))
+        return reply.code(401).send({error:'delivery_service_required'});
+      z.object({}).strict().parse(request.query);
+      if(!input.climbingSourceTransport?.climbDocumentaryCapability)return ownerPending(reply);
+      const result=await input.climbingSourceTransport.climbDocumentaryCapability();
       return reply.code(result.status).send(result.body);
     });
     server.post('/v1/climbing/climb-deliveries',{bodyLimit:8*1024*1024},async(request,reply)=>{

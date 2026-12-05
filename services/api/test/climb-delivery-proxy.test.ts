@@ -14,10 +14,12 @@ function fixture(){
  const capabilities={contract:'rocksuite.climb-delivery-capabilities.v1',rulesVersion:8,
   pendingSourceLines:true,markedCliffPlacement:false,markedPublicReview:true};
  const climbDeliveryCapabilities=vi.fn(async()=>({status:200,body:capabilities}));
+ const documentary={contract:'rocksuite.climb-delivery-documentary-capability.v1',documentaryPhotos:false};
+ const climbDocumentaryCapability=vi.fn(async()=>({status:200,body:documentary}));
  const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:never},rockdevEvidence:{load:never},
-  catalogMediaObjectImporter:{copy:never},climbingSourceTransport:{deliver,assemblySnapshot,climbReceipt,approachEvidence,climbDeliveryCapabilities,correctedPositions:never},
+  catalogMediaObjectImporter:{copy:never},climbingSourceTransport:{deliver,assemblySnapshot,climbReceipt,approachEvidence,climbDeliveryCapabilities,climbDocumentaryCapability,correctedPositions:never},
   approvedDeliveryV2:{token:'climb-transport',verifier:{verify:never},sourceProof:{verify:never},sourceCopy:{verify:never}}});
- return {server,never,deliver,assemblySnapshot,climbReceipt,approachEvidence,climbDeliveryCapabilities,capabilities};
+ return {server,never,deliver,assemblySnapshot,climbReceipt,approachEvidence,climbDeliveryCapabilities,capabilities,documentary,climbDocumentaryCapability};
 }
 const headers={authorization:'Bearer climb-transport'};
 describe('RockSuite Climb transport',()=>{
@@ -34,6 +36,20 @@ describe('RockSuite Climb transport',()=>{
    expect(result.statusCode).toBe(200);expect(result.json()).toEqual(f.capabilities);
    expect(result.headers['cache-control']).toBe('no-store');
    expect(f.climbDeliveryCapabilities).toHaveBeenCalledTimes(1);expect(f.never).not.toHaveBeenCalled();
+  }finally{await f.server.close();}
+ });
+ it('forwards separate documentary negotiation under the same producer scope without caching',async()=>{
+  const f=fixture(),url='/v1/climbing/climb-delivery-documentary-capability';
+  try{
+   for(const auth of [{},{authorization:'Bearer wrong'},{...headers,cookie:'session=browser'}])
+    expect((await f.server.inject({method:'GET',url,headers:auth})).statusCode).toBe(401);
+   expect((await f.server.inject({method:'GET',url:url+'?enable=true',headers})).statusCode).toBe(400);
+   expect(f.climbDocumentaryCapability).not.toHaveBeenCalled();
+   const first=await f.server.inject({method:'GET',url,headers});
+   expect(first.json()).toEqual(f.documentary);expect(first.headers['cache-control']).toBe('no-store');
+   f.documentary.documentaryPhotos=true;
+   expect((await f.server.inject({method:'GET',url,headers})).json()).toEqual(f.documentary);
+   expect(f.never).not.toHaveBeenCalled();
   }finally{await f.server.close();}
  });
  it('forwards bounded immutable pages and commits only under the producer credential',async()=>{

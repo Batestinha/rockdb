@@ -75,3 +75,10 @@ identity or authorization data. Visible tabs refresh within 1.5 seconds and
 background tabs refresh on focus. React pages keep their forms and drafts.
 Interface translations preserve user-entered names, messages, and evidence.
 Unknown extension metadata falls back to English.
+
+The producer-only `GET /v1/climbing/climb-delivery-documentary-capability`
+negotiates the owner's documentary writer flag separately from existing strict
+Rules 8/9 capabilities. It is a bounded, no-store relay under the ordinary
+Rockingest delivery service bearer; browser cookies and query overrides are
+not authority. Legacy owner/relay absence is not positive capability. No
+feature setting, owner write, or public image rendering changes here.
