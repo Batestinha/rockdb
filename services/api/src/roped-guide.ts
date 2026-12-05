@@ -18,7 +18,7 @@ export function ropedGuide(item:ExplorerItemV1,items:readonly ExplorerItemV1[],l
   for(const observation of r.equipmentObservations)html+=block(t('Equipment observation','Observação do equipamento'),observation.observedAt+' · '+observation.note,mark('equipmentObservations'));
  }
  const conversion=item.details.gradeConversion as {source?:{system:string;value:string};status?:string}|undefined;
- if(conversion?.source)html+=block(t('Source grade','Grau da fonte'),`${conversion.source.value} (${conversion.source.system})${conversion.status==='UNRESOLVED'?' · '+t('conversion unavailable','conversão indisponível'):''}`);
+ if(conversion?.source)html+=block(t('Source grade','Grau da fonte'),`${conversion.source.value} (${conversion.source.system})${conversion.status==='UNRESOLVED'?' · '+t('conversion unavailable','conversão indisponível'):''}`,guideMark(item,'grade',language));
  if(!structure.success)return html;
  const r=structure.data,byId=new Map(items.map(i=>[i.id,i]));
  if(!r.pitchSequenceComplete)html+=block(t('Pitch sequence','Sequência de largos'),t('Incomplete record','Registo incompleto'));

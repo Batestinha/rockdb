@@ -1,3 +1,5 @@
+import {UnverifiedTag,fieldVerification,unverifiedAccessibleName} from '@topomare/rockexplorer';
+import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {ResolvedRatingsSchema} from '@topomare/rockexplorer/climbing/ratings';
 import {useEffect,useMemo,useState} from 'react';
 import {Alert,Button,Collapse,Divider,Input,List,Modal,Popconfirm,Select,Space,Tag,Typography,message} from 'antd';
@@ -32,7 +34,8 @@ export function gradeFacts(item:ExplorerItemV1,grade?:CommunityGrade|null){
   const source=g?.status??(d.gradeSource==='CONSENSUS'||d.gradeSource==='PROVISIONAL'?d.gradeSource:displayed?'SOURCE':'NONE');
   const official=g?.baseline?.value??grade?.official??str(d.officialGradeValue);
   const votes=g?.voters??grade?.voteCount??(typeof d.communityVotes==='number'?d.communityVotes:0);
-  return {displayed,source,official,votes};
+  const gradeMark=fieldVerification({verification:(item.view?item.view.record.verification:VerificationSchema.safeParse(d.verification).data)},'grade');
+  return {displayed,source,official,votes,gradeMark};
 }
 export function gradeText(f:ReturnType<typeof gradeFacts>){
   const votes=f.votes===1?t('1 vote'):t('{count} votes',{count:f.votes});
@@ -44,16 +47,19 @@ export function gradeText(f:ReturnType<typeof gradeFacts>){
 /** Compact marker for problem lists, only when the shown grade is not the guidebook's. */
 export function GradeSourceTag({item}:{item:ExplorerItemV1}){
   const f=gradeFacts(item);
-  if(f.source==='CONSENSUS')return <Tag title={gradeText(f)}>{t('community')} · {f.votes}{f.official&&f.official!==f.displayed?` · ${t('Starting/source grade')} ${f.official}`:''}</Tag>;
-  if(f.source==='PROVISIONAL')return <Tag title={gradeText(f)}>{t('Provisional community grade')}</Tag>;
+  if(f.source==='CONSENSUS')return <><Tag title={unverifiedAccessibleName(gradeText(f),visibleGradeMark(f),t)}>{t('community')} · {f.votes}{f.official&&f.official!==f.displayed?` · ${t('Starting/source grade')} ${f.official}`:''}</Tag>{f.official&&f.official!==f.displayed?<UnverifiedTag entry={f.gradeMark} subject={t('Starting/source grade')}/>:null}</>;
+  if(f.source==='PROVISIONAL')return <Tag title={unverifiedAccessibleName(gradeText(f),visibleGradeMark(f),t)}>{t('Provisional community grade')}</Tag>;
   return null;
 }
 
+export function visibleGradeMark(f:ReturnType<typeof gradeFacts>){
+  return f.source==='CONSENSUS'?(f.official?f.gradeMark:undefined):f.source==='PROVISIONAL'?(f.official&&f.official!==f.displayed?f.gradeMark:undefined):f.displayed?f.gradeMark:undefined;
+}
 export function GradeSummary({item,community,onChanged}:{item:ExplorerItemV1;community:ClimbCommunity|null;onChanged:()=>void}){
   const [open,setOpen]=useState(false),facts=gradeFacts(item,community?.grade);
   return <section aria-label={t('Grade')}>
     <Typography.Text type="secondary">{t('Grade')}</Typography.Text><br/>
-    <Button type="link" className="logbook-grade-line" aria-haspopup="dialog" onClick={()=>setOpen(true)}><Typography.Text strong>{gradeText(facts)}</Typography.Text></Button>
+    <Button type="link" className="logbook-grade-line" aria-haspopup="dialog" onClick={()=>setOpen(true)}><Typography.Text strong>{gradeText(facts)}</Typography.Text></Button><UnverifiedTag entry={visibleGradeMark(facts)} subject={t(facts.source==='CONSENSUS'||facts.source==='PROVISIONAL'?'Starting/source grade':'Grade')}/>
     {open?<GradeDetails item={item} community={community} onClose={()=>setOpen(false)} onChanged={onChanged}/>:null}
   </section>;
 }
@@ -63,7 +69,7 @@ function GradeDetails({item,community,onClose,onChanged}:{item:ExplorerItemV1;co
   const distribution=grade?.distribution?Object.entries(grade.distribution).sort((a,b)=>gradeOrder(b[0],scale)-gradeOrder(a[0],scale)):[];
   return <Modal open title={`${t('Grade')} · ${item.name}`} onCancel={onClose} footer={<Button onClick={onClose}>{t('Close')}</Button>}>
     <Space direction="vertical" style={{width:'100%'}}>
-      <Typography.Text strong>{gradeText(gradeFacts(item,grade))}</Typography.Text>
+      <Typography.Text strong>{gradeText(gradeFacts(item,grade))}</Typography.Text><UnverifiedTag entry={visibleGradeMark(gradeFacts(item,grade))} subject={t('Source grade')}/>
       {!community?<Alert type="info" message={t('Community votes appear when you are connected.')}/>:<>
         <Typography.Text type="secondary">{t('One current vote per person and field. Consensus requires five completed-ascent voters.')}</Typography.Text>
         {grade?.feel?<><Typography.Title level={5}>{t('How it felt')}</Typography.Title>

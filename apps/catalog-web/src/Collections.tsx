@@ -1,4 +1,6 @@
 import './collections.css';
+import {UnverifiedTag,fieldVerification} from '@topomare/rockexplorer';
+import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {useEffect,useMemo,useState} from 'react';
 import {Alert,Button,Collapse,Input,List,Popconfirm,Progress,Select,Space,Tag,Typography} from 'antd';
 import {CollectionDefinitionSchema,CollectionIndex,fontGradeRank,type CollectionDefinition,type CollectionEdition,type CollectionRecord,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -43,6 +45,6 @@ export function Collections({selected,onEdition,onSelect,offline}:{selected:Expl
   {busy&&progress>0?<Progress percent={progress}/>:null}
   {items.length?<><Typography.Title level={5}>{t('{0} matching problems',String(matches.length))}</Typography.Title>
    {!offline&&active?.manifest&&JSON.stringify(definition)!==JSON.stringify(active.manifest.definition)?<Alert type="info" message={t('Preview uses these filters. Prepare a new edition to include the changes in downloads or PDFs.')}/>:null}
-   <List pagination={{pageSize:20,current:page,onChange:setPage}} dataSource={matches} renderItem={({item,routes})=><List.Item><List.Item.Meta title={<Button type="link" onClick={()=>onSelect(item.id)}>{String(item.details.gradeValue??item.details.grade??'?')} · {item.name}</Button>} description={<>{routes.length?<Typography.Text>{t('Matching approach')}: {routes.join(' · ')}</Typography.Text>:null}</>}/></List.Item>}/></>:null}
+   <List pagination={{pageSize:20,current:page,onChange:setPage}} dataSource={matches} renderItem={({item,routes})=><List.Item><List.Item.Meta title={<Space wrap><Button type="link" onClick={()=>onSelect(item.id)}>{String(item.details.gradeValue??item.details.grade??'?')} · {item.name}</Button><UnverifiedTag entry={fieldVerification({verification:(item.view?item.view.record.verification:VerificationSchema.safeParse(item.details.verification).data)},'grade')} subject={t('Grade')}/></Space>} description={<>{routes.length?<Typography.Text>{t('Matching approach')}: {routes.join(' · ')}</Typography.Text>:null}</>}/></List.Item>}/></>:null}
  </Space>;
 }

@@ -2,6 +2,7 @@ import {describe,it,expect} from 'vitest';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {CollectionIndex} from '@topomare/rockdb-contracts';
 import {emptyRopedClimb,emptyRouteStructure} from '@topomare/rockexplorer/climbing/roped-model';
+import {convertRouteGrade} from '@topomare/rockexplorer/climbing/route-grades';
 import {ropedGuide} from '../src/roped-guide.js';
 const node=(id:string,kind:string,parentId:string|null,details:Record<string,unknown>={}):ExplorerItemV1=>({id,kind,parentId,name:id,description:'',source:'ROCKEXPLORER',sourceId:id,subjectId:id,context:false,geometry:null,extent:null,revision:1,updatedAt:'2026-11-11T00:00:00Z',details,rootIds:[],media:[],provenance:{owner:'ROCKEXPLORER'}});
 describe('roped saved editions',()=>{
@@ -22,5 +23,14 @@ describe('roped saved editions',()=>{
   expect(html).toContain('Pitch 1');expect(html).toContain('6b/6b+');expect(html).toContain('35 m');
   expect(html).toContain('Cams &lt;small&gt;');expect(html).toContain('Rappel');expect(html).toContain('Two stages');expect(html).toContain('Start walking segments');expect(html).toContain('walk');
   expect(ropedGuide(route,[route],'en')).not.toContain('Pitch 1');
+ });
+
+ it('attaches the exact reason to a provisional source conversion and not a verified pitch',()=>{
+  const marked=node('route','ROUTE','cliff',{...route.details,gradeConversion:convertRouteGrade({system:'French',value:'6c'}),
+    verification:{unverified:[{field:'grade',reason:'DOUBTFUL',sourceIds:['source'],since:'2026-12-05T00:00:00Z',note:'Another source reads a different value'}]}});
+  const html=ropedGuide(marked,items,'en');
+  expect(html).toMatch(/Source grade<\/b> 6c \(French\).*reading-mark.*Unverified.*Another source reads a different value/);
+  expect(html.match(/reading-mark/g)).toHaveLength(1);
+  expect(ropedGuide({...marked,details:{...marked.details,verification:undefined}},items,'en')).not.toContain('reading-mark');
  });
 });

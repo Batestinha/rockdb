@@ -5,7 +5,7 @@ import {climbPendingLines} from '@topomare/rockexplorer/climbing/line-presentati
 const escape=(value:string)=>value.replace(/[&<>"']/gu,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
 
 export function guideMarkReason(item:ExplorerItemV1,field:MarkableField,language:'en'|'pt',key?:string){
-  const verification=item.view?.record.verification??VerificationSchema.safeParse(item.details.verification).data;
+  const verification=(item.view?item.view.record.verification:VerificationSchema.safeParse(item.details.verification).data);
   const entry=fieldVerification({verification},field,key)??(field==='name'&&item.details.unverifiedName===true&&
     !item.view?.record.name?fieldVerification({verification},'printedLabel'):undefined);
   if(!entry)return '';

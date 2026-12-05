@@ -1,3 +1,5 @@
+import {fieldVerification} from '@topomare/rockexplorer';
+import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {useEffect,useMemo,useState} from 'react';
 import {Alert,Button,Drawer,Empty,Popconfirm,Segmented,Space,Tag,Typography,message} from 'antd';
 import {Pencil,RefreshCw,Trash2,Video} from 'lucide-react';
@@ -37,7 +39,9 @@ export function Logbook({open,onClose,user,offline,onSelect}:{open:boolean;onClo
     const best=new Map<string,string>();
     for(const e of entries){if(e.kind!=='ASCENT'||e.completion==='PARTIAL'||best.has(e.climbRef))continue;
       const d=details.get(e.climbId),shown=e.climbGrade?e.climbGrade:d&&typeof d.details.gradeValue==='string'?d.details.gradeValue:d&&typeof d.details.grade==='string'?d.details.grade:null;
-      const grade=shown??e.suggestedGrade;if(grade)best.set(e.climbRef,grade);}
+      const sourceMark=d&&fieldVerification({verification:(d.view?d.view.record.verification:VerificationSchema.safeParse(d.details.verification).data)},'grade');
+      // Aggregate has no place to attach a source uncertainty reason; personal vote stays independent.
+      const grade=(sourceMark?null:shown)??e.suggestedGrade;if(grade)best.set(e.climbRef,grade);}
     const counts=new Map<string,number>();for(const g of best.values())counts.set(g,(counts.get(g)??0)+1);
     return [...counts].sort((a,b)=>gradeOrder(b[0])-gradeOrder(a[0])).map(([key,count])=>({key,label:key,count}));
   },[entries,details.size]);
