@@ -29,7 +29,8 @@ describe('roped saved editions',()=>{
   const marked=node('route','ROUTE','cliff',{...route.details,gradeConversion:convertRouteGrade({system:'French',value:'6c'}),
     verification:{unverified:[{field:'grade',reason:'DOUBTFUL',sourceIds:['source'],since:'2026-12-05T00:00:00Z',note:'Another source reads a different value'}]}});
   const html=ropedGuide(marked,items,'en');
-  expect(html).toMatch(/Source grade<\/b> 6c \(French\).*reading-mark.*Unverified.*Another source reads a different value/);
+  expect(html).toContain('<p class="block indent"><b>Source grade:</b> 6c (French) <span class="reading-mark">Unverified · Read from the guide with doubts, not yet reviewed · Another source reads a different value</span></p>');
+  expect(html).toContain('<div class="block heading indent"><h3>Pitch 1 · p1 · 6b/6b+</h3></div>');
   expect(html.match(/reading-mark/g)).toHaveLength(1);
   expect(ropedGuide({...marked,details:{...marked.details,verification:undefined}},items,'en')).not.toContain('reading-mark');
  });
