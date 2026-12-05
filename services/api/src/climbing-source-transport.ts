@@ -20,6 +20,11 @@ export class ClimbingSourceTransport{
     return this.exchange(await fetch(new URL('/v1/climbing/climb-deliveries/'+id+'/receipt?payloadSha256='+hash,this.origin),
       {headers:{authorization:'Bearer '+this.tokens.rockingest},redirect:'error',signal:AbortSignal.timeout(30000)}));
   }
+  async climbDeliveryCapabilities():Promise<{status:number;body:unknown}>{
+    return this.exchange(await fetch(new URL('/v1/climbing/climb-delivery-capabilities',this.origin),
+      {headers:{authorization:'Bearer '+this.tokens.rockingest,'cache-control':'no-store'},
+        redirect:'error',signal:AbortSignal.timeout(10000)}),4096);
+  }
   /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1): the receipt and the producer snapshot. */
   async facilityReceipt(id:string,hash:string):Promise<{status:number;body:unknown}>{
     if(!/^[a-f0-9-]{36}$/u.test(id)||!/^[a-f0-9]{64}$/u.test(hash))throw Error('Invalid facility receipt identity');

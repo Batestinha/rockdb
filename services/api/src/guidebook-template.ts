@@ -1,3 +1,6 @@
+import {climbPendingLines,pendingLinesForPhoto} from '@topomare/rockexplorer/climbing/line-presentation';
+import type {MarkableField} from '@topomare/rockexplorer/climbing/unverified';
+import {guideMark,guidePendingLines} from './guide-readings.js';
 import {ropedGuide} from './roped-guide.js';
 import {ClimbDetailsSchema} from '@topomare/rockexplorer/climbing/climb-details';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
@@ -33,7 +36,10 @@ export function verifiedGuideTopo(item:ExplorerItemV1,media:ExplorerItemV1['medi
  if(media.status!=='READY'||media.kind==='GUIDE_DRAWING')return;const presentation=presentationForMedia({...media,kind:media.kind},object(item.details.topoPresentations)[media.id]);if(!presentation||!presentation.routes.length)return;
  const bySubject=new Map(problems.map(p=>[p.subjectId,p]));
  // Numbers are meaningful only inside this exact document, rendered revision and hash.
- if(presentation.routes.some(route=>{const problem=bySubject.get(route.problemId);return !problem||problem.details.topoId!==media.id||problem.details.number!==route.number;}))return;
+ if(presentation.routes.some(route=>{const problem=bySubject.get(route.problemId);
+  const original=('publication' in media?media.publication?.originalSha256:undefined)??
+    ('imageView' in media?media.imageView?.originalSha256:undefined)??('preparation' in media?media.preparation?.originalSha256:undefined);
+  return !problem||pendingLinesForPhoto(climbPendingLines(problem.details.climb),original).length>0||problem.details.topoId!==media.id||problem.details.number!==route.number;}))return;
  return presentation;
 }
 const anchor=(id:string)=>'p-'+Buffer.from(id).toString('base64url');
@@ -103,7 +109,10 @@ export const guideMapMediaKey=(key:string)=>'map-'+Buffer.from(key).toString('ba
 export function guideClimbDrawings(climb:ExplorerItemV1){
  const parsed=ClimbDetailsSchema.safeParse(climb.details.climb);if(!parsed.success)return [];
  return climb.media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256).flatMap(photo=>{
-  const drawings=parsed.data.drawings.filter(d=>d.photoId===photo.id&&d.photoSha256===photo.sha256);
+  const original=('preparation' in photo?photo.preparation?.originalSha256:undefined)??
+    ('imageView' in photo?photo.imageView?.originalSha256:undefined)??photo.sha256??undefined;
+  const drawings=pendingLinesForPhoto(climbPendingLines(parsed.data),original).length?[]:
+    parsed.data.drawings.filter(d=>d.photoId===photo.id&&d.photoSha256===photo.sha256);
   return drawings.length?[{photo,drawings}]:[];});
 }
 export type GuideMapNotes=ReadonlyMap<string,{fellBackToVector:boolean}>;
@@ -112,7 +121,8 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
  const ancestors=new Set(selected.flatMap(i=>index.ancestors(i).map(a=>a.id))),boulders=items.filter(i=>['BOULDER','CLIFF'].includes(i.kind)&&ancestors.has(i.id)),sectors=items.filter(i=>i.kind==='SECTOR'&&ancestors.has(i.id));
  const gradeOf=(i:ExplorerItemV1)=>{const g=i.details.gradeValue??i.details.grade;return typeof g==='string'&&g!=='?'?g:'';};
  const placeName=(i:ExplorerItemV1)=>i.kind==='BOULDER'&&unnamedPlace(i.name)?t('Unnamed boulder'):i.name;
- const label=(i:ExplorerItemV1)=>`${e(placeName(i))}${['PROBLEM','ROUTE','PITCH'].includes(i.kind)&&gradeOf(i)?' · '+e(gradeOf(i)):''}`;
+ const marked=(i:ExplorerItemV1,field:MarkableField,key?:string)=>guideMark(i,field,language,key);
+ const label=(i:ExplorerItemV1)=>`${e(placeName(i))}${marked(i,'name')}${['PROBLEM','ROUTE','PITCH'].includes(i.kind)&&gradeOf(i)?' · '+e(gradeOf(i))+marked(i,'grade'):''}`;
  const link=(i:ExplorerItemV1)=>`<a href="#${anchor(i.id)}">${label(i)}</a><span class="page-ref" data-target="${anchor(i.id)}"></span>`;
  const mention=(s:string)=>s.replace(problemToken,(_,id:string)=>{const target=items.find(i=>i.kind==='PROBLEM'&&(i.sourceId.toLowerCase()===id.toLowerCase()||i.subjectId.toLowerCase()===id.toLowerCase()||i.id.toLowerCase().endsWith(id.toLowerCase())));
   return target?`\u0000${target.id}\u0001`:t('Unavailable problem');});
@@ -121,15 +131,15 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
  const indexLink=(p:ExplorerItemV1)=>`<a href="#${anchor(p.id)}">${label(p)}${owner(p)?` <span class="owner">— ${e(owner(p))}</span>`:''}</a><span class="page-ref" data-target="${anchor(p.id)}"></span>`;
  const tide=(i:ExplorerItemV1)=>directCharacteristics(i).has('TIDE_DEPENDENT');
  /** Recorded traits only: absent facts stay silent, and a problem states the tide only when it differs from its boulder. */
- const traits=(i:ExplorerItemV1,parent?:ExplorerItemV1)=>{const tags=directCharacteristics(i),parts=[...tags].filter(([key])=>key!=='TIDE_DEPENDENT').map(([key,v])=>`${e(t(tagNames[key]??key.replaceAll('_',' ')))}${typeof v.stars==='number'?' '+e('★'.repeat(v.stars)):''}${typeof v.heightMetres==='number'?' '+v.heightMetres+' m':''}`);
-  if(tags.has('TIDE_DEPENDENT')&&(!parent||!tide(parent)))parts.unshift(`<span class="tide">${e(t('Tide dependent'))}</span>`);if(parent&&tide(parent)&&!tags.has('TIDE_DEPENDENT'))parts.unshift(e(t('No direct tide dependency recorded')));return parts.length?`<p class="traits">${parts.join(' · ')}</p>`:'';};
+ const traits=(i:ExplorerItemV1,parent?:ExplorerItemV1)=>{const tags=directCharacteristics(i),parts=[...tags].filter(([key])=>key!=='TIDE_DEPENDENT').map(([key,v])=>`${e(t(tagNames[key]??key.replaceAll('_',' ')))}${typeof v.stars==='number'?' '+e('★'.repeat(v.stars)):''}${typeof v.heightMetres==='number'?' '+v.heightMetres+' m':''}${marked(i,'characteristics',key)}`);
+  if(tags.has('TIDE_DEPENDENT')&&(!parent||!tide(parent)))parts.unshift(`<span class="tide">${e(t('Tide dependent'))}</span>${marked(i,'characteristics','TIDE_DEPENDENT')}`);if(parent&&tide(parent)&&!tags.has('TIDE_DEPENDENT'))parts.unshift(e(t('No direct tide dependency recorded')));return parts.length?`<p class="traits">${parts.join(' · ')}</p>`:'';};
  const image=(hash:string)=>media.has(hash)?GUIDEBOOK_MEDIA_ORIGIN+hash:'';
  const originals=(place:ExplorerItemV1)=>place.media.filter(m=>m.kind==='SOURCE_MAP'&&m.status==='READY'&&m.sha256&&media.has(m.sha256)).map(m=>
   `<figure class="block topo keep" data-section="${e(place.name)}"><img src="${image(m.sha256!)}" alt="${e(place.name)}"/><figcaption class="small">${e(m.attribution)}</figcaption></figure>`).join('');
  const planFor=(key:string)=>maps.plans?.find(p=>p.key===key);
  /** The drawn map, or the coordinate map when this one could not be drawn. */
  const mapBlock=(key:string,shown:ExplorerItemV1[],caption:string,fallback:ExplorerItemV1[])=>{const mediaKey=guideMapMediaKey(key);if(!planFor(key)||!media.has(mediaKey))return guideMap(fallback,caption);
-  let number=0;const keyed=shown.filter(i=>pointOf(i)&&!unnamedPlace(i.name)).map(i=>`<li><b>${++number}</b><a href="#${anchor(i.id)}">${e(i.name)}</a><span class="page-ref" data-target="${anchor(i.id)}"></span></li>`).join('');
+  let number=0;const keyed=shown.filter(i=>pointOf(i)&&!unnamedPlace(i.name)).map(i=>`<li><b>${++number}</b><a href="#${anchor(i.id)}">${e(i.name)}${marked(i,'name')}</a><span class="page-ref" data-target="${anchor(i.id)}"></span></li>`).join('');
   const note=maps.notes?.get(key)?.fellBackToVector?`<p class="small">${e(t('Imagery was unavailable; vector map shown.'))}</p>`:'';
   return `<figure class="block map keep"><img src="${GUIDEBOOK_MEDIA_ORIGIN+mediaKey}" alt="${e(caption)}"/>${keyed?`<ol class="map-key">${keyed}</ol>`:''}${note}</figure>`;};
  const blocks:string[]=[];
@@ -145,14 +155,15 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
  const done=new Set<string>();
  const access=(owner:ExplorerItemV1)=>{const found=index.linkedApproaches(owner),parking=new Map(found.flatMap(r=>{const id=typeof r.details.parkingId==='string'?`rockdev:${r.sourceId}:${r.details.parkingId}`:null,p=id?byId.get(id):null;return p?[[p.id,p] as const]:[]}));
   if(!found.length&&!parking.size)return '';const parts:string[]=[`<div class="block heading access-head" data-section="${e(owner.name)}"><h3>${t('Access')}</h3></div>`];
-  for(const p of parking.values()){const c=coordinate(p);parts.push(`<div class="block access-row keep"><span class="badge parking">P</span><div><b>${e(p.name)}</b>${c?` <span class="coord">${c[1]!.toFixed(5)}, ${c[0]!.toFixed(5)}</span>`:''}</div></div>`,p.description?text(p.description,owner.name,'indent'):'');}
+  for(const p of parking.values()){const c=coordinate(p);parts.push(`<div class="block access-row keep"><span class="badge parking">P</span><div><b>${e(p.name)}${marked(p,'name')}</b>${c?` <span class="coord">${c[1]!.toFixed(5)}, ${c[0]!.toFixed(5)}</span>`:''}</div></div>`,p.description?text(p.description,owner.name,'indent')+marked(p,'description'):'');}
   for(const r of found){const ratings=collectionApproachRatings(r),facts=[...(ratings.distanceMetres?[guideDistance(ratings.distanceMetres)]:[]),...['distance','steepness','safety'].flatMap(key=>ratings[key as 'distance']?[`${t(key[0]!.toUpperCase()+key.slice(1))} ${'★'.repeat(ratings[key as 'distance']!)}`]:[])];
-   parts.push(`<div class="block access-row keep" id="${anchor(r.id)}"><span class="badge route">→</span><div><b>${e(r.name||t('Approaches'))}</b>${facts.length?`<br><span class="facts">${e(facts.join(' · '))}</span>`:''}</div></div>`,r.description?text(r.description,owner.name,'indent'):'');}
+   parts.push(`<div class="block access-row keep" id="${anchor(r.id)}"><span class="badge route">→</span><div><b>${e(r.name||t('Approaches'))}${marked(r,'name')}</b>${facts.length?`<br><span class="facts">${e(facts.join(' · '))}</span>`:''}</div></div>`,r.description?text(r.description,owner.name,'indent')+marked(r,'description'):'');}
   return parts.join('');};
- const problemHead=(p:ExplorerItemV1,b:ExplorerItemV1,number:string,picked:boolean)=>`<div class="block heading problem ${picked?'':'unselected'}" data-section="${e(placeName(b))}"><span class="badge num">${e(number)}</span><div class="problem-title"><h3 id="${picked?anchor(p.id):''}">${e(p.name)}${gradeOf(p)?` <span class="grade">${e(gradeOf(p))}</span>`:''}</h3>${picked?traits(p,b):`<p class="traits">${t('Not selected')}</p>`}</div></div>`;
- const problemBlock=(p:ExplorerItemV1,b:ExplorerItemV1,number:string)=>{const ids=routes.get(p.id)??[];return problemHead(p,b,number,true)+(p.description?text(p.description,placeName(b),'indent'):'')+ropedGuide(p,items,language)+(ids.length>1?`<p class="block indent small">${t('Matching approach')}: ${ids.map(id=>{const r=byId.get(id);return r?`<a href="#${anchor(id)}">${e(r.name||t('Approaches'))}</a>`:'';}).join(' · ')}</p>`:'');};
+ const problemHead=(p:ExplorerItemV1,b:ExplorerItemV1,number:string,picked:boolean)=>`<div class="block heading problem ${picked?'':'unselected'}" data-section="${e(placeName(b))}"><span class="badge num">${e(number)}</span><div class="problem-title"><h3 id="${picked?anchor(p.id):''}">${e(p.name)}${marked(p,'name')}${gradeOf(p)?` <span class="grade">${e(gradeOf(p))}</span>${marked(p,'grade')}`:''}</h3>${picked?traits(p,b):`<p class="traits">${t('Not selected')}</p>`}</div></div>`;
+ const problemBlock=(p:ExplorerItemV1,b:ExplorerItemV1,number:string)=>{const ids=routes.get(p.id)??[];return problemHead(p,b,number,true)+guidePendingLines(p,language)+
+ (p.parentId===b.id?marked(p,'climb','rockId'):'')+(p.description?text(p.description,placeName(b),'indent')+marked(p,'description'):'')+ropedGuide(p,items,language)+(ids.length>1?`<p class="block indent small">${t('Matching approach')}: ${ids.map(id=>{const r=byId.get(id);return r?`<a href="#${anchor(id)}">${e(r.name||t('Approaches'))}</a>`:'';}).join(' · ')}</p>`:'');};
  const renderBoulder=(b:ExplorerItemV1)=>{done.add(b.id);const problems=items.filter(i=>['PROBLEM','ROUTE','PITCH'].includes(i.kind)&&i.parentId===b.id),chosen=problems.filter(i=>selectedIds.has(i.id)),shown=new Set<string>();
-  const coords=unnamedPlace(b.name)?pointOf(b):null;let html=`<div class="block heading boulder" data-section="${e(placeName(b))}"><h2 id="${anchor(b.id)}">${e(placeName(b))}${coords?` <span class="coord">${coords[1].toFixed(5)}, ${coords[0].toFixed(5)}</span>`:''}</h2>${traits(b)}</div>`+text(b.description,placeName(b));
+  const coords=unnamedPlace(b.name)?pointOf(b):null;let html=`<div class="block heading boulder" data-section="${e(placeName(b))}"><h2 id="${anchor(b.id)}">${e(placeName(b))}${marked(b,'name')}${coords?` <span class="coord">${coords[1].toFixed(5)}, ${coords[0].toFixed(5)}</span>`:''}</h2>${traits(b)}</div>`+text(b.description,placeName(b))+marked(b,'description');
   const verified=b.media.flatMap(m=>{const p=verifiedGuideTopo(b,m,problems);return p&&m.sha256&&media.has(m.sha256)?[{m,p}]:[];});
   const prepared=chosen.flatMap(climb=>guideClimbDrawings(climb).filter(p=>media.has(p.photo.sha256!)).map(p=>({...p,climb})));
   if(verified.length)for(const {m,p} of verified){const external=/^Rockdev\b/u.test(m.attribution)?'':m.attribution,unlabelled=p.routes.some(r=>!r.labelDrawn);
@@ -170,14 +181,14 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
   for(const p of chosen.filter(i=>!shown.has(i.id)).sort((x,y)=>Number(x.details.number??Infinity)-Number(y.details.number??Infinity)||x.name.localeCompare(y.name)))html+=problemBlock(p,b,String(p.details.number??'·'));
   return html;};
  for(const sector of sectors){const own=boulders.filter(b=>index.ancestors(b).some(a=>a.id===sector.id));
-  blocks.push(`<div class="block heading sector-open" data-page-start="true" data-section="${e(sector.name)}"><h1 id="${anchor(sector.id)}">${e(sector.name)}</h1>${traits(sector)}</div>`,text(sector.description,sector.name),originals(sector),mapBlock('sector:'+sector.id,own,sector.name,[...own,...index.linkedApproaches(sector),...index.scope([sector.id]).items.filter(i=>i.kind==='PARKING')]),access(sector));
+  blocks.push(`<div class="block heading sector-open" data-page-start="true" data-section="${e(sector.name)}"><h1 id="${anchor(sector.id)}">${e(sector.name)}${marked(sector,'name')}</h1>${traits(sector)}</div>`,text(sector.description,sector.name)+marked(sector,'description'),originals(sector),mapBlock('sector:'+sector.id,own,sector.name,[...own,...index.linkedApproaches(sector),...index.scope([sector.id]).items.filter(i=>i.kind==='PARKING')]),access(sector));
   for(const b of own)if(!done.has(b.id))blocks.push(renderBoulder(b));
   // Core 2.9.0 "Por localizar": the sector's own climbs (on no rock) that have no point of their own stand under their sector,
   // marked as unlocated, instead of after the whole guide with nothing saying where they are.
   const unlocated=selected.filter(p=>p.parentId===sector.id&&!pointOf(p)).sort((a,b)=>a.name.localeCompare(b.name));
   if(unlocated.length){blocks.push(`<div class="block heading unlocated" data-section="${e(sector.name)}"><h2>${e(t('Unlocated'))}</h2></div>`);
    for(const p of unlocated){done.add(p.id);blocks.push(`<div class="block heading problem" data-section="${e(sector.name)}"><div class="problem-title"><h3 id="${anchor(p.id)}">${label(p)}</h3></div>${traits(p)}</div>`,
-    text(p.description,sector.name,'indent'),ropedGuide(p,items,language));}}}
+    text(p.description,sector.name,'indent')+marked(p,'description'),guidePendingLines(p,language),ropedGuide(p,items,language));}}}
  for(const b of boulders)if(!done.has(b.id))blocks.push(access(b),renderBoulder(b));
  for(const p of selected.filter(p=>!done.has(p.id)&&!index.ancestors(p).some(a=>done.has(a.id))))blocks.push(`<div class="block heading" data-section="${e(p.name)}"><h2 id="${anchor(p.id)}">${label(p)}</h2>${traits(p)}</div>`,text(p.description,p.name),ropedGuide(p,items,language));
  blocks.push(`<div class="block heading" data-page-start="true" data-section="${e(t('Problem index'))}"><h1 id="problem-index">${t('Problem index')}</h1></div>`);

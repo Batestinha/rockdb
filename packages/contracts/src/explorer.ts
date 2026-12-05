@@ -4,6 +4,8 @@ import {SpatialGeometryV1Schema} from './spatial-observations.js';
 import {DisplayExtentV1Schema,ProjectionMediaV1Schema,ProjectionNodeV1Schema} from './rockdev-catalog-projection.js';
 export const ExplorerIdSchema=z.string().min(1).max(1000);
 const LegacyExplorerItemV1Schema=z.object({
+  // An owner view that fails its own contract cannot be downgraded into an unmarked legacy item.
+  view:z.never().optional(),
   id:ExplorerIdSchema,source:z.enum(['ROCKDEV','CLIMBING_INGEST']),sourceId:z.string().uuid(),subjectId:z.string(),
   parentId:ExplorerIdSchema.nullable(),kind:z.string(),name:z.string(),description:z.string(),context:z.boolean(),
   geometry:SpatialGeometryV1Schema.nullable(),extent:DisplayExtentV1Schema.nullable(),

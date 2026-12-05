@@ -1,6 +1,7 @@
+import {VerificationSchema,fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
-import {ExplorerQueryV1Schema,ExplorerItemV1Schema,ExplorerPageV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {ExplorerQueryV1Schema,ExplorerItemV1Schema,ExplorerPageV1Schema,publicExplorerItems,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
 
@@ -17,7 +18,7 @@ export class ClimbingExplorer{
     }
   }
   private async annotate(items:ClimbingExplorerItem[]):Promise<ExplorerItemV1[]>{
-    return items.map(item=>ExplorerItemV1Schema.parse(item));
+    return publicExplorerItems(items.map(item=>ExplorerItemV1Schema.parse(item)));
   }
 
   async page(query:unknown){return this.read(async credential=>{
@@ -37,9 +38,11 @@ export class ClimbingExplorer{
       if(attempt)await new Promise(resolve=>setTimeout(resolve,DETAIL_BACKOFF_MS*attempt));
       const item=await this.client.explorerDetail(credential,id),evidence=await this.client.evidence(credential,item.id);
       if(item.revision!==evidence.revision)continue;
-      return (await this.annotate([{...item,provenance:{...item.provenance,facts:evidence.facts.map(row=>({
+      const [visible]=await this.annotate([{...item,provenance:{...item.provenance,facts:evidence.facts.map(row=>({
         ...row.fact,sourceSystem:row.sourceSystem,sourceId:row.sourceId,sequence:row.sequence,receivedAt:row.receivedAt,
-      }))}}]))[0]!;
+      }))}}]);
+      if(!visible)throw new ProjectionError('climbing_unavailable',404);
+      return visible;
     }
     throw new ProjectionError('climbing_changed_during_read',409);
   });}
@@ -58,9 +61,11 @@ export class ClimbingExplorer{
     if(ids.length>1000)throw new ProjectionError('too_many_climb_references',413);
     const resolved=await this.read(credential=>this.client.resolve(credential,ids)),
       annotated=new Map((await this.annotate(resolved.flatMap(item=>item.record?[item.record]:[]))).map(item=>[item.id,item]));
-    for(const {id,record:item} of resolved){if(!item)continue;const shown=annotated.get(item.id)!;
-      values.set(id,{canonical:item.id,kind:item.kind,grade:typeof shown.details.gradeValue==='string'?shown.details.gradeValue:null,
-        gradeSystem:typeof shown.details.gradeSystem==='string'?shown.details.gradeSystem:null});}
+    for(const {id,record:item} of resolved){if(!item)continue;const shown=annotated.get(item.id);if(!shown)continue;
+      const verification=shown.view?.record.verification??VerificationSchema.safeParse(shown.details.verification).data;
+      const marked=fieldVerification({verification},'grade');
+      values.set(id,{canonical:item.id,kind:item.kind,grade:!marked&&typeof shown.details.gradeValue==='string'?shown.details.gradeValue:null,
+        gradeSystem:!marked&&typeof shown.details.gradeSystem==='string'?shown.details.gradeSystem:null});}
     return values;
   }
   async resolveVisible(ids:string[]){return new Map([...(await this.resolveVisibleDetails(ids))].map(([id,value])=>[id,value.canonical]));}

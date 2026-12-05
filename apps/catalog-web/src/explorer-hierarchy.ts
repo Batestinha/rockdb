@@ -1,8 +1,8 @@
 import {isObsolete} from '@topomare/rockexplorer/map/obsolete-presentation';
-import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
+import {VerificationSchema,fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
 import {placeOpeningFields} from '@topomare/rockexplorer/climbing/editor-places';
 import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
-import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {publicExplorerItem,publicExplorerItems,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {HierarchyPlace} from '@topomare/rockexplorer/map/hierarchy';
 import {FacilityDetailsSchema} from '@topomare/rockexplorer/climbing/facility';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
@@ -32,14 +32,14 @@ export function ancestorFrames(item:ExplorerItemV1):boolean{
 
 const MAP_PLACE_KINDS=new Set(['REGION','AREA','SECTOR','BOULDER','CLIFF','SEARCH_AREA','CLIMBING_FACILITY']);
 const CONTAINER_KINDS=new Set(['REGION','AREA','SECTOR']);
-const liveOnMap=(item:ExplorerItemV1)=>item.lifecycle!=='ARCHIVED'&&!(item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA');
+const liveOnMap=(item:ExplorerItemV1)=>publicExplorerItem(item)&&!(item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA');
 /** Legend visibility applies before markers, groups and container outlines are built.
  * As in RockDev, gyms and search areas have their own kind controls, not development stages.
  * A shown place is never containerless (user, 2026-11-21: Praia da Califórnia's advanced boulders lost their started
  * sector, area and region; e7's ruling for every filter): every container above a shown place stays, whatever its own
  * stage or kind. A stage or kind control hides a container only when nothing under it is shown. */
 export function filterMapItems(items:readonly ExplorerItemV1[],appearance:Pick<MapAppearance,'hiddenKinds'|'hiddenStages'>):ExplorerItemV1[]{
-  const live=items.filter(liveOnMap);
+  const live=publicExplorerItems(items).filter(liveOnMap);
   if(!appearance.hiddenStages?.length&&!appearance.hiddenKinds?.length)return live;
   const passes=(item:ExplorerItemV1)=>!appearance.hiddenKinds?.includes(item.kind)&&
     (item.kind==='CLIMBING_FACILITY'||item.kind==='SEARCH_AREA'||!appearance.hiddenStages?.includes(mapStage(item)));
@@ -64,11 +64,16 @@ export function missingAncestorIds(items:readonly ExplorerItemV1[]):Set<string>{
 }
 export function withMatchedAncestors(items:readonly ExplorerItemV1[],context:readonly ExplorerItemV1[]):ExplorerItemV1[]{
   const missing=missingAncestorIds(items);
-  return missing.size?[...items,...context.filter(item=>missing.has(item.id)&&liveOnMap(item))]:[...items];
+  return publicExplorerItems(missing.size?[...items,...context.filter(item=>missing.has(item.id)&&liveOnMap(item))]:items);
 }
 /** The owner's marks of unverified readings on an item (core 2.6.0), for the shared list and record views; anything else is none. */
-export function explorerItemVerification(item:Pick<ExplorerItemV1,'details'>){return VerificationSchema.safeParse(item.details.verification).data;}
-export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.flatMap(item=>{
+export function explorerItemVerification(item:Pick<ExplorerItemV1,'details'|'view'>){return item.view?.record.verification??VerificationSchema.safeParse(item.details.verification).data;}
+export function explorerItemNameVerification(item:ExplorerItemV1){
+  const verification=explorerItemVerification(item);
+  return fieldVerification({verification},'name')??
+    (item.details.unverifiedName===true&&(!item.view?.record.name)?fieldVerification({verification},'printedLabel'):undefined);
+}
+export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return publicExplorerItems(items).flatMap(item=>{
   if(item.lifecycle==='ARCHIVED'||item.lifecycle==='BUSTED'&&item.kind!=='SEARCH_AREA'||(item.details.searchArea as {consumption?:{outcome?:string}}|undefined)?.consumption?.outcome==='SUCCEEDED')return [];
   if(!['REGION','AREA','SECTOR','BOULDER','CLIFF','SEARCH_AREA','CLIMBING_FACILITY'].includes(item.kind))return [];
   const point=item.geometry?.type==='Point'?{coordinates:item.geometry.coordinates as [number,number]}:null;
@@ -82,6 +87,6 @@ export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return items.fl
     // Obsolete (awaiting an update from its producer): drawn faded with a clock badge by the shared map, never hidden.
     obsolete:isObsolete(item.details.obsolete),
     // Its name is an unverified reading (core 2.6.0): the shared map labels it "<name> · Não verificado".
-    ...(item.details.unverifiedName===true?{unverifiedName:true}:{}),
+    nameVerification:explorerItemNameVerification(item),
     lifecycle:mapStage(item)}];
 });}
