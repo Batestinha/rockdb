@@ -28,6 +28,23 @@ describe('viewer climbing owner transport',()=>{
     expect(fetcher.mock.calls[0]![1]?.headers).toMatchObject({'x-topomare-climbing-credential':credential});
     expect(pool.query).not.toHaveBeenCalled();
   });
+  it('keeps visible marks and does not downgrade a missing, contradictory or hidden review projection',async()=>{
+    const time='2026-11-05T00:00:00.000Z',id=record.id;
+    const verification={unverified:[{field:'grade',reason:'DOUBTFUL',sourceIds:['fixture-guide'],since:time}]};
+    const marked=ClimbingRecordSchema.parse({...record,review:'MARKED_PENDING',verification});
+    const owner=new ClimbingExplorerIndex([{record:marked,updatedAt:time}],new Map(),'marked');
+    const page=owner.page({}),item=owner.item(id)!;
+    expect((await fixture(()=>page).service.page({})).items[0]?.details.verification).toEqual(verification);
+    for(const details of [{...item.details,verification:undefined},{...item.details,review:'ACCEPTED'},
+      {...item.details,verification:{unverified:[{...verification.unverified[0],reason:'SETTLED_UNREVIEWED'}]}},{...item.details,review:'PENDING'}]){
+      const unsafe={...item,details};
+      expect((await fixture(()=>({...page,items:[unsafe]})).service.page({})).items).toEqual([]);
+      const service=fixture(path=>path.endsWith('/evidence')?{id,revision:record.revision,facts:[]}:unsafe).service;
+      await expect(service.detail(id)).rejects.toMatchObject({statusCode:404,code:'climbing_unavailable'});
+    }
+    const service=fixture(()=>({revision:'marked',items:[{id,record:item}]})).service;
+    expect((await service.resolveVisibleDetails([id])).get(id)).toMatchObject({grade:null,gradeSystem:null});
+  });
   it('fails closed on owner failure instead of reading old application authority',async()=>{
     const {service,pool}=fixture(()=>({private:'database detail'}),503);
     await expect(service.page({})).rejects.toMatchObject({statusCode:503,code:'climbing_unavailable'});
