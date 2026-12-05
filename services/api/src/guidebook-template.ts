@@ -7,12 +7,12 @@ import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades';
 import {readFile} from 'node:fs/promises';
 import {PROJECT_GRADE_VALUE,gradeLower,isProjectGrade} from '@topomare/rockexplorer/climbing/grade-normalize';
-import {presentationForMedia,type TopoPresentation} from '@topomare/rockexplorer/model';
+import {documentaryPhotoForMedia,presentationForMedia,type TopoPresentation} from '@topomare/rockexplorer/model';
 import {CollectionIndex,collectionApproachRatings,directCharacteristics,fontGradeRank,type CollectionEditionManifest,type CollectionFilter,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {GuideMapPlan} from './guidebook-maps.js';
 export const escapeHtml=(v:unknown)=>String(v??'').replace(/[&<>"']/gu,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const object=(v:unknown):Record<string,any>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,any>:{};
-const dictionary:Record<string,string>={'Field guide':'Guia de campo','Unlocated':'Por localizar','Contents':'Índice','Overview':'Visão geral','Access':'Acesso','Parking':'Estacionamento','Approaches':'Aproximações','Boulders':'Blocos','Problems':'Escaladas','French grade':'Grau francês','Pitches':'Largos','Problem index':'Índice de problemas','Grade index':'Índice por grau','Credits':'Créditos','Reference photo — no verified topo':'Fotografia de referência — sem croqui verificado','No verified topo or reference photo available':'Sem croqui verificado ou fotografia de referência disponível','Not selected':'Não selecionado','Selected':'Selecionado','Recorded characteristics':'Características registadas','Tide dependent':'Dependente da maré','No direct tide dependency recorded':'Sem dependência direta da maré registada','Landing':'Queda','Highball':'Highball','Not recorded':'Não registado','Distance':'Distância','Steepness':'Inclinação','Safety':'Segurança','Matching approach':'Aproximação correspondente','Continued':'Continuação','Edition':'Edição','Page':'Página','Selection':'Seleção','All':'Todas','Any':'Qualquer','Not':'Não','Within':'Dentro de','Problem text':'Texto do problema','Source':'Fonte','Ancestor':'Antepassado','Font grade':'Grau Font','Present':'Presente','Absent':'Ausente','Restrictions':'Restrições','Coordinate map':'Mapa de coordenadas','North':'Norte','Unlocated problems':'Problemas sem localização','Ready topo':'Croqui verificado','Unavailable problem':'Problema indisponível','p.':'p.','Unnamed boulder':'Bloco sem nome','Other problems':'Outros problemas','Ungraded':'Sem grau','Map data':'Dados do mapa','Imagery was unavailable; vector map shown.':'Ortofotos indisponíveis; mostrado o mapa vetorial.'};
+const dictionary:Record<string,string>={'Field guide':'Guia de campo','Unlocated':'Por localizar','Contents':'Índice','Overview':'Visão geral','Access':'Acesso','Parking':'Estacionamento','Approaches':'Aproximações','Boulders':'Blocos','Problems':'Escaladas','French grade':'Grau francês','Pitches':'Largos','Problem index':'Índice de problemas','Grade index':'Índice por grau','Credits':'Créditos','Reference photo — no verified topo':'Fotografia de referência — sem croqui verificado','Documentary photo':'Fotografia documental','No verified topo or reference photo available':'Sem croqui verificado ou fotografia de referência disponível','Not selected':'Não selecionado','Selected':'Selecionado','Recorded characteristics':'Características registadas','Tide dependent':'Dependente da maré','No direct tide dependency recorded':'Sem dependência direta da maré registada','Landing':'Queda','Highball':'Highball','Not recorded':'Não registado','Distance':'Distância','Steepness':'Inclinação','Safety':'Segurança','Matching approach':'Aproximação correspondente','Continued':'Continuação','Edition':'Edição','Page':'Página','Selection':'Seleção','All':'Todas','Any':'Qualquer','Not':'Não','Within':'Dentro de','Problem text':'Texto do problema','Source':'Fonte','Ancestor':'Antepassado','Font grade':'Grau Font','Present':'Presente','Absent':'Ausente','Restrictions':'Restrições','Coordinate map':'Mapa de coordenadas','North':'Norte','Unlocated problems':'Problemas sem localização','Ready topo':'Croqui verificado','Unavailable problem':'Problema indisponível','p.':'p.','Unnamed boulder':'Bloco sem nome','Other problems':'Outros problemas','Ungraded':'Sem grau','Map data':'Dados do mapa','Imagery was unavailable; vector map shown.':'Ortofotos indisponíveis; mostrado o mapa vetorial.'};
 export const guideLabel=(language:'en'|'pt',s:string)=>language==='pt'?dictionary[s]??s:s;
 const tagNames:Record<string,string>={LANDING:'Landing',HIGHBALL:'Highball',TIDE_DEPENDENT:'Tide dependent',APPROACH_SAFETY:'Safety',APPROACH_STEEPNESS:'Steepness'};
 export function describeCollectionFilter(f:CollectionFilter,language:'en'|'pt',index?:CollectionIndex):string{
@@ -33,7 +33,7 @@ export function describeCollectionFilter(f:CollectionFilter,language:'en'|'pt',i
 }
 export function verifiedGuideTopo(item:ExplorerItemV1,media:ExplorerItemV1['media'][number],problems:ExplorerItemV1[]):TopoPresentation|undefined{
  // A guide's drawn topo (core 2.7.1) has no drawn routes of its own: it is never a verified guide topo.
- if(media.status!=='READY'||media.kind==='GUIDE_DRAWING')return;const presentation=presentationForMedia({...media,kind:media.kind},object(item.details.topoPresentations)[media.id]);if(!presentation||!presentation.routes.length)return;
+ if(media.status!=='READY'||media.kind==='GUIDE_DRAWING'||documentaryPhotoForMedia(item,media))return;const presentation=presentationForMedia({...media,kind:media.kind},object(item.details.topoPresentations)[media.id]);if(!presentation||!presentation.routes.length)return;
  const bySubject=new Map(problems.map(p=>[p.subjectId,p]));
  // Numbers are meaningful only inside this exact document, rendered revision and hash.
  if(presentation.routes.some(route=>{const problem=bySubject.get(route.problemId);
@@ -108,7 +108,7 @@ export const guideMapMediaKey=(key:string)=>'map-'+Buffer.from(key).toString('ba
 /** The same accepted photo/line association used by the shared detail view. */
 export function guideClimbDrawings(climb:ExplorerItemV1){
  const parsed=ClimbDetailsSchema.safeParse(climb.details.climb);if(!parsed.success)return [];
- return climb.media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256).flatMap(photo=>{
+ return climb.media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256&&!documentaryPhotoForMedia(climb,m)).flatMap(photo=>{
   const original=('preparation' in photo?photo.preparation?.originalSha256:undefined)??
     ('imageView' in photo?photo.imageView?.originalSha256:undefined)??photo.sha256??undefined;
   const drawings=pendingLinesForPhoto(climbPendingLines(parsed.data),original).length?[]:
@@ -161,8 +161,16 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
    parts.push(`<div class="block access-row keep" id="${anchor(r.id)}"><span class="badge route">→</span><div><b>${e(r.name||t('Approaches'))}${marked(r,'name')}</b>${facts.length?`<br><span class="facts">${e(facts.join(' · '))}</span>`:''}</div></div>`,r.description?text(r.description,owner.name,'indent')+marked(r,'description'):'');}
   return parts.join('');};
  const problemHead=(p:ExplorerItemV1,b:ExplorerItemV1,number:string,picked:boolean)=>`<div class="block heading problem ${picked?'':'unselected'}" data-section="${e(placeName(b))}"><span class="badge num">${e(number)}</span><div class="problem-title"><h3 id="${picked?anchor(p.id):''}">${e(p.name)}${marked(p,'name')}${gradeOf(p)?` <span class="grade">${e(gradeOf(p))}</span>${marked(p,'grade')}`:''}</h3>${picked?traits(p,b):`<p class="traits">${t('Not selected')}</p>`}</div></div>`;
+ // Captioned documentary source photos are independently displayed with their original credit;
+ // they are never a verified topo, reference photo of the containing rock, or route ink.
+ const documentaryPhotos=(p:ExplorerItemV1,section:string)=>{
+  const shown=new Set<string>();
+  return p.media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256&&media.has(m.sha256)&&Boolean(documentaryPhotoForMedia(p,m)))
+   .filter(m=>{if(shown.has(m.id))return false;shown.add(m.id);return true;})
+   .map(m=>`<figure class="block topo documentary keep" data-section="${e(section)}"><img src="${image(m.sha256!)}" alt="${e(p.name+' · '+t('Documentary photo'))}"/><figcaption class="small">${e(t('Documentary photo'))} · ${e(m.attribution)}</figcaption></figure>`).join('');
+ };
  const problemBlock=(p:ExplorerItemV1,b:ExplorerItemV1,number:string)=>{const ids=routes.get(p.id)??[];return problemHead(p,b,number,true)+guidePendingLines(p,language)+
- (p.parentId===b.id?marked(p,'climb','rockId'):'')+(p.description?text(p.description,placeName(b),'indent')+marked(p,'description'):'')+ropedGuide(p,items,language)+(ids.length>1?`<p class="block indent small">${t('Matching approach')}: ${ids.map(id=>{const r=byId.get(id);return r?`<a href="#${anchor(id)}">${e(r.name||t('Approaches'))}</a>`:'';}).join(' · ')}</p>`:'');};
+ (p.parentId===b.id?marked(p,'climb','rockId'):'')+(p.description?text(p.description,placeName(b),'indent')+marked(p,'description'):'')+ropedGuide(p,items,language)+documentaryPhotos(p,placeName(b))+(ids.length>1?`<p class="block indent small">${t('Matching approach')}: ${ids.map(id=>{const r=byId.get(id);return r?`<a href="#${anchor(id)}">${e(r.name||t('Approaches'))}</a>`:'';}).join(' · ')}</p>`:'');};
  const renderBoulder=(b:ExplorerItemV1)=>{done.add(b.id);const problems=items.filter(i=>['PROBLEM','ROUTE','PITCH'].includes(i.kind)&&i.parentId===b.id),chosen=problems.filter(i=>selectedIds.has(i.id)),shown=new Set<string>();
   const coords=unnamedPlace(b.name)?pointOf(b):null;let html=`<div class="block heading boulder" data-section="${e(placeName(b))}"><h2 id="${anchor(b.id)}">${e(placeName(b))}${marked(b,'name')}${coords?` <span class="coord">${coords[1].toFixed(5)}, ${coords[0].toFixed(5)}</span>`:''}</h2>${traits(b)}</div>`+text(b.description,placeName(b))+marked(b,'description');
   const verified=b.media.flatMap(m=>{const p=verifiedGuideTopo(b,m,problems);return p&&m.sha256&&media.has(m.sha256)?[{m,p}]:[];});
@@ -178,7 +186,7 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
     for(const [i,{climb}] of lines.entries())if(!shown.has(climb.id)){shown.add(climb.id);html+=problemBlock(climb,b,String(i+1));}
    }
   }
-  else {const photo=b.media.find(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256&&media.has(m.sha256));html+=photo?`<figure class="block topo keep" data-section="${e(placeName(b))}"><img src="${image(photo.sha256!)}" alt="${accessiblePlace(b)}"/><figcaption class="small">${t('Reference photo — no verified topo')}</figcaption></figure>`:`<p class="block small">${t('No verified topo or reference photo available')}</p>`;}
+  else {const photo=b.media.find(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256&&media.has(m.sha256)&&!documentaryPhotoForMedia(b,m));html+=photo?`<figure class="block topo keep" data-section="${e(placeName(b))}"><img src="${image(photo.sha256!)}" alt="${accessiblePlace(b)}"/><figcaption class="small">${t('Reference photo — no verified topo')}</figcaption></figure>`:`<p class="block small">${t('No verified topo or reference photo available')}</p>`;}
   for(const p of chosen.filter(i=>!shown.has(i.id)).sort((x,y)=>Number(x.details.number??Infinity)-Number(y.details.number??Infinity)||x.name.localeCompare(y.name)))html+=problemBlock(p,b,String(p.details.number??'·'));
   return html;};
  for(const sector of sectors){const own=boulders.filter(b=>index.ancestors(b).some(a=>a.id===sector.id));
@@ -189,9 +197,9 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
   const unlocated=selected.filter(p=>p.parentId===sector.id&&!pointOf(p)).sort((a,b)=>a.name.localeCompare(b.name));
   if(unlocated.length){blocks.push(`<div class="block heading unlocated" data-section="${e(sector.name)}"><h2>${e(t('Unlocated'))}</h2></div>`);
    for(const p of unlocated){done.add(p.id);blocks.push(`<div class="block heading problem" data-section="${e(sector.name)}"><div class="problem-title"><h3 id="${anchor(p.id)}">${label(p)}</h3></div>${traits(p)}</div>`,
-    text(p.description,sector.name,'indent')+marked(p,'description'),guidePendingLines(p,language),ropedGuide(p,items,language));}}}
+    text(p.description,sector.name,'indent')+marked(p,'description'),guidePendingLines(p,language),ropedGuide(p,items,language),documentaryPhotos(p,sector.name));}}}
  for(const b of boulders)if(!done.has(b.id))blocks.push(access(b),renderBoulder(b));
- for(const p of selected.filter(p=>!done.has(p.id)&&!index.ancestors(p).some(a=>done.has(a.id))))blocks.push(`<div class="block heading" data-section="${e(p.name)}"><h2 id="${anchor(p.id)}">${label(p)}</h2>${traits(p)}</div>`,text(p.description,p.name)+marked(p,'description'),guidePendingLines(p,language),ropedGuide(p,items,language));
+ for(const p of selected.filter(p=>!done.has(p.id)&&!index.ancestors(p).some(a=>done.has(a.id))))blocks.push(`<div class="block heading" data-section="${e(p.name)}"><h2 id="${anchor(p.id)}">${label(p)}</h2>${traits(p)}</div>`,text(p.description,p.name)+marked(p,'description'),guidePendingLines(p,language),ropedGuide(p,items,language),documentaryPhotos(p,p.name));
  blocks.push(`<div class="block heading" data-page-start="true" data-section="${e(t('Problem index'))}"><h1 id="problem-index">${t('Problem index')}</h1></div>`);
  for(const p of [...selected].sort((a,b)=>a.name.localeCompare(b.name)||owner(a).localeCompare(owner(b))))blocks.push(`<p class="block toc">${indexLink(p)}</p>`);
  blocks.push(`<div class="block heading" data-page-start="true" data-section="${e(t('Grade index'))}"><h1 id="grade-index">${t('Grade index')}</h1></div>`);

@@ -26,6 +26,29 @@ describe('frozen guidebook presentation',()=>{
   expect(guideClimbDrawings(climb)).toHaveLength(1);
   expect(guideClimbDrawings({...climb,media:[{...photo,sha256:'0'.repeat(64)}]})).toEqual([]);
  });
+
+ it('prints an attributed selected documentary photo separately without granting it topo or line authority',async()=>{
+  const doc={...media,id:randomUUID(),kind:'PHOTO' as const,sha256:'e'.repeat(64),revisionId:null,mimeType:'image/jpeg' as const,
+    attribution:'Credit <authored>',documentaryPhoto:{sourceId:randomUUID(),sourceDocumentId:randomUUID(),sourceSubjectId:randomUUID(),
+      evidenceId:randomUUID(),evidenceSha256:'c'.repeat(64),originalSha256:'d'.repeat(64)}};
+  const details={schemaVersion:1,ownership:'ROCK',sectorId:sector.id,areaId:null,regionId:null,rockId:boulder.id,routeId:null,omissions:[],
+    drawings:[{photoId:doc.id,photoSha256:doc.sha256,points:[{x:.1,y:.8},{x:.6,y:.2}]}]};
+  const climb={...p1,media:[doc],details:{...p1.details,climb:details}};
+  expect(guideClimbDrawings(climb)).toEqual([]);
+  expect(verifiedGuideTopo(climb,doc,[p1,p2])).toBeUndefined();
+  const items=[region,sector,boulder,climb,p2],definition={schemaVersion:1 as const,contract:'rockdb.collection.v1' as const,
+    name:'Photo fixture',places:[region.id],filter:{type:'ALL' as const,children:[]}},index=new CollectionIndex(items),selection=index.evaluate(definition);
+  const manifest:CollectionEditionManifest={schemaVersion:1,contract:'rockdb.collection-edition.v1',id:randomUUID(),
+    definition,createdAt:now,revision:'a'.repeat(64),chunks:[],itemCount:items.length,problemCount:selection.problemCount,matches:selection.matches,
+    coverageParts:collectionCoverage(index,[region.id]),media:[],byteSize:0};
+  const html=await guidebookHtml(manifest,items,new Map([[doc.sha256,{bytes:Buffer.from('fixture'),type:'image/jpeg'}]]),'A5','en');
+  expect(html).toContain('class="block topo documentary keep"');
+  expect(html).toContain('Documentary photo · Credit &lt;authored&gt;');
+  expect(html).toContain('alt="Selected 7A · Documentary photo"');
+  expect(html).not.toContain('class="prepared-topo"');
+  const missing=await guidebookHtml(manifest,items,new Map(),'A5','en');
+  expect(missing).not.toContain('class="block topo documentary keep"');
+ });
  it('escapes recorded content without translating it',()=>expect(escapeHtml('<img src=x onerror="x">')).toBe('&lt;img src=x onerror=&quot;x&quot;&gt;'));
  it('labels unselected topo lines, uses the shared filter count, and generates A4/A5 from one edition',async()=>{
   const bytes=await readFile(new URL('./fixtures/source-evidence.png',import.meta.url));media.byteSize=bytes.length;media.sha256=createHash('sha256').update(bytes).digest('hex');(boulder.details.topoPresentations as any)[media.id].sha256=media.sha256;

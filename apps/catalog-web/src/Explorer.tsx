@@ -11,6 +11,7 @@ import {getPreferences} from './workspace-preferences.js';
 import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
 import {recordDisplayName} from '@topomare/rockexplorer/climbing/approach-name';
+import {documentaryPhotoForMedia} from '@topomare/rockexplorer/model';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
 import {sourceAssessmentPending,climbLinePendingReason,explorerTranslator,useRecordSection,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
@@ -54,6 +55,8 @@ export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerIt
   // The owner's marks of unverified readings (core 2.6.0): the shared list tags the row's name and grade.
   const verification=explorerItemVerification(item);
   const linePendingReason=climbLinePendingReason(item.view?.record.climb??item.details.climb);
+  const documentary=item.media.some(m=>Boolean(documentaryPhotoForMedia(item,m)));
+  const hasTopo=item.media.some(m=>m.kind==='TOPO');
   return {id:item.id,parentId:places?places.at(-1)?.id??item.parentId:item.parentId,name:item.name,kind:item.kind,
     ...(verification?{verification}:{}),linePendingReason,sourceAssessments,
     review:typeof item.details.review==='string'?item.details.review:item.view?.record.review,
@@ -61,7 +64,8 @@ export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerIt
     path:places?[...places,{id:item.id,name:item.name,kind:item.kind}]:path,
     updatedAt:item.updatedAt,grade:typeof item.details.grade==='string'?item.details.grade:typeof item.details.gradeValue==='string'?item.details.gradeValue:null,
     mapTargetId:fieldVerification({verification},'climb','rockId')||sourceAssessments.length||(!isClimb(item)&&item.geometry)?item.id:null,
-    mediaTargetId:item.media.some(m=>m.kind==='TOPO'||Boolean(linePendingReason)&&m.kind==='PHOTO'&&(!('publication' in m)||!m.publication))?item.id:null,
+    mediaTargetId:documentary||item.media.some(m=>m.kind==='TOPO'||Boolean(linePendingReason)&&m.kind==='PHOTO'&&(!('publication' in m)||!m.publication))?item.id:null,
+    ...(documentary?{mediaLabel:hasTopo?'View photos and topos':'View documentary photo'}:{}),
     hasChildren:isClimb(item)?false:item.hasChildren??!['PARKING','APPROACH'].includes(item.kind),matched:true,
     badges:[...placeCredits(item).map(({label})=>({label})),...(!isClimb(item)?[{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):item.kind==='CLIMBING_FACILITY'?t(facilityStatusLabels[FacilityDetailsSchema.safeParse(item.details.facility).data?.status??'UNKNOWN']):stageLabel(item)}]:[])]};
 }

@@ -250,3 +250,17 @@ This private qualification requires the matching immutable new Rockexplorer
 reader package. Ship the shared reader and both apps before enabling the
 owner and producer gates; no application-side completion or publication
 decision is introduced.
+
+### Documentary source photographs (shared reader 2.15.3)
+An exact documentary citation accompanies each published documentary photo in
+both the short item and the full view. Old saved views can identify it by the
+same asset identity and SHA in their full media record; absent this evidence
+legacy photographs remain unchanged. The list opens documentary photos by
+their own name, not as a computed topo. Shared details show the original
+attribution and a documentary label, not route or cleanup status.
+A saved collection retains these identities and bytes; its guidebook shows a
+selected climb's documentary photos as attributed photographs, without line
+geometry and without using them in the containing rock's reference-photo
+fallback. Map geometry and source line-pending states are unchanged.
+Upgrade this strict reader before enabling the new owner short DTO and writer;
+old package rollback additionally requires stopping the new short projection.
