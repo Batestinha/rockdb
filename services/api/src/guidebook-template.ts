@@ -1,6 +1,6 @@
 import {climbPendingLines,pendingLinesForPhoto} from '@topomare/rockexplorer/climbing/line-presentation';
 import type {MarkableField} from '@topomare/rockexplorer/climbing/unverified';
-import {guideMark,guidePendingLines} from './guide-readings.js';
+import {guideMark,guideMarkReason,guidePendingLines} from './guide-readings.js';
 import {ropedGuide} from './roped-guide.js';
 import {ClimbDetailsSchema} from '@topomare/rockexplorer/climbing/climb-details';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
@@ -61,7 +61,7 @@ export function guideGradeRank(value:unknown):number{
 export const unnamedPlace=(name:string)=>/^\S+ -?\d+\.\d+, ?-?\d+\.\d+$/u.test(name.trim());
 const problemToken=/\[\[problem:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]/giu;
 function coordinate(item:ExplorerItemV1){const g=object(item.geometry);return g.type==='Point'&&Array.isArray(g.coordinates)?g.coordinates as number[]:null;}
-export function guideMap(items:ExplorerItemV1[],caption:string):string{
+export function guideMap(items:ExplorerItemV1[],caption:string,language:'en'|'pt'='en'):string{
  const located=items.flatMap(i=>{const p=coordinate(i);return p&&Number.isFinite(p[0])&&Number.isFinite(p[1])?[{i,p}]:[];});if(!located.length)return '';
  if(located.length>40)return Array.from({length:Math.ceil(located.length/40)},(_,i)=>guideMap([...located.slice(i*40,(i+1)*40).map(p=>p.i),...items.filter(p=>p.kind==='APPROACH')],caption+' · '+(i+1))).join('');
  const west=Math.min(...located.map(n=>n.p[0]!)),east=Math.max(...located.map(n=>n.p[0]!)),south=Math.min(...located.map(n=>n.p[1]!)),north=Math.max(...located.map(n=>n.p[1]!)),mid=(north+south)/2;
@@ -69,7 +69,7 @@ export function guideMap(items:ExplorerItemV1[],caption:string):string{
  const paths=items.filter(i=>i.kind==='APPROACH').flatMap(i=>{const g=object(i.geometry),lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];return Array.isArray(lines)?lines.map(line=>Array.isArray(line)?`<polyline fill="none" stroke="#38493e" stroke-width="1.5" stroke-dasharray="5 2" points="${line.filter(p=>Array.isArray(p)&&p.length>=2).map(p=>`${x(Number(p[0])).toFixed(2)},${y(Number(p[1])).toFixed(2)}`).join(' ')}"/>`:''):[];}).join('');
  let number=0;const keys=new Map(located.filter(({i})=>i.kind==='PARKING'||!unnamedPlace(i.name)).map(({i})=>[i,i.kind==='PARKING'?'P':String(++number)] as const));
  const metresPerPixel=111320/scale,bar=10**Math.floor(Math.log10(150*metresPerPixel)),barPixels=bar/metresPerPixel;
- return `<figure class="map block keep"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 350" role="img" aria-label="${escapeHtml(caption)}"><rect x="1" y="1" width="598" height="348" fill="white" stroke="#b1b7b1"/>${paths}${located.map(({i,p})=>{const key=keys.get(i);return key?`<circle cx="${x(p[0]!)}" cy="${y(p[1]!)}" r="7" fill="white" stroke="#182e20"/><text x="${x(p[0]!)}" y="${y(p[1]!)+3}" text-anchor="middle" font-size="9">${key}</text>`:`<circle cx="${x(p[0]!)}" cy="${y(p[1]!)}" r="2.5" fill="#182e20"/>`;}).join('')}<path d="M560 45V15l-5 9m5-9 5 9" fill="none" stroke="black"/><text x="551" y="59" font-size="11">N</text><path d="M25 327h${barPixels.toFixed(1)}" stroke="black" stroke-width="2"/><text x="25" y="321" font-size="10">${bar>=1000?bar/1000+' km':bar+' m'}</text><text x="590" y="338" text-anchor="end" font-size="9">WGS84 · ${mid.toFixed(4)}°, ${((west+east)/2).toFixed(4)}°</text></svg><figcaption>${escapeHtml(caption)}${keys.size?' · '+[...keys].map(([i,key])=>`${key} ${escapeHtml(i.name)}`).join(' · '):''}</figcaption></figure>`;
+ return `<figure class="map block keep"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 350" role="img" aria-label="${escapeHtml(caption)}"><rect x="1" y="1" width="598" height="348" fill="white" stroke="#b1b7b1"/>${paths}${located.map(({i,p})=>{const key=keys.get(i);return key?`<circle cx="${x(p[0]!)}" cy="${y(p[1]!)}" r="7" fill="white" stroke="#182e20"/><text x="${x(p[0]!)}" y="${y(p[1]!)+3}" text-anchor="middle" font-size="9">${key}</text>`:`<circle cx="${x(p[0]!)}" cy="${y(p[1]!)}" r="2.5" fill="#182e20"/>`;}).join('')}<path d="M560 45V15l-5 9m5-9 5 9" fill="none" stroke="black"/><text x="551" y="59" font-size="11">N</text><path d="M25 327h${barPixels.toFixed(1)}" stroke="black" stroke-width="2"/><text x="25" y="321" font-size="10">${bar>=1000?bar/1000+' km':bar+' m'}</text><text x="590" y="338" text-anchor="end" font-size="9">WGS84 · ${mid.toFixed(4)}°, ${((west+east)/2).toFixed(4)}°</text></svg><figcaption>${escapeHtml(caption)}${keys.size?' · '+[...keys].map(([i,key])=>`${key} ${escapeHtml(i.name)}${guideMark(i,'name',language)}`).join(' · '):''}</figcaption></figure>`;
 }
 /** Photos are served to the renderer by request routing, not inlined as data URIs, so a guidebook's
  * HTML stays small however many photos it holds. */
@@ -122,23 +122,24 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
  const gradeOf=(i:ExplorerItemV1)=>{const g=i.details.gradeValue??i.details.grade;return typeof g==='string'&&g!=='?'?g:'';};
  const placeName=(i:ExplorerItemV1)=>i.kind==='BOULDER'&&unnamedPlace(i.name)?t('Unnamed boulder'):i.name;
  const marked=(i:ExplorerItemV1,field:MarkableField,key?:string)=>guideMark(i,field,language,key);
+ const accessiblePlace=(i:ExplorerItemV1)=>e([placeName(i),guideMarkReason(i,'name',language)].filter(Boolean).join(' · '));
  const label=(i:ExplorerItemV1)=>`${e(placeName(i))}${marked(i,'name')}${['PROBLEM','ROUTE','PITCH'].includes(i.kind)&&gradeOf(i)?' · '+e(gradeOf(i))+marked(i,'grade'):''}`;
  const link=(i:ExplorerItemV1)=>`<a href="#${anchor(i.id)}">${label(i)}</a><span class="page-ref" data-target="${anchor(i.id)}"></span>`;
  const mention=(s:string)=>s.replace(problemToken,(_,id:string)=>{const target=items.find(i=>i.kind==='PROBLEM'&&(i.sourceId.toLowerCase()===id.toLowerCase()||i.subjectId.toLowerCase()===id.toLowerCase()||i.id.toLowerCase().endsWith(id.toLowerCase())));
   return target?`\u0000${target.id}\u0001`:t('Unavailable problem');});
- const text=(s:string,section:string,extra='')=>mention(s).split(/\n\s*\n/u).filter(Boolean).map(p=>`<div class="block prose ${extra}" data-section="${e(section)}"><p>${e(p).replace(/\n/gu,'<br>').replace(/\u0000([^\u0001]+)\u0001/gu,(_,id:string)=>{const target=byId.get(id)!;return selectedIds.has(id)?`<a href="#${anchor(id)}">${e(target.name)}</a> (${t('p.')} <span class="page-ref" data-target="${anchor(id)}"></span>)`:e(target.name);})}</p></div>`).join('');
+ const text=(s:string,section:string,extra='')=>mention(s).split(/\n\s*\n/u).filter(Boolean).map(p=>`<div class="block prose ${extra}" data-section="${e(section)}"><p>${e(p).replace(/\n/gu,'<br>').replace(/\u0000([^\u0001]+)\u0001/gu,(_,id:string)=>{const target=byId.get(id)!;return selectedIds.has(id)?`<a href="#${anchor(id)}">${e(target.name)}${marked(target,'name')}</a> (${t('p.')} <span class="page-ref" data-target="${anchor(id)}"></span>)`:e(target.name)+marked(target,'name');})}</p></div>`).join('');
  const owner=(p:ExplorerItemV1)=>{const parent=p.parentId?byId.get(p.parentId):undefined;return parent?placeName(parent):'';};
- const indexLink=(p:ExplorerItemV1)=>`<a href="#${anchor(p.id)}">${label(p)}${owner(p)?` <span class="owner">— ${e(owner(p))}</span>`:''}</a><span class="page-ref" data-target="${anchor(p.id)}"></span>`;
+ const indexLink=(p:ExplorerItemV1)=>{const container=p.parentId?byId.get(p.parentId):undefined;return `<a href="#${anchor(p.id)}">${label(p)}${owner(p)?` <span class="owner">— ${e(owner(p))}${container?marked(container,'name'):''}${marked(p,'climb','rockId')}</span>`:''}</a><span class="page-ref" data-target="${anchor(p.id)}"></span>`;};
  const tide=(i:ExplorerItemV1)=>directCharacteristics(i).has('TIDE_DEPENDENT');
  /** Recorded traits only: absent facts stay silent, and a problem states the tide only when it differs from its boulder. */
  const traits=(i:ExplorerItemV1,parent?:ExplorerItemV1)=>{const tags=directCharacteristics(i),parts=[...tags].filter(([key])=>key!=='TIDE_DEPENDENT').map(([key,v])=>`${e(t(tagNames[key]??key.replaceAll('_',' ')))}${typeof v.stars==='number'?' '+e('★'.repeat(v.stars)):''}${typeof v.heightMetres==='number'?' '+v.heightMetres+' m':''}${marked(i,'characteristics',key)}`);
   if(tags.has('TIDE_DEPENDENT')&&(!parent||!tide(parent)))parts.unshift(`<span class="tide">${e(t('Tide dependent'))}</span>${marked(i,'characteristics','TIDE_DEPENDENT')}`);if(parent&&tide(parent)&&!tags.has('TIDE_DEPENDENT'))parts.unshift(e(t('No direct tide dependency recorded')));return parts.length?`<p class="traits">${parts.join(' · ')}</p>`:'';};
  const image=(hash:string)=>media.has(hash)?GUIDEBOOK_MEDIA_ORIGIN+hash:'';
  const originals=(place:ExplorerItemV1)=>place.media.filter(m=>m.kind==='SOURCE_MAP'&&m.status==='READY'&&m.sha256&&media.has(m.sha256)).map(m=>
-  `<figure class="block topo keep" data-section="${e(place.name)}"><img src="${image(m.sha256!)}" alt="${e(place.name)}"/><figcaption class="small">${e(m.attribution)}</figcaption></figure>`).join('');
+  `<figure class="block topo keep" data-section="${e(place.name)}"><img src="${image(m.sha256!)}" alt="${accessiblePlace(place)}"/><figcaption class="small">${e(m.attribution)}</figcaption></figure>`).join('');
  const planFor=(key:string)=>maps.plans?.find(p=>p.key===key);
  /** The drawn map, or the coordinate map when this one could not be drawn. */
- const mapBlock=(key:string,shown:ExplorerItemV1[],caption:string,fallback:ExplorerItemV1[])=>{const mediaKey=guideMapMediaKey(key);if(!planFor(key)||!media.has(mediaKey))return guideMap(fallback,caption);
+ const mapBlock=(key:string,shown:ExplorerItemV1[],caption:string,fallback:ExplorerItemV1[])=>{const mediaKey=guideMapMediaKey(key);if(!planFor(key)||!media.has(mediaKey))return guideMap(fallback,caption,language);
   let number=0;const keyed=shown.filter(i=>pointOf(i)&&!unnamedPlace(i.name)).map(i=>`<li><b>${++number}</b><a href="#${anchor(i.id)}">${e(i.name)}${marked(i,'name')}</a><span class="page-ref" data-target="${anchor(i.id)}"></span></li>`).join('');
   const note=maps.notes?.get(key)?.fellBackToVector?`<p class="small">${e(t('Imagery was unavailable; vector map shown.'))}</p>`:'';
   return `<figure class="block map keep"><img src="${GUIDEBOOK_MEDIA_ORIGIN+mediaKey}" alt="${e(caption)}"/>${keyed?`<ol class="map-key">${keyed}</ol>`:''}${note}</figure>`;};
@@ -167,17 +168,17 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
   const verified=b.media.flatMap(m=>{const p=verifiedGuideTopo(b,m,problems);return p&&m.sha256&&media.has(m.sha256)?[{m,p}]:[];});
   const prepared=chosen.flatMap(climb=>guideClimbDrawings(climb).filter(p=>media.has(p.photo.sha256!)).map(p=>({...p,climb})));
   if(verified.length)for(const {m,p} of verified){const external=/^Rockdev\b/u.test(m.attribution)?'':m.attribution,unlabelled=p.routes.some(r=>!r.labelDrawn);
-   html+=`<figure class="block topo keep" data-section="${e(placeName(b))}"><img src="${image(m.sha256!)}" alt="${e(placeName(b))}"/>${external?`<figcaption class="small">${e(external)}</figcaption>`:''}</figure>`;
+   html+=`<figure class="block topo keep" data-section="${e(placeName(b))}"><img src="${image(m.sha256!)}" alt="${accessiblePlace(b)}"/>${external?`<figcaption class="small">${e(external)}</figcaption>`:''}</figure>`;
    for(const route of p.routes){const problem=problems.find(i=>i.subjectId===route.problemId)!;shown.add(problem.id);const number=`${route.number}${route.labelDrawn?'':'*'}`;html+=selectedIds.has(problem.id)?problemBlock(problem,b,number):problemHead(problem,b,number,false);}
    if(unlabelled)html+=`<p class="block small">* ${language==='pt'?'Número na legenda; sem etiqueta desenhada na imagem.':'Legend number; no number label drawn in the image.'}</p>`;}
   else if(prepared.length){
    const hashes=[...new Set(prepared.map(p=>p.photo.sha256!))];
    for(const hash of hashes){const lines=prepared.filter(p=>p.photo.sha256===hash);
-    html+=`<figure class="block topo keep" data-section="${e(placeName(b))}"><div class="prepared-topo"><img src="${image(hash)}" alt="${e(placeName(b))}"/><svg viewBox="0 0 1 1" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" aria-label="Topo">${lines.flatMap(({drawings},i)=>drawings.map(d=>`<polyline points="${d.points.map(p=>`${p.x},${p.y}`).join(' ')}" fill="none" stroke="#ffd700" stroke-width=".004"/><text x="${d.points[0]!.x}" y="${d.points[0]!.y}" fill="#ffd700" stroke="#17201b" stroke-width=".001" font-size=".025">${i+1}</text>`)).join('')}</svg></div><figcaption class="small">${e(lines[0]!.photo.attribution)}</figcaption></figure>`;
+    html+=`<figure class="block topo keep" data-section="${e(placeName(b))}"><div class="prepared-topo"><img src="${image(hash)}" alt="${accessiblePlace(b)}"/><svg viewBox="0 0 1 1" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" aria-label="Topo">${lines.flatMap(({drawings},i)=>drawings.map(d=>`<polyline points="${d.points.map(p=>`${p.x},${p.y}`).join(' ')}" fill="none" stroke="#ffd700" stroke-width=".004"/><text x="${d.points[0]!.x}" y="${d.points[0]!.y}" fill="#ffd700" stroke="#17201b" stroke-width=".001" font-size=".025">${i+1}</text>`)).join('')}</svg></div><figcaption class="small">${e(lines[0]!.photo.attribution)}</figcaption></figure>`;
     for(const [i,{climb}] of lines.entries())if(!shown.has(climb.id)){shown.add(climb.id);html+=problemBlock(climb,b,String(i+1));}
    }
   }
-  else {const photo=b.media.find(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256&&media.has(m.sha256));html+=photo?`<figure class="block topo keep" data-section="${e(placeName(b))}"><img src="${image(photo.sha256!)}" alt="${e(placeName(b))}"/><figcaption class="small">${t('Reference photo — no verified topo')}</figcaption></figure>`:`<p class="block small">${t('No verified topo or reference photo available')}</p>`;}
+  else {const photo=b.media.find(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256&&media.has(m.sha256));html+=photo?`<figure class="block topo keep" data-section="${e(placeName(b))}"><img src="${image(photo.sha256!)}" alt="${accessiblePlace(b)}"/><figcaption class="small">${t('Reference photo — no verified topo')}</figcaption></figure>`:`<p class="block small">${t('No verified topo or reference photo available')}</p>`;}
   for(const p of chosen.filter(i=>!shown.has(i.id)).sort((x,y)=>Number(x.details.number??Infinity)-Number(y.details.number??Infinity)||x.name.localeCompare(y.name)))html+=problemBlock(p,b,String(p.details.number??'·'));
   return html;};
  for(const sector of sectors){const own=boulders.filter(b=>index.ancestors(b).some(a=>a.id===sector.id));
@@ -190,7 +191,7 @@ export async function guidebookHtml(manifest:CollectionEditionManifest,items:Exp
    for(const p of unlocated){done.add(p.id);blocks.push(`<div class="block heading problem" data-section="${e(sector.name)}"><div class="problem-title"><h3 id="${anchor(p.id)}">${label(p)}</h3></div>${traits(p)}</div>`,
     text(p.description,sector.name,'indent')+marked(p,'description'),guidePendingLines(p,language),ropedGuide(p,items,language));}}}
  for(const b of boulders)if(!done.has(b.id))blocks.push(access(b),renderBoulder(b));
- for(const p of selected.filter(p=>!done.has(p.id)&&!index.ancestors(p).some(a=>done.has(a.id))))blocks.push(`<div class="block heading" data-section="${e(p.name)}"><h2 id="${anchor(p.id)}">${label(p)}</h2>${traits(p)}</div>`,text(p.description,p.name),ropedGuide(p,items,language));
+ for(const p of selected.filter(p=>!done.has(p.id)&&!index.ancestors(p).some(a=>done.has(a.id))))blocks.push(`<div class="block heading" data-section="${e(p.name)}"><h2 id="${anchor(p.id)}">${label(p)}</h2>${traits(p)}</div>`,text(p.description,p.name)+marked(p,'description'),guidePendingLines(p,language),ropedGuide(p,items,language));
  blocks.push(`<div class="block heading" data-page-start="true" data-section="${e(t('Problem index'))}"><h1 id="problem-index">${t('Problem index')}</h1></div>`);
  for(const p of [...selected].sort((a,b)=>a.name.localeCompare(b.name)||owner(a).localeCompare(owner(b))))blocks.push(`<p class="block toc">${indexLink(p)}</p>`);
  blocks.push(`<div class="block heading" data-page-start="true" data-section="${e(t('Grade index'))}"><h1 id="grade-index">${t('Grade index')}</h1></div>`);
