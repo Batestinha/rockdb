@@ -26,6 +26,16 @@ describe('unverified readings on RockDB (core 2.6.0)',()=>{
     expect(publicExplorerItem(item('unbound','ROUTE',{review:'MARKED_PENDING'}))).toBe(false);
     expect(publicExplorerItems([marked,hidden,child])).toEqual([marked]);
   });
+  it('requires the marked physical relation to name the same actual cliff and parent',()=>{
+    const parent={id:'cliff',name:'Existing marked relation target',kind:'CLIFF'};
+    const route={...item('route','ROUTE',{review:'MARKED_PENDING',climb:{rockId:parent.id},verification:{unverified:[
+      {field:'climb',key:'rockId',reason:'DOUBTFUL',sourceIds:[source],since:'2026-11-20T13:00:00Z',evidenceIds:['lineage-row']}]}}),
+      parentId:parent.id,path:[parent],geometry:null};
+    expect(publicExplorerItem(route)).toBe(true);
+    expect(publicExplorerItem({...route,path:[{...parent,kind:'SECTOR'}]})).toBe(false);
+    expect(publicExplorerItem({...route,parentId:'different-cliff'})).toBe(false);
+    expect(hierarchyPlaces([route])).toEqual([]);
+  });
   it('reads the owner\'s marks for the shared list, and ignores anything malformed',()=>{
     expect(explorerItemVerification(item('climb','PROBLEM',{verification}))).toEqual(verification);
     expect(explorerItemVerification(item('climb','PROBLEM',{}))).toBeUndefined();

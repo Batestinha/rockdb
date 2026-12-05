@@ -26,8 +26,9 @@ export function publicExplorerItem(item:ExplorerItemV1):boolean{
     const rockId=climb&&typeof climb==='object'&&'rockId' in climb?climb.rockId:undefined;
     if(typeof rockId!=='string'||item.parentId!==rockId||
        (record&&(record.parentId!==rockId||record.climb?.rockId!==rockId)))return false;
-    const path=record?item.view?.ancestors:item.path;
-    if(!path?.some(part=>part.id===rockId&&part.kind==='CLIFF'))return false;
+    const projectedCliff=item.path?.find(part=>part.id===rockId&&part.kind==='CLIFF');
+    if(!projectedCliff)return false;
+    if(record&&!item.view?.ancestors.some(part=>part.id===rockId&&part.kind==='CLIFF'&&part.name===projectedCliff.name))return false;
   }
   return true;
 }
