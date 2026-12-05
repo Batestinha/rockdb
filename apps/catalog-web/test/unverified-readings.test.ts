@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {publicExplorerItem,publicExplorerItems,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {explorerItemVerification,hierarchyPlaces} from '../src/explorer-hierarchy.js';
 
 const item=(id:string,kind:string,details:Record<string,unknown>)=>({id,source:'ROCKEXPLORER',sourceId:id,subjectId:id,kind,name:id,description:'',
@@ -12,9 +12,19 @@ const verification={unverified:[
 
 describe('unverified readings on RockDB (core 2.6.0)',()=>{
   it('passes a marked name to the shared map, and nothing for an unmarked one',()=>{
-    const [marked,plain]=hierarchyPlaces([item('marked','SECTOR',{unverifiedName:true}),item('plain','SECTOR',{})]);
-    expect(marked).toMatchObject({placeId:'marked',unverifiedName:true});
-    expect(plain).not.toHaveProperty('unverifiedName');
+    const [marked,plain]=hierarchyPlaces([item('marked','SECTOR',{unverifiedName:true,verification}),item('plain','SECTOR',{}),
+      item('unbound','SECTOR',{unverifiedName:true})]);
+    expect(marked).toMatchObject({placeId:'marked',nameVerification:verification.unverified[0]});
+    expect(plain?.nameVerification).toBeUndefined();
+    expect(hierarchyPlaces([item('unbound','SECTOR',{unverifiedName:true})])).toEqual([]);
+  });
+  it('does not downgrade hidden or unbound public review in online or cached data',()=>{
+    const marked=item('marked','ROUTE',{review:'MARKED_PENDING',verification});
+    const hidden=item('hidden','CLIFF',{review:'PENDING'});
+    const child={...item('child','ROUTE',{}),parentId:hidden.id,path:[{id:hidden.id,name:hidden.name,kind:hidden.kind}]};
+    expect(publicExplorerItem(marked)).toBe(true);
+    expect(publicExplorerItem(item('unbound','ROUTE',{review:'MARKED_PENDING'}))).toBe(false);
+    expect(publicExplorerItems([marked,hidden,child])).toEqual([marked]);
   });
   it('reads the owner\'s marks for the shared list, and ignores anything malformed',()=>{
     expect(explorerItemVerification(item('climb','PROBLEM',{verification}))).toEqual(verification);

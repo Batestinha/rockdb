@@ -12,10 +12,11 @@ import {geographicSearchSource} from './explorer-tools.js';
 import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
 import {recordDisplayName} from '@topomare/rockexplorer/climbing/approach-name';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
-import {explorerTranslator,useRecordSection,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
+import {climbLinePendingReason,explorerTranslator,useRecordSection,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
-import {fontGradeRank,ExplorerPageV1Schema,ExplorerItemV1Schema,type ExplorerItemV1} from '@topomare/rockdb-contracts';
+import {fontGradeRank,ExplorerPageV1Schema,ExplorerItemV1Schema,publicExplorerItem,publicExplorerItems,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {AppShell,type BrowserSession} from '@topomare/rockdb-web-ui';
 import {Alert,Button,Checkbox,Drawer,Input,Select,Space,Tag} from 'antd';
 import {BookOpen,Download,FileText,ShieldCheck,Search} from 'lucide-react';
@@ -49,12 +50,15 @@ export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerIt
   const places=isClimb(item)?climbPlaceTrail(path):null;
   // The owner's marks of unverified readings (core 2.6.0): the shared list tags the row's name and grade.
   const verification=explorerItemVerification(item);
+  const linePendingReason=climbLinePendingReason(item.view?.record.climb??item.details.climb);
   return {id:item.id,parentId:places?places.at(-1)?.id??item.parentId:item.parentId,name:item.name,kind:item.kind,
-    ...(verification?{verification}:{}),
+    ...(verification?{verification}:{}),linePendingReason,
+    review:typeof item.details.review==='string'?item.details.review:item.view?.record.review,
     facility:FacilityDetailsSchema.safeParse(item.details.facility).data,protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
     path:places?[...places,{id:item.id,name:item.name,kind:item.kind}]:path,
     updatedAt:item.updatedAt,grade:typeof item.details.grade==='string'?item.details.grade:typeof item.details.gradeValue==='string'?item.details.gradeValue:null,
-    mapTargetId:!isClimb(item)&&item.geometry?item.id:null,mediaTargetId:item.media.some(m=>m.kind==='TOPO')?item.id:null,
+    mapTargetId:fieldVerification({verification},'climb','rockId')||(!isClimb(item)&&item.geometry)?item.id:null,
+    mediaTargetId:item.media.some(m=>m.kind==='TOPO'||Boolean(linePendingReason)&&m.kind==='PHOTO'&&(!('publication' in m)||!m.publication))?item.id:null,
     hasChildren:isClimb(item)?false:item.hasChildren??!['PARKING','APPROACH'].includes(item.kind),matched:true,
     badges:[...placeCredits(item).map(({label})=>({label})),...(!isClimb(item)?[{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):item.kind==='CLIMBING_FACILITY'?t(facilityStatusLabels[FacilityDetailsSchema.safeParse(item.details.facility).data?.status??'UNKNOWN']):stageLabel(item)}]:[])]};
 }
@@ -63,7 +67,8 @@ function readCamera(){
   return ['lng','lat','zoom'].every(key=>p.has(key))&&Number.isFinite(lng)&&Number.isFinite(lat)&&Number.isFinite(zoom)&&Math.abs(lng)<=180&&Math.abs(lat)<=85&&zoom>=0&&zoom<=22?{lng,lat,zoom}:undefined;
 }
 
-export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offlineSnapshot?:OfflineSnapshot}){
+export function Explorer({session,offlineSnapshot:savedSnapshot}:{session:BrowserSession;offlineSnapshot?:OfflineSnapshot}){
+  const offlineSnapshot=useMemo(()=>savedSnapshot?{...savedSnapshot,items:publicExplorerItems(savedSnapshot.items)}:undefined,[savedSnapshot]);
   const [state,setState]=useState(readState),[input,setInput]=useState(state.q),
     [manifest,setManifest]=useState<MapManifest|null>(offlineSnapshot?.maps??null),[loadedSelected,setSelected]=useState<ExplorerItemV1|null>(null),
     [error,setError]=useState(''),[filtersOpen,setFiltersOpen]=useState(false),[inspectionOpen,setInspectionOpen]=useState(false),[searchOpen,setSearchOpen]=useState(Boolean(state.q)),[geographicSelection,setGeographicSelection]=useState<GeographicEntry>(),[manifestError,setManifestError]=useState(''),[appearance,setAppearance]=useState<MapAppearance>(offlineSnapshot?.appearance??readAppearance()),
@@ -113,7 +118,8 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
     appendClimbingFilters(query,state);
     if(parentId)query.set('parent',parentId);if(state.kind)query.set('kind',state.kind);if(state.source)query.set('source',state.source);if(filterBounds)query.set('bounds',filterBounds.join(','));
     const result=ExplorerPageV1Schema.parse(await catalogRequest('/v1/explorer/items?'+query,{signal}));
-    return {nodes:result.items.map(item=>explorerListNode(item,[])),nextCursor:result.offset+result.items.length<result.total?String(result.offset+result.items.length):null,total:result.total};
+    const next=result.offset+result.limit;
+    return {nodes:publicExplorerItems(result.items).map(item=>explorerListNode(item,[])),nextCursor:next<result.total?String(next):null,total:result.total};
   }}),[offlineSnapshot,state.kind,state.source,state.discipline,state.facilityClimbing,state.facilityBoard,state.protectionStyle,state.minimumGrade,state.maximumGrade,state.minimumPitches,state.maximumPitches,filterBounds,hideEmptyBoulders,offlineProblemParents]);
   const browse=useExplorerBrowse(dataSource,{query:state.q,mode:state.mode==='TREE'?'tree':'flat',sort:state.sort==='UPDATED'?'last-edit':state.sort==='GRADE'?'grade':'path'},state.view==='list'||searchOpen,refresh);
   const loading=browse.loading;
@@ -137,7 +143,11 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   const mapFeed=useExplorerMapItems(mapLoad,[mapLoad],{partial:t('Zoom in or narrow the filters to show every result on the map.'),unavailable:t('Map places are unavailable. You can still browse the list.')});
   const mapItems=useMemo(()=>[...mapFeed.items],[mapFeed.items]),mapError=mapFeed.notice;
   useEffect(()=>{if(offline)return;const c=new AbortController();setManifestError('');catalogRequest('/v2/explorer/maps',{signal:c.signal}).then(m=>{if(!c.signal.aborted){const next=m as MapManifest;if(!camera.current&&next.geography){const c=next.geography.initialCamera;camera.current={lng:c.center[0],lat:c.center[1],zoom:c.zoom};}setManifest(next);setManifestError('');}}).catch(()=>{if(!c.signal.aborted)setManifestError(t('Map layers are unavailable. You can still browse places.'));});return()=>c.abort();},[offline,refresh]);
-  const detail=async(id:string,signal?:AbortSignal)=>offlineSnapshot?offlineSnapshot.items.find(i=>i.id===id)??null:ExplorerItemV1Schema.parse(await catalogRequest('/v1/explorer/detail?'+new URLSearchParams({id}),signal?{signal}:{}));
+  const detail=async(id:string,signal?:AbortSignal)=>{
+    if(offlineSnapshot)return offlineSnapshot.items.find(i=>i.id===id)??null;
+    const item=ExplorerItemV1Schema.parse(await catalogRequest('/v1/explorer/detail?'+new URLSearchParams({id}),signal?{signal}:{}));
+    return publicExplorerItem(item)?item:null;
+  };
   useEffect(()=>{const c=new AbortController();setDetailError('');setSelectedFor('');
     if(!state.selected){setSelected(null);return;}
     // A record being rewritten is read again after a moment (1 s, then 3 s) before the panel says so (11-21).
@@ -151,13 +161,16 @@ export function Explorer({session,offlineSnapshot}:{session:BrowserSession;offli
   // (e7 for the user, 2026-11-20). A pitch's rock is its route's. A record nothing places (core 2.9.0 "Por localizar", e7
   // 11-21) opens on its nearest located ancestor instead of world zoom, with no pin: ancestorFrames says which ancestor counts.
   const [rock,setRock]=useState<{climbId:string;item:ExplorerItemV1|null}>();
+  const markedPlacement=Boolean(selected&&fieldVerification({verification:explorerItemVerification(selected)},'climb','rockId'));
   useEffect(()=>{const climb=selected&&['PROBLEM','ROUTE','PITCH'].includes(selected.kind);
     if(!selected||!selected.parentId||!climb&&framesItself(selected)){setRock(undefined);return;}const c=new AbortController(),climbId=selected.id;
+    if(markedPlacement)setRock(undefined);
     void (async()=>{let id:string|null=selected.parentId,found:ExplorerItemV1|null=null;
-      for(let steps=0;id&&steps<8&&!found;steps++){const item=await detail(id,c.signal);if(!item)break;if(ancestorFrames(item))found=item;else id=item.parentId;}
+      for(let steps=0;id&&steps<8&&!found;steps++){const item=await detail(id,c.signal);if(!item)break;
+        if(!(markedPlacement&&id===selected.parentId)&&ancestorFrames(item))found=item;else id=item.parentId;}
       if(!c.signal.aborted)setRock({climbId,item:found});})().catch(()=>{if(!c.signal.aborted)setRock({climbId,item:null});});
     return()=>c.abort();
-  },[selected?.id,selected?.parentId,offlineSnapshot]);
+  },[selected?.id,selected?.parentId,markedPlacement,offlineSnapshot]);
   useEffect(()=>{if(!state.parent)return;const c=new AbortController();
     void detail(state.parent,c.signal).then(item=>{if(item&&!c.signal.aborted){setPendingChildren(explorerListNode(item,[]));patch({parent:'',view:'list',mode:'TREE'});}}).catch(()=>undefined);
     return()=>c.abort();

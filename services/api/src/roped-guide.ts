@@ -1,3 +1,4 @@
+import {guideMark,guidePendingLines} from './guide-readings.js';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {RopedClimbSchema,RouteStructureSchema} from '@topomare/rockexplorer/climbing/roped-model';
 const escape=(v:unknown)=>String(v??'').replace(/[&<>"']/gu,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -6,14 +7,15 @@ const escape=(v:unknown)=>String(v??'').replace(/[&<>"']/gu,c=>({'&':'&amp;','<'
 export function ropedGuide(item:ExplorerItemV1,items:readonly ExplorerItemV1[],language:'en'|'pt'):string{
  if(!['ROUTE','PITCH'].includes(item.kind))return '';
  const t=(en:string,pt:string)=>language==='pt'?pt:en;
- const block=(label:string,value:unknown)=>value===null||value===undefined||value===''?'':`<p class="block indent"><b>${escape(label)}:</b> ${escape(value)}</p>`;
+ const block=(label:string,value:unknown,mark='')=>value===null||value===undefined||value===''?'':`<p class="block indent"><b>${escape(label)}:</b> ${escape(value)}${mark}</p>`;
  const roped=RopedClimbSchema.safeParse(item.details.roped),structure=RouteStructureSchema.safeParse(item.details.route);
  let html='';
  if(roped.success){const r=roped.data;
-  html+=block(t('Protection','Proteção'),{SPORT:t('Sport','Desportiva'),TRAD:t('Traditional','Clássica'),MIXED:t('Mixed','Mista'),UNKNOWN:t('Not recorded','Não registada')}[r.protectionStyle]);
-  html+=block(t('Length','Comprimento'),r.lengthMetres===null?null:r.lengthMetres+' m')+block(t('Bolts','Plaquetes'),r.boltCount)+block(t('Gear','Material'),r.gearNotes)+block(t('First ascent','Primeira ascensão'),r.firstAscent);
-  html+=block(t('Obligatory grade','Grau obrigatório'),r.obligatoryGrade?`${r.obligatoryGrade.value} (${r.obligatoryGrade.system})`:null)+block(t('Aid','Artificial'),r.aidGrade)+block(t('Seriousness','Compromisso'),r.seriousness);
-  for(const observation of r.equipmentObservations)html+=block(t('Equipment observation','Observação do equipamento'),observation.observedAt+' · '+observation.note);
+  const mark=(key:string)=>guideMark(item,'roped',language,key);
+  html+=block(t('Protection','Proteção'),{SPORT:t('Sport','Desportiva'),TRAD:t('Traditional','Clássica'),MIXED:t('Mixed','Mista'),UNKNOWN:t('Not recorded','Não registada')}[r.protectionStyle],mark('protectionStyle'));
+  html+=block(t('Length','Comprimento'),r.lengthMetres===null?null:r.lengthMetres+' m',mark('lengthMetres'))+block(t('Bolts','Plaquetes'),r.boltCount,mark('boltCount'))+block(t('Gear','Material'),r.gearNotes,mark('gearNotes'))+block(t('First ascent','Primeira ascensão'),r.firstAscent,mark('firstAscent'));
+  html+=block(t('Obligatory grade','Grau obrigatório'),r.obligatoryGrade?`${r.obligatoryGrade.value} (${r.obligatoryGrade.system})`:null,mark('obligatoryGrade'))+block(t('Aid','Artificial'),r.aidGrade,mark('aidGrade'))+block(t('Seriousness','Compromisso'),r.seriousness,mark('seriousness'));
+  for(const observation of r.equipmentObservations)html+=block(t('Equipment observation','Observação do equipamento'),observation.observedAt+' · '+observation.note,mark('equipmentObservations'));
  }
  const conversion=item.details.gradeConversion as {source?:{system:string;value:string};status?:string}|undefined;
  if(conversion?.source)html+=block(t('Source grade','Grau da fonte'),`${conversion.source.value} (${conversion.source.system})${conversion.status==='UNRESOLVED'?' · '+t('conversion unavailable','conversão indisponível'):''}`);
@@ -22,8 +24,8 @@ export function ropedGuide(item:ExplorerItemV1,items:readonly ExplorerItemV1[],l
  if(!r.pitchSequenceComplete)html+=block(t('Pitch sequence','Sequência de largos'),t('Incomplete record','Registo incompleto'));
  for(const [index,id] of r.pitchIds.entries()){
   const pitch=byId.get(id);if(!pitch||pitch.kind!=='PITCH')continue;
-  html+=`<div class="block heading indent"><h3>${t('Pitch','Largo')} ${index+1} · ${escape(pitch.name)}${pitch.details.gradeValue?' · '+escape(pitch.details.gradeValue):''}</h3></div>`;
-  html+=block(t('Description','Descrição'),pitch.description)+ropedGuide(pitch,[],language);
+  html+=`<div class="block heading indent"><h3>${t('Pitch','Largo')} ${index+1} · ${escape(pitch.name)}${guideMark(pitch,'name',language)}${pitch.details.gradeValue?' · '+escape(pitch.details.gradeValue)+guideMark(pitch,'grade',language):''}</h3></div>`;
+  html+=block(t('Description','Descrição'),pitch.description,guideMark(pitch,'description',language))+guidePendingLines(pitch,language)+ropedGuide(pitch,[],language);
   const p=pitch.details.pitch as {startBelayId?:string;endBelayId?:string}|undefined;
   for(const [label,id] of [[t('Start belay','Reunião inicial'),p?.startBelayId],[t('End belay','Reunião final'),p?.endBelayId]] as const){const belay=r.belays.find(b=>b.id===id);if(belay)html+=block(label,belay.name);}
  }
