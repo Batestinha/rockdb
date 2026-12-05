@@ -231,3 +231,22 @@ climbing results use a compact view so they do not bury POIs on mobile.
 Cliffs, routes and pitches are read from Rockexplorer with the same authorization as boulders. Roped filters combine protection style, French grade range and pitch count; ranges sort and filter by their lower bound. Boulders keep Font grades. Detail panels show source grades, gear, ordered pitches, belays, approaches and walking/rappel descents. Filtered maps retain authorized ancestor markers.
 
 Saved collections and printed editions include the ordered pitch and walking-segment closure. Default collection counts count whole routes once; pitches count independently only when a pitch filter explicitly requests them. Frozen guidebooks render the retained source grade, pitch sequence, gear and descent details, including unavailable-conversion and incomplete-sequence states. Typed topo V2 keeps the existing image/revision/digest proof.
+
+### Pending source geography (Rules 9 reader qualification)
+
+An owner-issued climb processing item with a typed sourceAssessment and
+PENDING status displays **Cliff position under review** or **Sector guide
+map under review**. An authoritative sector guideMaps pending assessment
+also appears in the list, detail and map context of adjacent records through
+the owner's typed path/ancestor projection. It is neither a verified
+omission nor a coordinate or route marker. A named physical cliff, guide
+photograph, drawn line, independent recorded parking/trail, sector point
+or previously verified map is not suppressed by this status. An unlocated
+climb frames the nearest actually positioned ancestor, not a fabricated
+footprint. Offline snapshots preserve the validated wire fields; old
+snapshots cannot infer pending work from missing data.
+
+This private qualification requires the matching immutable new Rockexplorer
+reader package. Ship the shared reader and both apps before enabling the
+owner and producer gates; no application-side completion or publication
+decision is introduced.

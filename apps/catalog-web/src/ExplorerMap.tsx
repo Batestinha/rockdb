@@ -1,10 +1,10 @@
-import {ContainerLegendHelp,fieldVerification,markedMapName,UnverifiedTag} from '@topomare/rockexplorer';
+import {ContainerLegendHelp,SourceAssessmentStatus,fieldVerification,markedMapName,UnverifiedTag} from '@topomare/rockexplorer';
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import type {MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy';
 import {useAdministrativePlaces} from '@topomare/rockexplorer/map/administrative-places';
 import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas';
 import {getPreferences} from './workspace-preferences.js';
-import {explorerItemVerification,filterMapItems,geographicSelectionGeometry,hierarchyPlaces} from './explorer-hierarchy.js';
+import {explorerSourceAssessments,explorerItemVerification,filterMapItems,geographicSelectionGeometry,hierarchyPlaces} from './explorer-hierarchy.js';
 import {hierarchyContext,containerFootprintStyle} from '@topomare/rockexplorer/map/container-footprints';
 import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useContainerColors} from './use-container-colors.js';
@@ -140,6 +140,7 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
   const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'||(hit.kind==='PARKING'||hit.kind==='APPROACH')&&accessRecords.some(item=>item.id===hit.id)){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlightKind(undefined);setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
   const patch=(p:Partial<MapAppearance>)=>onAppearance({...appearance,...p});
   const placeKinds=(['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'] as const),hiddenKinds=appearance.hiddenKinds??EMPTY_KINDS,hiddenStages=appearance.hiddenStages??EMPTY_KINDS;
+  const assessments=selected?explorerSourceAssessments(selected):[];
   const placement=selected&&fieldVerification({verification:explorerItemVerification(selected)},'climb','rockId');
   const namedCliff=placement&&(selected!.path??selected!.view?.ancestors)?.find(part=>part.id===selected!.parentId&&part.kind==='CLIFF');
   const cliffNameVerification=namedCliff&&'verification' in namedCliff?VerificationSchema.safeParse(namedCliff.verification).data:undefined;
@@ -181,7 +182,7 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
       if(measuring){setPoints(p=>p.length<200?[...p,point]:p);return true;}if(inspecting){setCoordinate(point);setInspecting(false);return true;}return false;}}
     attach={thematic.attach} renderRevision={renderRevision} onFrame={map=>{thematic.frame();updateThematicLayers(map,authored.features);updateRasterLayers(map,rasters,underlays(appearance),!offline);applyDisplayHillshade(map,sources,twoDPresentation(sources,appearance.basemap,underlays(appearance),appearance.trails).hillshadeEnabled);}}
     tools={tools}/>
-    {namedCliff?<div className="map-distance-panel" role="status">{t('Physical cliff placement')} · {namedCliff.name} <UnverifiedTag entry={fieldVerification({verification:cliffNameVerification},'name')} subject={t('Name')}/><UnverifiedTag entry={placement}/></div>:null}
+    {(namedCliff||assessments.length)?<div className="map-distance-panel" role="status">{namedCliff?<>{t('Physical cliff placement')} · {namedCliff.name} <UnverifiedTag entry={fieldVerification({verification:cliffNameVerification},'name')} subject={t('Name')}/><UnverifiedTag entry={placement}/></>:null}<SourceAssessmentStatus items={assessments}/></div>:null}
     {context?<MapContextMenu point={context} onClose={()=>setContext(undefined)} actions={[
       ...route.contextActions(context.coordinate),
       {label:t('Open details'),run:()=>{setObject(undefined);setMapHits(undefined);setCoordinate(context.coordinate);}},

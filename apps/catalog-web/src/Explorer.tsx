@@ -1,4 +1,4 @@
-import {ancestorFrames,explorerItemVerification,framesItself,missingAncestorIds,withMatchedAncestors} from './explorer-hierarchy.js';
+import {ancestorFrames,explorerSourceAssessments,explorerItemVerification,framesItself,missingAncestorIds,withMatchedAncestors} from './explorer-hierarchy.js';
 import {FacilityDetailsSchema,facilityBoardLabels,facilitySearchText,facilityStatusLabels} from '@topomare/rockexplorer/climbing/facility';
 import {CatalogRecordDetail} from './ClimbDetail.js';
 import {ProtectionStyleSchema} from '@topomare/rockexplorer/climbing/roped-model';
@@ -13,7 +13,7 @@ import {geometryBounds} from '@topomare/rockexplorer/map/primitives';
 import {recordDisplayName} from '@topomare/rockexplorer/climbing/approach-name';
 import {explorerReference} from '@topomare/rockexplorer/climbing/explorer';
 import {fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
-import {climbLinePendingReason,explorerTranslator,useRecordSection,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
+import {sourceAssessmentPending,climbLinePendingReason,explorerTranslator,useRecordSection,BackgroundWorkChip,SearchResults,ListSurface,ListQuickViews,ExplorerProvider,ExplorerWorkspace,ExplorerPanelHost,PanelBackContext,pushPanelSnapshot,useExplorerBrowse,WorkspacePanel,GeographicResults,useGeographicSearch,useExplorerMapItems,type GeographicSearchSource,ListView,type GeographicEntry,type ExplorerNode,type ExplorerDataSource} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {fontGradeRank,ExplorerPageV1Schema,ExplorerItemV1Schema,publicExplorerItem,publicExplorerItems,type ExplorerItemV1} from '@topomare/rockdb-contracts';
@@ -46,18 +46,21 @@ const stageLabel=(item:ExplorerItemV1)=>item.lifecycle?t(stages[item.lifecycle])
 const climbPlaceTrail=(path:NonNullable<ExplorerItemV1['path']>)=>path.filter(p=>
  ['REGION','AREA','SECTOR','BOULDER','CLIFF','CLIMBING_FACILITY'].includes(p.kind));
 export function explorerListNode(item:ExplorerItemV1,parents:readonly ExplorerItemV1[]):ExplorerNode {
-  const path=item.path??[...parents.filter(p=>p.id!==item.id),item].map(p=>({id:p.id,name:p.name,kind:p.kind}));
+  const path=(item.path??[...parents.filter(p=>p.id!==item.id),item].map(p=>({
+    id:p.id,name:p.name,kind:p.kind,...(p.view?.record.container?{container:p.view.record.container}:{})
+  }))).map(part=>({...part,sourceAssessments:sourceAssessmentPending(part)}));
+  const sourceAssessments=explorerSourceAssessments(item,path);
   const places=isClimb(item)?climbPlaceTrail(path):null;
   // The owner's marks of unverified readings (core 2.6.0): the shared list tags the row's name and grade.
   const verification=explorerItemVerification(item);
   const linePendingReason=climbLinePendingReason(item.view?.record.climb??item.details.climb);
   return {id:item.id,parentId:places?places.at(-1)?.id??item.parentId:item.parentId,name:item.name,kind:item.kind,
-    ...(verification?{verification}:{}),linePendingReason,
+    ...(verification?{verification}:{}),linePendingReason,sourceAssessments,
     review:typeof item.details.review==='string'?item.details.review:item.view?.record.review,
     facility:FacilityDetailsSchema.safeParse(item.details.facility).data,protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
     path:places?[...places,{id:item.id,name:item.name,kind:item.kind}]:path,
     updatedAt:item.updatedAt,grade:typeof item.details.grade==='string'?item.details.grade:typeof item.details.gradeValue==='string'?item.details.gradeValue:null,
-    mapTargetId:fieldVerification({verification},'climb','rockId')||(!isClimb(item)&&item.geometry)?item.id:null,
+    mapTargetId:fieldVerification({verification},'climb','rockId')||sourceAssessments.length||(!isClimb(item)&&item.geometry)?item.id:null,
     mediaTargetId:item.media.some(m=>m.kind==='TOPO'||Boolean(linePendingReason)&&m.kind==='PHOTO'&&(!('publication' in m)||!m.publication))?item.id:null,
     hasChildren:isClimb(item)?false:item.hasChildren??!['PARKING','APPROACH'].includes(item.kind),matched:true,
     badges:[...placeCredits(item).map(({label})=>({label})),...(!isClimb(item)?[{label:!item.geometry?t('No recorded position'):item.context?t('Supporting context'):item.kind==='CLIMBING_FACILITY'?t(facilityStatusLabels[FacilityDetailsSchema.safeParse(item.details.facility).data?.status??'UNKNOWN']):stageLabel(item)}]:[])]};
@@ -160,17 +163,18 @@ export function Explorer({session,offlineSnapshot:savedSnapshot}:{session:Browse
   // A climb is located by its rock (core items carry no climb geometry): a link to a climb opens the map on its boulder or cliff
   // (e7 for the user, 2026-11-20). A pitch's rock is its route's. A record nothing places (core 2.9.0 "Por localizar", e7
   // 11-21) opens on its nearest located ancestor instead of world zoom, with no pin: ancestorFrames says which ancestor counts.
-  const [rock,setRock]=useState<{climbId:string;item:ExplorerItemV1|null}>();
+  const [rock,setRock]=useState<{climbId:string;revision:number;item:ExplorerItemV1|null}>();
+  const locationPending=Boolean(selected&&explorerSourceAssessments(selected).some(p=>p.element==='location'));
   const markedPlacement=Boolean(selected&&fieldVerification({verification:explorerItemVerification(selected)},'climb','rockId'));
   useEffect(()=>{const climb=selected&&['PROBLEM','ROUTE','PITCH'].includes(selected.kind);
-    if(!selected||!selected.parentId||!climb&&framesItself(selected)){setRock(undefined);return;}const c=new AbortController(),climbId=selected.id;
-    if(markedPlacement)setRock(undefined);
+    if(!selected||!selected.parentId||!climb&&framesItself(selected)){setRock(undefined);return;}const c=new AbortController(),climbId=selected.id,revision=selected.revision;
+    if(markedPlacement||locationPending)setRock(undefined);
     void (async()=>{let id:string|null=selected.parentId,found:ExplorerItemV1|null=null;
       for(let steps=0;id&&steps<8&&!found;steps++){const item=await detail(id,c.signal);if(!item)break;
         if(!(markedPlacement&&id===selected.parentId)&&ancestorFrames(item))found=item;else id=item.parentId;}
-      if(!c.signal.aborted)setRock({climbId,item:found});})().catch(()=>{if(!c.signal.aborted)setRock({climbId,item:null});});
+      if(!c.signal.aborted)setRock({climbId,revision,item:found});})().catch(()=>{if(!c.signal.aborted)setRock({climbId,revision,item:null});});
     return()=>c.abort();
-  },[selected?.id,selected?.parentId,markedPlacement,offlineSnapshot]);
+  },[selected?.id,selected?.parentId,selected?.revision,markedPlacement,locationPending,offlineSnapshot]);
   useEffect(()=>{if(!state.parent)return;const c=new AbortController();
     void detail(state.parent,c.signal).then(item=>{if(item&&!c.signal.aborted){setPendingChildren(explorerListNode(item,[]));patch({parent:'',view:'list',mode:'TREE'});}}).catch(()=>undefined);
     return()=>c.abort();
@@ -220,7 +224,7 @@ export function Explorer({session,offlineSnapshot:savedSnapshot}:{session:Browse
           expandedIds={browse.expandedIds} onExpandedIds={browse.setExpandedIds} onLoadChildren={browse.loadChildren} childHasMore={browse.childHasMore}
           {...(browse.next?{onLoadMore:browse.loadMore}:{})}/></ExplorerProvider>}
       </ListSurface>}
-      map={<><ExplorerMap accessActive={placeTab==='access'} accessCameraRequest={accessCameraRequest} routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} selectionRock={rock&&rock.climbId===selected?.id&&
+      map={<><ExplorerMap accessActive={placeTab==='access'} accessCameraRequest={accessCameraRequest} routeRequest={routeRequest} onNavigating={setNavigating} highlightedPlaceGeometry={highlightedChild?.extent??highlightedChild?.geometry??undefined} highlightedPlaceKind={highlightedChild?.kind} closeInspectionRevision={closeInspectionRevision} items={mapItems} accessItems={related.items} manifest={manifest} selected={selected} selectionRock={selected&&rock&&rock.climbId===selected.id&&rock.revision===selected.revision&&
           !(markedPlacement&&rock.item?.id===selected?.parentId)?rock.item:null} selectionId={state.selected} selectionRevision={selectionRevision} onSelect={select} onBounds={setBounds} appearance={appearance} onAppearance={setAppearance}
         {...(camera.current?{initialCamera:camera.current}:{})} onCamera={c=>{camera.current=c;const p=new URLSearchParams(location.search);p.set('lng',c.lng.toFixed(5));p.set('lat',c.lat.toFixed(5));p.set('zoom',c.zoom.toFixed(2));history.replaceState({},'','?'+p);}} offline={offline} active={state.view==='map'} onInspectOpen={setInspectionOpen} geographicSelection={geographicSelection} navigationDatasets={offlineSnapshot?.navigation} savedTrails={offlineSnapshot?.trails} savedParkings={offlineSnapshot?.parkings}/>{manifestError||mapError?<Alert className="rockexplorer-map-message" type="warning" message={manifestError||mapError} action={<Button onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>}
       panels={<ExplorerPanelHost open={Boolean(state.selected||inspectionOpen||searchOpen&&state.view==='map')} onClose={closeSelection}/>} />

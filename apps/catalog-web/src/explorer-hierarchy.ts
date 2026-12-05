@@ -1,3 +1,4 @@
+import {sourceAssessmentPending} from '@topomare/rockexplorer';
 import {isObsolete} from '@topomare/rockexplorer/map/obsolete-presentation';
 import {VerificationSchema,fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
 import {placeOpeningFields} from '@topomare/rockexplorer/climbing/editor-places';
@@ -67,6 +68,12 @@ export function withMatchedAncestors(items:readonly ExplorerItemV1[],context:rea
   return publicExplorerItems(missing.size?[...items,...context.filter(item=>missing.has(item.id)&&liveOnMap(item))]:items);
 }
 /** The owner's marks of unverified readings on an item (core 2.6.0), for the shared list and record views; anything else is none. */
+/** The owner detail wins over thin summary data, including when work has resolved.
+ * Adjacent records may report the sector-map status from owner-projected ancestry. */
+export function explorerSourceAssessments(item:ExplorerItemV1,fallback:readonly unknown[]=[]){
+  const record=item.view?.record??{...item.details,id:item.id,kind:item.kind};
+  return sourceAssessmentPending(record,item.view?.ancestors??item.path??fallback);
+}
 export function explorerItemVerification(item:Pick<ExplorerItemV1,'details'|'view'>){return item.view?.record.verification??VerificationSchema.safeParse(item.details.verification).data;}
 export function explorerItemNameVerification(item:ExplorerItemV1){
   const verification=explorerItemVerification(item);
