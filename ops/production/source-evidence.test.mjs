@@ -128,6 +128,15 @@ test("private Explorer transport retains source-provider boundaries and strict T
  assert.doesNotThrow(()=>validateSourceEvidenceBoundary(model,env));
  assert.doesNotThrow(()=>validateExplorerProviderBoundary(model,env));
  assert.equal(productionComposeFiles(env).length,3);
+ env.set("ROCKEXPLORER_PROVIDER_ORIGIN","https://rockexplorer:8443");
+ env.set("ROCKDB_EXPLORER_PROVIDER_CA_FILE","/etc/topomare/rockdb/secrets/climbing-provider-ca-1.12.0");
+ model.secrets.explorer_provider_ca.file=env.get("ROCKDB_EXPLORER_PROVIDER_CA_FILE");
+ assert.doesNotThrow(()=>validateExplorerProviderBoundary(model,env));
+ env.set("ROCKDB_EXPLORER_PROVIDER_CA_FILE","/etc/topomare/rockdb/secrets/climbing-provider-ca-unreviewed");
+ model.secrets.explorer_provider_ca.file=env.get("ROCKDB_EXPLORER_PROVIDER_CA_FILE");
+ assert.throws(()=>validateExplorerProviderBoundary(model,env),/explorer_provider_ca_file_invalid/);
+ env.set("ROCKDB_EXPLORER_PROVIDER_CA_FILE","/etc/topomare/rockdb/secrets/climbing-provider-ca-1.12.0");
+ model.secrets.explorer_provider_ca.file=env.get("ROCKDB_EXPLORER_PROVIDER_CA_FILE");
  model.services.api.environment.NODE_TLS_REJECT_UNAUTHORIZED="0";
  assert.throws(()=>validateExplorerProviderBoundary(model,env),/tls_invalid/);
  delete model.services.api.environment.NODE_TLS_REJECT_UNAUTHORIZED;

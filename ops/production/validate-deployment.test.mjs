@@ -127,6 +127,18 @@ test("local registry allowance rejects foreign endpoints, namespaces, roles and 
   }
 });
 
+test("OIDC audience is the rendered fixed value, not a mandatory duplicate host setting", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const noDuplicate = new Map(environment);
+  noDuplicate.delete("ROCKDB_PLATFORM_OIDC_AUDIENCE");
+  assert.doesNotThrow(() => validateRenderedCompose(model, noDuplicate, { allowExample:true }));
+  const wrongOverride = new Map(noDuplicate);
+  wrongOverride.set("ROCKDB_PLATFORM_OIDC_AUDIENCE", "not-the-platform");
+  assert.throws(() => validateReleaseEnvironment(wrongOverride,{allowExample:true}), /oidc_audience_invalid/u);
+  model.services.api.environment.ROCKDB_PLATFORM_OIDC_AUDIENCE = "not-the-platform";
+  assert.throws(() => validateRenderedCompose(model, noDuplicate, {allowExample:true}), /oidc_audience_invalid/u);
+});
+
 test("rendered Compose enforces loopback publication and provider isolation", () => {
   const model = renderCompose(environmentPath.pathname);
   const publicApi = structuredClone(model);

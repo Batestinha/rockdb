@@ -163,8 +163,10 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "api_loopback_port_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_WEB_LOOPBACK_PORT") === "3341",
     "web_loopback_port_invalid");
-  invariant(requireEnvironment(environment, "ROCKDB_PLATFORM_OIDC_AUDIENCE") === "topomare-api",
-    "oidc_audience_invalid");
+  // The production Compose contract supplies this literal; a host env
+  // override is optional but can never change the commissioned audience.
+  invariant(!environment.has("ROCKDB_PLATFORM_OIDC_AUDIENCE") ||
+    environment.get("ROCKDB_PLATFORM_OIDC_AUDIENCE") === "topomare-api", "oidc_audience_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID") ===
     "topomare-rockdb-api-service", "oidc_client_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_MEDIA_MAX_CONCURRENT_COPIES") === "1",
@@ -254,7 +256,14 @@ export function validateExplorerProviderBoundary(model,environment){
   invariant(requireEnvironment(environment,"ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN")===origin&&api.environment.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN===origin,"explorer_authorization_origin_invalid");
   invariant(api.environment.NODE_EXTRA_CA_CERTS==="/run/secrets/explorer-provider-ca"&&api.environment.NODE_TLS_REJECT_UNAUTHORIZED===undefined,"explorer_provider_tls_invalid");
   const file=requireEnvironment(environment,"ROCKDB_EXPLORER_PROVIDER_CA_FILE");
-  invariant(file===(sharedGeographyEnabled(environment)?"/etc/topomare/rockdb/secrets/explorer-geography-provider-ca":"/etc/topomare/rockdb/secrets/explorer-provider-ca")&&model.secrets?.explorer_provider_ca?.file===file,"explorer_provider_ca_file_invalid");
+  // The active versioned climbing/geography bundle has its own commissioned
+  // path, but must meet exactly the same root-owned, direct, 0444 certificate
+  // and preserved-trust checks below; a path alone grants no trust.
+  const allowedCaFiles = sharedGeographyEnabled(environment) ? [
+    "/etc/topomare/rockdb/secrets/explorer-geography-provider-ca",
+    "/etc/topomare/rockdb/secrets/climbing-provider-ca-1.12.0",
+  ] : ["/etc/topomare/rockdb/secrets/explorer-provider-ca"];
+  invariant(allowedCaFiles.includes(file)&&model.secrets?.explorer_provider_ca?.file===file,"explorer_provider_ca_file_invalid");
   for(const [name,service] of Object.entries(model.services)){
     const bindings=(service.secrets??[]).filter(s=>s.source==="explorer_provider_ca");
     invariant(name==="api"?bindings.length===1&&bindings[0].target==="explorer-provider-ca"&&String(bindings[0].uid)==="0"&&String(bindings[0].gid)==="0"&&[292,"0444"].includes(bindings[0].mode):bindings.length===0,"explorer_provider_ca_scope_invalid");
@@ -331,6 +340,8 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   invariant(model?.name === "rockdb", "compose_project_invalid");
   invariant(model?.services && typeof model.services === "object", "compose_services_missing");
   validateLocalImageBindings(model, environment, allowExample);
+  invariant(model.services.api?.environment?.ROCKDB_PLATFORM_OIDC_AUDIENCE === "topomare-api",
+    "oidc_audience_invalid");
   for (const serviceName of allServices) {
     const service = model.services[serviceName];
     invariant(service !== undefined, `compose_service_missing:${serviceName}`);

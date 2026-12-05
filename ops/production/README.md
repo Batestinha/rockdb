@@ -271,3 +271,14 @@ hosted reader qualification and obtain the artifacts with matching image/source
 labels; never relabel a prior qualification. Retain the previous signed release
 set and its immutable images and use the normal signed rollback if activation
 is unsuccessful.
+
+The Catalog production Compose API always supplies the documented
+`topomare-api` audience. Deployment validates this rendered value (and
+rejects a conflicting optional host environment entry), rather than requiring
+a redundant copy in the host environment. The installed historical versioned
+climbing/geography CA path is admitted alongside the previous canonical path,
+but still requires a direct root:root 0444 single-link file and preservation of
+the pre-existing Rockingest CA certificate set. A CA file owned by the running
+API identity is not valid. Reprovision byte-for-byte without adding trust,
+keep a protected restore receipt, and don't change the active bundle's
+certificate set during a reader release.
