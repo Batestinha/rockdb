@@ -11,13 +11,31 @@ function fixture(){
  const assemblySnapshot=vi.fn(async()=>({status:200,body:{records:[],heads:[]}}));
  const approachEvidence=vi.fn(async()=>({status:200,body:{contract:'rocksuite.approach-evidence.v1'}}));
  const climbReceipt=vi.fn(async()=>({status:200,body}));
+ const capabilities={contract:'rocksuite.climb-delivery-capabilities.v1',rulesVersion:8,
+  pendingSourceLines:true,markedCliffPlacement:false,markedPublicReview:true};
+ const climbDeliveryCapabilities=vi.fn(async()=>({status:200,body:capabilities}));
  const server=createServer({readPool:pool,writePool:pool,platformAuthorization:{authorize:never},rockdevEvidence:{load:never},
-  catalogMediaObjectImporter:{copy:never},climbingSourceTransport:{deliver,assemblySnapshot,climbReceipt,approachEvidence,correctedPositions:never},
+  catalogMediaObjectImporter:{copy:never},climbingSourceTransport:{deliver,assemblySnapshot,climbReceipt,approachEvidence,climbDeliveryCapabilities,correctedPositions:never},
   approvedDeliveryV2:{token:'climb-transport',verifier:{verify:never},sourceProof:{verify:never},sourceCopy:{verify:never}}});
- return {server,never,deliver,assemblySnapshot,climbReceipt,approachEvidence};
+ return {server,never,deliver,assemblySnapshot,climbReceipt,approachEvidence,climbDeliveryCapabilities,capabilities};
 }
 const headers={authorization:'Bearer climb-transport'};
 describe('RockSuite Climb transport',()=>{
+ it('relays current owner capabilities only under the producer bearer and never caches them',async()=>{
+  const f=fixture(),url='/v1/climbing/climb-delivery-capabilities';
+  try{
+   for(const auth of [{},{authorization:'Bearer wrong'},{...headers,cookie:'session=browser'}]){
+    const refused=await f.server.inject({method:'GET',url,headers:auth});
+    expect(refused.statusCode).toBe(401);expect(refused.headers['cache-control']).toBe('no-store');
+   }
+   expect((await f.server.inject({method:'GET',url:url+'?override=1',headers})).statusCode).toBe(400);
+   expect(f.climbDeliveryCapabilities).not.toHaveBeenCalled();
+   const result=await f.server.inject({method:'GET',url,headers});
+   expect(result.statusCode).toBe(200);expect(result.json()).toEqual(f.capabilities);
+   expect(result.headers['cache-control']).toBe('no-store');
+   expect(f.climbDeliveryCapabilities).toHaveBeenCalledTimes(1);expect(f.never).not.toHaveBeenCalled();
+  }finally{await f.server.close();}
+ });
  it('forwards bounded immutable pages and commits only under the producer credential',async()=>{
   const f=fixture(),binding={idempotencyKey:randomUUID(),wireSha256:'a'.repeat(64),payloadSha256:'b'.repeat(64),pageCount:2};
   try{
