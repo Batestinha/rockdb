@@ -67,11 +67,66 @@ export function parseEnvironment(text) {
   return environment;
 }
 
+// A local repository name is structural evidence, not a signature. The caller
+// authenticates its release set and supplies the exact immutable role references
+// in the rendered environment. Bind each known Compose service to its input.
+// Older signed sets include release-namespaced repositories for the same roles.
+const imageRoleByEnvironment = Object.freeze({
+  "ROCKDB_DATABASE_IMAGE": "database",
+  "ROCKDB_API_IMAGE": "api",
+  "ROCKDB_MEDIA_IMAGE": "media",
+  "ROCKDB_WEB_IMAGE": "web",
+  "ROCKDB_OPERATOR_IMAGE": "operator",
+});
+const imageEnvironmentByService = Object.freeze({
+  "database": "ROCKDB_DATABASE_IMAGE",
+  "api": "ROCKDB_API_IMAGE",
+  "web": "ROCKDB_WEB_IMAGE",
+  "media": "ROCKDB_MEDIA_IMAGE",
+  "video-worker": "ROCKDB_MEDIA_IMAGE",
+  "migration": "ROCKDB_OPERATOR_IMAGE",
+  "media-copy": "ROCKDB_MEDIA_IMAGE",
+});
+const legacyLocalImageNames = Object.freeze({
+
+});
+function localRole(key) {
+  const service = key.replace(/\.image$/u, "");
+  if (Object.hasOwn(imageRoleByEnvironment, key)) return imageRoleByEnvironment[key];
+  if (Object.hasOwn(imageEnvironmentByService, service)) return imageRoleByEnvironment[imageEnvironmentByService[service]];
+  return Object.values(imageRoleByEnvironment).includes(service) ? service : undefined;
+}
+function admittedLocalRepository(repository, key) {
+  const m = /^(169\.254\.74\.1|127\.0\.0\.1):5055\/topomare\/([a-z0-9][a-z0-9-]{0,127})$/u.exec(repository);
+  const role = localRole(key);
+  if (m === null || role === undefined) return false;
+  const [, host, name] = m;
+  // Backward-compatible canonical loopback references are not a release-prefix namespace.
+  if (host === "127.0.0.1") return name === "rockdb-" + role;
+  const canonical = "rockdb-" + role;
+  const prefix = name.endsWith("-" + canonical) ? name.slice(0, -(canonical.length + 1)) : "";
+  return name === canonical || /^[a-z0-9](?:[a-z0-9-]{0,95}[a-z0-9])?$/u.test(prefix) ||
+    (legacyLocalImageNames[role] ?? []).includes(name);
+}
+export function validateLocalImageBindings(model, environment, allowExample = false) {
+  for (const [serviceName, service] of Object.entries(model.services ?? {})) {
+    if (!Object.hasOwn(imageEnvironmentByService, serviceName)) continue;
+    const key = imageEnvironmentByService[serviceName];
+    const expected = environment.get(key);
+    // A locally retained signed role must not be replaced in Compose by any
+    // other digest/reference, even another valid repository for that role.
+    if ([service.image, expected].some(v => typeof v === "string" && v.split("@", 1)[0].includes(":"))) {
+      validateImageReference(service.image, `${serviceName}.image`, allowExample);
+      validateImageReference(expected, key, allowExample);
+      invariant(service.image === expected, `local_image_role_binding_invalid:${serviceName}`);
+    }
+  }
+}
+
 export function validateImageReference(value, key, allowExample = false) {
   invariant(typeof value === "string", `image_missing:${key}`);
   const match = /^([^\s@]+)@sha256:([a-f0-9]{64})$/u.exec(value);
-  const localRepository = /^(?:127\.0\.0\.1|169\.254\.74\.1):5055\/topomare\/rockdb-(?:database|api|media|web|operator)$/u;
-  invariant(match !== null && (!match[1].includes(":") || localRepository.test(match[1])),
+  invariant(match !== null && (!match[1].includes(":") || admittedLocalRepository(match[1], key)),
     `image_not_digest_pinned:${key}`);
   invariant(allowExample || !match[1].includes(".invalid"), `image_documentation_only:${key}`);
   return value;
@@ -108,8 +163,10 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "api_loopback_port_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_WEB_LOOPBACK_PORT") === "3341",
     "web_loopback_port_invalid");
-  invariant(requireEnvironment(environment, "ROCKDB_PLATFORM_OIDC_AUDIENCE") === "topomare-api",
-    "oidc_audience_invalid");
+  // The production Compose contract supplies this literal; a host env
+  // override is optional but can never change the commissioned audience.
+  invariant(!environment.has("ROCKDB_PLATFORM_OIDC_AUDIENCE") ||
+    environment.get("ROCKDB_PLATFORM_OIDC_AUDIENCE") === "topomare-api", "oidc_audience_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID") ===
     "topomare-rockdb-api-service", "oidc_client_invalid");
   invariant(requireEnvironment(environment, "ROCKDB_MEDIA_MAX_CONCURRENT_COPIES") === "1",
@@ -199,7 +256,14 @@ export function validateExplorerProviderBoundary(model,environment){
   invariant(requireEnvironment(environment,"ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN")===origin&&api.environment.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN===origin,"explorer_authorization_origin_invalid");
   invariant(api.environment.NODE_EXTRA_CA_CERTS==="/run/secrets/explorer-provider-ca"&&api.environment.NODE_TLS_REJECT_UNAUTHORIZED===undefined,"explorer_provider_tls_invalid");
   const file=requireEnvironment(environment,"ROCKDB_EXPLORER_PROVIDER_CA_FILE");
-  invariant(file===(sharedGeographyEnabled(environment)?"/etc/topomare/rockdb/secrets/explorer-geography-provider-ca":"/etc/topomare/rockdb/secrets/explorer-provider-ca")&&model.secrets?.explorer_provider_ca?.file===file,"explorer_provider_ca_file_invalid");
+  // The active versioned climbing/geography bundle has its own commissioned
+  // path, but must meet exactly the same root-owned, direct, 0444 certificate
+  // and preserved-trust checks below; a path alone grants no trust.
+  const allowedCaFiles = sharedGeographyEnabled(environment) ? [
+    "/etc/topomare/rockdb/secrets/explorer-geography-provider-ca",
+    "/etc/topomare/rockdb/secrets/climbing-provider-ca-1.12.0",
+  ] : ["/etc/topomare/rockdb/secrets/explorer-provider-ca"];
+  invariant(allowedCaFiles.includes(file)&&model.secrets?.explorer_provider_ca?.file===file,"explorer_provider_ca_file_invalid");
   for(const [name,service] of Object.entries(model.services)){
     const bindings=(service.secrets??[]).filter(s=>s.source==="explorer_provider_ca");
     invariant(name==="api"?bindings.length===1&&bindings[0].target==="explorer-provider-ca"&&String(bindings[0].uid)==="0"&&String(bindings[0].gid)==="0"&&[292,"0444"].includes(bindings[0].mode):bindings.length===0,"explorer_provider_ca_scope_invalid");
@@ -275,6 +339,9 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   validateCatalogMediaProviderBoundary(model);
   invariant(model?.name === "rockdb", "compose_project_invalid");
   invariant(model?.services && typeof model.services === "object", "compose_services_missing");
+  validateLocalImageBindings(model, environment, allowExample);
+  invariant(model.services.api?.environment?.ROCKDB_PLATFORM_OIDC_AUDIENCE === "topomare-api",
+    "oidc_audience_invalid");
   for (const serviceName of allServices) {
     const service = model.services[serviceName];
     invariant(service !== undefined, `compose_service_missing:${serviceName}`);

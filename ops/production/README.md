@@ -249,3 +249,36 @@ the previous complete digest set. It never starts old and new RockDB writers
 together and never uses a host runtime as fallback. Operators should require image, secret metadata,
 database migration/role, provider, backup/restore, health, and rebuilt-container smoke checks for an
 actual cutover; these operational checks do not leave the repository permanently incomplete.
+
+### Installed signed local-registry image references
+
+The normal deployment validator understands digest-pinned images from the
+installed 169.254.74.1:5055/topomare/ release registry. A local repository
+must identify the exact image role: canonical rockdb-<role> or a bounded
+release-name prefix ending in that same role. The pre-existing canonical RockDB loopback address remains accepted for the same role.
+
+Authenticate the Platform-signed release set and verify the release/environment
+digest before supplying a release environment. The application validator
+checks image reference syntax and equality between each rendered local service
+image and its exact environment role, including dormant roles, and continues
+to enforce the rest of the deployment boundary. This check is not a replacement
+for Platform signature/source verification. No floating tags, alternate local
+registry/namespace, another application or image role, or silently substituted
+digest is admitted.
+
+A validator source change has its own source-tree identity. Re-run the normal
+hosted reader qualification and obtain the artifacts with matching image/source
+labels; never relabel a prior qualification. Retain the previous signed release
+set and its immutable images and use the normal signed rollback if activation
+is unsuccessful.
+
+The Catalog production Compose API always supplies the documented
+`topomare-api` audience. Deployment validates this rendered value (and
+rejects a conflicting optional host environment entry), rather than requiring
+a redundant copy in the host environment. The installed historical versioned
+climbing/geography CA path is admitted alongside the previous canonical path,
+but still requires a direct root:root 0444 single-link file and preservation of
+the pre-existing Rockingest CA certificate set. A CA file owned by the running
+API identity is not valid. Reprovision byte-for-byte without adding trust,
+keep a protected restore receipt, and don't change the active bundle's
+certificate set during a reader release.
