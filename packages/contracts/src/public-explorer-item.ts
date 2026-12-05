@@ -6,11 +6,12 @@ export function publicExplorerItem(item:ExplorerItemV1):boolean{
   const record=item.view?.record,projected=item.details.review;
   const authoritative=record?.review,review=authoritative??projected;
   if(review!==undefined&&review!=='ACCEPTED'&&review!=='MARKED_PENDING')return false;
-  if(authoritative==='PENDING'||projected==='PENDING'||item.lifecycle==='ARCHIVED')return false;
+  if(item.lifecycle==='ARCHIVED')return false;
   if(authoritative!==undefined&&projected!==undefined&&authoritative!==projected)return false;
   const raw=item.details.verification,full=record?.verification;
   const summary=raw===undefined?undefined:VerificationSchema.safeParse(raw);
   if(summary&&!summary.success)return false;
+  if(record&&summary?.data&&!full)return false;
   const verification=full??summary?.data;
   if(review==='MARKED_PENDING'&&(!verification?.unverified.length||(record&&(!full||!summary?.data))))return false;
   if(item.details.unverifiedName===true&&!fieldVerification({verification},'name')&&

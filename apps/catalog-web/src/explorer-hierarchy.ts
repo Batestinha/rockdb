@@ -67,7 +67,7 @@ export function withMatchedAncestors(items:readonly ExplorerItemV1[],context:rea
   return publicExplorerItems(missing.size?[...items,...context.filter(item=>missing.has(item.id)&&liveOnMap(item))]:items);
 }
 /** The owner's marks of unverified readings on an item (core 2.6.0), for the shared list and record views; anything else is none. */
-export function explorerItemVerification(item:Pick<ExplorerItemV1,'details'>){return VerificationSchema.safeParse(item.details.verification).data;}
+export function explorerItemVerification(item:Pick<ExplorerItemV1,'details'|'view'>){return item.view?.record.verification??VerificationSchema.safeParse(item.details.verification).data;}
 export function explorerItemNameVerification(item:ExplorerItemV1){
   const verification=explorerItemVerification(item);
   return fieldVerification({verification},'name')??
