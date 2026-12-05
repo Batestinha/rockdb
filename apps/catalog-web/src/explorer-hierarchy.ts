@@ -1,3 +1,4 @@
+import {documentaryPhotoForMedia} from '@topomare/rockexplorer/model';
 import {sourceAssessmentPending} from '@topomare/rockexplorer';
 import {isObsolete} from '@topomare/rockexplorer/map/obsolete-presentation';
 import {VerificationSchema,fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
@@ -97,3 +98,9 @@ export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return publicEx
     nameVerification:explorerItemNameVerification(item),
     lifecycle:mapStage(item)}];
 });}
+
+/** Documentary media are reached as photos, including older saved full views. */
+export function documentaryMediaAffordance(item:ExplorerItemV1){
+  return item.media.some(m=>Boolean(documentaryPhotoForMedia(item,m)))
+    ?item.media.some(m=>m.kind==='TOPO')?'View photos and topos':'View documentary photo':undefined;
+}
