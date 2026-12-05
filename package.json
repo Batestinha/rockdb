@@ -27,7 +27,7 @@
     "db:verify": "tsx scripts/verify-migrations.ts",
     "catalog-media:reconcile": "tsx scripts/catalog-media-reconciliation.ts",
     "production:validate": "node ops/production/validate-deployment.mjs",
-    "production:validate:test": "node --test ops/production/validate-deployment.test.mjs ops/production/source-evidence.test.mjs ops/production/catalog-media-provider.test.mjs",
+    "production:validate:test": "node --test ops/production/validate-deployment.test.mjs ops/production/signed-registry-validation.test.mjs ops/production/source-evidence.test.mjs ops/production/catalog-media-provider.test.mjs",
     "production:backup:validate": "node ops/production/validate-backup-deployment.mjs",
     "production:backup:test": "node --test ops/production/backup-policy.test.mjs",
     "build:production-release": "node scripts/build-production-release.mjs",

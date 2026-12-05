@@ -67,11 +67,66 @@ export function parseEnvironment(text) {
   return environment;
 }
 
+// A local repository name is structural evidence, not a signature. The caller
+// authenticates its release set and supplies the exact immutable role references
+// in the rendered environment. Bind each known Compose service to its input.
+// Older signed sets include release-namespaced repositories for the same roles.
+const imageRoleByEnvironment = Object.freeze({
+  "ROCKDB_DATABASE_IMAGE": "database",
+  "ROCKDB_API_IMAGE": "api",
+  "ROCKDB_MEDIA_IMAGE": "media",
+  "ROCKDB_WEB_IMAGE": "web",
+  "ROCKDB_OPERATOR_IMAGE": "operator",
+});
+const imageEnvironmentByService = Object.freeze({
+  "database": "ROCKDB_DATABASE_IMAGE",
+  "api": "ROCKDB_API_IMAGE",
+  "web": "ROCKDB_WEB_IMAGE",
+  "media": "ROCKDB_MEDIA_IMAGE",
+  "video-worker": "ROCKDB_MEDIA_IMAGE",
+  "migration": "ROCKDB_OPERATOR_IMAGE",
+  "media-copy": "ROCKDB_MEDIA_IMAGE",
+});
+const legacyLocalImageNames = Object.freeze({
+
+});
+function localRole(key) {
+  const service = key.replace(/\.image$/u, "");
+  if (Object.hasOwn(imageRoleByEnvironment, key)) return imageRoleByEnvironment[key];
+  if (Object.hasOwn(imageEnvironmentByService, service)) return imageRoleByEnvironment[imageEnvironmentByService[service]];
+  return Object.values(imageRoleByEnvironment).includes(service) ? service : undefined;
+}
+function admittedLocalRepository(repository, key) {
+  const m = /^(169\.254\.74\.1|127\.0\.0\.1):5055\/topomare\/([a-z0-9][a-z0-9-]{0,127})$/u.exec(repository);
+  const role = localRole(key);
+  if (m === null || role === undefined) return false;
+  const [, host, name] = m;
+  // Backward-compatible canonical loopback references are not a release-prefix namespace.
+  if (host === "127.0.0.1") return name === "rockdb-" + role;
+  const canonical = "rockdb-" + role;
+  const prefix = name.endsWith("-" + canonical) ? name.slice(0, -(canonical.length + 1)) : "";
+  return name === canonical || /^[a-z0-9](?:[a-z0-9-]{0,95}[a-z0-9])?$/u.test(prefix) ||
+    (legacyLocalImageNames[role] ?? []).includes(name);
+}
+export function validateLocalImageBindings(model, environment, allowExample = false) {
+  for (const [serviceName, service] of Object.entries(model.services ?? {})) {
+    if (!Object.hasOwn(imageEnvironmentByService, serviceName)) continue;
+    const key = imageEnvironmentByService[serviceName];
+    const expected = environment.get(key);
+    // A locally retained signed role must not be replaced in Compose by any
+    // other digest/reference, even another valid repository for that role.
+    if ([service.image, expected].some(v => typeof v === "string" && v.split("@", 1)[0].includes(":"))) {
+      validateImageReference(service.image, `${serviceName}.image`, allowExample);
+      validateImageReference(expected, key, allowExample);
+      invariant(service.image === expected, `local_image_role_binding_invalid:${serviceName}`);
+    }
+  }
+}
+
 export function validateImageReference(value, key, allowExample = false) {
   invariant(typeof value === "string", `image_missing:${key}`);
   const match = /^([^\s@]+)@sha256:([a-f0-9]{64})$/u.exec(value);
-  const localRepository = /^(?:127\.0\.0\.1|169\.254\.74\.1):5055\/topomare\/rockdb-(?:database|api|media|web|operator)$/u;
-  invariant(match !== null && (!match[1].includes(":") || localRepository.test(match[1])),
+  invariant(match !== null && (!match[1].includes(":") || admittedLocalRepository(match[1], key)),
     `image_not_digest_pinned:${key}`);
   invariant(allowExample || !match[1].includes(".invalid"), `image_documentation_only:${key}`);
   return value;
@@ -275,6 +330,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   validateCatalogMediaProviderBoundary(model);
   invariant(model?.name === "rockdb", "compose_project_invalid");
   invariant(model?.services && typeof model.services === "object", "compose_services_missing");
+  validateLocalImageBindings(model, environment, allowExample);
   for (const serviceName of allServices) {
     const service = model.services[serviceName];
     invariant(service !== undefined, `compose_service_missing:${serviceName}`);
