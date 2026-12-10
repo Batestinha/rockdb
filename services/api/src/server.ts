@@ -539,6 +539,12 @@ export function createServer(input: {
     if(input.climbing)return climbingExplorer(request)!.detail(ExplorerIdSchema.parse((request.query as {id?:unknown}).id));
     return explorer.detail((request.query as {id?:unknown}).id,authorization.catalogVisibilities);
   });
+  server.get('/v1/explorer/guide-original',async(request,reply)=>{
+    await authorize(request,'catalog.view');
+    if(!input.climbing)throw new ProjectionError('guide_original_unavailable',404);
+    const q=z.object({id:ExplorerIdSchema,documentId:z.string().uuid(),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
+    return reply.send(await climbingExplorer(request)!.guideOriginal(q.id,q.documentId,q.sha256,request.headers.range));
+  });
   server.get('/v1/explorer/offline-manifest',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');

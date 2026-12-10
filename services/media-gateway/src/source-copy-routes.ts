@@ -137,17 +137,44 @@ export async function registerSourceCopyRoutes(server:FastifyInstance,config:Pic
         return receipt;
       });
     });
-  server.get("/v1/source-copies/:documentId/receipt",
-    {onRequest:async request=>requireToken(request,config.catalogCopyToken)},async request=>{
-      const {documentId}=Params.parse(request.params);
-      const query=z.object({sha256:Hash.optional()}).strict().parse(request.query);
+  const verified=async(documentId:string,sha256?:string)=>{
       const receipt=await readReceipt(documentId);
-      if(!receipt||(query.sha256&&receipt.sha256!==query.sha256))throw new GatewayHttpError(404,"source_copy_receipt_not_found");
+      if(!receipt||(sha256&&receipt.sha256!==sha256))throw new GatewayHttpError(404,"source_copy_receipt_not_found");
       const {receiptSha256,...body}=receipt;
       if(receiptSha256!==digest(canonicalJson(body)))throw new GatewayHttpError(409,"source_copy_receipt_invalid");
       const object=await stat(join(objects,String(receipt.sha256))).catch(()=>null);
       if(!object||!object.isFile()||object.size!==receipt.sizeBytes)
         throw new GatewayHttpError(409,"source_copy_object_missing");
       return receipt;
+  };
+  const catalogRead={onRequest:async(request:FastifyRequest)=>requireToken(request,config.catalogCopyToken)};
+  server.get("/v1/source-copies/:documentId/receipt",catalogRead,async request=>{
+      const {documentId}=Params.parse(request.params);
+      return verified(documentId,z.object({sha256:Hash.optional()}).strict().parse(request.query).sha256);
+  });
+  server.get("/v1/source-copies/:documentId/content",catalogRead,async(request,reply)=>{
+      const {documentId}=Params.parse(request.params),{sha256}=z.object({sha256:Hash}).strict().parse(request.query);
+      const receipt=await verified(documentId,sha256),size=Number(receipt.sizeBytes),path=join(objects,sha256);
+      const prefix=Buffer.alloc(8),file=await open(path,"r");
+      try{await file.read(prefix,0,prefix.length,0);}finally{await file.close();}
+      const pdf=prefix.subarray(0,5).toString()==="%PDF-",jpeg=prefix[0]===255&&prefix[1]===216&&prefix[2]===255;
+      const png=prefix.equals(Buffer.from([137,80,78,71,13,10,26,10]));
+      const previewType=pdf?"application/pdf":jpeg?"image/jpeg":png?"image/png":undefined;
+      reply.header("cache-control","private, no-store").header("x-content-type-options","nosniff")
+        .header("accept-ranges","bytes").header("x-content-sha256",sha256)
+        .header("content-disposition",previewType?"inline":`attachment; filename="guide-${sha256.slice(0,12)}"`)
+        .type(previewType??"application/octet-stream");
+      let start=0,end=size-1;
+      if(request.headers.range!==undefined){
+        const m=/^bytes=(\d{0,16})-(\d{0,16})$/u.exec(request.headers.range);
+        if(m&&(m[1]||m[2])){
+          start=m[1]?Number(m[1]):Math.max(0,size-Number(m[2]));
+          end=m[1]&&m[2]?Math.min(size-1,Number(m[2])):size-1;
+        }else start=size;
+        if(start>=size||end<start)return reply.code(416).header("content-range","bytes */"+size).send();
+        reply.code(206).header("content-range",`bytes ${start}-${end}/${size}`);
+      }
+      reply.header("content-length",String(size===0?0:end-start+1));
+      return size?reply.send(createReadStream(path,{start,end})):reply.send(Buffer.alloc(0));
     });
 }

@@ -27,6 +27,7 @@ export function CatalogRecordDetail({item,snapshot,onSelect,onRoute,onHighlight,
  if(!('view' in item)||!item.view)return <div role="status">{t('Refresh this saved place to load the shared record view.')}</div>;
  const content=<><RecordNavigation view={item.view} section={section} onSection={onSection} onSelect={onSelect} actions={actions} content={slots}/>
   <RecordDetails view={item.view} section={section} onSelect={onSelect} {...(onRoute?{onRoute}:{})} content={slots}
+    guideOriginalPath={snapshot?undefined:'/api/v1/explorer/guide-original'}
     {...(onHighlight?{onHighlight:(place:{placeId:string}|undefined)=>onHighlight(place?.placeId)}:{})}
     imageUrl={m=>m.sha256?sourceMapUrl({status:m.status==='READY'?'READY':'PENDING',sha256:m.sha256},snapshot):undefined}/></>;
  return isClimb(item)?<article className="rockdb-climb-detail" data-climb-id={item.id}>{content}</article>:<PlaceDetailContent>{content}</PlaceDetailContent>;

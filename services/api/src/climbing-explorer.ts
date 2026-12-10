@@ -54,6 +54,10 @@ export class ClimbingExplorer{
     const page=await this.client.explorerExportPage(credential,query);return {...page,items:await this.annotate(page.items)};
   });}
   async aliases(id:string){return this.read(credential=>this.client.aliases(credential,id));}
+  async guideOriginal(id:string,documentId:string,sha256:string,range?:string){
+    await this.detail(id);
+    return this.read(credential=>this.client.guideOriginal(credential,id,documentId,sha256,range));
+  }
   async media(sha:string){return this.read(async credential=>{const media=await this.client.media(credential,sha);
     if(media.sha256!==sha)throw new ProjectionError('media_integrity',503);return media;});}
   async resolveVisibleDetails(ids:string[]){
