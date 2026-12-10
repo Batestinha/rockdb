@@ -10,7 +10,7 @@ export const COMMUNITY_CURATE_PERMISSION='catalog.community.curate';
 
 type Authorize=(request:FastifyRequest,permissionKey:string)=>Promise<CatalogAuthorization>;
 const id=(r:FastifyRequest)=>z.object({id:z.string().uuid()}).passthrough().parse(r.params).id;
-const ClimbQuery=z.object({id:z.string().min(1).max(1000)}).strict();
+const ClimbQuery=z.object({id:z.string().min(1).max(1000),limit:z.coerce.number().int().min(1).max(1000).optional(),after:z.string().max(512).optional()}).strict();
 
 export function registerLogbookRoutes(server:FastifyInstance,service:LogbookService,authorize:Authorize){
   const view=async(r:FastifyRequest,p:FastifyReply)=>{p.header('cache-control','private, no-store');return authorize(r,'catalog.view');};
@@ -21,6 +21,7 @@ export function registerLogbookRoutes(server:FastifyInstance,service:LogbookServ
 
   // Personal logbook
   server.get('/v1/logbook/entries',async(r,p)=>service.listMine(await view(r,p),r.query));
+  server.get('/v1/logbook/entries/:id',async(r,p)=>service.visibleEntry(id(r),await view(r,p)));
   server.put('/v1/logbook/entries/:id',async(r,p)=>service.putEntry(id(r),r.body,await view(r,p)));
   server.delete('/v1/logbook/entries/:id',async(r,p)=>service.deleteEntry(id(r),await view(r,p)));
 
@@ -54,7 +55,7 @@ export function registerLogbookRoutes(server:FastifyInstance,service:LogbookServ
   server.post('/v1/logbook/videos/:id/reports',async(r,p)=>service.report(id(r),r.body,await view(r,p)));
 
   // Problem page: ascents, attempts, official beta and community grade
-  server.get('/v1/community/climb',async(r,p)=>{const a=await view(r,p);return service.climbCommunity(ClimbQuery.parse(r.query).id,a,await mayCurate(r));});
+  server.get('/v1/community/climb',async(r,p)=>{const a=await view(r,p);const {id,...page}=ClimbQuery.parse(r.query);return service.climbCommunity(id,a,await mayCurate(r),page);});
 
   // Curators
   server.get('/v1/community/curation',async(r,p)=>service.curationQueue(await curate(r,p)));

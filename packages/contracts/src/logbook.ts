@@ -161,6 +161,7 @@ export const GradeControlSchema=z.discriminatedUnion('action',[
 export const VoteIgnoreSchema=z.object({ignored:z.boolean(),reason:z.string().trim().min(3).max(500)}).strict();
 
 export const ClimbCommunitySchema=z.object({
+  nextCursor:z.string().optional(),
   climbId:ExplorerIdSchema,grade:CommunityGradeSchema,officialBeta:OfficialBetaSchema.nullable(),
   ascents:z.array(LogbookEntrySchema),attempts:z.array(LogbookEntrySchema),
   ascentCount:z.number().int().nonnegative(),canCurate:z.boolean(),

@@ -164,6 +164,7 @@ export interface RockdbConfig {
   catalogMediaProviderToken?:string;
   projectionToken?:string;
   platformProvider: {
+    ascentOrigin: string;
     origin: string;
     oidcIssuer: string;
     oidcAudience: "topomare-api";
@@ -297,6 +298,7 @@ export async function loadConfig(
     ...(catalogMediaProviderToken?{catalogMediaProviderToken}:{}),
     platformProvider: {
       origin: parsed.ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN??parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
+      ascentOrigin: parsed.ROCKDB_PLATFORM_PROVIDER_ORIGIN,
       oidcIssuer: parsed.ROCKDB_PLATFORM_OIDC_ISSUER,
       oidcAudience: parsed.ROCKDB_PLATFORM_OIDC_AUDIENCE,
       oidcClientId: parsed.ROCKDB_PLATFORM_PROVIDER_OIDC_CLIENT_ID,

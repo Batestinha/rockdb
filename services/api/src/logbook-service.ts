@@ -25,6 +25,20 @@ const Uuid=z.string().uuid();
 const CLIMB_KINDS=new Set(['PROBLEM','ROUTE','PITCH']);
 const ALL_VISIBILITIES=['PUBLIC','MEMBERS','PRIVATE'];
 const rank=(v:string)=>({PRIVATE:0,MEMBERS:1,PUBLIC:2} as Record<string,number>)[v]??0;
+const pageQuery=z.object({limit:z.coerce.number().int().min(1).max(1000).optional(),after:z.string().max(512).optional()});
+const pagePosition=z.tuple([z.string().regex(/^\d{4}-\d{2}-\d{2}$/),z.string().datetime({offset:true}),Uuid]);
+function pageAfter(token?:string) {
+  if (!token) return [null,null,null];
+  try {return pagePosition.parse(JSON.parse(Buffer.from(token,'base64url').toString('utf8')));}
+  catch {throw new ProjectionError('invalid_logbook_cursor',400);}
+}
+function nextCursor(rows:Row[],limit:number) {
+  if(rows.length<=limit)return undefined;
+  const last=rows[limit-1]!;
+  return Buffer.from(JSON.stringify([last.page_day,last.page_time,last.id])).toString('base64url');
+}
+// Preserve PostgreSQL microseconds across page boundaries.
+const pageFields="id, to_char(climbed_on,'YYYY-MM-DD') page_day, to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') page_time";
 const day=(v:unknown)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
 const iso=(v:unknown)=>v?new Date(v as string).toISOString():null;
 
@@ -133,18 +147,22 @@ export class LogbookService{
     });
   }
   async listMine(auth:CatalogAuthorization,raw:unknown){
-    const q=z.object({climbId:z.string().min(1).max(1000).optional(),limit:z.coerce.number().int().min(1).max(1000).default(500)}).strict().parse(raw??{});
+    const q=pageQuery.extend({climbId:z.string().min(1).max(1000).optional()}).strict().parse(raw??{});
+    const limit=q.limit??500;
     const keys=q.climbId?await this.keys(this.pool,await this.canonicalOf(this.pool,q.climbId)):null;
-    const ids=(await this.pool.query(`SELECT id FROM community.logbook_entries WHERE owner_id=$1 AND deleted_at IS NULL
-      AND ($2::text[] IS NULL OR climb_id=ANY($2::text[]) OR climb_ref=ANY($2::text[])) ORDER BY climbed_on DESC,created_at DESC LIMIT $3`,[auth.actor.topomareUserId,keys,q.limit])).rows.map(r=>r.id);
-    return {entries:await this.entriesByIds(ids,auth)};
+    const rows=(await this.pool.query(`SELECT ${pageFields} FROM community.logbook_entries WHERE owner_id=$1 AND deleted_at IS NULL
+      AND ($2::text[] IS NULL OR climb_id=ANY($2::text[]) OR climb_ref=ANY($2::text[]))
+      AND ($4::date IS NULL OR (climbed_on,created_at,id)<($4::date,$5::timestamptz,$6::uuid))
+      ORDER BY climbed_on DESC,created_at DESC,id DESC LIMIT $3`,[auth.actor.topomareUserId,keys,limit+1,...pageAfter(q.after)])).rows;
+    return {entries:await this.entriesByIds(rows.slice(0,limit).map(r=>r.id),auth),nextCursor:nextCursor(rows,limit)};
   }
 
   private async entriesByIds(ids:string[],auth:CatalogAuthorization,curator=false):Promise<LogbookEntry[]>{
     if(!ids.length)return [];
     const rows=(await this.pool.query(`SELECT e.*,coalesce((SELECT display_name FROM catalog.actor_snapshots s WHERE s.topomare_user_id=e.owner_id ORDER BY observed_at DESC LIMIT 1),'Climber') owner_name,
       coalesce((SELECT jsonb_agg(to_jsonb(v) ORDER BY v.created_at) FROM community.entry_videos v WHERE v.entry_id=e.id AND v.deleted_at IS NULL),'[]') videos
-      FROM community.logbook_entries e WHERE e.id=ANY($1::uuid[]) AND e.deleted_at IS NULL`,[ids])).rows;
+      FROM community.logbook_entries e WHERE e.id=ANY($1::uuid[]) AND e.deleted_at IS NULL
+        AND (e.owner_id=$2 OR (e.visibility<>'PRIVATE' AND e.visibility=ANY($3::text[])))`,[ids,auth.actor.topomareUserId,auth.catalogVisibilities])).rows;
     const details=await this.explorer(this.pool,auth).resolveVisibleDetails([...new Set(rows.map(r=>r.climb_id as string))],auth.catalogVisibilities);
     const pitchIds=[...new Set(rows.flatMap(r=>RopedLogSchema.parse(r.roped_log??{}).pitches.map(p=>p.pitchId)))];
     const visiblePitches=new Set<string>();
@@ -175,17 +193,26 @@ export class LogbookService{
   }
 
   // ---------- problem page ----------
-  async climbCommunity(climbId:string,auth:CatalogAuthorization,canCurate:boolean):Promise<ClimbCommunity>{
+  async climbCommunity(climbId:string,auth:CatalogAuthorization,canCurate:boolean,page:{limit?:number|undefined;after?:string|undefined}={}):Promise<ClimbCommunity>{
+    const limit=page.limit??1000;
     const item=await this.climb(this.pool,climbId,auth),keys=await this.keys(this.pool,item.id),me=auth.actor.topomareUserId;
-    const visible=(await this.pool.query(`SELECT id,kind FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND deleted_at IS NULL
-      AND (owner_id=$2 OR (visibility<>'PRIVATE' AND visibility=ANY($3::text[]))) ORDER BY climbed_on DESC,created_at DESC LIMIT 1000`,[keys,me,auth.catalogVisibilities])).rows;
-    const entries=await this.entriesByIds(visible.map(r=>r.id),auth,canCurate);
+    const visible=(await this.pool.query(`SELECT ${pageFields} FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND deleted_at IS NULL
+      AND (owner_id=$2 OR (visibility<>'PRIVATE' AND visibility=ANY($3::text[])))
+      AND ($5::date IS NULL OR (climbed_on,created_at,id)<($5::date,$6::timestamptz,$7::uuid))
+      ORDER BY climbed_on DESC,created_at DESC,id DESC LIMIT $4`,[keys,me,auth.catalogVisibilities,limit+1,...pageAfter(page.after)])).rows;
+    const entries=await this.entriesByIds(visible.slice(0,limit).map(r=>r.id),auth,canCurate);
     const count=(await this.pool.query(`SELECT count(DISTINCT owner_id)::int n FROM community.logbook_entries WHERE climb_id=ANY($1::text[]) AND kind='ASCENT' AND coalesce(roped_log->>'completion','COMPLETE')='COMPLETE' AND deleted_at IS NULL
       AND (owner_id=$2 OR (visibility<>'PRIVATE' AND visibility=ANY($3::text[])))`,[keys,me,auth.catalogVisibilities])).rows[0].n;
-    return {climbId:item.id,grade:await this.grade(item.id,item),officialBeta:await this.officialBeta(item.id,auth),
+    return {nextCursor:nextCursor(visible,limit),climbId:item.id,grade:await this.grade(item.id,item),officialBeta:await this.officialBeta(item.id,auth),
       ascents:entries.filter(e=>e.kind==='ASCENT'),attempts:entries.filter(e=>e.kind!=='ASCENT'&&(e.mine||e.videos.length>0||e.comment.length>0)),
       ascentCount:count,canCurate};
   }
+  async visibleEntry(entryId:string,auth:CatalogAuthorization) {
+    const [entry]=await this.entriesByIds([Uuid.parse(entryId)],auth);
+    if(!entry||!entry.climbListed)throw new ProjectionError('entry_unavailable',404);
+    return entry;
+  }
+
   private async officialBeta(climbId:string,auth:CatalogAuthorization){
     const keys=await this.keys(this.pool,climbId);
     const row=(await this.pool.query(`SELECT s.*,v.entry_id,v.visibility,e.kind entry_kind,e.owner_id,
