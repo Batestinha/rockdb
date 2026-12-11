@@ -264,3 +264,33 @@ geometry and without using them in the containing rock's reference-photo
 fallback. Map geometry and source line-pending states are unchanged.
 Upgrade this strict reader before enabling the new owner short DTO and writer;
 old package rollback additionally requires stopping the new short projection.
+
+
+#### Deployment evidence (2026-12-05 UTC)
+
+The coordinated normal signed reader release is active. The actually served
+rockdb source is `4566830fd1f33f1ce406d18f5c4786904c4ad953`, shared SDK 2.15.3
+(`9918d4918c2cfdb99a71cec08ca23b8cdaf3d8e798be5ec5c222b5436dcae7fd`).
+The reader-only rule is that a source documentary photograph retains
+its independently cited identity and credit, is shown as a documentary
+photo (not a rendered line/topo or inferred reference picture), and does
+not create geometry or resolve any pending source work.
+
+- [Hosted six-role reader and browser qualification](https://github.com/Batestinha/rockexplorer/actions/runs/47520722328):
+  four desktop/mobile app viewports and documentary/legacy controls; the
+  accepted source inputs are immutable. These are not actual new guide
+  deliveries.
+- Signed enabled set
+  `0e73d5f22c32bc51390fc7c2c02de76fc959269965a408eb1826a92388ff425a`.
+  Actual stock activation/readback receipt
+  `56325114d9a15a37fdfd5490833324207c5d5804be4a0566445c488f334d8793`:
+  both apps and active revision worker returned HTTP 200; installed API
+  and seven served web asset hashes match the qualified bytes. Separate
+  read-only live verification receipt `981868b77995862dd1117592d65a53a770d08e5d1a69cd3b51412d90d43f7274`.
+- Roll back as a signed two-app cohort only to the compatible bridge
+  `9dbdbbd89345b3057fec4236463d82cdcd9abd20122aa26c1de23268a691c21d`.
+  The old historical authority `3d5744315599c3362f24e59fe7016af3c0c966a63be5cdd48790b5e585431804`
+  is not a valid rollback after RockDev schema 421. Never change the
+  applied schema backward or re-enable new writer projections until all
+  appropriate reader/owner qualification is complete. Production automatic
+  guide imports remain retired; owner writer flags were not changed.
