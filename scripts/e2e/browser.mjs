@@ -54,7 +54,7 @@ export async function verifyBuild(page,proof,origin=ORIGIN){
   const entry=await page.locator('script[type="module"]').first().getAttribute('src');assert.equal(entry,proof.entry);
   const response=await page.context().request.get(origin+entry);assert.equal(response.status(),200);assert.equal(sha256(await response.body()),proof.entrySha256);await response.dispose();
 }
-export async function settled(page){await page.locator('.explorer-list .ant-spin-spinning').waitFor({state:'hidden'});await page.locator('.explorer-count').filter({hasText:/\d+ results/u}).waitFor({state:'attached'});}
+export async function settled(page){await page.locator('.explorer-list [data-ui=spin]').waitFor({state:'hidden'});await page.locator('.explorer-count').filter({hasText:/\d+ results/u}).waitFor({state:'attached'});}
 export async function navigate(page,query=''){
   await page.goto(ORIGIN+'/'+(query?'?'+query:''),{waitUntil:'domcontentloaded'});await page.locator('.explorer-map canvas').waitFor();await settled(page);
 }
@@ -67,13 +67,13 @@ export async function search(page,text){
   await page.getByRole('textbox',{name:'Search places',exact:true}).fill(text);assert.equal((await response).status(),200);await settled(page);
 }
 export async function pick(page,label,value){
-  const control=page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:label,exact:true})}).filter({visible:true}).first();
+  const control=page.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:label,exact:true})}).filter({visible:true}).first();
   await control.click();
-  const option=page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content').filter({hasText:new RegExp('^'+escape(value)+'$','u')});
+  const option=page.locator('[data-ui=select-menu]:not([hidden]) [data-ui=select-option]').filter({hasText:new RegExp('^'+escape(value)+'$','u')});
   await option.click();await option.waitFor({state:'hidden'});
 }
 export async function select(page,item){
-  const title=page.locator('.ant-drawer-title').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')});
+  const title=page.locator('[data-ui=drawer-title]').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')});
   if(new URL(page.url()).searchParams.get('selected')===item.id&&await title.isVisible())return;
   await mobileView(page,'List');await settled(page);
   const row=page.locator('.explorer-result').filter({has:page.locator('strong').filter({hasText:new RegExp('^'+escape(item.name)+'$','u')})}).filter({hasText:item.kind.charAt(0)+item.kind.slice(1).toLowerCase()});
@@ -82,8 +82,8 @@ export async function select(page,item){
   assert.equal(new URL(page.url()).searchParams.get('selected'),item.id);
 }
 export async function closeDrawer(page,title){
-  const drawer=title?page.locator('.ant-drawer-content').filter({has:page.locator('.ant-drawer-title').filter({hasText:new RegExp('^'+escape(title)+'$','u')})}):page.locator('.ant-drawer-content').filter({visible:true}).last();
-  await drawer.locator('.ant-drawer-close').click();await drawer.waitFor({state:'hidden'});
+  const drawer=title?page.locator('[data-ui=drawer]').filter({has:page.locator('[data-ui=drawer-title]').filter({hasText:new RegExp('^'+escape(title)+'$','u')})}):page.locator('[data-ui=drawer]').filter({visible:true}).last();
+  await drawer.locator('[data-ui=drawer-close]').click();await drawer.waitFor({state:'hidden'});
 }
 export async function screenshot(ctx,name){
   assert([ORIGIN,'https://rockdev.topomare.de'].includes(new URL(ctx.page.url()).origin)&&ctx.authenticated,'Screenshots require an authenticated application page');

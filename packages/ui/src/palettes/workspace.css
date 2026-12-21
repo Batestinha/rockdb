@@ -1,0 +1,26 @@
+@import "./whatsapp-ui.css";
+@import "./workspace-metrics.css";
+
+[data-theme] :is(.hub-shell, .app .topomare-archive) [data-ui="adwaita-headerbar"] {
+  flex-shrink: 0;
+  min-block-size: var(--workspace-header);
+  padding-block: 5px;
+}
+[data-theme] :is(.hub-shell, .app .topomare-archive) [data-ui="adwaita-headerbar"] button {
+  min-height: var(--workspace-action);
+  min-width: var(--workspace-action);
+}
+[data-theme] :is(.hub-shell, .app .topomare-archive) [data-ui="adwaita-headerbar"] [data-adwaita-header="title"],
+[data-theme] .app .topomare-archive[data-archive-view] [data-ui="adwaita-headerbar"] :is(h1,h2) {
+  font: var(--workspace-title);
+}
+[data-theme] :is(.hub-shell, .app .topomare-archive) :is(.history-title span, .hub-window-title > span, .hub-brand small) {
+  font: var(--workspace-caption);
+}
+[data-theme] :is(.hub-shell, .app .topomare-archive) :is(button, a, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--adw-accent-text);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  [data-theme] :is(.hub-shell, .app .topomare-archive) :focus-visible { outline-color: Highlight; }
+}

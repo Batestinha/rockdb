@@ -1,9 +1,10 @@
+import { Alert, BodyParagraph, BodyText, Button, Card, ComboBox, DataTable, DescriptionItem, Descriptions, Empty, Heading, ListRow, ListRowContent, Pager, RecordList, SearchField, Skeleton, SkeletonImage, Space, Switch, Tag, TextLink } from "@topomare/ui";
 import { t } from "./i18n.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import { CatalogSourcePresentationPageV2Schema, type CatalogSourcePresentationV2, type CatalogSourcePresentationChangeV2,
   type NormalizedSourceGeometry } from "@topomare/rockdb-contracts";
-import { Alert, Button, Card, Descriptions, Empty, Input, List, Pagination, Select, Skeleton, Space, Switch, Table, Tag, Typography } from "antd";
+
 import { FileImage, MapPin } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { catalogRequest } from "./catalog-request.js";
@@ -56,15 +57,13 @@ function RasterPresentation({ change, rasterUrl }: { change: Extract<CatalogSour
       lineStyle: item.lineStyle, arrows: item.arrows ?? [] }));
   const { width, height } = change.raster;
   return <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-    {change.entityKind === "ACCESS_MAP" ? <Alert showIcon type={change.geography.state === "image_only" ? "info" : "success"}
-      message={change.geography.state === "image_only" ? t("Image-only source map") : t("Independently verified geographic alignment")}
-      description={change.geography.state === "image_only" ? t("Features describe positions in this image. Geographic coordinates have not been accepted.")
+    {change.entityKind === "ACCESS_MAP" ? <Alert withIcon tone={change.geography.state === "image_only" ? "info" : "success"} title={change.geography.state === "image_only" ? t("Image-only source map") : t("Independently verified geographic alignment")} detail={change.geography.state === "image_only" ? t("Features describe positions in this image. Geographic coordinates have not been accepted.")
         : t("WGS84 longitude/latitude · uncertainty {0} m · independent checks within 10 m.", change.geography.alignment.uncertaintyMeters.toFixed(2))} /> : null}
-    <Space><Switch checked={overlay} onChange={setOverlay} /> <Typography.Text>{t("Show reviewed features")}</Typography.Text></Space>
+    <Space><Switch checked={overlay} onChange={setOverlay} /> <BodyText>{t("Show reviewed features")}</BodyText></Space>
     <div ref={container} style={{ minHeight: 160, aspectRatio: `${width}/${height}`, maxHeight: "70vh" }}>
-    {!rasterUrl ? <Alert type="info" message={t("Prepare source evidence to load the verified image.")} /> : imageError
-      ? <Alert type="error" message={imageError} action={<Button onClick={() => setRetry(value => value + 1)}>{t("Retry image")}</Button>} />
-      : !imageUrl ? <Skeleton.Image active /> : <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={change.name} style={{ width: "100%", maxHeight: "70vh", background: "#20252a" }}>
+    {!rasterUrl ? <Alert tone="info" title={t("Prepare source evidence to load the verified image.")} /> : imageError
+      ? <Alert tone="error" title={imageError} action={<Button onClick={() => setRetry(value => value + 1)}>{t("Retry image")}</Button>} />
+      : !imageUrl ? <SkeletonImage /> : <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={change.name} style={{ width: "100%", maxHeight: "70vh", background: "#20252a" }}>
         <image href={imageUrl} width={width} height={height} onError={() => setImageError("The verified source image could not be decoded.")} />
         {overlay ? items.map((item, index) => <g key={item.id} onClick={() => setSelected(item.id)}>
           <title>{item.label}: {item.caption}</title>
@@ -74,38 +73,38 @@ function RasterPresentation({ change, rasterUrl }: { change: Extract<CatalogSour
             fill={colours[index % colours.length]}><title>{t("Arrow position depicted by the source")}</title></circle>)}
         </g>) : null}
       </svg>}</div>
-    <List size="small" dataSource={items} renderItem={(item, index) => <List.Item actions={[
-      <Button key="select" type={selected === item.id ? "primary" : "default"} onClick={() => { setSelected(item.id); setOverlay(true); }}>{t("Highlight")}</Button>
-    ]}><List.Item.Meta title={<Space><Tag color={colours[index % colours.length]!}>{item.label}</Tag></Space>} description={item.caption} /></List.Item>} />
-    {change.entityKind === "ACCESS_MAP" && change.connections.length ? <Typography.Paragraph type="secondary">
+    <RecordList size="small" records={items} renderRow={(item, index) => <ListRow actions={[
+      <Button key="select" variant={selected === item.id ? "primary" : "default"} onClick={() => { setSelected(item.id); setOverlay(true); }}>{t("Highlight")}</Button>
+    ]}><ListRowContent title={<Space><Tag color={colours[index % colours.length]!}>{item.label}</Tag></Space>} description={item.caption} /></ListRow>} />
+    {change.entityKind === "ACCESS_MAP" && change.connections.length ? <BodyParagraph type="secondary">
       {t("Source connections:")}{" "}{change.connections.map(link => `${change.items.find(item => item.featureId === link.fromFeatureId)?.label} → ${change.items.find(item => item.featureId === link.toFeatureId)?.label}`).join("; ")}
-    </Typography.Paragraph> : null}
+    </BodyParagraph> : null}
   </Space>;
 }
 function PlaceObservation({ change }: { change: Extract<CatalogSourcePresentationChangeV2, { entityKind: "PLACE_CONTEXT" }> }) {
   useWorkspacePreferences();
   const observation = change.observation;
   return <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-    <Typography.Paragraph><Typography.Text strong>{t("Source wording:")}{" "}</Typography.Text>{observation.sourceWording}</Typography.Paragraph>
+    <BodyParagraph><BodyText strong>{t("Source wording:")}{" "}</BodyText>{observation.sourceWording}</BodyParagraph>
     {observation.kind === "ATTRIBUTE" ? <Descriptions size="small" column={1}>
-      <Descriptions.Item label={observation.label}>{observation.value === null ? t("Unknown") : typeof observation.value === "boolean" ? observation.value ? t("Yes") : t("No") : observation.value} {observation.unit ?? ""}</Descriptions.Item>
-      {observation.startingPoint ? <Descriptions.Item label={t("Starting point")}>{observation.startingPoint.catalogEntityId} · v{observation.startingPoint.catalogVersion}</Descriptions.Item> : null}
-      {observation.approach ? <Descriptions.Item label={t("Approach")}>{observation.approach.catalogEntityId} · v{observation.approach.catalogVersion}</Descriptions.Item> : null}
-      {observation.uncertainty ? <Descriptions.Item label={t("Uncertainty")}>{observation.uncertainty}</Descriptions.Item> : null}
+      <DescriptionItem label={observation.label}>{observation.value === null ? t("Unknown") : typeof observation.value === "boolean" ? observation.value ? t("Yes") : t("No") : observation.value} {observation.unit ?? ""}</DescriptionItem>
+      {observation.startingPoint ? <DescriptionItem label={t("Starting point")}>{observation.startingPoint.catalogEntityId} · v{observation.startingPoint.catalogVersion}</DescriptionItem> : null}
+      {observation.approach ? <DescriptionItem label={t("Approach")}>{observation.approach.catalogEntityId} · v{observation.approach.catalogVersion}</DescriptionItem> : null}
+      {observation.uncertainty ? <DescriptionItem label={t("Uncertainty")}>{observation.uncertainty}</DescriptionItem> : null}
     </Descriptions> : observation.kind === "RATING" ? <>
-      <Typography.Title level={4}>{observation.criterion}: {observation.value} / {observation.scaleMaximum} {observation.unit ?? ""}</Typography.Title>
-      <Tag>{t("Subjective source rating")}</Tag><Typography.Text>{observation.declaredScale} · {observation.direction === "HIGHER_MORE" ? t("Higher means more") : observation.direction === "LOWER_MORE" ? t("Lower means more") : t("Unordered categories")}</Typography.Text>
+      <Heading level={4}>{observation.criterion}: {observation.value} / {observation.scaleMaximum} {observation.unit ?? ""}</Heading>
+      <Tag>{t("Subjective source rating")}</Tag><BodyText>{observation.declaredScale} · {observation.direction === "HIGHER_MORE" ? t("Higher means more") : observation.direction === "LOWER_MORE" ? t("Lower means more") : t("Unordered categories")}</BodyText>
     </> : <>
-      <Typography.Title level={4}>{observation.title}</Typography.Title><Typography.Text>{observation.scope}</Typography.Text>
-      <Typography.Text type="secondary">{observation.categoryAxis} / {observation.valueAxis} ({observation.unit}){observation.gradeSystem ? ` · ${observation.gradeSystem}` : ""}</Typography.Text>
-      <Table size="small" pagination={false} rowKey="category" dataSource={observation.values} columns={[
-        { title: observation.categoryAxis, dataIndex: "category" }, { title: `${observation.valueAxis} (${observation.unit})`, dataIndex: "value" },
+      <Heading level={4}>{observation.title}</Heading><BodyText>{observation.scope}</BodyText>
+      <BodyText type="secondary">{observation.categoryAxis} / {observation.valueAxis} ({observation.unit}){observation.gradeSystem ? ` · ${observation.gradeSystem}` : ""}</BodyText>
+      <DataTable size="small" getRowKey="category" records={observation.values} columns={[
+        { title: observation.categoryAxis, field: "category" }, { title: `${observation.valueAxis} (${observation.unit})`, field: "value" },
         { title: t("Evidence"), render: (_: unknown, row: typeof observation.values[number]) => row.basis === "EXPLICIT" ? "Explicit source value" : `Estimated ±${row.uncertainty} ${observation.unit}` }
       ]} />
-      {observation.reportedTotal === undefined ? null : <Typography.Text>{t("Source total:")}{" "}{observation.reportedTotal} {observation.unit}</Typography.Text>}
+      {observation.reportedTotal === undefined ? null : <BodyText>{t("Source total:")}{" "}{observation.reportedTotal} {observation.unit}</BodyText>}
     </>}
-    {observation.safetyTopic !== "NONE" ? <Alert type="warning" showIcon message={t("Access or hazard observation")} description={t("This source interpretation was explicitly acknowledged by its reviewer. Check current local conditions before use.")} /> : null}
-    <Typography.Text type="secondary">{t("Source work")}{" "}{observation.sourceWorkId}{observation.editionAssertionId ? t(" · edition {0}", observation.editionAssertionId) : ""}</Typography.Text>
+    {observation.safetyTopic !== "NONE" ? <Alert tone="warning" withIcon title={t("Access or hazard observation")} detail={t("This source interpretation was explicitly acknowledged by its reviewer. Check current local conditions before use.")} /> : null}
+    <BodyText type="secondary">{t("Source work")}{" "}{observation.sourceWorkId}{observation.editionAssertionId ? t(" · edition {0}", observation.editionAssertionId) : ""}</BodyText>
   </Space>;
 }
 export function SourceChangePresentation({ change, rasterUrl }: { change: CatalogSourcePresentationChangeV2; rasterUrl?: string }) {
@@ -120,14 +119,13 @@ export function SourceChangePresentation({ change, rasterUrl }: { change: Catalo
     : change.geometry.type === "LineString" ? { type: "LineString", coordinates: change.geometry.coordinates.map(normalize) }
     : { type: "Point", coordinates: normalize(change.geometry.coordinates) };
   return <Space direction="vertical" style={{ width: "100%" }}>
-    <Alert showIcon type="success" message={t("{0} · geographic uncertainty {1} m", change.featureKind.toLowerCase().replaceAll("_", " "), change.uncertaintyMeters)}
-      description={change.origin.kind === "MAP" ? t("Coordinates come from a reviewed map transform with independent check points.") : t("Explicit WGS84 source coordinates have an independent verification.")} />
+    <Alert withIcon tone="success" title={t("{0} · geographic uncertainty {1} m", change.featureKind.toLowerCase().replaceAll("_", " "), change.uncertaintyMeters)} detail={change.origin.kind === "MAP" ? t("Coordinates come from a reviewed map transform with independent check points.") : t("Explicit WGS84 source coordinates have an independent verification.")} />
     {points.length > 1 ? <svg viewBox="0 0 600 250" role="img" aria-label={t("{0} geographic outline", change.name)} style={{ width: "100%", maxHeight: 250, background: "#eef3f7" }}>
       <SourceGeometry geometry={normalized} width={600} height={250} colour="#1762a5" />
       <text x="12" y="20">{t("North ↑ · WGS84 geometry")}</text>
     </svg> : null}
-    <Typography.Text>Longitude {minLon.toFixed(6)}{minLon === maxLon ? "" : `…${maxLon.toFixed(6)}`} · latitude {minLat.toFixed(6)}{minLat === maxLat ? "" : `…${maxLat.toFixed(6)}`}</Typography.Text>
-    <Typography.Link href={`https://www.openstreetmap.org/?mlat=${(minLat + maxLat) / 2}&mlon=${(minLon + maxLon) / 2}#map=17/${(minLat + maxLat) / 2}/${(minLon + maxLon) / 2}`} target="_blank" rel="noopener noreferrer">{t("Open this location on OpenStreetMap")}</Typography.Link>
+    <BodyText>Longitude {minLon.toFixed(6)}{minLon === maxLon ? "" : `…${maxLon.toFixed(6)}`} · latitude {minLat.toFixed(6)}{minLat === maxLat ? "" : `…${maxLat.toFixed(6)}`}</BodyText>
+    <TextLink href={`https://www.openstreetmap.org/?mlat=${(minLat + maxLat) / 2}&mlon=${(minLon + maxLon) / 2}#map=17/${(minLat + maxLat) / 2}/${(minLon + maxLon) / 2}`} target="_blank" rel="noopener noreferrer">{t("Open this location on OpenStreetMap")}</TextLink>
   </Space>;
 }
 export function SourceEvidenceView({ placeId }: { placeId?: string }) {
@@ -147,18 +145,15 @@ export function SourceEvidenceView({ placeId }: { placeId?: string }) {
     return () => { window.clearTimeout(timeout); controller.abort(); };
   }, [query, kind, offset, placeId, refresh]);
   return <Space direction="vertical" size="large" style={{ width: "100%" }}>
-    <Space wrap><Input.Search aria-label={t("Find source evidence")} placeholder={t("Find a topo, map or place observation")} value={query}
-      onChange={event => { setQuery(event.target.value); setOffset(0); }} />
-      <Select allowClear placeholder={t("All source evidence")} value={kind} onChange={value => { setKind(value); setOffset(0); }}
-        options={Object.entries(readableKind).map(([value, label]) => ({ value, label }))} style={{ minWidth: 180 }} /></Space>
-    {error ? <Alert type="error" showIcon message={t("Source evidence unavailable")} description={error} action={<Button onClick={() => setRefresh(value => value + 1)}>{t("Retry")}</Button>} />
-      : !page ? <Skeleton active /> : !page.items.length ? <Empty description={t("No reviewed source evidence has been published here.")} /> : <>
-        {page.items.map(item => <Card key={item.id} title={<Space>{item.change.entityKind === "ACCESS_FEATURE" ? <MapPin size={18} /> : <FileImage size={18} />}{item.change.name}</Space>}
-          extra={<Space><Tag>{t("Members")}</Tag><Tag>{readableKind[item.change.entityKind]}</Tag><Tag>v{item.version}</Tag></Space>}>
+    <Space wrap><SearchField aria-label={t("Find source evidence")} placeholder={t("Find a topo, map or place observation")} value={query} onChange={event => { setQuery(event.target.value); setOffset(0); }} />
+      <ComboBox clearable placeholder={t("All source evidence")} value={kind} onChange={value => { setKind(value); setOffset(0); }} options={Object.entries(readableKind).map(([value, label]) => ({ value, label }))} style={{ minWidth: 180 }} /></Space>
+    {error ? <Alert tone="error" withIcon title={t("Source evidence unavailable")} detail={error} action={<Button onClick={() => setRefresh(value => value + 1)}>{t("Retry")}</Button>} />
+      : !page ? <Skeleton /> : !page.items.length ? <Empty description={t("No reviewed source evidence has been published here.")} /> : <>
+        {page.items.map(item => <Card key={item.id} title={<Space>{item.change.entityKind === "ACCESS_FEATURE" ? <MapPin size={18} /> : <FileImage size={18} />}{item.change.name}</Space>} extra={<Space><Tag>{t("Members")}</Tag><Tag>{readableKind[item.change.entityKind]}</Tag><Tag>v{item.version}</Tag></Space>}>
           <SourceChangePresentation change={item.change} {...(item.media ? { rasterUrl: `/v2/catalog/source-evidence/${item.id}/raster` } : {})} />
-          <Typography.Paragraph type="secondary">{item.change.review.sourceDocumentIds.length} {t("contributing source documents ·")}{" "}{item.change.review.citationIds.length} {t("citations · published")}{" "}{new Date(item.publishedAt).toLocaleDateString()}</Typography.Paragraph>
+          <BodyParagraph type="secondary">{item.change.review.sourceDocumentIds.length} {t("contributing source documents ·")}{" "}{item.change.review.citationIds.length} {t("citations · published")}{" "}{new Date(item.publishedAt).toLocaleDateString()}</BodyParagraph>
         </Card>)}
-        <Pagination current={offset / 10 + 1} pageSize={10} total={page.total} showSizeChanger={false} onChange={value => setOffset((value - 1) * 10)} />
+        <Pager page={offset / 10 + 1} pageSize={10} total={page.total} onPageChange={value => setOffset((value - 1) * 10)} />
       </>}
   </Space>;
 }

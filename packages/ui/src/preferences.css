@@ -1,0 +1,33 @@
+[data-ui="preference-row"] {
+  display: grid;
+  align-items: center;
+  inline-size: 100%;
+  min-inline-size: 0;
+  gap: 12px;
+  color: var(--ui-window-fg);
+}
+.preference-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-inline-size: 0;
+}
+.preference-help, .preference-dialog-help, .preference-summary { color: var(--ui-dim-fg); }
+.preference-copy, .preference-summary { overflow-wrap: anywhere; }
+.preference-feedback { padding-block-start: 4px; }
+
+[data-ui="preferences-footer"] {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  border-block-start: 1px solid var(--ui-divider);
+  background: var(--ui-window-bg);
+  color: var(--ui-dim-fg);
+}
+.preferences-footer-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }

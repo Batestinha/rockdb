@@ -26,18 +26,18 @@ body { background: var(--workspace-f5f5f0); }
 .catalog-review-intro h3 { margin-top: 0; }
 .catalog-review-filters { display: grid; grid-template-columns: repeat(5, minmax(140px, 1fr)); gap: 12px; margin: 16px 0 12px; }
 .catalog-review-row { align-items: flex-start !important; }
-.catalog-review-row .ant-list-item-meta-avatar { color: var(--workspace-326c56); margin-top: 5px; }
+.catalog-review-row [data-ui=list-item-meta] > :first-child { color: var(--workspace-326c56); margin-top: 5px; }
 .catalog-review-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .catalog-review-section { margin-top: 22px; }
 .catalog-review-alert { margin: 16px 0; }
 .catalog-review-change { width: 100%; min-width: 470px; }
 .catalog-review-decision-cell { width: 100%; }
-.catalog-review-decision-cell .ant-select { width: 100%; }
+.catalog-review-decision-cell [data-ui=select] { width: 100%; }
 .catalog-review-decision { display: grid; gap: 20px; }
-.catalog-review-decision .ant-card-body { display: grid; gap: 20px; }
+.catalog-review-decision [data-ui=card-body] { display: grid; gap: 20px; }
 .catalog-review-result-table { margin-top: 16px; }
 .catalog-media-import-form { width: 100%; }
-.catalog-media-import-form > .ant-space-item { width: 100%; }
+.catalog-media-import-form > * { width: 100%; }
 .catalog-media-rights-fields { width: 100%; }
 
 @media (max-width: 900px) {
@@ -54,15 +54,15 @@ body { background: var(--workspace-f5f5f0); }
 }
 
 :root[data-theme="dark"] { --workspace-translucent: rgb(22 35 30 / 94%); --topomare-app-background: #101b17; color: #dce9e2; background: #101b17; }
-.rockdb-app .ant-layout-content { padding: 18px 24px 24px !important; }
+.rockdb-app [data-ui=layout-content] { padding: 18px 24px 24px !important; }
 /* The complete browsing surface is laid out by Rockexplorer. */
 .rockdb-app {height:100dvh;overflow:hidden}
-.rockdb-app .ant-layout {height:100%;min-height:0!important}
-.rockdb-app .ant-layout-content {position:relative!important;flex:1;min-height:0;padding:0!important;overflow:hidden}
+.rockdb-app [data-ui=layout] {height:100%;min-height:0!important}
+.rockdb-app [data-ui=layout-content] {position:relative!important;flex:1;min-height:0;padding:0!important;overflow:hidden}
 /* Floating mobile headers use the shared Rockexplorer geometry. */
-.rockdb-app .ant-layout-header:not([data-explorer-mobile-header]) {padding:8px 16px!important;min-height:58px!important;flex:none}
+.rockdb-app [data-ui=layout-header]:not([data-explorer-mobile-header]) {padding:8px 16px!important;min-height:58px!important;flex:none}
 @media (min-width:801px) and (min-height:501px), (min-width:1001px) {
-  .rockdb-app .ant-layout-header[data-explorer-mobile-header] {padding:8px 16px!important;min-height:58px!important;flex:none}
+  .rockdb-app [data-ui=layout-header][data-explorer-mobile-header] {padding:8px 16px!important;min-height:58px!important;flex:none}
 }
 .rockdb-app .rockexplorer-workspace {position:absolute;inset:0}
 .explorer-list {height:100%;min-height:0;display:flex;flex-direction:column;gap:12px}
@@ -76,14 +76,14 @@ body { background: var(--workspace-f5f5f0); }
 .offline-unlock {max-width:440px;margin:12vh auto;padding:28px}
 
 .mobile-preferences { display:none; }
-@media(max-width:800px){.desktop-preferences,.app-header-user{display:none!important;}.mobile-preferences{display:block;}.rockdb-app .ant-layout-header:not([data-explorer-mobile-header]){flex-wrap:nowrap!important;gap:10px!important;}.app-header-controls{flex-wrap:nowrap!important;gap:6px!important;}.app-header-controls .ant-btn>span:not(.ant-btn-icon){display:none;}.app-header-controls .ant-btn{padding-inline:8px!important;}.ant-drawer-content-wrapper{max-width:100vw;}}
+@media(max-width:800px){.desktop-preferences,.app-header-user{display:none!important;}.mobile-preferences{display:block;}.rockdb-app [data-ui=layout-header]:not([data-explorer-mobile-header]){flex-wrap:nowrap!important;gap:10px!important;}.app-header-controls{flex-wrap:nowrap!important;gap:6px!important;}.app-header-controls [data-ui=button]>span:not([data-ui=button] svg){display:none;}.app-header-controls [data-ui=button]{padding-inline:8px!important;}[data-ui=drawer]{max-width:100vw;}}
 
 .explorer-layer-panel { width: min(320px, calc(100vw - 56px)); max-height: min(60dvh, 440px); overflow: auto; overflow-wrap: anywhere; }
-.explorer-layer-panel .ant-space-item { min-width: 0; max-width: 100%; }
+.explorer-layer-panel * { min-width: 0; max-width: 100%; }
 /* Layer titles read as titles in this app's font too. */
 .map-legend-content .map-tool-toggle strong { font-weight:700; }
 
 /* Stays reachable over the full-screen map on every width. */
 .application-update{position:fixed;z-index:1100;top:12px;left:50%;transform:translateX(-50%);width:min(620px,calc(100vw - 32px))}
 
-.rockdb-climb-detail{display:flex;flex-direction:column;gap:16px}.rockdb-climb-host{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px}.rockdb-climb-host>.ant-btn{padding-inline:0}.rockdb-climb-detail>.rockexplorer-problem{margin:0}.rockdb-climb-evidence>summary{cursor:pointer}
+.rockdb-climb-detail{display:flex;flex-direction:column;gap:16px}.rockdb-climb-host{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px}.rockdb-climb-host>[data-ui=button]{padding-inline:0}.rockdb-climb-detail>.rockexplorer-problem{margin:0}.rockdb-climb-evidence>summary{cursor:pointer}

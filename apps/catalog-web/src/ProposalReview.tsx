@@ -1,3 +1,4 @@
+import { Alert, BodyParagraph, BodyText, Button, Card, ComboBox, ConfirmAction, DataTable, DescriptionItem, Descriptions, Empty, Heading, Input, ListRow, ListRowContent, Pager, Radio, RadioGroup, RecordList, Segmented, Skeleton, Space, Tag, TextArea, type DataColumns } from "@topomare/ui";
 import { t } from "./i18n.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
@@ -16,26 +17,7 @@ import type {
   CatalogSourcePresentationChangeV2,
   CatalogEntityReferenceV2,
 } from "@topomare/rockdb-contracts";
-import {
-  Alert,
-  Button,
-  Card,
-  Descriptions,
-  Empty,
-  Input,
-  List,
-  Pagination,
-  Popconfirm,
-  Radio,
-  Segmented,
-  Select,
-  Skeleton,
-  Space,
-  Table,
-  Tag,
-  Typography,
-} from "antd";
-import type { TableColumnsType } from "antd";
+
 import {
   ArrowLeft,
   CheckCircle2,
@@ -144,35 +126,35 @@ function ChangeMetadata({
     ? referencedEntities.get(change.targetCatalogEntityId)
     : undefined;
   if ("review" in change) return <Descriptions size="small" column={1}>
-    <Descriptions.Item label={t("Publication")}>{t("Members ·")}{" "}{change.review.sourceDocumentIds.length} {t("source documents ·")}{" "}{change.review.citationIds.length} {t("citations")}</Descriptions.Item>
-    <Descriptions.Item label={t("Final Stamp")}>{change.review.finalStampId} {t("· revision")}{" "}{change.review.subjectRevision}</Descriptions.Item>
-    <Descriptions.Item label={t("Reviewer")}>{change.review.reviewerId}</Descriptions.Item>
-    <Descriptions.Item label={t("Place")}>{sourceReference(change.place)}</Descriptions.Item>
-    {"raster" in change ? <Descriptions.Item label={t("Source image")}>{change.raster.width} × {change.raster.height} · {shortDigest(change.raster.sha256)}</Descriptions.Item> : null}
+    <DescriptionItem label={t("Publication")}>{t("Members ·")}{" "}{change.review.sourceDocumentIds.length} {t("source documents ·")}{" "}{change.review.citationIds.length} {t("citations")}</DescriptionItem>
+    <DescriptionItem label={t("Final Stamp")}>{change.review.finalStampId} {t("· revision")}{" "}{change.review.subjectRevision}</DescriptionItem>
+    <DescriptionItem label={t("Reviewer")}>{change.review.reviewerId}</DescriptionItem>
+    <DescriptionItem label={t("Place")}>{sourceReference(change.place)}</DescriptionItem>
+    {"raster" in change ? <DescriptionItem label={t("Source image")}>{change.raster.width} × {change.raster.height} · {shortDigest(change.raster.sha256)}</DescriptionItem> : null}
   </Descriptions>;
   if (change.entityKind === "PLACE") {
     return (
       <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-        <Descriptions.Item label={t("Type")}>{change.placeKind}</Descriptions.Item>
-        <Descriptions.Item label={t("Visibility")}>{change.visibility}</Descriptions.Item>
-        <Descriptions.Item label={t("Local reference")}>
-          <Typography.Text code copyable>{change.localRef}</Typography.Text>
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Aliases")}>
+        <DescriptionItem label={t("Type")}>{change.placeKind}</DescriptionItem>
+        <DescriptionItem label={t("Visibility")}>{change.visibility}</DescriptionItem>
+        <DescriptionItem label={t("Local reference")}>
+          <BodyText code copyable>{change.localRef}</BodyText>
+        </DescriptionItem>
+        <DescriptionItem label={t("Aliases")}>
           {change.aliases.length > 0 ? change.aliases.join(", ") : t("None")}
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Parent")}>
+        </DescriptionItem>
+        <DescriptionItem label={t("Parent")}>
           {change.parent ? sourceReference(change.parent) : t("Top level")}
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Coordinates")}>
+        </DescriptionItem>
+        <DescriptionItem label={t("Coordinates")}>
           {change.location
             ? `${change.location.coordinates[1].toFixed(6)}, ${change.location.coordinates[0].toFixed(6)}`
             : t("Not supplied")}
-        </Descriptions.Item>
+        </DescriptionItem>
         {change.targetCatalogEntityId ? (
-          <Descriptions.Item label={t("Observed Catalog target")} span={2}>
+          <DescriptionItem label={t("Observed Catalog target")} span={2}>
             {referencedEntityLabel(target)} {t("· expected version")}{" "}{change.baseCatalogVersion}
-          </Descriptions.Item>
+          </DescriptionItem>
         ) : null}
       </Descriptions>
     );
@@ -180,25 +162,25 @@ function ChangeMetadata({
   if (change.entityKind === "PROBLEM") {
     return (
       <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-        <Descriptions.Item label={t("Boulder")}>{sourceReference(change.boulder)}</Descriptions.Item>
-        {"stableCode" in change ? <Descriptions.Item label={t("Problem code")}>{change.stableCode}</Descriptions.Item> : null}
-        <Descriptions.Item label={t("Visibility")}>{change.visibility}</Descriptions.Item>
-        <Descriptions.Item label={t("Grade")}>
+        <DescriptionItem label={t("Boulder")}>{sourceReference(change.boulder)}</DescriptionItem>
+        {"stableCode" in change ? <DescriptionItem label={t("Problem code")}>{change.stableCode}</DescriptionItem> : null}
+        <DescriptionItem label={t("Visibility")}>{change.visibility}</DescriptionItem>
+        <DescriptionItem label={t("Grade")}>
           {[change.gradeSystem, change.gradeValue].filter(Boolean).join(" ") || t("Not supplied")}
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Local reference")}>
-          <Typography.Text code copyable>{change.localRef}</Typography.Text>
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Description")} span={2}>
+        </DescriptionItem>
+        <DescriptionItem label={t("Local reference")}>
+          <BodyText code copyable>{change.localRef}</BodyText>
+        </DescriptionItem>
+        <DescriptionItem label={t("Description")} span={2}>
           {change.description || t("Not supplied")}
-        </Descriptions.Item>
-        {"characteristics" in change?<Descriptions.Item label={t("Characteristics")} span={2}>
+        </DescriptionItem>
+        {"characteristics" in change?<DescriptionItem label={t("Characteristics")} span={2}>
           <CharacteristicTags values={change.characteristics}/>
-        </Descriptions.Item>:problemSafetyItems("safety" in change?change.safety:undefined,Boolean(change.targetCatalogEntityId))}
+        </DescriptionItem>:problemSafetyItems("safety" in change?change.safety:undefined,Boolean(change.targetCatalogEntityId))}
         {change.targetCatalogEntityId ? (
-          <Descriptions.Item label={t("Observed Catalog target")} span={2}>
+          <DescriptionItem label={t("Observed Catalog target")} span={2}>
             {referencedEntityLabel(target)} {t("· expected version")}{" "}{change.baseCatalogVersion}
-          </Descriptions.Item>
+          </DescriptionItem>
         ) : null}
       </Descriptions>
     );
@@ -206,44 +188,43 @@ function ChangeMetadata({
   if (change.entityKind === "ROUTE" || change.entityKind === "PITCH") {
     return (
       <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-        <Descriptions.Item label={change.entityKind === "ROUTE" ? t("Place") : t("Route")}>
+        <DescriptionItem label={change.entityKind === "ROUTE" ? t("Place") : t("Route")}>
           {sourceReference(change.entityKind === "ROUTE" ? change.place : change.route)}
-        </Descriptions.Item>
-        <Descriptions.Item label={change.entityKind === "ROUTE" ? t("Route type") : t("Pitch number")}>
+        </DescriptionItem>
+        <DescriptionItem label={change.entityKind === "ROUTE" ? t("Route type") : t("Pitch number")}>
           {change.entityKind === "ROUTE" ? change.routeType : change.pitchNumber}
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Visibility")}>{change.visibility}</Descriptions.Item>
-        <Descriptions.Item label={t("Grade")}>
+        </DescriptionItem>
+        <DescriptionItem label={t("Visibility")}>{change.visibility}</DescriptionItem>
+        <DescriptionItem label={t("Grade")}>
           {[change.gradeSystem, change.gradeValue].filter(Boolean).join(" ") || t("Not supplied")}
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Length")}>{change.lengthMetres ? `${change.lengthMetres} m` : t("Not supplied")}</Descriptions.Item>
-        <Descriptions.Item label={t("Local reference")}><Typography.Text code copyable>{change.localRef}</Typography.Text></Descriptions.Item>
-        <Descriptions.Item label={t("Description")} span={2}>{change.description || t("Not supplied")}</Descriptions.Item>
+        </DescriptionItem>
+        <DescriptionItem label={t("Length")}>{change.lengthMetres ? `${change.lengthMetres} m` : t("Not supplied")}</DescriptionItem>
+        <DescriptionItem label={t("Local reference")}><BodyText code copyable>{change.localRef}</BodyText></DescriptionItem>
+        <DescriptionItem label={t("Description")} span={2}>{change.description || t("Not supplied")}</DescriptionItem>
         {change.targetCatalogEntityId ? (
-          <Descriptions.Item label={t("Observed Catalog target")} span={2}>
+          <DescriptionItem label={t("Observed Catalog target")} span={2}>
             {referencedEntityLabel(target)} {t("· expected version")}{" "}{change.baseCatalogVersion}
-          </Descriptions.Item>
+          </DescriptionItem>
         ) : null}
       </Descriptions>
     );
   }
   if(change.entityKind==='ACCESS_FEATURE'&&'paths' in change){
     return <Space direction="vertical" style={{width:'100%'}}>
-      {change.retirement?<Alert type="warning" showIcon message={t("Retire this approach for every owning Sector")}
-        description={change.retirement.reason}/>:null}
+      {change.retirement?<Alert tone="warning" withIcon title={t("Retire this approach for every owning Sector")} detail={change.retirement.reason} />:null}
       <Descriptions size="small" column={{xs:1,md:2}}>
-        <Descriptions.Item label={t("Feature")}>{t("Shared Sector approach")}</Descriptions.Item>
-        <Descriptions.Item label={t("Parking")}>{sourceReference(change.parking)}</Descriptions.Item>
-        <Descriptions.Item label={t("Owning Sectors")}>{change.owners.length}</Descriptions.Item>
-        <Descriptions.Item label={t("Reusable segments")}>{change.segments.length}</Descriptions.Item>
+        <DescriptionItem label={t("Feature")}>{t("Shared Sector approach")}</DescriptionItem>
+        <DescriptionItem label={t("Parking")}>{sourceReference(change.parking)}</DescriptionItem>
+        <DescriptionItem label={t("Owning Sectors")}>{change.owners.length}</DescriptionItem>
+        <DescriptionItem label={t("Reusable segments")}>{change.segments.length}</DescriptionItem>
       </Descriptions>
       {change.owners.map(owner=>{const path=change.paths.find(p=>p.pathId===owner.pathId)!;
         const arrival='entryPoint' in path?sourceReference(path.entryPoint as CatalogEntityReferenceV2):(()=>{const point=path.coordinates.at(-1)!;
           return `${point[1].toFixed(6)}, ${point[0].toFixed(6)}`;})();
         return <Card size="small" key={`${sourceReference(owner.sector)}:${owner.pathId}`} title={sourceReference(owner.sector)}>
           <Space wrap><Tag>{owner.preferenceTier===null?t("Unranked"):t("Preference tier {0}", owner.preferenceTier)}</Tag>
-            <Tag>{Math.round(path.distanceMetres)} m</Tag><Typography.Text>{t("Arrival:")}{" "}{arrival}</Typography.Text></Space>
-          <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{path.notes}</Typography.Paragraph>
+            <Tag>{Math.round(path.distanceMetres)} m</Tag><BodyText>{t("Arrival:")}{" "}{arrival}</BodyText></Space>
+          <BodyParagraph style={{whiteSpace:'pre-wrap'}}>{path.notes}</BodyParagraph>
           <Space wrap>{path.characteristics.map(c=><Tag key={c.key} {...(c.status==='NEEDS_REVIEW'?{color:'orange'}:{})}>
             {c.key==='APPROACH_STEEPNESS'?t("Steepness"):t("Safety")}: {c.value.stars}{c.status==='NEEDS_REVIEW'?t(" · Geometry needs review"):''}</Tag>)}</Space>
         </Card>;})}
@@ -251,51 +232,51 @@ function ChangeMetadata({
   }
   if(change.entityKind==="ACCESS_FEATURE"){
     return <Descriptions size="small" column={{xs:1,md:2}}>
-      <Descriptions.Item label={t("Feature")}>{change.featureKind}</Descriptions.Item>
-      <Descriptions.Item label={t("Visibility")}>{change.visibility}</Descriptions.Item>
+      <DescriptionItem label={t("Feature")}>{change.featureKind}</DescriptionItem>
+      <DescriptionItem label={t("Visibility")}>{change.visibility}</DescriptionItem>
       {change.featureKind==="PARKING"?<>
-        <Descriptions.Item label={t("Served places")} span={2}>{change.servedPlaces.map(sourceReference).join("; ")}</Descriptions.Item>
-        <Descriptions.Item label={t("Capacity")}>{change.capacity??t("Not recorded")}</Descriptions.Item>
+        <DescriptionItem label={t("Served places")} span={2}>{change.servedPlaces.map(sourceReference).join("; ")}</DescriptionItem>
+        <DescriptionItem label={t("Capacity")}>{change.capacity??t("Not recorded")}</DescriptionItem>
       </>:change.featureKind==="SECTOR_MARKER"?
-        <Descriptions.Item label={t("Sector")}>{sourceReference(change.place)}</Descriptions.Item>:<>
-          <Descriptions.Item label={t("Parking")}>{sourceReference(change.parking)}</Descriptions.Item>
-          <Descriptions.Item label={t("Destination")}>{sourceReference(change.destination.kind==="BOULDER"
-            ?change.destination.boulder:change.destination.accessPoint)}</Descriptions.Item>
-          <Descriptions.Item label={t("Direction")}>{change.direction}</Descriptions.Item>
-          <Descriptions.Item label={t("Distance")}>{Math.round(change.distanceMetres)} m</Descriptions.Item>
+        <DescriptionItem label={t("Sector")}>{sourceReference(change.place)}</DescriptionItem>:<>
+          <DescriptionItem label={t("Parking")}>{sourceReference(change.parking)}</DescriptionItem>
+          <DescriptionItem label={t("Destination")}>{sourceReference(change.destination.kind==="BOULDER"
+            ?change.destination.boulder:change.destination.accessPoint)}</DescriptionItem>
+          <DescriptionItem label={t("Direction")}>{change.direction}</DescriptionItem>
+          <DescriptionItem label={t("Distance")}>{Math.round(change.distanceMetres)} m</DescriptionItem>
         </>}
-      <Descriptions.Item label={t("Characteristics")} span={2}><CharacteristicTags values={change.characteristics}/></Descriptions.Item>
-      <Descriptions.Item label={t("Notes")} span={2}>{change.notes||t("Not supplied")}</Descriptions.Item>
+      <DescriptionItem label={t("Characteristics")} span={2}><CharacteristicTags values={change.characteristics}/></DescriptionItem>
+      <DescriptionItem label={t("Notes")} span={2}>{change.notes||t("Not supplied")}</DescriptionItem>
     </Descriptions>;
   }
   return (
     <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-      <Descriptions.Item label={t("Photo blob")}>
-        <Typography.Text code copyable={{ text: change.photoBlobSha256 }}>
+      <DescriptionItem label={t("Photo blob")}>
+        <BodyText code copyable={{ text: change.photoBlobSha256 }}>
           {shortDigest(change.photoBlobSha256)}
-        </Typography.Text>
-      </Descriptions.Item>
-      <Descriptions.Item label={t("Background pixels")}>
-        <Typography.Text code copyable={{ text: change.backgroundPixelSha256 }}>
+        </BodyText>
+      </DescriptionItem>
+      <DescriptionItem label={t("Background pixels")}>
+        <BodyText code copyable={{ text: change.backgroundPixelSha256 }}>
           {shortDigest(change.backgroundPixelSha256)}
-        </Typography.Text>
-      </Descriptions.Item>
-      <Descriptions.Item label={t("Export bundle")}>
-        <Typography.Text code copyable={{ text: change.exportBundleSha256 }}>
+        </BodyText>
+      </DescriptionItem>
+      <DescriptionItem label={t("Export bundle")}>
+        <BodyText code copyable={{ text: change.exportBundleSha256 }}>
           {shortDigest(change.exportBundleSha256)}
-        </Typography.Text>
-      </Descriptions.Item>
-      <Descriptions.Item label={t("Drawing document")}>
-        <Typography.Text code copyable>{change.drawingDocumentId}</Typography.Text>
-      </Descriptions.Item>
-      <Descriptions.Item label={t("Visibility")}>{change.visibility}</Descriptions.Item>
-      <Descriptions.Item label={t("Lines")} span={2}>
+        </BodyText>
+      </DescriptionItem>
+      <DescriptionItem label={t("Drawing document")}>
+        <BodyText code copyable>{change.drawingDocumentId}</BodyText>
+      </DescriptionItem>
+      <DescriptionItem label={t("Visibility")}>{change.visibility}</DescriptionItem>
+      <DescriptionItem label={t("Lines")} span={2}>
         {change.lines.map((line) => `${line.label} (${sourceReference(line.problem)})`).join("; ")}
-      </Descriptions.Item>
+      </DescriptionItem>
       {change.targetCatalogEntityId ? (
-        <Descriptions.Item label={t("Observed Catalog target")} span={2}>
+        <DescriptionItem label={t("Observed Catalog target")} span={2}>
           {referencedEntityLabel(target)} {t("· expected version")}{" "}{change.baseCatalogVersion}
-        </Descriptions.Item>
+        </DescriptionItem>
       ) : null}
     </Descriptions>
   );
@@ -351,47 +332,20 @@ function ReviewQueue({ onSelect }: { onSelect: (proposalId: string) => void }) {
     <>
       <div className="catalog-review-intro">
         <div>
-          <Typography.Title level={3}>{t("Publication proposals")}</Typography.Title>
-          <Typography.Paragraph type="secondary">
-            {t("Review immutable evidence from climbing ingest and Rockdev. Nothing is published until a Catalog curator makes an explicit decision.")}{" "}</Typography.Paragraph>
+          <Heading level={3}>{t("Publication proposals")}</Heading>
+          <BodyParagraph type="secondary">
+            {t("Review immutable evidence from climbing ingest and Rockdev. Nothing is published until a Catalog curator makes an explicit decision.")}{" "}</BodyParagraph>
         </div>
         <Tag color="purple" icon={<FileCheck2 size={14} />}>{t("Catalog-owned publication")}</Tag>
       </div>
-      <Input
-        size="large"
-        allowClear
-        prefix={<Search size={18} />}
-        value={query}
-        placeholder={t("Search names, source records, local references, or evidence")}
-        onChange={(event) => {
+      <Input size="large" allowClear prefix={<Search size={18} />} value={query} placeholder={t("Search names, source records, local references, or evidence")} onChange={(event) => {
           setQuery(event.target.value);
           setOffset(0);
-        }}
-      />
+        }} />
       <div className="catalog-review-filters">
-        <Select<CatalogProposalSource>
-          allowClear
-          aria-label={t("Proposal source")}
-          placeholder={t("All sources")}
-          value={sourceSystem ?? null}
-          onChange={(value) => { setSourceSystem(value); setOffset(0); }}
-          options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))}
-        />
-        <Select<CatalogProposalState>
-          allowClear
-          aria-label={t("Proposal state")}
-          placeholder={t("All states")}
-          value={state ?? null}
-          onChange={(value) => { setState(value); setOffset(0); }}
-          options={Object.entries(stateLabels).map(([value, label]) => ({ value, label }))}
-        />
-        <Select
-          allowClear
-          aria-label={t("Proposed content type")}
-          placeholder={t("All content types")}
-          value={entityKind}
-          onChange={(value) => { setEntityKind(value); setOffset(0); }}
-          options={[
+        <ComboBox<CatalogProposalSource> clearable aria-label={t("Proposal source")} placeholder={t("All sources")} value={sourceSystem ?? null} onChange={(value) => { setSourceSystem(value); setOffset(0); }} options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} />
+        <ComboBox<CatalogProposalState> clearable aria-label={t("Proposal state")} placeholder={t("All states")} value={state ?? null} onChange={(value) => { setState(value); setOffset(0); }} options={Object.entries(stateLabels).map(([value, label]) => ({ value, label }))} />
+        <ComboBox clearable aria-label={t("Proposed content type")} placeholder={t("All content types")} value={entityKind} onChange={(value) => { setEntityKind(value); setOffset(0); }} options={[
             { value: "PLACE", label: t("Places") },
             { value: "PROBLEM", label: t("Problems") },
             { value: "ROUTE", label: t("Routes") },
@@ -400,95 +354,61 @@ function ReviewQueue({ onSelect }: { onSelect: (proposalId: string) => void }) {
             { value: "ACCESS_FEATURE", label: t("Geographic features") },
             { value: "ACCESS_MAP", label: t("Source maps") },
             { value: "PLACE_CONTEXT", label: t("Place observations") },
-          ]}
-        />
-        <Select<CatalogProposalReviewSort>
-          aria-label={t("Sort proposals")}
-          value={sort}
-          onChange={(value) => { setSort(value); setOffset(0); }}
-          options={[
+          ]} />
+        <ComboBox<CatalogProposalReviewSort> aria-label={t("Sort proposals")} value={sort} onChange={(value) => { setSort(value); setOffset(0); }} options={[
             { value: "SUBMITTED", label: t("Submitted") },
             { value: "UPDATED", label: t("Last decision") },
             { value: "SOURCE", label: t("Source") },
             { value: "STATE", label: t("State") },
-          ]}
-        />
-        <Select<CatalogSortDirection>
-          aria-label={t("Proposal sort direction")}
-          value={direction}
-          onChange={(value) => { setDirection(value); setOffset(0); }}
-          options={[
+          ]} />
+        <ComboBox<CatalogSortDirection> aria-label={t("Proposal sort direction")} value={direction} onChange={(value) => { setDirection(value); setOffset(0); }} options={[
             { value: "DESC", label: t("Descending") },
             { value: "ASC", label: t("Ascending") },
-          ]}
-        />
+          ]} />
       </div>
       <div className="catalog-result-summary">
-        <Typography.Text type="secondary">
+        <BodyText type="secondary">
           {page ? t("{0} proposals you may review", page.total.toLocaleString()) : t("Loading queue…")}
-        </Typography.Text>
+        </BodyText>
       </div>
-      {error ? <Alert showIcon type="error" message={t("Could not load proposals")} description={error} /> : null}
-      <List
-        loading={loading}
-        dataSource={page?.proposals ?? []}
-        locale={{
-          emptyText: loading
+      {error ? <Alert withIcon tone="error" title={t("Could not load proposals")} detail={error} /> : null}
+      <RecordList loading={loading} records={page?.proposals ?? []} emptyMessage={loading
             ? "Loading proposals…"
-            : <Empty description={t("No proposals match your access and filters.")} />,
-        }}
-        renderItem={(proposal) => (
-          <List.Item
-            className="catalog-review-row"
-            actions={[
-              <Button key="review" type="primary" ghost onClick={() => onSelect(proposal.id)}>
+            : <Empty description={t("No proposals match your access and filters.")} />} renderRow={(proposal) => (
+          <ListRow className="catalog-review-row" actions={[
+              <Button key="review" variant="primary" flat onClick={() => onSelect(proposal.id)}>
                 {t("Review")}{" "}</Button>,
-            ]}
-          >
-            <List.Item.Meta
-              avatar={proposal.changes.topos > 0 ? <Image size={22} /> : <FileText size={22} />}
-              title={(
+            ]}>
+            <ListRowContent avatar={proposal.changes.topos > 0 ? <Image size={22} /> : <FileText size={22} />} title={(
                 <Space wrap>
-                  <Typography.Text strong>{proposal.title}</Typography.Text>
+                  <BodyText strong>{proposal.title}</BodyText>
                   <Tag color={stateColors[proposal.state]}>{stateLabels[proposal.state]}</Tag>
                   <Tag>{sourceLabels[proposal.sourceSystem]}</Tag>
                 </Space>
-              )}
-              description={(
+              )} description={(
                 <Space direction="vertical" size={3}>
-                  <Typography.Text type="secondary">
+                  <BodyText type="secondary">
                     {proposal.sourceRecordId} · {proposal.sourceVersion}
-                  </Typography.Text>
-                  <Typography.Text type="secondary">
+                  </BodyText>
+                  <BodyText type="secondary">
                     {proposal.changes.total} {t("changes (")}{[
                       [proposal.changes.places, "places"], [proposal.changes.problems, "problems"],
                       [proposal.changes.routes, "routes"], [proposal.changes.pitches, "pitches"],
                       [proposal.changes.topos, "topos"], [proposal.changes.accessFeatures, "geographic features"],
                       [proposal.changes.accessMaps, "source maps"], [proposal.changes.placeContexts, "place observations"],
-                    ].filter(([count]) => typeof count === "number" && count > 0).map(([count, label]) => `${count} ${label}`).join(", ")}) · {proposal.evidenceCount} {t("evidence records")}{" "}</Typography.Text>
-                  <Typography.Text type="secondary">
+                    ].filter(([count]) => typeof count === "number" && count > 0).map(([count, label]) => `${count} ${label}`).join(", ")}) · {proposal.evidenceCount} {t("evidence records")}{" "}</BodyText>
+                  <BodyText type="secondary">
                     {t("Submitted")}{" "}{readableDate(proposal.submittedAt)} {t("by")}{" "}{proposal.submittedBy.displayName}
-                  </Typography.Text>
+                  </BodyText>
                 </Space>
-              )}
-            />
-          </List.Item>
-        )}
-      />
+              )} />
+          </ListRow>
+        )} />
       {page && page.total > 0 ? (
-        <Pagination
-          className="catalog-pagination"
-          current={Math.floor(offset / limit) + 1}
-          pageSize={limit}
-          total={page.total}
-          showSizeChanger
-          pageSizeOptions={[10, 25, 50, 100]}
-          showTotal={(total, range) => `${range[0]}–${range[1]} of ${total}`}
-          onChange={(nextPage, nextLimit) => {
+        <Pager className="catalog-pagination" page={Math.floor(offset / limit) + 1} pageSize={limit} total={page.total} pageSizes={[10, 25, 50, 100]} renderSummary={(total, range) => `${range[0]}–${range[1]} of ${total}`} onPageChange={(nextPage, nextLimit) => {
             setLimit(nextLimit);
             setOffset((nextPage - 1) * nextLimit);
-          }}
-        />
+          }} />
       ) : null}
     </>
   );
@@ -655,29 +575,23 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
     }
   };
 
-  if (loading && !detail) return <Skeleton active paragraph={{ rows: 12 }} />;
+  if (loading && !detail) return <Skeleton paragraph={{ rows: 12 }} />;
   if (!detail) {
     return (
       <>
         <Button icon={<ArrowLeft size={16} />} onClick={onBack}>{t("Back to proposals")}</Button>
-        <Alert
-          className="catalog-review-alert"
-          type="error"
-          showIcon
-          message={t("Could not load this proposal")}
-          description={error}
-        />
+        <Alert className="catalog-review-alert" tone="error" withIcon title={t("Could not load this proposal")} detail={error} />
       </>
     );
   }
 
-  const changeColumns: TableColumnsType<ProposalChange> = [
+  const changeColumns: DataColumns<ProposalChange> = [
     {
       title: t("Proposed change"),
       key: "change",
       render: (_, change) => (
         <Space direction="vertical" size={8} className="catalog-review-change">
-          <Space>{changeIcon(change)}<Typography.Text strong>{changeTitle(change)}</Typography.Text><Tag>{change.entityKind}</Tag></Space>
+          <Space>{changeIcon(change)}<BodyText strong>{changeTitle(change)}</BodyText><Tag>{change.entityKind}</Tag></Space>
           <ChangeMetadata change={change} referencedEntities={referencedEntities} />
         </Space>
       ),
@@ -687,7 +601,7 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
       key: "decision",
       width: 310,
       render: (_, change) => {
-        if (!actionable) return <Typography.Text type="secondary">{t("Read-only")}</Typography.Text>;
+        if (!actionable) return <BodyText type="secondary">{t("Read-only")}</BodyText>;
         if (change.entityKind === "TOPO" && "photoBlobSha256" in change) {
           return (
             <Space direction="vertical" size={4}>
@@ -697,9 +611,9 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
                   : t("Media import checkpoint required")}
               </Tag>
               {change.targetCatalogEntityId && change.baseCatalogVersion ? (
-                <Typography.Text>{t("Update Catalog topo v")}{change.baseCatalogVersion}</Typography.Text>
+                <BodyText>{t("Update Catalog topo v")}{change.baseCatalogVersion}</BodyText>
               ) : (
-                <Typography.Text>{t("Create a canonical Catalog topo")}</Typography.Text>
+                <BodyText>{t("Create a canonical Catalog topo")}</BodyText>
               )}
             </Space>
           );
@@ -710,37 +624,25 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
           return (
             <Space direction="vertical" size={4}>
               <Tag color="blue">{t("Update observed target")}</Tag>
-              <Typography.Text>{referencedEntityLabel(target)}</Typography.Text>
+              <BodyText>{referencedEntityLabel(target)}</BodyText>
               {target && target.currentVersion !== change.baseCatalogVersion ? (
-                <Typography.Text type="danger">
-                  {t("Target advanced from version")}{" "}{change.baseCatalogVersion}{t("; refresh the source proposal.")}{" "}</Typography.Text>
+                <BodyText type="danger">
+                  {t("Target advanced from version")}{" "}{change.baseCatalogVersion}{t("; refresh the source proposal.")}{" "}</BodyText>
               ) : null}
             </Space>
           );
         }
         return (
           <Space direction="vertical" size={8} className="catalog-review-decision-cell">
-            <Segmented<"CREATE" | "MERGE">
-              value={draft?.action === "MERGE" ? "MERGE" : "CREATE"}
-              options={[
+            <Segmented<"CREATE" | "MERGE"> value={draft?.action === "MERGE" ? "MERGE" : "CREATE"} options={[
                 { value: "CREATE", label: t("Create new") },
                 { value: "MERGE", label: t("Merge existing") },
-              ]}
-              onChange={(action) => setDrafts((current) => ({
+              ]} onChange={(action) => setDrafts((current) => ({
                 ...current,
                 [change.localRef]: action === "CREATE" ? { action } : { action },
-              }))}
-            />
+              }))} />
             {draft?.action === "MERGE" ? (
-              <Select<string>
-                showSearch
-                filterOption={false}
-                aria-label={t("Catalog merge target for {0}", changeTitle(change))}
-                placeholder={t("Type at least 2 characters")}
-                loading={mergeLoading === change.localRef}
-                value={draft.targetEntityId ?? null}
-                onSearch={(value) => void searchTargets(change, value)}
-                onChange={(targetEntityId) => {
+              <ComboBox<string> searchable filter={false} aria-label={t("Catalog merge target for {0}", changeTitle(change))} placeholder={t("Type at least 2 characters")} loading={mergeLoading === change.localRef} value={draft.targetEntityId ?? null} onQueryChange={(value) => void searchTargets(change, value)} onChange={(targetEntityId) => {
                   const selected = mergeTargets[change.localRef]?.find((item) => item.id === targetEntityId);
                   setDrafts((current) => ({
                     ...current,
@@ -752,12 +654,10 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
                         }
                       : { action: "MERGE" },
                   }));
-                }}
-                options={(mergeTargets[change.localRef] ?? []).map((candidate) => ({
+                }} options={(mergeTargets[change.localRef] ?? []).map((candidate) => ({
                   value: candidate.id,
                   label: `${candidate.name} · ${candidate.entityKind}${candidate.placeKind ? `/${candidate.placeKind}` : ""} · ${candidate.ancestors.map(item => item.name).join(" / ")} · v${candidate.version}`,
-                }))}
-              />
+                }))} />
             ) : null}
           </Space>
         );
@@ -771,52 +671,45 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
         <Button icon={<ArrowLeft size={16} />} onClick={onBack}>{t("Back to proposals")}</Button>
         <Tag color={stateColors[detail.proposal.state]}>{stateLabels[detail.proposal.state]}</Tag>
       </div>
-      <Typography.Title level={3}>{detail.proposal.title}</Typography.Title>
-      {detail.archivedContract ? <Alert type="info" showIcon message={t("Historical proposal")}
-        description={t("This retained proposal is read-only. Submit any new changes from the source review.")} /> : null}
+      <Heading level={3}>{detail.proposal.title}</Heading>
+      {detail.archivedContract ? <Alert tone="info" withIcon title={t("Historical proposal")} detail={t("This retained proposal is read-only. Submit any new changes from the source review.")} /> : null}
       <Descriptions bordered size="small" column={{ xs: 1, md: 2 }}>
-        <Descriptions.Item label={t("Source")}>{sourceLabels[detail.proposal.sourceSystem]}</Descriptions.Item>
-        <Descriptions.Item label={t("State")}>{stateLabels[detail.proposal.state]}</Descriptions.Item>
-        <Descriptions.Item label={t("Source record")}>
-          <Typography.Text code copyable>{detail.proposal.sourceRecordId}</Typography.Text>
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Source version")}>
-          <Typography.Text code copyable>{detail.proposal.sourceVersion}</Typography.Text>
-        </Descriptions.Item>
-        <Descriptions.Item label={t("Submitted by")}>{detail.proposal.submittedBy.displayName}</Descriptions.Item>
-        <Descriptions.Item label={t("Submitted")}>{readableDate(detail.proposal.submittedAt)}</Descriptions.Item>
-        <Descriptions.Item label={t("Immutable payload digest")} span={2}>
-          <Typography.Text code copyable={{ text: detail.proposal.payloadSha256 }}>
+        <DescriptionItem label={t("Source")}>{sourceLabels[detail.proposal.sourceSystem]}</DescriptionItem>
+        <DescriptionItem label={t("State")}>{stateLabels[detail.proposal.state]}</DescriptionItem>
+        <DescriptionItem label={t("Source record")}>
+          <BodyText code copyable>{detail.proposal.sourceRecordId}</BodyText>
+        </DescriptionItem>
+        <DescriptionItem label={t("Source version")}>
+          <BodyText code copyable>{detail.proposal.sourceVersion}</BodyText>
+        </DescriptionItem>
+        <DescriptionItem label={t("Submitted by")}>{detail.proposal.submittedBy.displayName}</DescriptionItem>
+        <DescriptionItem label={t("Submitted")}>{readableDate(detail.proposal.submittedAt)}</DescriptionItem>
+        <DescriptionItem label={t("Immutable payload digest")} span={2}>
+          <BodyText code copyable={{ text: detail.proposal.payloadSha256 }}>
             {detail.proposal.payloadSha256}
-          </Typography.Text>
-        </Descriptions.Item>
+          </BodyText>
+        </DescriptionItem>
       </Descriptions>
 
       <Card className="catalog-review-section" title={<Space><FileText size={18} /> {t("Evidence")}</Space>}>
-        <List
-          dataSource={detail.envelope.provenance}
-          renderItem={(evidence) => (
-            <List.Item>
-              <List.Item.Meta
-                title={<Space><Tag>{evidence.kind}</Tag><Typography.Text code copyable>{evidence.reference}</Typography.Text></Space>}
-                description={(
+        <RecordList records={detail.envelope.provenance} renderRow={(evidence) => (
+            <ListRow>
+              <ListRowContent title={<Space><Tag>{evidence.kind}</Tag><BodyText code copyable>{evidence.reference}</BodyText></Space>} description={(
                   <Space direction="vertical" size={2}>
-                    {evidence.citation ? <Typography.Text>{evidence.citation}</Typography.Text> : null}
+                    {evidence.citation ? <BodyText>{evidence.citation}</BodyText> : null}
                     {evidence.observedAt ? (
-                      <Typography.Text type="secondary">{t("Observed")}{" "}{readableDate(evidence.observedAt)}</Typography.Text>
+                      <BodyText type="secondary">{t("Observed")}{" "}{readableDate(evidence.observedAt)}</BodyText>
                     ) : null}
                   </Space>
-                )}
-              />
-            </List.Item>
-          )}
-        />
+                )} />
+            </ListRow>
+          )} />
       </Card>
 
       <Card className="catalog-review-section" title={t("Proposed changes ({0})", detail.envelope.changes.length)}>
         {sourceChanges.length ? <Space direction="vertical" size="large" style={{ width: "100%" }}>
-          <Alert type="info" showIcon message={t("Reviewed RockIngest source evidence")} description={t("Publication rechecks the exact source revision, dependencies and human Final Stamp. Catalog copies and verifies the source image through its dedicated media service.")} />
-          {actionable ? <Button loading={importingMedia} onClick={async () => {
+          <Alert tone="info" withIcon title={t("Reviewed RockIngest source evidence")} detail={t("Publication rechecks the exact source revision, dependencies and human Final Stamp. Catalog copies and verifies the source image through its dedicated media service.")} />
+          {actionable ? <Button busy={importingMedia} onClick={async () => {
             setImportingMedia(true); setError(undefined);
             try {
               await catalogRequest(`/v2/catalog/review/proposals/${proposalId}/source-evidence`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
@@ -826,118 +719,70 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
           }}>{t("Verify source evidence")}{sourceChanges.some(change => "raster" in change) ? t(" and prepare image") : ""}</Button> : null}
           {sourceChanges.map(change => <SourceChangePresentation key={change.localRef} change={change}
             {...(detail.sourceMedia ? { rasterUrl: `/v2/catalog/review/proposals/${proposalId}/source-raster` } : {})} />)}
-          {detail.sourceMedia ? <Typography.Text type="secondary">{t("Image copied by Catalog media ·")}{" "}{readableDate(detail.sourceMedia.copiedAt)}</Typography.Text> : null}
+          {detail.sourceMedia ? <BodyText type="secondary">{t("Image copied by Catalog media ·")}{" "}{readableDate(detail.sourceMedia.copiedAt)}</BodyText> : null}
         </Space> : null}
         {containsTopo ? (
-          <Alert
-            className="catalog-review-alert"
-            type={topoMediaReady ? "success" : "warning"}
-            showIcon
-            message={topoMediaReady
+          <Alert className="catalog-review-alert" tone={topoMediaReady ? "success" : "warning"} withIcon title={topoMediaReady
               ? t("Topo media is owned and verified by Catalog")
-              : t("Topo publication requires a Catalog media checkpoint")}
-            description={topoMediaReady
+              : t("Topo publication requires a Catalog media checkpoint")} detail={topoMediaReady
               ? t("The protected photo, rendered PNG, and exact drawing-layer evidence are checkpointed for atomic publication.")
-              : t("Import and verify each protected photo and rendered export into Catalog-owned storage before publishing.")}
-          />
+              : t("Import and verify each protected photo and rendered export into Catalog-owned storage before publishing.")} />
         ) : null}
-        <Table
-          rowKey="localRef"
-          columns={changeColumns}
-          dataSource={detail.envelope.changes}
-          pagination={{ pageSize: 20, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100] }}
-          scroll={{ x: 900 }}
-        />
+        <DataTable getRowKey="localRef" columns={changeColumns} records={detail.envelope.changes} pager={{ pageSize: 20,  pageSizes: [10, 20, 50, 100] }} minTableWidth={900} />
       </Card>
 
       {containsTopo ? (
-        <Card
-          className="catalog-review-section"
-          title={<Space><Import size={18} /> {t("Catalog media import")}</Space>}
-        >
+        <Card className="catalog-review-section" title={<Space><Import size={18} /> {t("Catalog media import")}</Space>}>
           {detail.mediaImport ? (
             <>
-              <Alert
-                type="success"
-                showIcon
-                message={t("{0} topo media checkpoints verified", detail.mediaImport.checkpoints.length)}
-                description={t("Imported {0} · receipt {1}", readableDate(detail.mediaImport.importedAt), shortDigest(detail.mediaImport.resultSha256))}
-              />
-              <Table
-                className="catalog-review-result-table"
-                rowKey="checkpointId"
-                pagination={false}
-                dataSource={detail.mediaImport.checkpoints}
-                columns={[
-                  { title: t("Proposal topo"), dataIndex: "localRef" },
+              <Alert tone="success" withIcon title={t("{0} topo media checkpoints verified", detail.mediaImport.checkpoints.length)} detail={t("Imported {0} · receipt {1}", readableDate(detail.mediaImport.importedAt), shortDigest(detail.mediaImport.resultSha256))} />
+              <DataTable className="catalog-review-result-table" getRowKey="checkpointId" records={detail.mediaImport.checkpoints} columns={[
+                  { title: t("Proposal topo"), field: "localRef" },
                   {
                     title: t("Photo blob"),
-                    dataIndex: "photoBlobSha256",
-                    render: (value: string) => <Typography.Text code>{shortDigest(value)}</Typography.Text>,
+                    field: "photoBlobSha256",
+                    render: (value: string) => <BodyText code>{shortDigest(value)}</BodyText>,
                   },
                   {
                     title: t("Export bundle"),
-                    dataIndex: "exportBundleSha256",
-                    render: (value: string) => <Typography.Text code>{shortDigest(value)}</Typography.Text>,
+                    field: "exportBundleSha256",
+                    render: (value: string) => <BodyText code>{shortDigest(value)}</BodyText>,
                   },
                   {
                     title: t("Layer map"),
-                    dataIndex: "lineMappingSha256",
-                    render: (value: string) => <Typography.Text code>{shortDigest(value)}</Typography.Text>,
+                    field: "lineMappingSha256",
+                    render: (value: string) => <BodyText code>{shortDigest(value)}</BodyText>,
                   },
-                ]}
-              />
+                ]} />
             </>
           ) : (
             <Space direction="vertical" size={16} className="catalog-media-import-form">
-              <Typography.Paragraph type="secondary">
-                {t("Rights are Catalog policy evidence. Object keys and technical metadata are read from sealed source records and verified by the Catalog importer; they cannot be entered here.")}{" "}</Typography.Paragraph>
+              <BodyParagraph type="secondary">
+                {t("Rights are Catalog policy evidence. Object keys and technical metadata are read from sealed source records and verified by the Catalog importer; they cannot be entered here.")}{" "}</BodyParagraph>
               {topoChanges.map((change) => (
                 <Card key={change.localRef} size="small" title={change.localRef}>
                   <Space direction="vertical" size={12} className="catalog-media-rights-fields">
-                    <Input.TextArea
-                      aria-label={t("Photo rights for {0}", change.localRef)}
-                      rows={2}
-                      maxLength={2_000}
-                      showCount
-                      placeholder={t("Rights statement for the protected source photo")}
-                      value={mediaRights[change.localRef]?.photo ?? ""}
-                      onChange={(event) => setMediaRights((current) => ({
+                    <TextArea aria-label={t("Photo rights for {0}", change.localRef)} rows={2} maxLength={2_000} showCount placeholder={t("Rights statement for the protected source photo")} value={mediaRights[change.localRef]?.photo ?? ""} onChange={(event) => setMediaRights((current) => ({
                         ...current,
                         [change.localRef]: {
                           photo: event.target.value,
                           export: current[change.localRef]?.export ?? "",
                         },
-                      }))}
-                    />
-                    <Input.TextArea
-                      aria-label={t("Export rights for {0}", change.localRef)}
-                      rows={2}
-                      maxLength={2_000}
-                      showCount
-                      placeholder={t("Rights statement for the rendered Drawpile export")}
-                      value={mediaRights[change.localRef]?.export ?? ""}
-                      onChange={(event) => setMediaRights((current) => ({
+                      }))} />
+                    <TextArea aria-label={t("Export rights for {0}", change.localRef)} rows={2} maxLength={2_000} showCount placeholder={t("Rights statement for the rendered Drawpile export")} value={mediaRights[change.localRef]?.export ?? ""} onChange={(event) => setMediaRights((current) => ({
                         ...current,
                         [change.localRef]: {
                           photo: current[change.localRef]?.photo ?? "",
                           export: event.target.value,
                         },
-                      }))}
-                    />
+                      }))} />
                   </Space>
                 </Card>
               ))}
-              <Button
-                type="primary"
-                icon={<Import size={16} />}
-                loading={importingMedia}
-                disabled={!actionable || topoChanges.some((change) => {
+              <Button variant="primary" icon={<Import size={16} />} busy={importingMedia} disabled={!actionable || topoChanges.some((change) => {
                   const rights = mediaRights[change.localRef];
                   return !rights || rights.photo.trim() === "" || rights.export.trim() === "";
-                })}
-                onClick={() => void importMedia()}
-              >
+                })} onClick={() => void importMedia()}>
                 {t("Import and verify Catalog media")}{" "}</Button>
             </Space>
           )}
@@ -946,68 +791,45 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
 
       {detail.decisions.length > 0 ? (
         <Card className="catalog-review-section" title={t("Decision history")}>
-          <List
-            dataSource={detail.decisions}
-            renderItem={(decision) => (
-              <List.Item>
-                <List.Item.Meta
-                  title={(
+          <RecordList records={detail.decisions} renderRow={(decision) => (
+              <ListRow>
+                <ListRowContent title={(
                     <Space wrap>
                       <Tag>{decision.decision}</Tag>
-                      <Typography.Text>{decision.localRef ?? t("Whole proposal")}</Typography.Text>
+                      <BodyText>{decision.localRef ?? t("Whole proposal")}</BodyText>
                       {decision.catalogVersion ? <Tag color="green">{t("Catalog v")}{decision.catalogVersion}</Tag> : null}
                     </Space>
-                  )}
-                  description={(
+                  )} description={(
                     <Space direction="vertical" size={2}>
-                      <Typography.Text>{decision.reason}</Typography.Text>
-                      <Typography.Text type="secondary">
+                      <BodyText>{decision.reason}</BodyText>
+                      <BodyText type="secondary">
                         {decision.decidedBy.displayName} · {readableDate(decision.decidedAt)}
-                      </Typography.Text>
+                      </BodyText>
                     </Space>
-                  )}
-                />
-              </List.Item>
-            )}
-          />
+                  )} />
+              </ListRow>
+            )} />
         </Card>
       ) : null}
 
       {detail.publication ? (
-        <Card
-          className="catalog-review-section"
-          title={<Space><CheckCircle2 size={18} /> {t("Catalog publication result")}</Space>}
-        >
-          <Alert
-            type="success"
-            showIcon
-            message={t("Published {0} canonical entities", detail.publication.entities.length)}
-            description={t("By {0} on {1}", detail.publication.publishedBy.displayName, readableDate(detail.publication.publishedAt))}
-          />
-          <Table
-            className="catalog-review-result-table"
-            rowKey="localRef"
-            pagination={false}
-            dataSource={detail.publication.entities}
-            columns={[
-              { title: t("Proposal item"), dataIndex: "localRef" },
+        <Card className="catalog-review-section" title={<Space><CheckCircle2 size={18} /> {t("Catalog publication result")}</Space>}>
+          <Alert tone="success" withIcon title={t("Published {0} canonical entities", detail.publication.entities.length)} detail={t("By {0} on {1}", detail.publication.publishedBy.displayName, readableDate(detail.publication.publishedAt))} />
+          <DataTable className="catalog-review-result-table" getRowKey="localRef" records={detail.publication.entities} columns={[
+              { title: t("Proposal item"), field: "localRef" },
               {
                 title: t("Catalog entity"),
-                dataIndex: "entityId",
-                render: (value: string) => <Typography.Text code copyable>{value}</Typography.Text>,
+                field: "entityId",
+                render: (value: string) => <BodyText code copyable>{value}</BodyText>,
               },
-              { title: t("Version"), dataIndex: "version" },
-            ]}
-          />
+              { title: t("Version"), field: "version" },
+            ]} />
         </Card>
       ) : null}
 
       {actionable ? (
         <Card className="catalog-review-section catalog-review-decision" title={t("Curator decision")}>
-          <Radio.Group
-            value={outcome}
-            onChange={(event) => setOutcome(event.target.value as ReviewOutcome)}
-          >
+          <RadioGroup value={outcome} onChange={(event) => setOutcome(event.target.value as ReviewOutcome)}>
             <Space direction="vertical">
               <Radio value="ACCEPT" disabled={!topoMediaReady}>
                 <Space><CheckCircle2 size={16} /> {t("Publish reviewed changes to Catalog")}</Space>
@@ -1019,48 +841,22 @@ function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: ()
                 <Space><XCircle size={16} /> {t("Reject proposal")}</Space>
               </Radio>
             </Space>
-          </Radio.Group>
-          <Input.TextArea
-            aria-label={t("Curator decision reason")}
-            rows={4}
-            maxLength={10_000}
-            showCount
-            value={reason}
-            placeholder={t("Record the evidence-based reason for this decision")}
-            onChange={(event) => setReason(event.target.value)}
-          />
-          {error ? <Alert showIcon type="error" message={t("Decision failed")} description={error} /> : null}
-          <Popconfirm
-            title={outcome === "ACCEPT" ? t("Publish to the canonical Catalog?") : t("Record this proposal decision?")}
-            description={t("This action is audited and the decision evidence is immutable.")}
-            okText={outcome === "ACCEPT" ? t("Publish") : t("Record decision")}
-            disabled={reason.trim() === "" || (outcome === "ACCEPT" && !topoMediaReady)}
-            onConfirm={() => void submit()}
-          >
-            <Button
-              type={outcome === "REJECT" ? "default" : "primary"}
-              danger={outcome === "REJECT"}
-              loading={submitting}
-              disabled={reason.trim() === "" || (outcome === "ACCEPT" && !topoMediaReady)}
-              icon={outcome === "ACCEPT"
+          </RadioGroup>
+          <TextArea aria-label={t("Curator decision reason")} rows={4} maxLength={10_000} showCount value={reason} placeholder={t("Record the evidence-based reason for this decision")} onChange={(event) => setReason(event.target.value)} />
+          {error ? <Alert withIcon tone="error" title={t("Decision failed")} detail={error} /> : null}
+          <ConfirmAction title={outcome === "ACCEPT" ? t("Publish to the canonical Catalog?") : t("Record this proposal decision?")} detail={t("This action is audited and the decision evidence is immutable.")} disabled={reason.trim() === "" || (outcome === "ACCEPT" && !topoMediaReady)} confirm={{ label: outcome === "ACCEPT" ? t("Publish") : t("Record decision"), onPress: () => void submit() }}>
+            <Button variant={outcome === "REJECT" ? "default" : "primary"} destructive={outcome === "REJECT"} busy={submitting} disabled={reason.trim() === "" || (outcome === "ACCEPT" && !topoMediaReady)} icon={outcome === "ACCEPT"
                 ? <CheckCircle2 size={16} />
                 : outcome === "REQUEST_CHANGES"
                   ? <MessageSquareWarning size={16} />
-                  : <XCircle size={16} />}
-            >
+                  : <XCircle size={16} />}>
               {outcome === "ACCEPT" ? t("Publish to Catalog") : outcome === "REQUEST_CHANGES" ? t("Request changes") : t("Reject proposal")}
             </Button>
-          </Popconfirm>
+          </ConfirmAction>
         </Card>
       ) : null}
       {!actionable && !detail.archivedContract && !detail.publication ? (
-        <Alert
-          className="catalog-review-section"
-          type={detail.proposal.state === "REJECTED" ? "error" : "warning"}
-          showIcon
-          message={t("Proposal {0}", stateLabels[detail.proposal.state].toLowerCase())}
-          description={t("The immutable decision history above is the authoritative result.")}
-        />
+        <Alert className="catalog-review-section" tone={detail.proposal.state === "REJECTED" ? "error" : "warning"} withIcon title={t("Proposal {0}", stateLabels[detail.proposal.state].toLowerCase())} detail={t("The immutable decision history above is the authoritative result.")} />
       ) : null}
     </>
   );
@@ -1079,7 +875,7 @@ export function ProposalReview({
   const [sourceFacts,setSourceFacts]=useState(false);
   return proposalId
     ? <ProposalDetail proposalId={proposalId} onBack={onBack} />
-    : <><Space style={{marginBottom:16}}><Button type={!sourceFacts?'primary':'default'} onClick={()=>setSourceFacts(false)}>{t("Publication proposals")}</Button>
-      <Button type={sourceFacts?'primary':'default'} onClick={()=>setSourceFacts(true)}>{t("Approved source facts")}</Button></Space>
+    : <><Space style={{marginBottom:16}}><Button variant={!sourceFacts?'primary':'default'} onClick={()=>setSourceFacts(false)}>{t("Publication proposals")}</Button>
+      <Button variant={sourceFacts?'primary':'default'} onClick={()=>setSourceFacts(true)}>{t("Approved source facts")}</Button></Space>
       {sourceFacts?<ApprovedSources onProposal={onSelect}/>:<ReviewQueue onSelect={onSelect}/>}</>;
 }

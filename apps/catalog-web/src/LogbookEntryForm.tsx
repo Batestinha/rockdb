@@ -1,5 +1,6 @@
+import { Alert, BodyText, Checkbox, CheckboxGroup, ComboBox, ConfirmationDialog, Input, InputNumber, Segmented, Space, TextArea, toast as message } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Alert,Checkbox,Input,InputNumber,Modal,Segmented,Select,Space,Typography,message} from 'antd';
+
 import {ROPED_ROLES,ASCENT_STYLES,CLIMB_TAGS,GRADE_FEELS,LOGBOOK_VISIBILITIES,LogbookEntryInputSchema,gradeScaleValues,type GradeScale,type LogbookEntry,type LogbookEntryInput} from '@topomare/rockdb-contracts';
 import {t} from './i18n.js';
 import {FEEL_LABELS,KIND_LABELS,STYLE_LABELS,TAG_LABELS,VISIBILITY_LABELS,today} from './LogbookCommon.js';
@@ -43,46 +44,37 @@ export function LogbookEntryForm({open,onClose,userId,climb,entry,defaultKind='A
     onSaved?.(id);onClose();
   };
   const field=(label:string,control:React.ReactNode)=><label className="logbook-field"><span>{label}</span>{control}</label>;
-  return <Modal open={open} onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okText={t('Save')} cancelText={t('Cancel')} destroyOnHidden
-    title={`${entry?t('Edit logbook entry'):draft.kind==='ATTEMPT'?t('Log attempt'):draft.kind==='BETA_DEMO'?t('Log beta demo'):t('Log ascent')} · ${climb.name}`}>
+  return <ConfirmationDialog open={open} onDismiss={onClose} cancelLabel={t('Cancel')} unmountOnClose title={`${entry?t('Edit logbook entry'):draft.kind==='ATTEMPT'?t('Log attempt'):draft.kind==='BETA_DEMO'?t('Log beta demo'):t('Log ascent')} · ${climb.name}`} confirm={{ onPress: ()=>void save(), busy: busy, label: t('Save') }}>
     <Space direction="vertical" style={{width:'100%'}}>
-      <Segmented block aria-label={t('Entry type')} value={draft.kind} onChange={v=>set({kind:v as Kind,style:v==='ASCENT'?draft.style??'REDPOINT':draft.style})}
-        options={(['ASCENT','ATTEMPT','BETA_DEMO'] as const).map(value=>({value,label:t(KIND_LABELS[value])}))}/>
-      {field(t('Date'),<Input type="date" aria-label={t('Date')} value={draft.climbedOn} max={today()} onChange={e=>set({climbedOn:e.target.value})}/>)}
+      <Segmented block aria-label={t('Entry type')} value={draft.kind} onChange={v=>set({kind:v as Kind,style:v==='ASCENT'?draft.style??'REDPOINT':draft.style})} options={(['ASCENT','ATTEMPT','BETA_DEMO'] as const).map(value=>({value,label:t(KIND_LABELS[value])}))} />
+      {field(t('Date'),<Input type="date" aria-label={t('Date')} value={draft.climbedOn} max={today()} onChange={e=>set({climbedOn:e.target.value})} />)}
       {climb.kind==='ROUTE'||climb.kind==='PITCH'||climb.scale==='FRENCH'?<>
-        {field(t('Completion'),<Segmented aria-label={t('Completion')} value={draft.completion} onChange={completion=>set({completion:completion as Draft['completion']})}
-          options={[{value:'COMPLETE',label:t('Complete')},{value:'PARTIAL',label:t('Partial route')}]}/>)}
-        {field(t('Role'),<Select allowClear aria-label={t('Role')} value={draft.role} onChange={role=>set({role:role??null})}
-          options={ROPED_ROLES.map(value=>({value,label:t(value==='LEAD'?'Lead':value==='FOLLOW'?'Follow':'Alternating leads')}))}/>)}
+        {field(t('Completion'),<Segmented aria-label={t('Completion')} value={draft.completion} onChange={completion=>set({completion:completion as Draft['completion']})} options={[{value:'COMPLETE',label:t('Complete')},{value:'PARTIAL',label:t('Partial route')}]} />)}
+        {field(t('Role'),<ComboBox clearable aria-label={t('Role')} value={draft.role} onChange={role=>set({role:role??null})} options={ROPED_ROLES.map(value=>({value,label:t(value==='LEAD'?'Lead':value==='FOLLOW'?'Follow':'Alternating leads')}))} />)}
         {climb.pitchIds?.length?<fieldset style={{border:0,padding:0}}><legend>{t('Pitch details (optional)')}</legend>{climb.pitchIds.map((pitchId,index)=>{
           const logged=draft.pitches.find(p=>p.pitchId===pitchId);
           return <Space key={pitchId} wrap style={{display:'flex',marginBottom:8}}>
             <Checkbox checked={Boolean(logged)} onChange={e=>set({pitches:e.target.checked?[...draft.pitches,{pitchId,role:'LEAD',completed:true,style:null}]:draft.pitches.filter(p=>p.pitchId!==pitchId)})}>{t('Pitch')} {index+1}</Checkbox>
-            {logged?<><Select aria-label={`${t('Pitch')} ${index+1} ${t('Role')}`} value={logged.role} options={[{value:'LEAD',label:t('Lead')},{value:'FOLLOW',label:t('Follow')}]}
-              onChange={role=>set({pitches:draft.pitches.map(p=>p.pitchId===pitchId?{...p,role}:p)})}/>
+            {logged?<><ComboBox aria-label={`${t('Pitch')} ${index+1} ${t('Role')}`} value={logged.role} options={[{value:'LEAD',label:t('Lead')},{value:'FOLLOW',label:t('Follow')}]} onChange={role=>set({pitches:draft.pitches.map(p=>p.pitchId===pitchId?{...p,role}:p)})} />
               <Checkbox checked={logged.completed} onChange={e=>set({pitches:draft.pitches.map(p=>p.pitchId===pitchId?{...p,completed:e.target.checked}:p)})}>{t('Completed')}</Checkbox></>:null}
           </Space>;})}</fieldset>:null}
       </>:null}
       {draft.kind==='ASCENT'?<>
-        {field(t('Style'),<Select aria-label={t('Style')} value={draft.style} onChange={style=>set({style})} options={ASCENT_STYLES.map(value=>({value,label:t(STYLE_LABELS[value])}))}/>)}
-        {draft.completion==='COMPLETE'?field(t('Suggested grade'),climb.scale?<Select allowClear aria-label={t('Suggested grade')} placeholder={t('No grade vote')} value={draft.suggestedGrade} showSearch
-          onChange={v=>set({suggestedGrade:v??null})} options={grades.map(value=>({value,label:value}))}/>:<Typography.Text type="secondary">{t('This climb has no grade scale for votes.')}</Typography.Text>):null}
-        {draft.completion==='COMPLETE'?field(t('How did the grade feel?'),<Segmented aria-label={t('How did the grade feel?')} value={draft.gradeFeel??'NONE'} onChange={v=>set({gradeFeel:v==='NONE'?null:v as Draft['gradeFeel']})}
-          options={[{value:'NONE',label:t('Not rated')},...GRADE_FEELS.map(value=>({value,label:t(FEEL_LABELS[value])}))]}/>):null}
-        {field(t('Stars'),<Segmented aria-label={t('Stars')} value={draft.stars??0} onChange={v=>set({stars:Number(v)||null})}
-          options={[0,1,2,3].map(value=>({value,label:value?'★'.repeat(value):t('None')}))}/>)}
+        {field(t('Style'),<ComboBox aria-label={t('Style')} value={draft.style} onChange={style=>set({style})} options={ASCENT_STYLES.map(value=>({value,label:t(STYLE_LABELS[value])}))} />)}
+        {draft.completion==='COMPLETE'?field(t('Suggested grade'),climb.scale?<ComboBox clearable aria-label={t('Suggested grade')} placeholder={t('No grade vote')} value={draft.suggestedGrade} searchable onChange={v=>set({suggestedGrade:v??null})} options={grades.map(value=>({value,label:value}))} />:<BodyText type="secondary">{t('This climb has no grade scale for votes.')}</BodyText>):null}
+        {draft.completion==='COMPLETE'?field(t('How did the grade feel?'),<Segmented aria-label={t('How did the grade feel?')} value={draft.gradeFeel??'NONE'} onChange={v=>set({gradeFeel:v==='NONE'?null:v as Draft['gradeFeel']})} options={[{value:'NONE',label:t('Not rated')},...GRADE_FEELS.map(value=>({value,label:t(FEEL_LABELS[value])}))]} />):null}
+        {field(t('Stars'),<Segmented aria-label={t('Stars')} value={draft.stars??0} onChange={v=>set({stars:Number(v)||null})} options={[0,1,2,3].map(value=>({value,label:value?'★'.repeat(value):t('None')}))} />)}
       </>:null}
       {draft.kind!=='BETA_DEMO'?field(draft.kind==='ASCENT'?t('Number of tries (optional)'):t('Number of tries'),
-        <InputNumber aria-label={t('Number of tries')} min={1} max={999} value={draft.attempts} onChange={v=>set({attempts:typeof v==='number'?v:null})} style={{width:'100%'}}/>):null}
-      {draft.kind==='ATTEMPT'?field(t('High point'),<Input aria-label={t('High point')} maxLength={200} value={draft.highPoint} placeholder={t('e.g. last move, the lip')} onChange={e=>set({highPoint:e.target.value})}/>):null}
-      {field(t('Notes'),<Input.TextArea aria-label={t('Notes')} maxLength={2000} showCount autoSize={{minRows:2,maxRows:8}} value={draft.comment} onChange={e=>set({comment:e.target.value})}/>)}
+        <InputNumber aria-label={t('Number of tries')} min={1} max={999} value={draft.attempts} onChange={v=>set({attempts:typeof v==='number'?v:null})} style={{width:'100%'}} />):null}
+      {draft.kind==='ATTEMPT'?field(t('High point'),<Input aria-label={t('High point')} maxLength={200} value={draft.highPoint} placeholder={t('e.g. last move, the lip')} onChange={e=>set({highPoint:e.target.value})} />):null}
+      {field(t('Notes'),<TextArea aria-label={t('Notes')} maxLength={2000} showCount autoSize={{minRows:2,maxRows:8}} value={draft.comment} onChange={e=>set({comment:e.target.value})} />)}
       <fieldset className="logbook-field" style={{border:0,padding:0,margin:0}}><legend style={{fontWeight:500,fontSize:'inherit',marginBottom:4}}>{t('Tags')}</legend>
-        <Checkbox.Group value={draft.tags} onChange={v=>set({tags:v as Draft['tags']})} options={CLIMB_TAGS.map(value=>({value,label:t(TAG_LABELS[value])}))}/></fieldset>
-      {field(t('Who can see this'),<Select aria-label={t('Who can see this')} value={draft.visibility} onChange={visibility=>set({visibility})}
-        options={LOGBOOK_VISIBILITIES.map(value=>({value,label:t(VISIBILITY_LABELS[value])}))}/>)}
+        <CheckboxGroup value={draft.tags} onChange={v=>set({tags:v as Draft['tags']})} options={CLIMB_TAGS.map(value=>({value,label:t(TAG_LABELS[value])}))} /></fieldset>
+      {field(t('Who can see this'),<ComboBox aria-label={t('Who can see this')} value={draft.visibility} onChange={visibility=>set({visibility})} options={LOGBOOK_VISIBILITIES.map(value=>({value,label:t(VISIBILITY_LABELS[value])}))} />)}
       {draft.kind==='ASCENT'&&draft.completion==='COMPLETE'&&draft.visibility==='PRIVATE'?<Checkbox checked={draft.countPrivateVote} onChange={e=>set({countPrivateVote:e.target.checked})}>{t('Count my grade vote anonymously')}</Checkbox>:null}
-      {entry&&entry.visibility!==draft.visibility&&entry.videos.length?<Alert type="info" showIcon message={t('Lowering visibility also lowers the visibility of this entry’s videos.')}/>:null}
-      {error?<Alert type="error" showIcon message={error}/>:null}
+      {entry&&entry.visibility!==draft.visibility&&entry.videos.length?<Alert tone="info" withIcon title={t('Lowering visibility also lowers the visibility of this entry’s videos.')} />:null}
+      {error?<Alert tone="error" withIcon title={error} />:null}
     </Space>
-  </Modal>;
+  </ConfirmationDialog>;
 }

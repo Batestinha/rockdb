@@ -1,4 +1,5 @@
-import { Alert, Button, Result, Spin } from "antd";
+import { Alert, Button, LoadingIndicator, Result } from "@topomare/ui";
+
 import { Home, LogIn, LogOut } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, authenticationLocale, authCopy, autoSignIn, loginUrl, observedFetch, resetLoginAttempt, type AuthenticationLocale } from "./browser-auth.js";
@@ -102,12 +103,10 @@ export function AuthGate({ children, messages, locale = authenticationLocale(), 
       window.removeEventListener(SIGNED_OUT_EVENT, signedOut);
     };
   }, [load, locale]);
-  if (state.kind === "LOADING") return <Spin fullscreen tip={messages?.checkingAccess ?? text.checking} />;
-  if (state.kind === "STOPPED") return <Result status="info" title={state.message} extra={
-    <Button type="primary" icon={<LogIn size={17} />} href={loginUrl("/platform-api", locale)} onClick={resetLoginAttempt}>{text.login}</Button>
-  } />;
+  if (state.kind === "LOADING") return <LoadingIndicator fullScreen label={messages?.checkingAccess ?? text.checking} />;
+  if (state.kind === "STOPPED") return <Result status="info" title={state.message} extra={<Button variant="primary" icon={<LogIn size={17} />} href={loginUrl("/platform-api", locale)} onClick={resetLoginAttempt}>{text.login}</Button>} />;
   if (state.kind === "ERROR") return state.offline && offlineFallback ? <>{offlineFallback}</> :
-    <Alert type="error" showIcon message={messages?.sessionError ?? text.failed} description={state.message} />;
+    <Alert tone="error" withIcon title={messages?.sessionError ?? text.failed} detail={state.message} />;
   return <>{children(state.session)}</>;
 }
 export function HubButton({ label }: { label?: string }) {
@@ -130,7 +129,7 @@ export function SignOutButton({ label }: { label?: string }) {
     } catch { setError(true); } finally { setBusy(false); }
   };
   return <>
-    <Button aria-label={label ?? authCopy().logout} icon={<LogOut size={16} />} loading={busy} onClick={() => void logout()}>{label ?? authCopy().logout}</Button>
-    {error ? <Alert type="error" message={authCopy().failed} /> : null}
+    <Button aria-label={label ?? authCopy().logout} icon={<LogOut size={16} />} busy={busy} onClick={() => void logout()}>{label ?? authCopy().logout}</Button>
+    {error ? <Alert tone="error" title={authCopy().failed} /> : null}
   </>;
 }

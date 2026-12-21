@@ -1,0 +1,143 @@
+[data-workspace-area="main"] { min-inline-size: 0; }
+[data-workspace-area="body"] { flex: 1 1 auto; min-inline-size: 0; }
+[data-workspace-area="body"]:has(> [data-ui="workspace-categories"]) { flex-direction: row; }
+[data-ui="workspace-categories"],
+[data-ui="workspace-tabs"],
+[data-ui="workspace-mobile-bar"] {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  color: var(--ui-window-fg);
+}
+[data-ui="workspace-categories"] {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  inline-size: clamp(9rem, 15vw, 14rem);
+  gap: 2px;
+  padding: 6px;
+  background: var(--ui-view-bg);
+  border-inline-end: 1px solid var(--ui-divider);
+}
+[data-ui="workspace-categories"] > a {
+  display: flex;
+  align-items: center;
+  min-block-size: 34px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+[data-ui="workspace-categories"] > a:hover { background: var(--ui-hover); }
+[data-ui="workspace-categories"] > a[aria-current] {
+  border-color: var(--ui-highlight, var(--ui-accent));
+  background: var(--ui-selected);
+}
+[data-ui="workspace-tabs"] {
+  display: flex;
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  border-block-end: 1px solid var(--ui-divider);
+  background: var(--ui-window-bg);
+}
+[data-ui="workspace-tabs"] > a {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  position: relative;
+  min-block-size: 48px;
+  padding-inline: 16px;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--ui-dim-fg);
+}
+[data-ui="workspace-tabs"] > a[aria-current] { color: var(--ui-accent); }
+[data-ui="workspace-tabs"] > a[aria-current]::after {
+  content: '';
+  position: absolute;
+  inset: auto 16px 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: currentColor;
+}
+[data-ui="workspace-mobile-bar"] {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 20;
+  display: flex;
+  padding: 6px 6px max(6px, env(safe-area-inset-bottom));
+  border-block-start: 1px solid var(--ui-divider);
+  background: var(--ui-card-bg);
+}
+[data-ui="workspace-mobile-bar"] > :is(a, button) {
+  flex: 1 1 0;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  min-inline-size: 0;
+  min-block-size: 56px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+[data-ui="workspace-mobile-bar"] .workspace-destination-label {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-ui="workspace-mobile-bar"] .workspace-destination-icon {
+  display: grid;
+  place-items: center;
+  inline-size: min(100%, 56px);
+  block-size: 30px;
+  border-radius: 999px;
+}
+[data-ui="workspace-mobile-bar"] :is([aria-current], [data-active]) .workspace-destination-icon {
+  color: var(--ui-on-secondary-container, var(--ui-accent-ink));
+  background: var(--ui-secondary-container, var(--ui-accent-tint));
+}
+:is([data-ui="workspace-categories"], [data-ui="workspace-tabs"], [data-ui="workspace-mobile-bar"]) > :is(a, button):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+[data-ui="page-action-toolbar"] { display: flex; align-items: center; gap: 4px; }
+[data-ui="toast"] {
+  inline-size: fit-content;
+  max-inline-size: min(560px, 100%);
+  border-radius: 4px;
+  background: var(--ui-window-fg);
+  color: var(--ui-window-bg);
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.16);
+}
+[data-ui="toast"] button { cursor: pointer; }
+:root:has([data-ui="workspace-mobile-bar"]) [data-ui="toasts"],
+:root:has([data-workspace-area="mobile-actions"] > :not(:empty)) [data-ui="toasts"] {
+  bottom: 64px;
+}
+
+.workspace-page-menu {
+  display: grid;
+  place-items: center;
+  inline-size: 32px;
+  min-block-size: 40px;
+  color: var(--ui-dim-fg);
+}
+[data-ui="workspace-page-menu"] { display: grid; gap: 2px; }
+[data-ui="workspace-page-menu"] > a { display: flex; align-items: center; min-block-size: 48px; padding-inline: 12px; border-radius: 8px; }
+[data-ui="workspace-page-menu"] > a[aria-current] { color: var(--ui-accent); background: var(--ui-selected); }
+
+[data-workspace-shell][data-workspace-desktop] {
+  block-size: 100dvh;
+  min-block-size: 0;
+  overflow: hidden;
+}
+[data-workspace-shell][data-workspace-desktop] [data-workspace-area="body"] {
+  min-block-size: 0;
+  overflow: hidden;
+}
+[data-workspace-shell][data-workspace-desktop] [data-ui="layout-content"] { overflow: auto; }

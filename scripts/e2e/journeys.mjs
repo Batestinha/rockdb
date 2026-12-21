@@ -49,14 +49,14 @@ export async function explorer(ctx){
   const root=ctx.fixture.items.find(i=>!i.parentId&&i.kind==='REGION');assert(root,'Root region is required');
   await page.getByRole('button',{name:'Explore children of '+root.name,exact:true}).click();
   await poll(()=>new URL(page.url()).searchParams.get('parent')===root.id,'Hierarchy navigation failed');await settled(page);
-  await page.locator('.ant-breadcrumb').getByRole('button',{name:root.name,exact:true}).waitFor();
-  await page.locator('.ant-breadcrumb').getByRole('button',{name:'RockDB',exact:true}).click();await settled(page);
+  await page.locator('.place-breadcrumb').getByRole('button',{name:root.name,exact:true}).waitFor();
+  await page.locator('.place-breadcrumb').getByRole('button',{name:'RockDB',exact:true}).click();await settled(page);
   const q=new URLSearchParams({q:baseline.name,source:'ROCKDEV',kind:'BOULDER',sort:'UPDATED',selected:baseline.id,lng:String(baseline.geometry.coordinates[0]),lat:String(baseline.geometry.coordinates[1]),zoom:'15'});
-  await navigate(page,String(q));await page.locator('.ant-drawer-title').filter({hasText:baseline.name}).waitFor();
-  await page.reload();await page.locator('.ant-drawer-title').filter({hasText:baseline.name}).waitFor();assert.equal(new URL(page.url()).searchParams.get('source'),'ROCKDEV');
-  await navigate(page,'q=rockdb-no-result');await page.goBack();await page.locator('.ant-drawer-title').filter({hasText:baseline.name}).waitFor();
+  await navigate(page,String(q));await page.locator('[data-ui=drawer-title]').filter({hasText:baseline.name}).waitFor();
+  await page.reload();await page.locator('[data-ui=drawer-title]').filter({hasText:baseline.name}).waitFor();assert.equal(new URL(page.url()).searchParams.get('source'),'ROCKDEV');
+  await navigate(page,'q=rockdb-no-result');await page.goBack();await page.locator('[data-ui=drawer-title]').filter({hasText:baseline.name}).waitFor();
   await page.goForward();await mobileView(page,'List');await page.getByText('No places match these filters.',{exact:true}).waitFor();
-  if(ctx.fixture.total>50){await navigate(page);await mobileView(page,'List');await page.locator('.ant-pagination-next').click();await settled(page);assert.equal(new URL(page.url()).searchParams.get('offset'),'50');}
+  if(ctx.fixture.total>50){await navigate(page);await mobileView(page,'List');await page.locator('[data-ui=pagination-next]').click();await settled(page);assert.equal(new URL(page.url()).searchParams.get('offset'),'50');}
 }
 export async function geography(ctx){
   const {page,baseline}=ctx;await navigate(page,'q='+encodeURIComponent(baseline.name));await select(page,baseline);
@@ -65,7 +65,7 @@ export async function geography(ctx){
   await closeDrawer(page);await mobileView(page,'Map');
   const map=page.locator('.explorer-map');const box=await map.boundingBox();assert(box);
   await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
-  await page.locator('.ant-drawer-title').filter({hasText:baseline.name}).waitFor();assert.equal(new URL(page.url()).searchParams.get('selected'),baseline.id);
+  await page.locator('[data-ui=drawer-title]').filter({hasText:baseline.name}).waitFor();assert.equal(new URL(page.url()).searchParams.get('selected'),baseline.id);
   await closeDrawer(page);const before=new URL(page.url()).searchParams.get('lng');
   await page.mouse.move(box.x+box.width*.55,box.y+box.height*.55);await page.mouse.down();await page.mouse.move(box.x+box.width*.35,box.y+box.height*.55,{steps:12});await page.mouse.up();
   await poll(()=>new URL(page.url()).searchParams.get('lng')!==before,'Map pan did not update URL');
@@ -89,25 +89,25 @@ export async function layers(ctx){
   const insetX=Math.min(80,box.width*.18),insetY=Math.min(80,box.height*.18),clip={x:box.x+insetX,y:box.y+insetY,width:box.width-2*insetX,height:box.height-2*insetY};
   // Attribution can expand well beyond an edge inset. Suppress controls only
   // while capturing comparison pixels; normal evidence keeps the actual UI.
-  const pixels=async()=>{assert.equal(await page.locator('.ant-popover-inner').filter({visible:true}).count(),0,'Layer menu must be closed during pixel comparisons');let previous='',same=0,result='';await poll(async()=>{result=sha256(await page.screenshot({clip,animations:'disabled',style:'.maplibregl-control-container, .map-tools { visibility: hidden !important; }'}));same=result===previous?same+1:0;previous=result;return same>=2;},'Map pixels did not settle',{interval:500});return result;};
+  const pixels=async()=>{assert.equal(await page.locator('[data-ui=popover]').filter({visible:true}).count(),0,'Layer menu must be closed during pixel comparisons');let previous='',same=0,result='';await poll(async()=>{result=sha256(await page.screenshot({clip,animations:'disabled',style:'.maplibregl-control-container, .map-tools { visibility: hidden !important; }'}));same=result===previous?same+1:0;previous=result;return same>=2;},'Map pixels did not settle',{interval:500});return result;};
   const initial=await pixels();await layerButton.click();
-  await poll(()=>page.locator('.ant-popover').filter({visible:true}).evaluate(p=>getComputedStyle(p).opacity==='1'&&p.getAnimations({subtree:true}).every(a=>a.playState!=='running')),'Layer controls did not finish opening');
-  await poll(async()=>{const panel=await page.locator('.ant-popover-inner').boundingBox(),viewport=page.viewportSize();return panel&&viewport&&panel.x>=0&&panel.y>=0&&panel.x+panel.width<=viewport.width+1&&panel.y+panel.height<=viewport.height+1;},'Layers panel does not fit the viewport');
+  await poll(()=>page.locator('[data-ui=popover]').filter({visible:true}).evaluate(p=>getComputedStyle(p).opacity==='1'&&p.getAnimations({subtree:true}).every(a=>a.playState!=='running')),'Layer controls did not finish opening');
+  await poll(async()=>{const panel=await page.locator('[data-ui=popover]').boundingBox(),viewport=page.viewportSize();return panel&&viewport&&panel.x>=0&&panel.y>=0&&panel.x+panel.width<=viewport.width+1&&panel.y+panel.height<=viewport.height+1;},'Layers panel does not fit the viewport');
   await screenshot(ctx,'layer-controls');
-  await page.getByRole('radio',{name:'Plain',exact:true}).check();await layerButton.click();await page.locator('.ant-popover-inner').filter({visible:true}).waitFor({state:'hidden'});assert.notEqual(await pixels(),initial,'Basemap pixels did not change');
-  await layerButton.click();await page.getByRole('radio',{name:'Topographic',exact:true}).check();await layerButton.click();await page.locator('.ant-popover-inner').filter({visible:true}).waitFor({state:'hidden'});await pixels();ctx.report.layers=[];
+  await page.getByRole('radio',{name:'Plain',exact:true}).check();await layerButton.click();await page.locator('[data-ui=popover]').filter({visible:true}).waitFor({state:'hidden'});assert.notEqual(await pixels(),initial,'Basemap pixels did not change');
+  await layerButton.click();await page.getByRole('radio',{name:'Topographic',exact:true}).check();await layerButton.click();await page.locator('[data-ui=popover]').filter({visible:true}).waitFor({state:'hidden'});await pixels();ctx.report.layers=[];
   for(const name of ['Imagery','Geology','Roads','Trails','Points of interest','Parking and approaches']){
     const before=await pixels(),networkStart=ctx.network.length;await layerButton.click();
     const checkbox=page.getByRole('checkbox',{name,exact:true}),previous=await checkbox.isChecked();
-    await checkbox.setChecked(!previous);assert.equal(await checkbox.isChecked(),!previous);await layerButton.click();await page.locator('.ant-popover-inner').filter({visible:true}).waitFor({state:'hidden'});const after=await pixels();
+    await checkbox.setChecked(!previous);assert.equal(await checkbox.isChecked(),!previous);await layerButton.click();await page.locator('[data-ui=popover]').filter({visible:true}).waitFor({state:'hidden'});const after=await pixels();
     const role={Imagery:'IMAGERY_BASEMAP',Geology:'GEOLOGY_OVERLAY'}[name],sources=ctx.maps.sources.filter(s=>s.role===role);
     const loaded=sources.filter(s=>ctx.network.slice(networkStart).some(n=>n.path.startsWith('/api/v1/explorer/tiles/'+s.id+'/')&&n.status===200));
     if(role){assert(sources.length,'Expected map source missing: '+name);assert(loaded.length,'Enabled layer returned no real tiles: '+name);assert.notEqual(before,after,name+' tiles did not change rendered pixels');}
     else if(before===after)ctx.report.coverageGaps.push(name+': no visible feature difference in the live baseline viewport');
     ctx.report.layers.push({name,pixelsChanged:before!==after,loadedSources:loaded.map(s=>s.id),comparison:'Map interior with menu closed and controls/attribution suppressed only during capture',pixelRegion:clip});
-    await screenshot(ctx,'layer-'+name.toLowerCase().replaceAll(' ','-'));await layerButton.click();await checkbox.setChecked(previous);await layerButton.click();await page.locator('.ant-popover-inner').filter({visible:true}).waitFor({state:'hidden'});await pixels();
+    await screenshot(ctx,'layer-'+name.toLowerCase().replaceAll(' ','-'));await layerButton.click();await checkbox.setChecked(previous);await layerButton.click();await page.locator('[data-ui=popover]').filter({visible:true}).waitFor({state:'hidden'});await pixels();
   }
-  await layerButton.click();const attribution=await page.locator('.ant-popover-inner').innerText();assert(attribution.length>100,'Map attribution missing');
+  await layerButton.click();const attribution=await page.locator('[data-ui=popover]').innerText();assert(attribution.length>100,'Map attribution missing');
   await layerButton.click();await screenshot(ctx,'layers');
 }
 export async function preferences(ctx){
@@ -171,7 +171,7 @@ export async function offline(ctx){
   await page.getByLabel('Device PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock downloads',exact:true}).click();await page.locator('.explorer-map canvas').waitFor();
   await select(page,baseline);await photos(page,baseline);await screenshot(ctx,'offline-place');await closeDrawer(page);await mobileView(page,'Map');
   const box=await page.locator('.explorer-map').boundingBox();assert(box);
-  await poll(async()=>{await page.mouse.click(box.x+box.width/2,box.y+box.height/2);return await page.locator('.ant-drawer-title').filter({hasText:baseline.name}).isVisible();},'Saved place marker could not be selected offline');
+  await poll(async()=>{await page.mouse.click(box.x+box.width/2,box.y+box.height/2);return await page.locator('[data-ui=drawer-title]').filter({hasText:baseline.name}).isVisible();},'Saved place marker could not be selected offline');
   assert.equal(new URL(page.url()).searchParams.get('selected'),baseline.id);await closeDrawer(page);await screenshot(ctx,'offline-map');
   const offlineTiles=ctx.network.slice(offlineStart).filter(n=>n.path.startsWith('/api/v1/explorer/tiles/'));
   assert(offlineTiles.some(n=>n.status===200&&n.serviceWorker),'No offline tile was served by the saved-data worker');

@@ -12,21 +12,23 @@
   "dependencies": {
     "@topomare/rockdb-contracts": "0.1.0",
     "@topomare/rockdb-web-ui": "0.1.0",
-    "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "maplibre-gl": "5.19.0",
     "@topomare/administrative-areas": "file:../../vendor/rockexplorer/administrative-areas-2024.1.0-55ebf589c15a97d9.tgz",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.15.3-9918d4918c2cfdb9.tgz",
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.15.4-7e31ab2c9331b51f.tgz",
     "@stadiamaps/ferrostar": "0.57.0",
-    "routewasm": "0.3.3"
+    "routewasm": "0.3.3",
+    "@topomare/ui": "file:../../packages/ui"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.1.1",
     "typescript": "^5.9.2",
-    "vite": "^7.3.0"
+    "vite": "^7.3.0",
+    "tailwindcss": "^4.3.5",
+    "@tailwindcss/vite": "^4.3.5"
   }
 }

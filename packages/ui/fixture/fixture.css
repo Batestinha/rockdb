@@ -1,0 +1,6 @@
+@import "tailwindcss";
+@import "../src/styles.css";
+@import "../src/palettes/wabp-console.css";
+@source "../src";
+@source "./";
+html, body { margin: 0; background: var(--ui-window-bg); color: var(--ui-window-fg); font-family: var(--adw-font); }

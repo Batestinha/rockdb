@@ -1,0 +1,2 @@
+{ "name": "ui-kit-fixture", "private": true, "type": "module",
+  "devDependencies": { "vite": "^7.0.0", "@vitejs/plugin-react": "^5.0.0", "@tailwindcss/vite": "^4.3.5", "tailwindcss": "^4.3.5", "playwright": "1.63.0", "react": "^19.2.0", "react-dom": "^19.2.0" } }

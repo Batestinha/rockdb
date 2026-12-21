@@ -1,8 +1,9 @@
+import { Accordion, Alert, BodyParagraph, BodyText, Button, ConfirmAction, DialogPanel, Heading, ListRow, RecordList, Space, Tag, toast as message } from "@topomare/ui";
 import {UnverifiedTag,fieldVerification,unverifiedAccessibleName} from '@topomare/rockexplorer';
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {ResolvedRatingsSchema} from '@topomare/rockexplorer/climbing/ratings';
 import {useEffect,useMemo,useState} from 'react';
-import {Alert,Button,Collapse,Divider,Input,List,Modal,Popconfirm,Select,Space,Tag,Typography,message} from 'antd';
+
 import {Ban,CheckCircle2,Lock,LockOpen,Pencil,RotateCcw,Trash2,Video} from 'lucide-react';
 import {gradeScaleOf,gradeScaleValues,type ClimbCommunity,type CommunityGrade,type ExplorerItemV1,type GradeScale,type LogbookEntry} from '@topomare/rockdb-contracts';
 import {t} from './i18n.js';
@@ -58,8 +59,8 @@ export function visibleGradeMark(f:ReturnType<typeof gradeFacts>){
 export function GradeSummary({item,community,onChanged}:{item:ExplorerItemV1;community:ClimbCommunity|null;onChanged:()=>void}){
   const [open,setOpen]=useState(false),facts=gradeFacts(item,community?.grade);
   return <section aria-label={t('Grade')}>
-    <Typography.Text type="secondary">{t('Grade')}</Typography.Text><br/>
-    <Button type="link" className="logbook-grade-line" aria-haspopup="dialog" onClick={()=>setOpen(true)}><Typography.Text strong>{gradeText(facts)}</Typography.Text></Button><UnverifiedTag entry={visibleGradeMark(facts)} subject={t(facts.source==='CONSENSUS'||facts.source==='PROVISIONAL'?'Starting/source grade':'Grade')}/>
+    <BodyText type="secondary">{t('Grade')}</BodyText><br/>
+    <Button variant="link" className="logbook-grade-line" aria-haspopup="dialog" onClick={()=>setOpen(true)}><BodyText strong>{gradeText(facts)}</BodyText></Button><UnverifiedTag entry={visibleGradeMark(facts)} subject={t(facts.source==='CONSENSUS'||facts.source==='PROVISIONAL'?'Starting/source grade':'Grade')}/>
     {open?<GradeDetails item={item} community={community} onClose={()=>setOpen(false)} onChanged={onChanged}/>:null}
   </section>;
 }
@@ -67,21 +68,20 @@ export function GradeSummary({item,community,onChanged}:{item:ExplorerItemV1;com
 function GradeDetails({item,community,onClose,onChanged}:{item:ExplorerItemV1;community:ClimbCommunity|null;onClose:()=>void;onChanged:()=>void}){
   const grade=community?.grade,scale=(grade?.scale??gradeScaleOf(item.details.gradeSystem,item.kind)) as GradeScale|null;
   const distribution=grade?.distribution?Object.entries(grade.distribution).sort((a,b)=>gradeOrder(b[0],scale)-gradeOrder(a[0],scale)):[];
-  return <Modal open title={`${t('Grade')} · ${item.name}`} onCancel={onClose} footer={<Button onClick={onClose}>{t('Close')}</Button>}>
+  return <DialogPanel open title={`${t('Grade')} · ${item.name}`} onDismiss={onClose} actions={<Button onClick={onClose}>{t('Close')}</Button>}>
     <Space direction="vertical" style={{width:'100%'}}>
-      <Typography.Text strong>{gradeText(gradeFacts(item,grade))}</Typography.Text><UnverifiedTag entry={visibleGradeMark(gradeFacts(item,grade))} subject={t('Source grade')}/>
-      {!community?<Alert type="info" message={t('Community votes appear when you are connected.')}/>:<>
-        <Typography.Text type="secondary">{t('One current vote per person and field. Consensus requires five completed-ascent voters.')}</Typography.Text>
-        {grade?.feel?<><Typography.Title level={5}>{t('How it felt')}</Typography.Title>
+      <BodyText strong>{gradeText(gradeFacts(item,grade))}</BodyText><UnverifiedTag entry={visibleGradeMark(gradeFacts(item,grade))} subject={t('Source grade')}/>
+      {!community?<Alert tone="info" title={t('Community votes appear when you are connected.')} />:<>
+        <BodyText type="secondary">{t('One current vote per person and field. Consensus requires five completed-ascent voters.')}</BodyText>
+        {grade?.feel?<><Heading level={5}>{t('How it felt')}</Heading>
           <CountBars label={t('How it felt')} rows={(['SOFT','FAIR','HARD'] as const).map(key=>({key,label:t(FEEL_LABELS[key]),count:grade.feel?.[key]??0}))}/></>:null}
-        {grade&&Object.keys(grade.tags).length?<><Typography.Title level={5}>{t('Climbers noted')}</Typography.Title>
+        {grade&&Object.keys(grade.tags).length?<><Heading level={5}>{t('Climbers noted')}</Heading>
           <Space wrap>{Object.entries(grade.tags).map(([key,count])=><Tag key={key}>{t(TAG_LABELS[key as keyof typeof TAG_LABELS]??key)} · {count}</Tag>)}</Space></>:null}
 
       </>}
     </Space>
-  </Modal>;
+  </DialogPanel>;
 }
-
 
 export function ClimbCommunitySection({item,community,communityError,user,offline,onChanged}:{item:ExplorerItemV1;community:ClimbCommunity|null;communityError:string;
   user:{id:string;displayName:string};offline:boolean;onChanged:()=>void}){
@@ -98,42 +98,41 @@ export function ClimbCommunitySection({item,community,communityError,user,offlin
   const curate=Boolean(community?.canCurate);
   const run=async(work:()=>Promise<unknown>,done:string)=>{try{await work();void message.success(done);changed();}catch(e){void message.error(logbookErrorMessage(e));}};
   return <section className="logbook-section" aria-label={t('Logbook and beta')}>
-    <Typography.Title level={5}>{t('Logbook and beta')}</Typography.Title>
+    <Heading level={5}>{t('Logbook and beta')}</Heading>
     <Space wrap>
-      <Button type="primary" icon={<CheckCircle2 size={16}/>} onClick={()=>setForm({kind:'ASCENT'})}>{t('Log ascent')}</Button>
+      <Button variant="primary" icon={<CheckCircle2 size={16}/>} onClick={()=>setForm({kind:'ASCENT'})}>{t('Log ascent')}</Button>
       <Button onClick={()=>setForm({kind:'ATTEMPT'})}>{t('Log attempt')}</Button>
     </Space>
-    {offline?<Alert type="info" showIcon message={t('Offline: you can still log ascents and attempts. Videos, community grades and other climbers’ ascents appear when you are connected.')}/>:null}
-    {own.length?<List size="small" header={<Typography.Text strong>{t('Your entries')}</Typography.Text>} dataSource={own} renderItem={entry=><OwnEntry key={entry.id} entry={entry} climbId={item.id}
+    {offline?<Alert tone="info" withIcon title={t('Offline: you can still log ascents and attempts. Videos, community grades and other climbers’ ascents appear when you are connected.')} />:null}
+    {own.length?<RecordList size="small" header={<BodyText strong>{t('Your entries')}</BodyText>} records={own} renderRow={entry=><OwnEntry key={entry.id} entry={entry} climbId={item.id}
       offline={offline} ask={ask} onEdit={()=>setForm({entry,kind:entry.kind==='ATTEMPT'?'ATTEMPT':'ASCENT'})} onChanged={changed}
-      onDelete={()=>{logbookQueue(user.id).enqueueDelete(entry.id,item.id,item.name);void flushLogbook(user.id).catch(()=>undefined).finally(changed);}}/>}/>:null}
-    {communityError&&!offline?<Alert type="warning" message={communityError} action={<Button onClick={onChanged}>{t('Retry')}</Button>}/>:null}
+      onDelete={()=>{logbookQueue(user.id).enqueueDelete(entry.id,item.id,item.name);void flushLogbook(user.id).catch(()=>undefined).finally(changed);}}/>} />:null}
+    {communityError&&!offline?<Alert tone="warning" title={communityError} action={<Button onClick={onChanged}>{t('Retry')}</Button>} />:null}
     {official?<div className="logbook-official" aria-label={t('RockDB beta')}>
       <Space wrap><Tag color="gold" className="logbook-official-badge">{t('RockDB beta')}</Tag>
-        <Typography.Text type="secondary">{t('Chosen by {name}, {date}',{name:official.selectedBy,date:formatDay(official.selectedAt)})}</Typography.Text></Space>
+        <BodyText type="secondary">{t('Chosen by {name}, {date}',{name:official.selectedBy,date:formatDay(official.selectedAt)})}</BodyText></Space>
       <video controls preload="metadata" playsInline poster={videoPosterUrl(official.videoId)} src={videoStreamUrl(official.videoId)} style={{width:'100%',borderRadius:6,background:'#000'}} aria-label={`${t('RockDB beta')} · ${official.climber}`}/>
-      <Typography.Text>{official.climber}{officialEntry?` · ${formatDay(officialEntry.climbedOn)} · ${entrySummary(officialEntry)}`:''}</Typography.Text>
-      {official.reason?<Typography.Text type="secondary">{official.reason}</Typography.Text>:null}
-      {curate?<Space wrap><Typography.Text type="secondary">{t('To replace it, choose “Make official beta” on another video.')}</Typography.Text>
-        <Button size="small" danger onClick={async()=>{const reason=await ask(t('Clear official beta'),t('Clear'),true);if(reason)await run(()=>logbookApi.selectOfficial(item.id,null,reason),t('Official beta cleared.'));}}>{t('Clear')}</Button></Space>:null}
+      <BodyText>{official.climber}{officialEntry?` · ${formatDay(officialEntry.climbedOn)} · ${entrySummary(officialEntry)}`:''}</BodyText>
+      {official.reason?<BodyText type="secondary">{official.reason}</BodyText>:null}
+      {curate?<Space wrap><BodyText type="secondary">{t('To replace it, choose “Make official beta” on another video.')}</BodyText>
+        <Button size="small" destructive onClick={async()=>{const reason=await ask(t('Clear official beta'),t('Clear'),true);if(reason)await run(()=>logbookApi.selectOfficial(item.id,null,reason),t('Official beta cleared.'));}}>{t('Clear')}</Button></Space>:null}
     </div>:null}
     {community?<>
-      <Typography.Text strong>{t('Ascent videos')}</Typography.Text>
+      <BodyText strong>{t('Ascent videos')}</BodyText>
       {ascentVideos.length?<div className="logbook-video-grid">{ascentVideos.map(({v,e})=><VideoCard key={v.id} video={v} entry={e} climbId={item.id} canCurate={curate} ask={ask} onChanged={changed}/>)}</div>:
-        <Typography.Text type="secondary">{t('No ascent videos yet.')}</Typography.Text>}
-      <Collapse items={[{key:'attempts',label:`${t('Attempts')} (${attempts.length})`,children:attempts.length?<Space direction="vertical" style={{width:'100%'}}>
-        {attempts.map(e=><div key={e.id}><Typography.Text strong>{e.owner.displayName}</Typography.Text> · <Typography.Text type="secondary">{formatDay(e.climbedOn)} · {entrySummary(e)}</Typography.Text>
-          {e.comment?<Typography.Paragraph style={{margin:0,whiteSpace:'pre-wrap'}}>{e.comment}</Typography.Paragraph>:null}
+        <BodyText type="secondary">{t('No ascent videos yet.')}</BodyText>}
+      <Accordion sections={[{key:'attempts',label:`${t('Attempts')} (${attempts.length})`,children:attempts.length?<Space direction="vertical" style={{width:'100%'}}>
+        {attempts.map(e=><div key={e.id}><BodyText strong>{e.owner.displayName}</BodyText> · <BodyText type="secondary">{formatDay(e.climbedOn)} · {entrySummary(e)}</BodyText>
+          {e.comment?<BodyParagraph style={{margin:0,whiteSpace:'pre-wrap'}}>{e.comment}</BodyParagraph>:null}
           {e.videos.some(v=>v.state==='READY')?<div className="logbook-video-grid">{e.videos.filter(v=>v.state==='READY').map(v=><VideoCard key={v.id} video={v} entry={e} climbId={item.id} canCurate={curate} ask={ask} onChanged={changed} showClimber={false}/>)}</div>:null}
-        </div>)}</Space>:<Typography.Text type="secondary">{t('No shared attempts yet.')}</Typography.Text>}]}/>
-      <List size="small" header={<Typography.Text strong>{community.ascentCount===1?t('1 climber has logged an ascent'):t('{count} climbers have logged an ascent',{count:community.ascentCount})}</Typography.Text>}
-        dataSource={community.ascents} locale={{emptyText:t('No ascents logged yet.')}} renderItem={e=><List.Item key={e.id} className="logbook-entry">
+        </div>)}</Space>:<BodyText type="secondary">{t('No shared attempts yet.')}</BodyText>}]} />
+      <RecordList size="small" header={<BodyText strong>{community.ascentCount===1?t('1 climber has logged an ascent'):t('{count} climbers have logged an ascent',{count:community.ascentCount})}</BodyText>} records={community.ascents} emptyMessage={t('No ascents logged yet.')} renderRow={e=><ListRow key={e.id} className="logbook-entry">
           <Space wrap size={4}>{e.videos.some(v=>v.state==='READY')?<Video size={14} aria-label={t('Has video')}/>:null}
-            <Typography.Text strong>{e.owner.displayName}</Typography.Text><Typography.Text type="secondary">{formatDay(e.climbedOn)} · {entrySummary(e)}</Typography.Text>
+            <BodyText strong>{e.owner.displayName}</BodyText><BodyText type="secondary">{formatDay(e.climbedOn)} · {entrySummary(e)}</BodyText>
             {e.voteIgnored?<Tag>{t('Vote ignored')}</Tag>:null}</Space>
         {curate&&!e.mine?<div><Button key="vote" size="small" icon={<Ban size={14}/>} onClick={async()=>{const reason=await ask(e.voteIgnored?t('Count vote again'):t('Ignore vote'),e.voteIgnored?t('Count vote again'):t('Ignore vote'),!e.voteIgnored);
             if(reason)await run(()=>logbookApi.ignoreVote(e.id,!e.voteIgnored,reason),t('Vote updated.'));}}>{e.voteIgnored?t('Count vote again'):t('Ignore vote')}</Button></div>:null}
-        </List.Item>}/>
+        </ListRow>} />
     </>:null}
     {form?<LogbookEntryForm open userId={user.id} climb={climb} entry={form.entry} defaultKind={form.kind} onClose={()=>setForm(null)} onSaved={changed}/>:null}
     {modal}
@@ -144,17 +143,17 @@ function OwnEntry({entry,climbId,offline,ask,onEdit,onDelete,onChanged}:{entry:D
   onEdit:()=>void;onDelete:()=>void;onChanged:()=>void}){
   // Actions sit under the content and wrap: beside it they squeeze the text in the narrow details panel.
   const actions=[<Button key="edit" size="small" icon={<Pencil size={14}/>} aria-label={t('Edit entry')} onClick={onEdit}>{t('Edit')}</Button>,
-    <Popconfirm key="delete" title={t('Delete this entry and its videos?')} okText={t('Delete')} cancelText={t('Cancel')} onConfirm={onDelete}>
-      <Button size="small" danger icon={<Trash2 size={14}/>} aria-label={t('Delete entry')}>{t('Delete')}</Button></Popconfirm>,
+    <ConfirmAction key="delete" title={t('Delete this entry and its videos?')} cancelLabel={t('Cancel')} confirm={{ label: t('Delete'), onPress: onDelete }}>
+      <Button size="small" destructive icon={<Trash2 size={14}/>} aria-label={t('Delete entry')}>{t('Delete')}</Button></ConfirmAction>,
     ...(offline?[]:[<VideoUploadButton key="video" entry={entry} pending={Boolean(entry.pending)} onUploaded={onChanged}/>])];
-  return <List.Item className="logbook-entry">
+  return <ListRow className="logbook-entry">
     <Space direction="vertical" size={4} style={{width:'100%'}}>
-      <Space wrap size={4}><Typography.Text>{formatDay(entry.climbedOn)} · {entrySummary(entry)}</Typography.Text>
+      <Space wrap size={4}><BodyText>{formatDay(entry.climbedOn)} · {entrySummary(entry)}</BodyText>
         {entry.pending?<Tag color={entry.pending.error?'red':'orange'}>{entry.pending.error?t('Not synced'):t('Waiting to sync')}</Tag>:null}
         {entry.voteIgnored?<Tag>{t('Vote ignored by RockDB')}</Tag>:null}</Space>
-      {entry.comment?<Typography.Text type="secondary" style={{whiteSpace:'pre-wrap'}}>{entry.comment}</Typography.Text>:null}
+      {entry.comment?<BodyText type="secondary" style={{whiteSpace:'pre-wrap'}}>{entry.comment}</BodyText>:null}
       {entry.videos.length?<div className="logbook-video-grid">{entry.videos.map(v=><VideoCard key={v.id} video={v} entry={entry} climbId={climbId} canCurate={false} ask={ask} onChanged={onChanged} showClimber={false}/>)}</div>:null}
       <Space wrap size={4}>{actions}</Space>
     </Space>
-  </List.Item>;
+  </ListRow>;
 }

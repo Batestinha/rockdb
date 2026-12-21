@@ -1,6 +1,6 @@
 import {GeologyContextDetails} from '@topomare/rockexplorer';
 import {useEffect,useState} from 'react';
-import {Alert,Typography} from 'antd';
+
 import {LnegContextResponseSchema,type LnegContextResponse} from '@topomare/rockdb-contracts';
 import {loadExplorerGeology} from './explorer-tools.js';
 import {t} from './i18n.js';

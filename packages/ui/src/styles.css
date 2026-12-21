@@ -1,0 +1,255 @@
+@import "./workspace-navigation.css";
+@import "./preferences.css";
+@import "./list-detail.css";
+@import "./directory.css";
+@import "./adwaita.css";
+@import "./controls.css";
+
+:root {
+
+  --ui-text-title-1: 1.6875rem;
+  --ui-text-title-1--line-height: 1.4;
+  --ui-text-title-2: 1.5rem;
+  --ui-text-title-2--line-height: 1.4;
+  --ui-text-title-3: 1.25rem;
+  --ui-text-title-3--line-height: 1.4;
+  --ui-text-title-4: 1.125rem;
+  --ui-text-title-4--line-height: 1.4;
+  --ui-text-heading: 1rem;
+  --ui-text-heading--line-height: 1.4;
+  --ui-text-row-heading: 0.9375rem;
+  --ui-text-row-heading--line-height: 1.4;
+  --ui-text-row-text: 0.9375rem;
+  --ui-text-row-text--line-height: 1.4;
+  --ui-text-body: 0.875rem;
+  --ui-text-body--line-height: 1.4;
+  --ui-text-body-small: 0.8125rem;
+  --ui-text-body-small--line-height: 1.4;
+  --ui-text-control: 0.875rem;
+  --ui-text-control--line-height: 1.4;
+  --ui-text-caption: 0.8125rem;
+  --ui-text-caption--line-height: 1.4;
+  --ui-text-caption-small: 0.75rem;
+  --ui-text-caption-small--line-height: 1.4;
+}
+
+@theme inline {
+  --color-foreground: var(--ui-window-fg);
+  --color-muted-foreground: var(--ui-dim-fg);
+  --color-background: var(--ui-window-bg);
+  --color-window-bg: var(--ui-window-bg);
+  --color-view-bg: var(--ui-view-bg);
+  --color-card-bg: var(--ui-card-bg);
+  --color-popover-bg: var(--ui-popover-bg);
+  --color-hover-bg: var(--ui-hover-bg);
+  --color-window-fg: var(--ui-window-fg);
+  --color-dim-fg: var(--ui-dim-fg);
+  --color-muted: var(--ui-muted-fg);
+  --color-frame: var(--ui-frame);
+  --color-divider: var(--ui-divider);
+  --color-accent: var(--ui-accent);
+  --color-accent-fg: var(--ui-accent-fg);
+  --color-accent-tint: var(--ui-accent-tint);
+  --color-accent-ink: var(--ui-accent-ink);
+  --color-error: var(--ui-error);
+  --color-warning: var(--ui-warning);
+  --color-success: var(--ui-success);
+  --color-info: var(--ui-info);
+  --color-hover: var(--ui-hover);
+  --color-selected: var(--ui-selected);
+  --color-scrim: var(--ui-scrim);
+
+
+  --radius-xs: var(--adw-radius-xs);
+  --radius-sm: var(--adw-radius-sm);
+  --radius-md: var(--adw-radius-md);
+  --radius-lg: var(--adw-radius-lg);
+  --radius-xl: var(--adw-radius-xl);
+
+  --text-title-1: var(--ui-text-title-1);
+  --text-title-1--line-height: var(--ui-text-title-1--line-height);
+  --text-title-2: var(--ui-text-title-2);
+  --text-title-2--line-height: var(--ui-text-title-2--line-height);
+  --text-title-3: var(--ui-text-title-3);
+  --text-title-3--line-height: var(--ui-text-title-3--line-height);
+  --text-title-4: var(--ui-text-title-4);
+  --text-title-4--line-height: var(--ui-text-title-4--line-height);
+  --text-heading: var(--ui-text-heading);
+  --text-heading--line-height: var(--ui-text-heading--line-height);
+  --text-row-heading: var(--ui-text-row-heading);
+  --text-row-heading--line-height: var(--ui-text-row-heading--line-height);
+  --text-row-text: var(--ui-text-row-text);
+  --text-row-text--line-height: var(--ui-text-row-text--line-height);
+  --text-body: var(--ui-text-body);
+  --text-body--line-height: var(--ui-text-body--line-height);
+  --text-body-small: var(--ui-text-body-small);
+  --text-body-small--line-height: var(--ui-text-body-small--line-height);
+  --text-control: var(--ui-text-control);
+  --text-control--line-height: var(--ui-text-control--line-height);
+  --text-caption: var(--ui-text-caption);
+  --text-caption--line-height: var(--ui-text-caption--line-height);
+  --text-caption-small: var(--ui-text-caption-small);
+  --text-caption-small--line-height: var(--ui-text-caption-small--line-height);
+}
+
+/* Tinted containers derived from the palette (mixes of existing colours, no new hues). */
+:root {
+  --ui-error-container: color-mix(in srgb, var(--ui-error) 16%, var(--ui-window-bg));
+  --ui-warning-container: color-mix(in srgb, var(--ui-warning) 16%, var(--ui-window-bg));
+  --ui-success-container: color-mix(in srgb, var(--ui-success) 16%, var(--ui-window-bg));
+  --ui-info-container: color-mix(in srgb, var(--ui-info) 16%, var(--ui-window-bg));
+  --ui-scrim: color-mix(in srgb, #000 55%, transparent);
+  --ui-focus: var(--ui-accent);
+  --ui-field-height: 34px;
+  --ui-control-height: 34px;
+
+}
+
+@layer base {
+  /* Tailwind's preflight makes svg and img blocks; the apps' markup expects them inline, as browsers draw them. */
+  svg,
+  img {
+    display: inline;
+    vertical-align: -0.125em;
+  }
+  [data-ui] *,
+  [data-ui],
+  [data-slot],
+  [data-slot] * {
+    transition: none !important;
+    animation: none !important;
+  }
+  [data-ui]:focus-visible,
+  [data-ui] :focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 2px;
+  }
+  [data-density="compact"] {
+    --ui-field-height: 34px;
+    --ui-control-height: 32px;
+  }
+}
+
+@layer components {
+  /* State layers without motion: hover and press are static tints of the content colour. */
+  .ui-state {
+    position: relative;
+    isolation: isolate;
+  }
+  .ui-state::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+    opacity: 0;
+    pointer-events: none;
+    z-index: -1;
+  }
+  .ui-state:hover:not(:disabled, [data-disabled])::before { opacity: 0.08; }
+  .ui-state:active:not(:disabled, [data-disabled])::before { opacity: 0.12; }
+
+  .ui-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: var(--ui-field-height);
+    padding-inline: 10px;
+    border: 1px solid var(--ui-frame);
+    border-radius: var(--adw-radius-xs);
+    background: transparent;
+    color: var(--ui-window-fg);
+    font-size: var(--text-row-text);
+    line-height: var(--text-row-text--line-height);
+  }
+  .ui-field:hover:not([data-disabled]) { border-color: var(--ui-window-fg); }
+  .ui-field:focus-within { border-color: var(--ui-accent); box-shadow: inset 0 0 0 1px var(--ui-accent); }
+  .ui-field[data-invalid] { border-color: var(--ui-error); }
+  .ui-field[data-invalid]:focus-within { box-shadow: inset 0 0 0 1px var(--ui-error); }
+  .ui-field[data-disabled] { opacity: 0.38; }
+  .ui-field > input,
+  .ui-field > textarea {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding-block: 6px;
+  }
+  .ui-field input::placeholder,
+  .ui-field textarea::placeholder { color: var(--ui-muted-fg); }
+
+  .ui-menu {
+    min-width: 160px;
+    max-height: min(420px, var(--available-height, 420px));
+    overflow: auto;
+    padding-block: 8px;
+    border-radius: var(--radius-xs);
+    background: var(--ui-popover-bg);
+    color: var(--ui-window-fg);
+    box-shadow: var(--adw-popup-shadow);
+    z-index: 1050;
+  }
+  .ui-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 34px;
+    padding-inline: 12px;
+    cursor: pointer;
+    font-size: var(--text-control);
+    line-height: var(--text-control--line-height);
+    outline: 0;
+    user-select: none;
+  }
+  .ui-menu-item[data-highlighted] { background: var(--ui-hover); }
+  .ui-menu-item[data-selected] { background: var(--ui-selected); color: var(--ui-accent-ink); }
+  .ui-menu-item[data-disabled] { opacity: 0.38; cursor: default; }
+  @media (pointer: coarse) {
+    .ui-menu-item { min-height: 34px; }
+  }
+
+  .ui-popup {
+
+    border-radius: var(--radius-xs);
+    background: var(--ui-popover-bg);
+    color: var(--ui-window-fg);
+    box-shadow: var(--adw-popup-shadow);
+    z-index: 1050;
+  }
+  .ui-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--ui-scrim);
+    z-index: 1000;
+  }
+}
+
+/* Tonal tags: a lighter tint in light themes keeps role-coloured text at 4.5:1. */
+:root { --ui-tag-tint: 16%; }
+:root[data-theme="light"] { --ui-tag-tint: 9%; }
+
+[data-icon-tooltip] {
+  position: fixed;
+  z-index: 10050;
+  max-inline-size: min(20rem, calc(100vw - 16px));
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--ui-window-fg);
+  color: var(--ui-window-bg);
+  font-size: 13px;
+  line-height: 20px;
+  pointer-events: none;
+}
+[data-theme] [data-icon-tooltip] { border-radius: 6px; }
+[data-ui="keyboard-shortcuts"] { display: grid; gap: 8px; margin: 0; }
+[data-ui="keyboard-shortcuts"] > div { display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: 12px; }
+[data-ui="keyboard-shortcuts"] dd { margin: 0; }
+[data-ui="keyboard-shortcuts"] kbd { font-size: .9em; }
+:where([data-roving-item], [data-roving-row] :is(button, a, input, select, summary)):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}

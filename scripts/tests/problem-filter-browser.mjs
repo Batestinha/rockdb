@@ -28,7 +28,7 @@ try{for(const width of process.env.FILTER_WIDTH?[Number(process.env.FILTER_WIDTH
     const visible=items.filter(i=>u.searchParams.get('hideEmptyBoulders')!=='true'||i.kind!=='BOULDER'||i.hasProblems);
     return send({schemaVersion:1,contract:'rockdb.explorer-page.v1',items:visible,total:visible.length,unlocated:0,revision:'fixture-v1',limit:5000,offset:0});
    }
-   if(u.pathname==='/api/v1/explorer/maps')return send({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:'fixture',sources:[]});
+   if(u.pathname==='/api/v2/explorer/maps')return send({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:1,sources:[]});
    if(u.pathname.startsWith('/api/'))return send({schemaVersion:1,records:[],limited:false});
    const asset=path.resolve(dist,'.'+(u.pathname==='/'?'/index.html':u.pathname));assert(asset.startsWith(dist+'/'));
    try{return send(await readFile(asset),asset.endsWith('.html')?'text/html':asset.endsWith('.js')?'text/javascript':asset.endsWith('.css')?'text/css':asset.endsWith('.svg')?'image/svg+xml':'application/octet-stream');}
@@ -47,7 +47,7 @@ try{for(const width of process.env.FILTER_WIDTH?[Number(process.env.FILTER_WIDTH
   await page.reload();await page.getByRole('button',{name:'Photo only boulder',exact:true}).filter({visible:true}).waitFor();
   if(width<800&&!await page.getByRole('button',{name:'Filters',exact:true}).isVisible())await page.getByRole('button',{name:'Open search',exact:true}).click();
   await page.getByRole('button',{name:'Filters',exact:true}).click();assert.equal(await filter.isChecked(),false,'Choice survives reload');
-  await filter.waitFor({state:'visible'});await page.locator('.ant-drawer-content-wrapper').evaluate(e=>Promise.all(e.getAnimations().map(a=>a.finished)));await page.screenshot({path:path.join(evidence,width+'-filter.png')});
+  await filter.waitFor({state:'visible'});await page.getByRole('dialog').filter({has:filter}).evaluate(e=>Promise.all(e.getAnimations().map(a=>a.finished)));await page.screenshot({path:path.join(evidence,width+'-filter.png')});
   await filter.check();await page.getByRole('button',{name:/^close$/iu}).click();
   await page.waitForFunction(()=>!document.body.textContent.includes('Photo only boulder'));
   await page.getByRole('button',{name:'Map',exact:true}).click();

@@ -1,11 +1,9 @@
+import { AppearanceProvider, Application } from "@topomare/ui";
 import {initializeApplicationShell} from './application-shell.js';
-import enUS from "antd/locale/en_US.js";
-import ptPT from "antd/locale/pt_PT.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
-import {explorerTheme} from "@topomare/rockexplorer";
 import { initializePreferences } from "./workspace-preferences.js";
-import "antd/dist/reset.css";
-import { ConfigProvider } from "antd";
+import "./ui.css";
+
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
@@ -14,11 +12,10 @@ import "./styles.css";
 initializePreferences();
 
 function WorkspaceApp() {
-  const { theme, language } = useWorkspacePreferences();
-  return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default}
-    theme={explorerTheme(theme)}>
-    <App />
-  </ConfigProvider>;
+  const { theme } = useWorkspacePreferences();
+  return <AppearanceProvider app="topomare-rockdb" theme={theme}>
+    <Application component={false}><App /></Application>
+  </AppearanceProvider>;
 }
 createRoot(document.getElementById("root")!).render(<StrictMode><WorkspaceApp /></StrictMode>);
 

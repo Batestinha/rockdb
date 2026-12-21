@@ -1,12 +1,13 @@
+import "../../../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ConfigProvider,theme} from 'antd';
+
 import {ExplorerProvider,ExplorerWorkspace} from '@topomare/rockexplorer';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {ExplorerMap,readAppearance,type MapManifest} from '../../../src/ExplorerMap.js';
 import {publishPreferences} from '../../../src/workspace-preferences.js';
 import {t} from '../../../src/i18n.js';
-import 'antd/dist/reset.css';
 import '../../../src/styles.css';
 const language=new URLSearchParams(location.search).get('language')==='pt'?'pt':'en';
 publishPreferences({language,theme:'dark'});
@@ -22,4 +23,4 @@ function Fixture(){
     onSelect={()=>{}} onBounds={()=>{}} onCamera={()=>{}} onInspectOpen={()=>{}}/>}/></div></ExplorerProvider>;
 }
 document.body.style.margin='0';
-createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><Fixture/></ConfigProvider>);
+createRoot(document.getElementById('root')!).render(<AppearanceProvider app="fixture" theme={"dark"}><Fixture/></AppearanceProvider>);

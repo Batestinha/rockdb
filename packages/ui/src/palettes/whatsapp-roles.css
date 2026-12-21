@@ -1,0 +1,86 @@
+/* Readable ink and interactive outlines use steps of the same hues. The original
+   border token still serves separators that do not identify a control. */
+:root, [data-theme] {
+  --ui-window-bg: var(--wa-background);
+  --ui-view-bg: color-mix(in srgb, var(--wa-background) 70%, var(--wa-card));
+  --ui-card-bg: color-mix(in srgb, var(--wa-background) 40%, var(--wa-card));
+  --ui-popover-bg: color-mix(in srgb, var(--wa-background) 15%, var(--wa-card));
+  --ui-hover-bg: var(--wa-card);
+  --ui-window-fg: var(--wa-foreground);
+  --ui-dim-fg: var(--wa-muted-text);
+  --ui-muted-fg: var(--wa-muted-text);
+  --ui-frame: var(--wa-frame);
+  --ui-divider: var(--wa-frame);
+  --ui-accent: var(--wa-primary);
+  --ui-accent-fg: var(--wa-primary-foreground);
+  --ui-accent-tint: var(--wa-secondary);
+  --ui-accent-ink: var(--wa-primary-text);
+  --ui-error: var(--wa-error-text);
+  --ui-warning: var(--wa-warning-text);
+  --ui-success: var(--wa-success-text);
+  --ui-info: var(--wa-info-text);
+  --ui-info-container: color-mix(in srgb, var(--wa-info) 10%, var(--wa-background));
+  --ui-hover: var(--wa-hover);
+  --ui-selected: var(--wa-secondary);
+  --ui-highlight: var(--wa-primary);
+  --ui-header-colour: var(--wa-sidebar);
+  --ui-focus: var(--wa-ring);
+}
+
+/* Adwaita keeps its window/view hierarchy and native shape and shadow tokens. */
+:root[data-theme][data-theme] {
+  --adw-window: var(--wa-background);
+  --adw-view: var(--wa-card);
+  --adw-header: var(--wa-card);
+  --adw-sidebar: var(--wa-sidebar);
+  --adw-card: var(--wa-card);
+  --adw-popover: var(--wa-card);
+  --adw-border: var(--wa-frame);
+  --adw-divider: var(--wa-border);
+  --adw-text: var(--wa-foreground);
+  --adw-dim: var(--wa-muted-text);
+  --adw-hover: var(--wa-hover);
+  --adw-selected: var(--wa-secondary);
+  --adw-accent: var(--wa-primary);
+  --adw-accent-text: var(--wa-primary-text);
+  --adw-accent-fill: var(--wa-primary);
+  --adw-destructive: var(--wa-destructive);
+  --adw-error-text: var(--wa-error-text);
+  --adw-success: var(--wa-accent);
+  --adw-success-text: var(--wa-success-text);
+  --adw-warning: var(--wa-warning-text);
+  --adw-warning-text: var(--wa-warning-text);
+  --ui-accent-fg: var(--wa-primary-foreground);
+  --ui-accent-tint: var(--wa-secondary);
+  --ui-info: var(--wa-info-text);
+  --ui-info-container: color-mix(in srgb, var(--wa-info) 10%, var(--wa-background));
+  --ui-focus: var(--wa-ring);
+}
+
+[data-theme] [data-ui="button"][data-variant="primary"][data-destructive] {
+  color: var(--wa-accent-foreground);
+}
+
+[data-theme] [data-adwaita-alert-dialog] [data-ui="modal-footer"] [data-variant="primary"]:not([data-destructive]) {
+  color: var(--ui-accent-fg);
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme][data-theme] {
+    --adw-dim: var(--adw-text);
+    --adw-border: var(--adw-text);
+    --adw-divider: var(--adw-text);
+    --ui-frame: var(--adw-text);
+  }
+}
+
+@media (forced-colors: active) {
+  :root[data-theme][data-theme] {
+    --adw-accent: Highlight;
+    --adw-accent-text: LinkText;
+    --adw-text: CanvasText;
+    --adw-dim: CanvasText;
+    --adw-view: Canvas;
+    --ui-focus: Highlight;
+  }
+}

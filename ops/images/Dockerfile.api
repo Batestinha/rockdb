@@ -6,6 +6,7 @@ WORKDIR /workspace
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
+COPY packages/ui/package.json packages/ui/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
@@ -26,6 +27,7 @@ WORKDIR /workspace
 COPY package.json package-lock.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
+COPY packages/ui/package.json packages/ui/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json

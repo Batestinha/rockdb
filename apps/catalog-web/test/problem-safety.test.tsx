@@ -1,8 +1,10 @@
+import "../src/ui.css";
+import { Descriptions } from "@topomare/ui";
 import { publishPreferences } from "../src/workspace-preferences.js";
 import { beforeEach, expect, test } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Descriptions } from "antd";
+
 import { problemSafetyItems } from "../src/ProblemSafety.js";
 
 beforeEach(() => publishPreferences({ language: "en" }));
@@ -28,7 +30,6 @@ test("renders unassessed problems and unknown counts distinctly", () => {
     ...problemSafetyItems({ fallZone: 1, crashpadCount: 1, sitpadCount: null })));
   expect(obstructed).toContain("1 - obstructed and/or not flat");
 });
-
 
 test("shows omitted update safety as retained and an unchecked sitpad as No", () => {
   const retained = renderToStaticMarkup(createElement(Descriptions, {}, ...problemSafetyItems(undefined,true)));

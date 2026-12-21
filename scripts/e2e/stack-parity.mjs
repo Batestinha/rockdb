@@ -36,7 +36,7 @@ export async function stackParity(ctx){
   await poll(()=>page.locator('.rockexplorer-topo img').evaluateAll(images=>images.length>0&&images.every(i=>i.complete&&i.naturalWidth>0)),'Annotated photos did not decode',{timeout:45000});
   await poll(()=>page.locator('.rockexplorer-problem').count().then(n=>n>0),'Topo problems missing from shared cards');
   const host=page.locator('.explorer-panel-host:visible');
-  const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn,.rockexplorer-topo-card .ant-tag')].filter(n=>n.getBoundingClientRect().width&&n.scrollWidth>n.clientWidth+2).map(n=>({class:n.className,width:n.clientWidth,scroll:n.scrollWidth})));
+  const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card [data-ui=button],.rockexplorer-topo-card [data-ui=tag]')].filter(n=>n.getBoundingClientRect().width&&n.scrollWidth>n.clientWidth+2).map(n=>({class:n.className,width:n.clientWidth,scroll:n.scrollWidth})));
   assert.deepEqual(overflow,[],'Shared media layout overflowed its panel');
   const panel=await host.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,children:[...e.querySelectorAll('*')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:String(n.className),text:n.textContent?.slice(0,100),width:n.clientWidth,scroll:n.scrollWidth}))}));
   await save(join(ctx.output,app+'-panel-layout.json'),panel);

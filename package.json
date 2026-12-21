@@ -14,6 +14,7 @@
     "ops/operator"
   ],
   "scripts": {
+    "check:ui": "node scripts/check-ui-boundary.mjs",
     "build": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm --workspace @topomare/rockdb-web-ui run build && npm --workspace @topomare/rockdb-api run build && npm --workspace @topomare/rockdb-media run build && npm --workspace @topomare/rockdb-web run build",
     "typecheck": "npm --workspace @topomare/rockdb-contracts run build && npm --workspace @topomare/rockdb-pixel-decoder run build && npm --workspace @topomare/rockdb-web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",

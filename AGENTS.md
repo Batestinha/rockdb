@@ -84,7 +84,7 @@ reads or writes another domain's database or object-storage namespace.
   parameterized SQL.
 - Keep handlers small; domain rules belong in services and transactions.
 - Security-sensitive and administrative actions require immutable audit events.
-- Frontends use React, Ant Design, Lucide icons, and accessible named controls.
+- Frontends use React, the shared @topomare/ui Adwaita components, Lucide icons, and accessible named controls.
 - Ordinary tests must not depend on live services or production accounts.
   Explicitly invoked `test:e2e:live` uses the reviewed Platform machine-account
   lease path and existing live read-only places; see `docs/live-e2e.md`.

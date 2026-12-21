@@ -1,7 +1,8 @@
+import { Alert, BodyText, Button, ConfirmAction, DrawerPanel, Empty, Heading, Segmented, Space, Tag, toast as message } from "@topomare/ui";
 import {fieldVerification} from '@topomare/rockexplorer';
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {useEffect,useMemo,useState} from 'react';
-import {Alert,Button,Drawer,Empty,Popconfirm,Segmented,Space,Tag,Typography,message} from 'antd';
+
 import {Pencil,RefreshCw,Trash2,Video} from 'lucide-react';
 import {ExplorerItemV1Schema,FONT_GRADES,gradeScaleOf,type ExplorerItemV1,type GradeScale} from '@topomare/rockdb-contracts';
 import {catalogRequest} from './catalog-request.js';
@@ -50,41 +51,38 @@ export function Logbook({open,onClose,user,offline,onSelect}:{open:boolean;onClo
   const waiting=ops.filter(o=>!o.error).length,failed=ops.filter(o=>o.error);
   const sync=async()=>{const r=await flushLogbook(user.id).catch(()=>null);if(r&&r.remaining===0)void message.success(t('Logbook synced.'));else if(r?.stoppedOffline)void message.info(t('Still offline. Entries will sync when you are connected.'));setRefresh(n=>n+1);};
   const scaleFor=(e:DisplayEntry)=>{if(e.climbGradeScale)return e.climbGradeScale;const d=details.get(e.climbId);return d?gradeScaleOf(d.details.gradeSystem,d.kind):guessScale(e.suggestedGrade)??'FONT';};
-  return <Drawer title={t('Logbook')} open={open} onClose={onClose} width={560}>
+  return <DrawerPanel title={t('Logbook')} open={open} onDismiss={onClose} width={560}>
     <Space direction="vertical" style={{width:'100%'}} size="middle">
-      {waiting?<Alert type="warning" showIcon message={waiting===1?t('1 entry waiting to sync'):t('{count} entries waiting to sync',{count:waiting})}
-        action={<Button size="small" icon={<RefreshCw size={14}/>} onClick={()=>void sync()}>{t('Sync now')}</Button>}/>:null}
-      {failed.map(op=><Alert key={op.id} type="error" showIcon message={`${op.climbName}: ${logbookErrorMessage(new Error(op.error))}`} action={<Space direction="vertical">
+      {waiting?<Alert tone="warning" withIcon title={waiting===1?t('1 entry waiting to sync'):t('{count} entries waiting to sync',{count:waiting})} action={<Button size="small" icon={<RefreshCw size={14}/>} onClick={()=>void sync()}>{t('Sync now')}</Button>} />:null}
+      {failed.map(op=><Alert key={op.id} tone="error" withIcon title={`${op.climbName}: ${logbookErrorMessage(new Error(op.error))}`} action={<Space direction="vertical">
         {op.op==='PUT'&&op.conflict?<Button size="small" onClick={()=>void logbookQueue(user.id).keepMine(op.id).catch(e=>message.error(logbookErrorMessage(e))).finally(()=>setRefresh(n=>n+1))}>{t('Keep my version')}</Button>:null}
-        <Button size="small" danger onClick={()=>logbookQueue(user.id).discard(op.id)}>{t('Discard my change')}</Button></Space>}/>)}
-      {mine.error&&!offline?<Alert type="warning" message={t('Your logbook could not be refreshed. Showing what this device last saw.')} action={<Button size="small" onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>}/>:null}
-      {offline?<Alert type="info" message={t('Offline · showing what this device last saw.')}/>:null}
-      <section aria-label={t('Grade pyramid')}><Typography.Title level={5}>{t('Grade pyramid')}</Typography.Title>
-        <Typography.Text type="secondary">{t('Climbs you have sent, once each, by their shown grade.')}</Typography.Text>
+        <Button size="small" destructive onClick={()=>logbookQueue(user.id).discard(op.id)}>{t('Discard my change')}</Button></Space>} />)}
+      {mine.error&&!offline?<Alert tone="warning" title={t('Your logbook could not be refreshed. Showing what this device last saw.')} action={<Button size="small" onClick={()=>setRefresh(n=>n+1)}>{t('Retry')}</Button>} />:null}
+      {offline?<Alert tone="info" title={t('Offline · showing what this device last saw.')} />:null}
+      <section aria-label={t('Grade pyramid')}><Heading level={5}>{t('Grade pyramid')}</Heading>
+        <BodyText type="secondary">{t('Climbs you have sent, once each, by their shown grade.')}</BodyText>
         <CountBars label={t('Grade pyramid')} rows={pyramid} emptyText={t('Log an ascent to start your pyramid.')}/></section>
-      <Segmented aria-label={t('Entry type')} value={filter} onChange={v=>setFilter(v as Filter)}
-        options={[{value:'ALL',label:t('All')},{value:'ASCENT',label:t('Ascents')},{value:'ATTEMPT',label:t('Attempts')},{value:'BETA_DEMO',label:t(KIND_LABELS.BETA_DEMO)}]}/>
-      {!groups.length?<Empty description={mine.loading?t('Loading…'):t('No logbook entries yet. Open a problem and choose “Log ascent”.')}/>:null}
+      <Segmented aria-label={t('Entry type')} value={filter} onChange={v=>setFilter(v as Filter)} options={[{value:'ALL',label:t('All')},{value:'ASCENT',label:t('Ascents')},{value:'ATTEMPT',label:t('Attempts')},{value:'BETA_DEMO',label:t(KIND_LABELS.BETA_DEMO)}]} />
+      {!groups.length?<Empty description={mine.loading?t('Loading…'):t('No logbook entries yet. Open a problem and choose “Log ascent”.')} />:null}
       {groups.slice(0,days).map(([day,list])=><section key={day} aria-label={formatDay(day)}>
-        <Typography.Title level={5} className="logbook-day">{formatDay(day)}</Typography.Title>
+        <Heading level={5} className="logbook-day">{formatDay(day)}</Heading>
         <Space direction="vertical" style={{width:'100%'}}>{list.map(e=>{
           const story=(byClimb.get(e.climbRef)??[]).slice().reverse();
           return <div key={e.id} style={{display:'grid',gap:4}}>
             <Space wrap size={4}>
-              <Button type="link" style={{padding:0,height:'auto'}} disabled={!e.climbListed} onClick={()=>{onSelect(e.climbId);onClose();}}>{e.climbName}</Button>
-              {e.climbPath.length?<Typography.Text type="secondary">{e.climbPath.join(' › ')}</Typography.Text>:null}
+              <Button variant="link" style={{padding:0,height:'auto'}} disabled={!e.climbListed} onClick={()=>{onSelect(e.climbId);onClose();}}>{e.climbName}</Button>
+              {e.climbPath.length?<BodyText type="secondary">{e.climbPath.join(' › ')}</BodyText>:null}
               {!e.climbListed?<Tag>{t('climb no longer listed')}</Tag>:null}
               {e.pending?<Tag color={e.pending.error?'red':'orange'}>{e.pending.error?t('Not synced'):t('Waiting to sync')}</Tag>:null}
               {e.videos.length?<Video size={14} aria-label={t('Has video')}/>:null}
             </Space>
-            <Typography.Text>{entrySummary(e)}</Typography.Text>
-            {e.comment?<Typography.Text type="secondary" style={{whiteSpace:'pre-wrap'}}>{e.comment}</Typography.Text>:null}
-            {story.length>1?<Typography.Text type="secondary" className="logbook-story">{t('Your story on this climb')}: {story.map(s=>`${s.id===e.id?'▸ ':''}${formatDay(s.climbedOn)} ${s.kind==='ASCENT'&&s.style?t(STYLE_LABELS[s.style]):t(KIND_LABELS[s.kind])}`).join(' → ')}</Typography.Text>:null}
+            <BodyText>{entrySummary(e)}</BodyText>
+            {e.comment?<BodyText type="secondary" style={{whiteSpace:'pre-wrap'}}>{e.comment}</BodyText>:null}
+            {story.length>1?<BodyText type="secondary" className="logbook-story">{t('Your story on this climb')}: {story.map(s=>`${s.id===e.id?'▸ ':''}${formatDay(s.climbedOn)} ${s.kind==='ASCENT'&&s.style?t(STYLE_LABELS[s.style]):t(KIND_LABELS[s.kind])}`).join(' → ')}</BodyText>:null}
             <Space wrap size={4}>
               <Button size="small" icon={<Pencil size={14}/>} disabled={!e.climbListed} aria-label={`${t('Edit entry')} · ${e.climbName}`} onClick={()=>setEditing({entry:e,climb:{id:e.climbId,name:e.climbName,scale:scaleFor(e)}})}>{t('Edit')}</Button>
-              <Popconfirm title={t('Delete this entry and its videos?')} okText={t('Delete')} cancelText={t('Cancel')}
-                onConfirm={()=>{logbookQueue(user.id).enqueueDelete(e.id,e.climbId,e.climbName);void sync();}}>
-                <Button size="small" danger icon={<Trash2 size={14}/>} aria-label={`${t('Delete entry')} · ${e.climbName}`}>{t('Delete')}</Button></Popconfirm>
+              <ConfirmAction title={t('Delete this entry and its videos?')} cancelLabel={t('Cancel')} confirm={{ label: t('Delete'), onPress: ()=>{logbookQueue(user.id).enqueueDelete(e.id,e.climbId,e.climbName);void sync();} }}>
+                <Button size="small" destructive icon={<Trash2 size={14}/>} aria-label={`${t('Delete entry')} · ${e.climbName}`}>{t('Delete')}</Button></ConfirmAction>
               {!offline?<VideoUploadButton entry={e} pending={Boolean(e.pending)} onUploaded={()=>setRefresh(n=>n+1)}/>:null}
             </Space>
           </div>;})}</Space>
@@ -92,5 +90,5 @@ export function Logbook({open,onClose,user,offline,onSelect}:{open:boolean;onClo
       {groups.length>days?<Button onClick={()=>setDays(n=>n+30)}>{t('Show older entries')}</Button>:null}
     </Space>
     {editing?<LogbookEntryForm open userId={user.id} climb={editing.climb} entry={editing.entry} onClose={()=>setEditing(null)} onSaved={()=>setRefresh(n=>n+1)}/>:null}
-  </Drawer>;
+  </DrawerPanel>;
 }

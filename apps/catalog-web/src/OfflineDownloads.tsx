@@ -1,3 +1,4 @@
+import { Alert, BodyParagraph, BodyText, Button, ComboBox, DrawerPanel, Heading, PasswordField, Space } from "@topomare/ui";
 import {readCollectionItems} from './collection-client.js';
 import type {CollectionDefinition,CollectionEdition,CollectionRecord} from '@topomare/rockdb-contracts';
 import {OfflineAreaPanel} from '@topomare/rockexplorer';
@@ -9,7 +10,7 @@ import {loadExplorerAccess} from './explorer-access.js';
 import {navigationCovers} from '@topomare/rockexplorer/map/offline-navigation';
 import {navigationAssetUrl,setNavigationPack} from './offline-navigation.js';
 import {useEffect,useState} from 'react';
-import {Alert,Button,Drawer,Input,Select,Space,Typography} from 'antd';
+
 import {LockKeyhole} from 'lucide-react';
 import type {BrowserSession} from '@topomare/rockdb-web-ui';
 import {platformRequest} from '@topomare/rockdb-web-ui';
@@ -100,20 +101,19 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
     // Keep completed downloads usable while persistence is decided separately.
     void navigator.storage.persist().catch(()=>undefined);
   }catch(e){setError(e instanceof Error?e.message:String(e));await reload();}finally{setBusy(false);}};
-  return <Drawer title={t('RockDB downloads')} open={open} onClose={onClose} width={Math.min(520,window.innerWidth)}><Space direction="vertical" size="large" style={{width:'100%'}}>
-    <Typography.Paragraph>{t('Save places, their access information and selected map layers for this device. Saved data opens on this device without a PIN; you can require one. Offline access lasts up to 30 days.')}</Typography.Paragraph>
-    {error?<Alert type="error" message={error}/>:null}
-    {omitted.length?<Alert type="info" message={t("Unavailable regional data excluded: {0}",omitted.map(value=>t(value)).join(", "))}/>:null}
-    {!vault?<>{needsPin?<Input.Password autoComplete="off" inputMode="numeric" aria-label={t('Device PIN')} placeholder={t('Device PIN · 6–12 digits')} value={pin} onChange={e=>setPin(e.target.value)} onPressEnter={()=>void unlock(pin)}/>:null}<Button icon={<LockKeyhole size={17}/>} loading={busy} onClick={()=>void unlock(needsPin?pin:undefined)}>{devices.length?t('Unlock downloads'):t('Enable offline access')}</Button></>:<>
-      <Typography.Text type="secondary">{t('Offline access until')} {new Date(vault.expiry).toLocaleDateString()}</Typography.Text>
-      {!offline&&editions.length?<Select aria-label={t('Prepared edition')} value={edition?.id??''} onChange={id=>setEdition(editions.find(e=>e.edition.id===id)?.edition??null)} style={{width:'100%'}}
-        options={[{value:'',label:t('Map area')},...editions.map(e=>({value:e.edition.id,label:`${e.name} · ${new Date(e.edition.createdAt).toLocaleString()}`}))]}/>:null}
-      {edition?.manifest?<Alert type="info" message={t('Download all places in edition: {0}',edition.manifest.definition.name)}/>:null}
-      <Space wrap><Input.Password autoComplete="off" inputMode="numeric" aria-label={t('Device PIN')} placeholder={t('Device PIN · 6–12 digits')} value={pin} onChange={e=>setPin(e.target.value)} style={{width:200}}/>
+  return <DrawerPanel title={t('RockDB downloads')} open={open} onDismiss={onClose} width={Math.min(520,window.innerWidth)}><Space direction="vertical" size="large" style={{width:'100%'}}>
+    <BodyParagraph>{t('Save places, their access information and selected map layers for this device. Saved data opens on this device without a PIN; you can require one. Offline access lasts up to 30 days.')}</BodyParagraph>
+    {error?<Alert tone="error" title={error} />:null}
+    {omitted.length?<Alert tone="info" title={t("Unavailable regional data excluded: {0}",omitted.map(value=>t(value)).join(", "))} />:null}
+    {!vault?<>{needsPin?<PasswordField autoComplete="off" inputMode="numeric" aria-label={t('Device PIN')} placeholder={t('Device PIN · 6–12 digits')} value={pin} onChange={e=>setPin(e.target.value)} onEnter={()=>void unlock(pin)} />:null}<Button icon={<LockKeyhole size={17}/>} busy={busy} onClick={()=>void unlock(needsPin?pin:undefined)}>{devices.length?t('Unlock downloads'):t('Enable offline access')}</Button></>:<>
+      <BodyText type="secondary">{t('Offline access until')} {new Date(vault.expiry).toLocaleDateString()}</BodyText>
+      {!offline&&editions.length?<ComboBox aria-label={t('Prepared edition')} value={edition?.id??''} onChange={id=>setEdition(editions.find(e=>e.edition.id===id)?.edition??null)} style={{width:'100%'}} options={[{value:'',label:t('Map area')},...editions.map(e=>({value:e.edition.id,label:`${e.name} · ${new Date(e.edition.createdAt).toLocaleString()}`}))]} />:null}
+      {edition?.manifest?<Alert tone="info" title={t('Download all places in edition: {0}',edition.manifest.definition.name)} />:null}
+      <Space wrap><PasswordField autoComplete="off" inputMode="numeric" aria-label={t('Device PIN')} placeholder={t('Device PIN · 6–12 digits')} value={pin} onChange={e=>setPin(e.target.value)} style={{width:200}} />
         {vault.device.keyMode==='PIN'?<Button disabled={busy||!pin} onClick={()=>void changePin(false)}>{t('Remove PIN')}</Button>:<Button disabled={busy||!pin} onClick={()=>void changePin(true)}>{t('Require a PIN')}</Button>}</Space>
-      <Typography.Text type="secondary">{t(vault.device.keyMode==='PIN'?'This device asks for its PIN before opening saved data.':'Saved data opens on this device without a PIN.')}</Typography.Text>
+      <BodyText type="secondary">{t(vault.device.keyMode==='PIN'?'This device asks for its PIN before opening saved data.':'Saved data opens on this device without a PIN.')}</BodyText>
       <Button onClick={()=>{lockVault();setVault(null);}}>{t('Lock downloads')}</Button>
-      {!offline?<Button danger onClick={()=>{void platformRequest(`/v1/rockdb/offline/devices/${vault.device.id}/revoke`,{method:'POST'}).then(async r=>{if(!r.ok)throw Error('Could not revoke device');vault.device.revoked=true;await saveRecord('device:'+vault.device.id,vault.device);lockVault();setVault(null);await reload();}).catch(e=>setError(e.message));}}>{t('Revoke this device')}</Button>:null}
+      {!offline?<Button destructive onClick={()=>{void platformRequest(`/v1/rockdb/offline/devices/${vault.device.id}/revoke`,{method:'POST'}).then(async r=>{if(!r.ok)throw Error('Could not revoke device');vault.device.revoked=true;await saveRecord('device:'+vault.device.id,vault.device);lockVault();setVault(null);await reload();}).catch(e=>setError(e.message));}}>{t('Revoke this device')}</Button>:null}
     </>}
     <OfflineAreaPanel busy={busy} packs={packs} canResume={Boolean(vault&&!offline)} onResume={p=>void download(packs.find(x=>x.id===p.id))}
       onDelete={summary=>{const p=packs.find(x=>x.id===summary.id);if(!p)return;void(async()=>{await deletePrefix(p.userId+':'+p.deviceId+':asset:'+p.id+':');await deletePrefix(p.userId+':'+p.deviceId+':snapshot:'+p.id);await deletePrefix(p.userId+':'+p.deviceId+':download-plan:'+p.id);await deletePrefix('pack:'+p.id);await reload();})();}}
@@ -122,9 +122,9 @@ export function OfflineDownloads({open,onClose,session,selected,bounds,maps,appe
         detail:{value:detail,options:[12,14,15,16],onChange:setDetail},
         includes:[{key:'photos',label:t('Include photos and topos'),checked:photos,onChange:setPhotos},{key:'imagery',label:t('Include imagery'),checked:imagery,onChange:setImagery},
           {key:'geography',label:t('Include geographic search (up to 500 km²)'),checked:geography,onChange:setGeography},{key:'navigation',label:t('Include offline navigation'),checked:navigation,onChange:setNavigation}],
-        notice:maps&&selectedMapSources(maps,appearance).some(s=>!s.offlineAllowed)?<Alert type="info" message={t('Some selected layers are available online only and will be excluded.')}/>:null,
+        notice:maps&&selectedMapSources(maps,appearance).some(s=>!s.offlineAllowed)?<Alert tone="info" title={t('Some selected layers are available online only and will be excluded.')} />:null,
         estimate,progress,onEstimate:()=>{void plan().then(p=>setEstimate(`${p.assets.length} ${t('files')} · ~${size(p.bytes)}`)).catch(e=>setError(e.message));},onDownload:()=>void download()}}:{})}/>
-  </Space></Drawer>;
+  </Space></DrawerPanel>;
 }
 export function OfflineUnlock(){
   const [devices,setDevices]=useState<Device[]>([]),[packs,setPacks]=useState<SavedPack[]>([]),[chosen,setChosen]=useState(''),[pin,setPin]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),
@@ -149,8 +149,8 @@ export function OfflineUnlock(){
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
   useEffect(()=>{if(chosenDevice&&!needsPin&&!opened&&!busy&&!error)void unlock();},[chosenDevice?.id,needsPin]);
   if(opened)return <Explorer session={opened.session} offlineSnapshot={opened.snapshot}/>;
-  return <div className="offline-unlock"><Typography.Title level={2}>RockDB</Typography.Title><Typography.Paragraph>{t('Unlock a saved area to explore offline.')}</Typography.Paragraph><Space direction="vertical" size="large" style={{width:'100%'}}>
-    {error?<Alert type="error" message={error}/>:null}<Select aria-label={t('Saved area')} value={chosen} onChange={setChosen} options={packs.filter(p=>devices.some(d=>d.id===p.deviceId)).map(p=>({value:p.id,label:p.name+' · '+devices.find(d=>d.id===p.deviceId)?.displayName}))}/>
-    {needsPin?<Input.Password inputMode="numeric" autoComplete="off" aria-label={t('Device PIN')} value={pin} onChange={e=>setPin(e.target.value)} onPressEnter={()=>void unlock(pin)}/>:null}<Button type="primary" loading={busy} onClick={()=>void unlock(needsPin?pin:undefined)}>{t(needsPin?'Unlock downloads':'Open saved area')}</Button>
+  return <div className="offline-unlock"><Heading level={2}>RockDB</Heading><BodyParagraph>{t('Unlock a saved area to explore offline.')}</BodyParagraph><Space direction="vertical" size="large" style={{width:'100%'}}>
+    {error?<Alert tone="error" title={error} />:null}<ComboBox aria-label={t('Saved area')} value={chosen} onChange={setChosen} options={packs.filter(p=>devices.some(d=>d.id===p.deviceId)).map(p=>({value:p.id,label:p.name+' · '+devices.find(d=>d.id===p.deviceId)?.displayName}))} />
+    {needsPin?<PasswordField inputMode="numeric" autoComplete="off" aria-label={t('Device PIN')} value={pin} onChange={e=>setPin(e.target.value)} onEnter={()=>void unlock(pin)} />:null}<Button variant="primary" busy={busy} onClick={()=>void unlock(needsPin?pin:undefined)}>{t(needsPin?'Unlock downloads':'Open saved area')}</Button>
     <Button onClick={()=>location.reload()}>{t('Reconnect')}</Button></Space></div>;
 }

@@ -1,5 +1,6 @@
+import { BodyText, ConfirmationDialog, TextArea } from "@topomare/ui";
 import {useState,type ReactNode} from 'react';
-import {Input,Modal,Typography} from 'antd';
+
 import {gradeRank,FONT_GRADES,type GradeScale,type LogbookEntry} from '@topomare/rockdb-contracts';
 import {t} from './i18n.js';
 import './logbook.css';
@@ -38,7 +39,7 @@ export function gradeOrder(grade:string,scale?:GradeScale|null){
 /** Single-series horizontal bars. Every bar carries its value as text, so the bars never stand alone. */
 export function CountBars({rows,label,emptyText}:{rows:{key:string;label:ReactNode;count:number}[];label:string;emptyText?:string}){
   const max=Math.max(1,...rows.map(r=>r.count));
-  if(!rows.length)return emptyText?<Typography.Text type="secondary">{emptyText}</Typography.Text>:null;
+  if(!rows.length)return emptyText?<BodyText type="secondary">{emptyText}</BodyText>:null;
   return <table className="logbook-bars" aria-label={label}><tbody>{rows.map(row=><tr key={row.key}>
     <th scope="row">{row.label}</th>
     <td><span className="logbook-bar-track" aria-hidden="true"><span className="logbook-bar" style={{width:`${Math.max(4,row.count/max*100)}%`}}/></span></td>
@@ -51,11 +52,10 @@ export function useReasonPrompt(){
   const [state,setState]=useState<{title:string;okText:string;danger?:boolean;resolve:(v:string|null)=>void}|null>(null),[value,setValue]=useState('');
   const ask=(title:string,okText:string,danger=false)=>new Promise<string|null>(resolve=>{setValue('');setState({title,okText,danger,resolve});});
   const close=(result:string|null)=>{state?.resolve(result);setState(null);};
-  const modal=<Modal open={Boolean(state)} title={state?.title} okText={state?.okText} cancelText={t('Cancel')} okButtonProps={{disabled:value.trim().length<3,danger:Boolean(state?.danger)}}
-    onOk={()=>close(value.trim())} onCancel={()=>close(null)} destroyOnHidden>
+  const modal=<ConfirmationDialog open={Boolean(state)} title={state?.title} cancelLabel={t('Cancel')} onDismiss={()=>close(null)} unmountOnClose confirm={{ label: state?.okText, disabled:value.trim().length<3,destructive:Boolean(state?.danger), onPress: ()=>close(value.trim()) }}>
     <label className="logbook-field"><span>{t('Reason')}</span>
-      <Input.TextArea aria-label={t('Reason')} value={value} maxLength={500} showCount autoSize={{minRows:2,maxRows:6}} onChange={e=>setValue(e.target.value)}/></label>
-    <Typography.Text type="secondary">{t('At least 3 characters. Kept in the audit record.')}</Typography.Text>
-  </Modal>;
+      <TextArea aria-label={t('Reason')} value={value} maxLength={500} showCount autoSize={{minRows:2,maxRows:6}} onChange={e=>setValue(e.target.value)} /></label>
+    <BodyText type="secondary">{t('At least 3 characters. Kept in the audit record.')}</BodyText>
+  </ConfirmationDialog>;
   return {ask,modal};
 }

@@ -1,0 +1,31 @@
+[data-ui="directory-search"], [data-ui="directory-tool-group"] {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-inline-size: 0;
+}
+[data-ui="directory-search"] > [data-ui="list-search"] { flex: 1 1 auto; }
+[data-ui="directory-tool-group"] { overflow-x: auto; scrollbar-width: thin; }
+[data-ui="directory-tool-group"] > * { flex: 0 0 auto; }
+[data-ui="directory-section"] { min-inline-size: 0; }
+[data-ui="directory-heading"] {
+  align-items: center;
+  background: var(--ui-window-bg);
+  color: var(--ui-accent);
+  display: flex;
+  font-size: 14px;
+  font-weight: 600;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+}
+[data-ui="directory-item"] { align-items: center; display: flex; min-inline-size: 0; }
+[data-directory-content] { flex: 1 1 auto; min-inline-size: 0; }
+[data-directory-actions] { flex: 0 0 auto; padding-inline: 4px; }
+.directory-action-sheet { display: grid; gap: 4px; }
+.directory-action-sheet > button { justify-content: flex-start; }
+
+[data-ui="directory-tool-group"] > button[data-ui="workspace-filter-chip"] {
+  min-block-size: 32px;
+  border-radius: 8px;
+}

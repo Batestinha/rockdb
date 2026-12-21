@@ -1,0 +1,139 @@
+@font-face {
+  font-family: "Adwaita Sans";
+  src: url("./fonts/AdwaitaSans-Regular.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Adwaita Mono";
+  src: url("./fonts/AdwaitaMono-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  --adw-popup-shadow: 0 2px 6px rgb(0 0 0 / 14%), 0 8px 26px rgb(0 0 0 / 16%);
+  --adw-widget-gap: 6px;
+  --adw-row-inset: 12px;
+  --adw-section-gap: 24px;
+  --adw-control-height: 34px;
+  --adw-knob: #fff;
+}
+:root[data-appearance-density="comfortable"] { --adw-control-height: 40px; --adw-widget-gap: 8px; }
+body { color: var(--adw-text); background: var(--adw-window); font: 0.9375rem/1.4 var(--adw-font); }
+code, pre, kbd, samp, .font-mono { font-family: "Adwaita Mono", monospace; }
+.adw-button {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: var(--adw-widget-gap);
+  min-block-size: var(--adw-control-height);
+  min-inline-size: var(--adw-control-height);
+  padding: 5px var(--adw-row-inset);
+  border: none;
+  border-radius: 6px;
+  color: var(--adw-text);
+  background: var(--adw-hover);
+  font-size: .9375rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+  cursor: pointer;
+}
+.adw-button[data-size="small"] { min-block-size: 30px; padding: 4px 9px; font-size: .875rem; }
+.adw-button[data-size="large"] { min-block-size: 42px; padding-inline: 18px; }
+.adw-button[data-icon-only] { padding: 5px; }
+.adw-button svg[width="24"] { width: 16px; height: 16px; }
+.adw-button:is([data-variant="text"], [data-variant="link"], .adw-flat) { background: transparent; }
+.adw-button[data-variant="link"] { padding-inline: 0; min-inline-size: 0; text-decoration: underline; }
+.adw-button[data-variant="primary"] { background: var(--adw-accent-fill); color: var(--ui-accent-fg); }
+.adw-button[data-variant="tonal"] { background: var(--ui-accent-tint); color: var(--adw-accent-text); }
+.adw-button[data-variant="dashed"] { border: 1px dashed var(--adw-border); }
+.adw-button:is(.adw-pill, .adw-circular) { border-radius: 999px; }
+.adw-button.adw-circular { aspect-ratio: 1; }
+.adw-button:hover:enabled, a.adw-button[href]:hover { box-shadow: inset 0 0 0 100vmax var(--adw-hover); }
+.adw-button:active:enabled { box-shadow: inset 0 0 0 100vmax var(--adw-selected); }
+.adw-button:is(:disabled, [aria-disabled=true]), .adw-switch[data-disabled], .adw-scale:disabled, .adw-check:disabled, .adw-radio:disabled { opacity: .5; cursor: default; }
+.adw-switch {
+  display: inline-flex;
+  align-items: center;
+  width: 48px;
+  height: 26px;
+  padding: 3px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--adw-text) 24%, var(--adw-card));
+  cursor: pointer;
+}
+.adw-switch[data-size="small"] { width: 42px; height: 24px; }
+.adw-switch[data-checked] { background: var(--adw-accent-fill); justify-content: end; }
+.adw-switch-thumb {
+  block-size: 100%;
+  aspect-ratio: 1;
+  background: var(--adw-knob);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+  border-radius: 50%;
+}
+.adw-check, .adw-radio {
+  appearance: none;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px var(--adw-border);
+  cursor: pointer;
+}
+.adw-radio { border-radius: 50%; }
+.adw-check:is(:checked,:indeterminate),.adw-radio:checked { box-shadow: none; background: var(--adw-accent-fill); }
+.adw-scale { appearance: none; height: 36px; width: 100%; cursor: pointer; }
+.adw-scale::-webkit-slider-thumb {
+  appearance: none; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--adw-knob); box-shadow: 0 1px 4px rgb(0 0 0 / 32%);
+}
+.adw-scale::-moz-range-thumb {
+  width: 20px; height: 20px; border: 0; border-radius: 50%;
+  background: var(--adw-knob); box-shadow: 0 1px 4px rgb(0 0 0 / 32%);
+}
+[data-ui="segmented"] { padding: 3px; border: none; background: var(--adw-hover); }
+[data-ui="segmented"] button { border: 0; min-block-size: 28px; height: auto; padding: 4px 10px; border-radius: 5px; }
+[data-ui="segmented"] [aria-checked=true] { background: var(--adw-card); color: var(--adw-text); box-shadow: var(--adw-card-shadow); }
+.ui-field:focus-within { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
+.ui-field[data-invalid] { outline: 2px solid var(--ui-error); outline-offset: -2px; }
+[data-ui="preferences-footer"] { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 12px; }
+.preferences-footer-actions { display: flex; gap: var(--adw-widget-gap); }
+@media (pointer: coarse), (max-width: 760px) {
+  :root { --adw-control-height: 44px; }
+  .adw-switch { position: relative; }
+  .adw-switch::before { content: ""; position: absolute; inset: -10px -2px; }
+  .adw-button[data-size], [data-ui="checkbox"], [data-ui="radio"], .adw-scale, .ui-field { min-block-size: 44px; }
+  .adw-button[data-icon-only] { min-inline-size: 44px; }
+  .ui-field > :is(input,textarea) { font-size: 16px; }
+}
+.adw-boxed { border-radius: 12px; box-shadow: var(--adw-card-shadow); }
+.adw-boxed > li + li { border-top: 1px solid var(--adw-divider); }
+.workspace-frame { min-height: 100dvh; }
+.workspace-body { max-width: 92rem; margin-inline: auto; padding: clamp(12px, 3vw, 36px); }
+.workspace-user { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 16vw; }
+@media (max-width: 760px) {
+  .workspace-frame > [data-ui="adwaita-headerbar"] { display: flex; flex-wrap: wrap; justify-content: space-between; }
+  .workspace-frame [data-adwaita-header="title"] { flex: 1 1 9rem; }
+  .workspace-frame [data-adwaita-header="end"] { flex-wrap: wrap; }
+  .workspace-user { max-width: 45vw; }
+  .calendar-content:not(:empty) { font-size: 0; width: 6px; height: 6px; border-radius: 50%; align-self: center; background: var(--adw-accent); }
+}
+
+.adw-sheet {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: min(320px, 94vw);
+  overflow: auto;
+  z-index: 1001;
+  background: var(--adw-sidebar);
+  box-shadow: var(--adw-popup-shadow);
+}
+@media (forced-colors: active) {
+  .adw-button, .ui-field, .adw-switch, .adw-check, .adw-radio { border: 1px solid ButtonText; }
+  .adw-switch-thumb { background: ButtonText; }
+  .adw-switch[data-checked] { border-color: Highlight; }
+  .adw-check:checked, .adw-check:indeterminate, .adw-radio:checked { background: Highlight; }
+  .adw-scale { appearance: auto; }
+}
