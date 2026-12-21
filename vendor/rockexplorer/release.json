@@ -4,8 +4,8 @@
   "sha256": "7e31ab2c9331b51fd254598e416e00156562bf4f1fe4b3a5859ff3d29352358a",
   "repository": "https://github.com/Batestinha/rockexplorer",
   "integrity": "sha512-CLTUFq5ZF9uLw3nS+Qa6spUfLZfIVUud2+X2JySiFZMW9n/AOUUZJKMP8Wl0e61JLq5Q6IxJ8Xzz8fpNNclGUw==",
-  "commit": "4c0d4e25d6ebf0188394f6a0f36aed9901f8e155",
-  "tree": "8150bd636794f3625fd65a5a6d06e6ae231980bd",
+  "commit": "ca5779f554f619888c18fe473442b8be8740a3e8",
+  "tree": "9bda0f2e60c06cd15596b03f01d3a32a28de8016",
   "release": null,
   "administrativeAreas": {
     "version": "2024.1.0",

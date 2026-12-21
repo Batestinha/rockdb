@@ -1,2 +1,3 @@
 Batestinha/topomare-platform ca9b1de5e2486891ef107b519933fbf42d728964 packages/ui
 Local change in src/components/form.tsx supplies server snapshots for fields and watched values.
+The local Popover also supports explicit focus triggers on record warnings.

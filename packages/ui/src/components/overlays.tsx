@@ -455,13 +455,24 @@ export function Popover({ content, title, trigger = "hover", open, onOpenChange,
   const z = usePopupZ(50);
   const { side, align } = splitPlacement(placement);
   const hover = trigger === "hover" || (Array.isArray(trigger) && trigger.includes("hover"));
+  const focus = trigger === "focus" || (Array.isArray(trigger) && trigger.includes("focus"));
+  const [visible, setVisible] = React.useState(false);
+  const change = (next: boolean) => {
+    if (open === undefined) setVisible(next);
+    onOpenChange?.(next);
+  };
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
   return (
-    <BasePopover.Root {...(open !== undefined ? { open } : {})} onOpenChange={(next) => onOpenChange?.(next)}>
-      <BasePopover.Trigger openOnHover={hover} render={child as React.ReactElement<Record<string, unknown>>} nativeButton={false} />
+    <BasePopover.Root open={open ?? visible} onOpenChange={change}>
+      <BasePopover.Trigger openOnHover={hover} render={child as React.ReactElement<Record<string, unknown>>} nativeButton={false}
+        onFocus={focus ? event => {
+          // A pointer press already toggles the popup through Base UI.
+          if (!event.currentTarget.matches(":active")) change(true);
+        } : undefined}
+        onBlur={focus ? () => change(false) : undefined} />
       <BasePopover.Portal container={container}>
         <BasePopover.Positioner side={side} align={align} sideOffset={8} style={{ zIndex: z }}>
-          <BasePopover.Popup data-ui="popover" className={cn("ui-popup max-w-[min(420px,calc(100vw-16px))] rounded-md p-4 outline-none", overlayClassName, classNames?.root)}>
+          <BasePopover.Popup initialFocus={focus ? false : undefined} finalFocus={focus ? false : undefined} data-ui="popover" className={cn("ui-popup max-w-[min(420px,calc(100vw-16px))] rounded-md p-4 outline-none", overlayClassName, classNames?.root)}>
             {title ? <BasePopover.Title data-ui="popover-title" className="m-0 mb-2 text-row-heading">{title}</BasePopover.Title> : null}
             <div className={cn("text-body", classNames?.body)}>{content}</div>
           </BasePopover.Popup>
