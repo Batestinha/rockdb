@@ -1,5 +1,6 @@
 import {linkedSheet,photos} from '../explorer/album'
 import type {Item} from '../explorer/records'
+import {legendPath,type Note} from '../explorer/legend'
 import {deviceAccount,deviceVault,readValue,writeValue} from './device'
 type SavedPack=BasePack & {place?:string;automatic?:boolean;editing?:boolean;galleryVersion?:number}
 import {closeField,openField,saveField} from './field'
@@ -16,9 +17,21 @@ type Snapshot={items:Row[];revision:string;maps:unknown}
 let local:Access|undefined
 let user:Access['user']|undefined
 let snapshot:Snapshot|undefined
+// Reuse the current gallery's public descriptions when preparing an automatic
+// visit. Never turn partial list rows into complete saved or editable records.
+let legend: {parent:string; notes:Note[]} | undefined
+export function rememberLegend(path:string, page:{items?:Row[]}) {
+  const parent=new URLSearchParams(path.split('?')[1]).get('parent')
+  if(!parent || path!==legendPath(parent) || !Array.isArray(page.items))return
+  legend={parent,notes:page.items.flatMap(({id,name,description,parentId})=>
+    parentId===parent && typeof description==='string' ? [{id,name,description}] : [])}
+}
 export function offlineUser(){return local}
 export function hasOfflineMap(){return !!(snapshot?.maps as Maps|undefined)?.sources?.length}
-export function setAccount(next?:Access['user']){user=next;deviceAccount(next)}
+export function setAccount(next?:Access['user']){
+  if(next?.id!==user?.id)legend=undefined
+  user=next;deviceAccount(next)
+}
 export function resetOffline(){closeField();lockVault();local=undefined;snapshot=undefined;setAccount()}
 export async function listOfflineAccounts(){
   return (await records<Device>('device:')).filter(d=>!d.revoked)
@@ -118,7 +131,7 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
     checkUser(userId)
     if(!selected||!name.trim()||local)throw Error('Select an area')
     const previous=(await listPacks(userId)).filter(p=>p.place===selected)
-    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===2&&Date.now()-Date.parse(p.savedAt)<86400000)))return
+    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===3&&Date.now()-Date.parse(p.savedAt)<86400000)))return
     const vault=await deviceVault(userId,pin)
     await buildPack(userId,selected,name,fieldEditing,visit,vault)
     for(const old of previous)if(old.automatic||!old.editing||fieldEditing)await removePack(userId,old.id)
@@ -135,9 +148,11 @@ function visitPlan(row:Row,maps:Maps,recent:Row[]){
   const children=new Map<string,Row>()
   // Only keep the same publishable slides and order shown by Explore.
   const ordered=new Set<string>()
+  const climbs=new Set<string>()
   for(const slide of photos(item)){
     if(slide.kind!=='PHOTO'&&slide.kind!=='TOPO')continue
     ordered.add('/api/v1/explorer/media/'+slide.sha256)
+    for(const route of slide.publication?.routes??[])climbs.add(route.climbId)
     // Explore can replace the original with a cleaned sheet from a climb
     // we just viewed. Retain the matching child record and its rendering.
     const link=linkedSheet(item,slide)
@@ -161,7 +176,9 @@ function visitPlan(row:Row,maps:Maps,recent:Row[]){
     for(const url of plan.urls)urls.add(url)
   }catch{/* An unlocated record can still have photos. */}
   for(const url of gallery)urls.add(url)
-  return {urls,maps:localMaps,children:[...children.values()]}
+  const savedClimbNotes=legend && (legend.parent===row.id||legend.parent===row.parentId)
+    ? legend.notes.filter(n=>climbs.has(n.id)&&n.id!==row.id) : []
+  return {urls,maps:localMaps,children:[...children.values()],savedClimbNotes}
 }
 
 async function buildPack(userId:string,selected:string,name:string,fieldEditing:boolean,visit:Row|undefined,vault:NonNullable<ReturnType<typeof currentVault>>){
@@ -177,7 +194,10 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
   const id=crypto.randomUUID(), savedAt=new Date().toISOString()
   const items=[detail,...data.items.filter(row=>row.id!==selected)]
   const localPlan=visit?visitPlan(visit,maps,await readValue<Row[]>(vault,'recent:v1')??[]):undefined
-  if(localPlan)items.push(...localPlan.children)
+  if(localPlan){
+    if(localPlan.savedClimbNotes.length)items[0]=Object.assign({},detail,{savedClimbNotes:localPlan.savedClimbNotes})
+    items.push(...localPlan.children)
+  }
   const plan=localPlan??coverage(items,maps)
   const bytes=new TextEncoder().encode(JSON.stringify({items,revision:data.revision,maps:plan.maps,savedAt}))
   const verify=()=>{
@@ -213,7 +233,7 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
     verify()
     await vaultPut(vault,'snapshot:'+id,bytes)
     const total=items.length+stored
-    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:2}
+    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:3}
     await saveRecord('pack:'+id,pack)
   }catch(e){
     await deletePrefix(prefix+'asset:'+id+':')

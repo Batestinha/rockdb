@@ -41,17 +41,39 @@ async function galleryCheck(page,open,action){
     preparation:{originalSha256:raw,outputSha256:output,outcome:'CLEANED'}},
     {...source,id:'render',kind:'TOPO',sha256:published,revisionId:'r',publication:{
       imageSha256:published,revisionId:'r',originalSha256:raw,photoSha256:output,
-      routes:[{climbId:'other',number:1,start:[40,100]},{climbId:route.id,number:4,start:[40,300]}]}},
+      routes:[{climbId:'other',number:1,start:[40,100]},{climbId:route.id,number:4,start:[40,300]},
+        {climbId:'neighbour',number:7,start:[60,300]}]}},
     {...source,id:'map',kind:'SOURCE_MAP'}]}
   const detail='**/api/v1/explorer/detail?*',media='**/api/v1/explorer/media/*'
+  const list='**/api/v1/explorer/items?parent=cliff*',editor='**/development/api/v1/rockdev/climbing/records/neighbour'
+  const neighbour={...route,id:'neighbour',name:'',description:'Start seated.\nExit left.',grade:null,spatial:{point:null}}
+  const updates=[]
   await page.route(detail,r=>r.fulfill({json:record}))
+  await page.route(list,r=>r.fulfill({json:{...pageData,items:[neighbour,route],total:2}}))
+  await page.route(editor,r=>{
+    if(r.request().method()==='PATCH'){
+      const change=r.request().postDataJSON()
+      updates.push(change)
+      Object.assign(neighbour,change.patch,{revision:2})
+    }
+    return r.fulfill({json:r.request().method()==='GET'?neighbour:{record:neighbour}})
+  })
   await page.route(media,r=>r.fulfill({contentType:'image/png',body:bytes}))
   try{
+    access={...developer,actions:[]}
     await open(selected)
     const gallery=page.locator('.rx-gallery:visible')
+    const editDescription=gallery.getByRole('button',{name:/^Edit description · 7/})
+    await gallery.getByText('Start seated. Exit left.').waitFor()
+    assert.equal(await editDescription.count(),0)
+    access=developer
+    await open(selected)
     const frame=gallery.locator('.rx-frame')
     await frame.waitFor()
-    assert.equal(await gallery.locator('.rx-num').allTextContents().then(x=>x.join(',')),'4')
+    assert.equal(await gallery.locator('.rx-num').allTextContents().then(x=>x.join(',')),'4,7')
+    await gallery.getByText(route.description).waitFor()
+    await gallery.getByText('Start seated. Exit left.').waitFor()
+    assert.equal(await gallery.locator('.rx-description').last().textContent(),neighbour.description)
     assert.match(await gallery.innerText(),/1 \/ 2/)
     assert.equal(await frame.locator('img').evaluate(img=>parseFloat(img.style.top)<-100),true)
     await action('Enlarge').click()
@@ -63,7 +85,24 @@ async function galleryCheck(page,open,action){
     await gallery.getByText('Guide map').waitFor()
     assert.equal(await frame.count(),0)
     assert.equal(await gallery.locator('img').getAttribute('src'),'/api/v1/explorer/media/'+raw)
+    await gallery.getByRole('button',{name:'Previous image'}).click()
+    await editDescription.click()
+    const description=page.getByRole('textbox',{name:'Description',exact:true})
+    assert.equal(await description.inputValue(),neighbour.description)
+    await description.fill('Start seated.\nExit right.')
+    await action('Save').click()
+    await page.getByText('Saved',{exact:true}).waitFor()
+    assert.equal(updates.length,1)
+    assert.equal(updates[0].expectedRevision,1)
+    assert.deepEqual(updates[0].patch,{description:'Start seated.\nExit right.'})
+    await page.goBack()
+    await gallery.getByText('Start seated. Exit right.').waitFor()
+    await page.reload()
+    await gallery.getByText('Start seated. Exit right.').waitFor()
   }finally{
+    access=developer
+    await page.unroute(list)
+    await page.unroute(editor)
     await page.unroute(detail)
     await page.unroute(media)
   }

@@ -1,6 +1,6 @@
 import {deviceVault,readValue,writeValue} from './device'
 import {currentVault} from './vault'
-import {autoEnabled,listOfflineAccounts,openOffline,rememberPlace} from './offline'
+import {autoEnabled,listOfflineAccounts,openOffline,rememberLegend,rememberPlace} from './offline'
 import {liveField,fieldRequest} from './field'
 import {z} from 'zod'
 import type {Access} from './contract'
@@ -145,6 +145,8 @@ export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
     throw error
   }
   if(reading&&user&&account===user&&!init.signal?.aborted){
+    if(path.startsWith('/v1/explorer/items?parent=')&&autoEnabled(user))
+      rememberLegend(path,result as Parameters<typeof rememberLegend>[1])
     if(history)void cacheJournal(user,path,result as JournalPage).catch(()=>{})
     if(path.startsWith('/v1/explorer/detail?'))void rememberPlace(user,result as Parameters<typeof rememberPlace>[1]).catch(()=>{})
   }
