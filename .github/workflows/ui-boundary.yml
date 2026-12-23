@@ -8,3 +8,4 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - run: node scripts/check-ui-boundary.mjs
+      - run: node unified/assemble.mjs --local-check

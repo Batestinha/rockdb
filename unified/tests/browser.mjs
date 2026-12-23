@@ -1,0 +1,199 @@
+import {PNG} from 'pngjs'
+import {chromium} from 'playwright-core'
+import {readFile} from 'node:fs/promises'
+import assert from 'node:assert/strict'
+import {join} from 'node:path'
+
+const site='https://rockdb.invalid/'
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
+  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const issues=[]
+const calls=[]
+const route={id:'route-one',name:'Silver Fern',kind:'ROUTE',parentId:'cliff',geometry:{type:'Point',coordinates:[-9,38]},
+  revision:1,media:[],details:{gradeValue:'6b',lengthMetres:21,protectionStyle:'SPORT'},path:[{id:'cliff',kind:'CLIFF',name:'West Wall'}],
+  description:'Follow the corner to a ledge.',source:'ROCKEXPLORER'}
+const pageData={items:[route],offset:0,limit:36,total:1,unlocated:0,revision:'1'}
+const user={id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'}
+const developer={user,development:true,actions:['rockdev.curate','rockdev.location.create','rockdev.topo.draw'],ingest:null}
+const reviewer={...developer,ingest:{view:true,review:true,operate:false,configure:false}}
+const viewer={user,development:false,actions:[],ingest:null}
+let access=viewer, revision=1
+const editRequests=[]
+const reading={id:'source',title:'Private reading',subtitle:'Guide',status:'Draft',facts:[],links:[],citations:[],
+  edit:{name:'',grade:'',note:'',state:'open',revision:0,actor:'',at:''}}
+const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
+
+async function serve(r){
+  const u=new URL(r.request().url()),path=u.pathname
+  if(u.origin+'/'!==site){issues.push('External request '+u.origin);return r.abort()}
+  if(path==='/'||path.startsWith('/assets/')){
+    const contentType=path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.ttf')?'font/ttf':'application/javascript'
+    return r.fulfill({contentType,body:await readFile(join('dist',path==='/'?'index.html':path))})
+  }
+  calls.push(path)
+  if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
+  if(r.request().method()!=='GET' && r.request().headers()['x-topomare-csrf']!=='fixture')issues.push('Missing CSRF token')
+  if(path==='/development/api/v1/rockdev/climbing/records/route-one'){
+    const record={...route,grade:null,spatial:{point:null},revision}
+    if(r.request().method()==='GET')return r.fulfill({json:record})
+    const update=r.request().postDataJSON()
+    editRequests.push(update)
+    if(revision++===1)return r.fulfill({status:409,json:{error:'changed'}})
+    return r.fulfill({json:{record:{...record,...update.patch,revision}}})
+  }
+  if(path==='/platform-api/v1/rockdb/reader/correct'){
+    const change=r.request().postDataJSON()
+    if(change.note!=='Check the guide' || change.revision!==0)issues.push('Invalid private correction')
+    return r.fulfill({json:{...reading,edit:{...change,revision:1,actor:'Alex',at:'2026-01-01'}}})
+  }
+  const fixtures={
+    '/platform-api/v1/rockdb/reader/item':reading,
+    '/development/api/v7/rockdev/places/route-one/media':{boulders:[{id:'cliff',name:'West Wall',photos:[{
+      id:'image',drawing:{problems:[{id:'topo-one',presentationName:'Fern',archiveState:'ACTIVE',
+        capabilities:{canOpenEditor:true}}],capabilities:{canAddProblem:false}}}]}]},
+    '/development/api/v1/rockdev/problems/without-drawing':{problems:[]},
+    [draw+'editor-launches']:{editorUrl:'https://drawing.invalid/session',launchId:'test-session',expiresAt:'2026-12-01T10:00:00Z'},
+    [draw+'editor-done']:{ok:true},
+    '/platform-api/v1/rockdb/capabilities':access,
+    '/api/v1/explorer/items':pageData,'/api/v1/explorer/map':pageData,
+    '/api/v1/explorer/detail':route,
+    '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],geography:{initialCamera:{center:[-9,38],zoom:10}}},
+    '/api/v1/logbook/entries':{entries:[]},
+    '/platform-api/v1/rockdb/reader/items':{items:[{id:'source',title:'Private reading',subtitle:'Guide',status:'Draft'}],total:1}
+  }
+  if(fixtures[path])return r.fulfill({json:fixtures[path]})
+  return r.fulfill({status:404,json:{error:'No fixture'}})
+}
+const selected='?view=list&q=Silver&selected=route-one'
+let page
+try {
+  const primary=[[1440,'en','light'],[320,'pt-PT','dark'],[390,'en','dark'],[768,'pt-PT','light']]
+  const matrix=process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
+  for(const [width,locale,theme] of matrix){
+    const illustrate=primary.some(([w,l,t])=>w===width && l===locale && t===theme)
+    const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,colorScheme:theme,serviceWorkers:'block'})
+    await context.addCookies([{name:'topomare_csrf',value:'fixture',url:site}])
+    page=await context.newPage()
+    page.setDefaultTimeout(5000)
+    page.on('pageerror',err=>issues.push(err.message))
+    await page.route('**/*',serve)
+    const open=async query=>{
+      await page.goto(site+query)
+      await page.locator('.rock-main').waitFor()
+      await page.evaluate(()=>document.fonts.ready)
+    }
+    const label=(en,pt)=>locale==='en'?en:pt
+    const action=name=>page.getByRole('button',{name,exact:true})
+    const ascent=action(label('Log ascent','Registar ascensão'))
+    const edit=action(label('Edit','Editar'))
+    const toggle=page.getByRole('switch',{name:label('Development','Desenvolvimento')})
+    const check=async()=>{
+      const bad=await page.evaluate(()=>[...document.querySelectorAll('body,.rock-main,.rx,.rx-toolbar,.rx-pane,.rock-scroll')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>n.className))
+      assert.deepEqual(bad,[],'Horizontal overflow '+JSON.stringify(bad))
+      assert.deepEqual(issues,[])
+    }
+    access=viewer
+    await open(selected+'&page=ingest&development=1')
+    await ascent.waitFor()
+    assert.equal(await toggle.count(),0)
+    assert.equal(await edit.count(),0)
+    assert.equal(calls.some(p=>p.includes('/reader/')||p.startsWith('/development')),false)
+    const shot=async()=>{await page.evaluate(async()=>{await document.fonts.ready; await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))) });return page.locator('.rock-main').screenshot({animations:'disabled',caret:'hide'})}
+    const before=await shot();if(process.env.SHOTS&&illustrate)await page.screenshot({path:join(process.env.SHOTS,'normal-'+width+'.png')})
+    await check()
+    access=developer
+    await open(selected)
+    await ascent.waitFor()
+    const a=PNG.sync.read(before),b=PNG.sync.read(await shot())
+    assert.deepEqual([a.width,a.height],[b.width,b.height])
+    // Chromium can round a few antialiased shadow pixels differently when repainting.
+    let different=0, peak=0
+    for(let i=0;i<a.data.length;i+=4){
+      const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(a.data[i+c]-b.data[i+c])))
+      if(delta)different++
+      peak=Math.max(peak,delta)
+    }
+    console.log('Parity',width,{different,peak})
+    assert.ok(different<=a.width*a.height*0.0003 && peak<=12,'Base view changed for developer at '+width)
+    const more=action(label('More','Mais'))
+    if(width<768)await more.click()
+    if(width<768)await toggle.tap()
+    else {await toggle.focus();await page.keyboard.press('Space')}
+    assert.equal(await page.getByText('Rockingest',{exact:true}).count(),0)
+    if(width<768)await page.keyboard.press('Escape')
+    await edit.waitFor()
+    await check()
+    assert.equal(new URL(page.url()).searchParams.get('selected'),route.id)
+    assert.equal(new URL(page.url()).searchParams.get('q'),'Silver')
+    if(process.env.SHOTS&&illustrate)await page.screenshot({path:join(process.env.SHOTS,'detail-'+width+'.png')})
+    await page.reload()
+    await edit.waitFor()
+    if(width<768)await more.click()
+    await toggle.click()
+    if(width<768)await page.keyboard.press('Escape')
+    await edit.waitFor({state:'hidden'})
+    await ascent.waitFor()
+    await check()
+    if(width===1440&&illustrate){
+      await open(selected+'&page=edit')
+      const name=page.getByRole('textbox',{name:'Name',exact:true})
+      await name.fill('Silver Fern East')
+      await toggle.click()
+      await toggle.click()
+      assert.equal(await name.inputValue(),'Silver Fern East')
+      await action('Save').click()
+      await action('Compare versions').click()
+      await action('Keep my edits for review').click()
+      await action('Save').click()
+      await page.getByText('Saved',{exact:true}).waitFor()
+      assert.deepEqual(editRequests.map(x=>x.expectedRevision),[1,2])
+      assert.deepEqual(editRequests[1].patch,{name:'Silver Fern East'})
+      assert.notEqual(editRequests[0].mutationId,editRequests[1].mutationId)
+      await open(selected+'&page=draw')
+      await action('Start drawing').click()
+      const drawLink=page.getByRole('link',{name:'Open Drawpile'})
+      await drawLink.waitFor()
+      assert.equal(await drawLink.getAttribute('href'),'https://drawing.invalid/session')
+      await action('Finish drawing').click()
+      await action('Start drawing').waitFor()
+      assert.ok(calls.includes(draw+'editor-done'))
+      await open('')
+      await page.locator('canvas.maplibregl-canvas').waitFor()
+      await page.evaluate(()=>{window.original=document.querySelector('canvas.maplibregl-canvas')})
+      await toggle.click()
+      await action('Add place').waitFor()
+      assert.equal(await page.evaluate(()=>window.original===document.querySelector('canvas.maplibregl-canvas')),true)
+      await toggle.click()
+      await check()
+    }
+    access=reviewer
+    if(width===1440&&illustrate){
+      await open('?page=ingest&stage=drafts&item=source')
+      await page.getByLabel('Reviewer note').fill('Check the guide')
+      await action('Save correction').click()
+      await page.getByText('Saved · Revision 1').waitFor()
+      access={...reviewer,ingest:{...reviewer.ingest,review:false}}
+      await open('?page=ingest&stage=drafts&item=source')
+      await page.getByText('Private reading',{exact:true}).first().waitFor()
+      assert.equal(await action('Save correction').count(),0)
+      access=reviewer
+    }
+    await open('?page=ingest')
+    await page.getByText('Private reading',{exact:true}).waitFor()
+    await check()
+    access=developer
+    await page.evaluate(()=>window.dispatchEvent(new Event('rockdb:reauthorize')))
+    await page.getByText('Private reading',{exact:true}).waitFor({state:'detached'})
+    assert.equal(new URL(page.url()).searchParams.has('page'),false)
+    calls.length=0
+    await context.close()
+    console.log('Passed',width,locale,theme)
+  }
+  assert.deepEqual(issues,[])
+} catch(error){
+  if(page&&!page.isClosed()){
+    console.error(page.url(),(await page.locator('body').innerText()).slice(0,600),issues.slice(0,6),calls.slice(-10))
+    if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'failure.png')})
+  }
+  throw error
+} finally { await browser.close() }

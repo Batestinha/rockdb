@@ -1,0 +1,5 @@
+@import "tailwindcss" source(none);
+@import "@topomare/ui/styles.css";
+@import "@topomare/ui/palettes/workspace.css";
+@source "../../node_modules/@topomare/ui/src";
+@source "../";

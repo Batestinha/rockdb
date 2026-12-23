@@ -1,0 +1,15 @@
+{
+  "revisions": {
+    "platform": "904fdec99743c7dbbeb942b61ead52f3a3b5a51a",
+    "waap": "20ac0fd992b1ef86fa3fc36e2aac6df964c8222c",
+    "rockexplorer": "4d81e00f378a3584f904f6245e1232209ecf829c",
+    "rockdev": "f79fcb57da6008dd012623bcc8853cd4acc108a7",
+    "rockingest-reader": "fdedfcae0842f5b387b0123ca5e8d922697c611b"
+  },
+  "sha256": {
+    "ui": "3d00431a7ade3edb8d1185cf5fadce20ad9d0d16578db93b75ee358e7fc7fa84",
+    "explorer": "6bb47f4bea74f50129b01549e2e52b460f00a3fa9d3c724e00cc123a9694dcd0",
+    "development": "9482ce547538622105c67046a42110c2581b6275b708cfb7d5144fb1af2b1de9",
+    "reader": "f231e8f69dc48fb6450d0d8fb9eb6e8b9909dca816696685b13c2f176b3c2cd4"
+  }
+}

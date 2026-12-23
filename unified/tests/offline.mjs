@@ -1,0 +1,134 @@
+import {createServer} from 'node:http'
+import {createHash,generateKeyPairSync,sign} from 'node:crypto'
+import {readFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {chromium} from 'playwright-core'
+import assert from 'node:assert/strict'
+
+// Issue a short-lived test identity in memory. All traffic stays on this test server.
+const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+const user={id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'}
+const b64=data=>Buffer.from(JSON.stringify(data)).toString('base64url')
+const field=process.env.FIELD==='1'
+const updates=[]
+function permit(deviceId,developer){
+  const iat=Math.floor(Date.now()/1000),keyId='test'
+  const head=b64({alg:'EdDSA',typ:developer?'rockdev-offline-permit+jwt':'rockdb-offline-permit+jwt',kid:keyId})
+  const body=b64(developer?{schemaVersion:1,contract:'topomare.platform.rockdev-offline-permit.v1',
+    iss:'topomare-platform',aud:'rockdev-offline-field',applicationKey:'rockdev',permitId:'344cb714-2628-4086-b77a-b0dd1567beca',
+    sub:user.id,deviceId,permissions:['rockdev.view','rockdev.curate'],iat,exp:iat+30*86400}:{contract:'topomare.platform.rockdb-offline-permit.v1',iss:'topomare-platform',aud:'rockdb-offline-explorer',
+    applicationKey:'catalog',sub:user.id,deviceId,permissions:['catalog.view'],iat,exp:iat+30*86400})
+  const prefix=head+'.'+body
+  return {...(developer?{schemaVersion:1,contract:'topomare.platform.rockdev-offline-permit.v1'}:{}),keyId,publicKey:publicKey.export({format:'jwk'}),token:prefix+'.'+sign(null,Buffer.from(prefix),privateKey).toString('base64url')}
+}
+const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64')
+const sha256=createHash('sha256').update(image).digest('hex')
+const item={id:'route-one',name:'Silver Fern',kind:'ROUTE',revision:1,details:{},path:[],source:'ROCKEXPLORER',
+  geometry:{type:'Point',coordinates:[-9,38]},description:'A test route',media:[{id:'one',kind:'PHOTO',status:'READY',sha256}]}
+const api={
+  '/platform-api/v1/rockdb/capabilities':{user,development:true,actions:field?['rockdev.curate']:[],ingest:null},
+  '/api/v1/explorer/detail':item,'/api/v1/explorer/offline-manifest':{items:[item],revision:'1'},
+  '/api/v1/explorer/items':{items:[item],offset:0,limit:30,total:1,unlocated:0,revision:'1'},
+  '/api/v1/logbook/entries':{entries:[]},
+  '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Map',revision:'1',kind:'vector',minzoom:1,maxzoom:2,offlineAllowed:true,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}]}
+}
+let tile, saves=0
+const server=createServer(async(req,res)=>{
+  const path=new URL(req.url,'http://127.0.0.1').pathname
+  function reply(body,type='application/json'){res.setHeader('content-type',type);res.end(type==='application/json'?JSON.stringify(body):body)}
+  if(path==='/development/api/v1/rockdev/climbing/records/route-one'){
+    if(req.method==='GET')return reply({...item,grade:null,spatial:{point:null}})
+    let body=''
+    for await(const chunk of req)body+=chunk
+    updates.push(JSON.parse(body))
+    if(updates.length===1){res.statusCode=409;return reply({error:'conflict'})}
+    return reply({record:{...item,revision:2}})
+  }
+  if(api[path])return reply(api[path])
+  if(path.endsWith('/devices/enroll')){
+    let body=''
+    for await(const chunk of req)body+=chunk
+    return reply(permit(JSON.parse(body).deviceId,path.includes("/rockdev/")))
+  }
+  if(path.endsWith('/status'))return reply({revoked:false})
+  if(path.startsWith('/api/v1/explorer/tiles/')){tile=path;res.statusCode=204;return res.end()}
+  if(path==='/api/v1/explorer/media/'+sha256)return reply(image,'image/png')
+  if(path.startsWith('/api/v1/logbook/entries/')&&req.method==='PUT'){saves++;return reply({id:path.split('/').pop(),version:1})}
+  if(path==='/'||/^\/(assets\/)?[a-zA-Z0-9._-]+$/.test(path)){
+    try{return reply(await readFile(join('dist',path==='/'?'index.html':path)),
+      path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream')}catch{}
+  }
+  res.statusCode=404;res.end()
+})
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+let browser,page
+try{
+  const origin='http://127.0.0.1:'+server.address().port
+  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),args:['--disable-background-networking']})
+  const context=await browser.newContext({locale:'en',viewport:{width:980,height:850}})
+  page=await context.newPage()
+  const problems=[]
+  page.on('pageerror',err=>problems.push(err.message))
+  page.setDefaultTimeout(7500)
+  const button=name=>page.getByRole('button',{name,exact:true})
+  await page.goto(origin+'/?page=offline&view=list&selected=route-one')
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+  if(field){
+    await page.getByRole('switch',{name:'Development'}).click()
+    await page.getByText('Enable offline Development editing for this place').click()
+  }
+  await button('Save offline').click()
+  await button('Remove').waitFor()
+  assert.ok(tile)
+  await context.setOffline(true)
+  await page.reload()
+  await button('Open offline').click()
+  await button('Remove').waitFor()
+  assert.equal(await page.getByRole('switch',{name:'Development'}).count(),field?1:0)
+  const statuses=await page.evaluate(async paths=>Promise.all(paths.map(async path=>{
+    const result=await fetch(path)
+    return [result.status,(await result.arrayBuffer()).byteLength]
+  })),[tile,'/api/v1/explorer/media/'+sha256,'/api/v1/explorer/media/'+'0'.repeat(64)])
+  assert.deepEqual(statuses.slice(0,2),[[204,0],[200,image.length]])
+  assert.equal(statuses[2][0],404)
+  if(field){
+    await page.goto(origin+'/?page=edit&selected=route-one')
+    await button('Open offline').click()
+    await page.getByRole('textbox',{name:'Name',exact:true}).fill('Fern East')
+    await button('Save').click()
+    await page.getByText('Saved on this device. Sync from Offline when connected.').waitFor()
+    await page.goto(origin+'/?page=offline&view=list&development=1&selected=route-one')
+  }
+  await page.evaluate(id=>localStorage.setItem('rockdb-logbook-queue-v1:'+id,JSON.stringify([
+    {op:'PUT',id:'aa723f6c-b19c-4654-a74b-2a7f739fa598',version:0,queuedAt:new Date().toISOString(),entry:{climbId:'route-one'}}
+  ])),user.id)
+  await page.reload()
+  await button('Open offline').click()
+  await button('Remove').waitFor()
+  if(field){
+    await button('Sync').waitFor()
+    assert.equal(await button('Sync').isEnabled(),false)
+  }
+  await context.setOffline(false)
+  await page.getByRole('switch',{name:'Development'}).waitFor()
+  await page.waitForFunction(id=>!JSON.parse(localStorage.getItem('rockdb-logbook-queue-v1:'+id)||'[]').length,user.id)
+  assert.equal(saves,1)
+  if(field){
+    assert.equal(updates.length,0)
+    page.on('dialog',dialog=>dialog.accept())
+    await button('Sync').click()
+    await page.getByText(/Revision conflict/).waitFor()
+    await button('Sync').click()
+    await page.getByText('No pending corrections').waitFor()
+    assert.equal(updates.length,2)
+    assert.deepEqual(updates[0],updates[1])
+    assert.equal(updates[1].expectedRevision,1)
+    assert.equal(updates[1].patch.name,'Fern East')
+    console.log('Passed field enrollment, encrypted edit, conflict retention and manual replay')
+  }
+  assert.deepEqual(problems,[])
+  console.log('Passed encrypted save, offline reload, photo, tile, coverage limit, reconnect and queue replay')
+}catch(error){
+  if(page)console.error((await page.locator('body').innerText()).slice(0,400))
+  throw error
+}finally{await browser?.close();server.closeAllConnections();server.close()}

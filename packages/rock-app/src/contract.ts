@@ -1,0 +1,18 @@
+export type Page = 'explore'|'logbook'|'collections'|'guidebooks'|'offline'|'work'|'discovery'|'paths'|'osm'|'admin'|'edit'|'add'|'draw'|'ingest'|'log'|'preferences'
+export interface Access {
+ user: {id:string;displayName:string}
+ development: boolean
+ actions: string[] // effective permissions, e.g. rockdev.topo.draw, rockdev.admin, catalog.community.curate
+ ingest: null | {view:true; review:boolean; operate:boolean; configure:boolean}
+}
+export interface Context {
+ access: Access
+ development: boolean
+ page: Page
+ lang:'en'|'pt-PT'
+ t:(english:string, portuguese:string)=>string
+ params:URLSearchParams
+ navigate:(page:Page,changes?:Record<string,string|null>,replace?:boolean)=>void
+ back:()=>void
+ request:<T>(path:string,init?:RequestInit)=>Promise<T>
+}

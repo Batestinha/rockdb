@@ -1,0 +1,93 @@
+import type { Access, Context, Page } from './contract'
+
+export const primary: readonly Page[] = ['explore', 'logbook', 'collections', 'guidebooks', 'offline']
+export const tools: readonly Page[] = ['work', 'discovery', 'paths', 'osm', 'ingest', 'admin']
+const specialist: readonly Page[] = [...tools, 'edit', 'add', 'draw']
+const pages: readonly Page[] = [...primary, ...specialist, 'preferences', 'log']
+const readerParams = ['stage', 'item', 'filter', 'offset']
+const legacy = new Map<string, Page>([
+  ['map', 'explore'], ['browse', 'explore'], ['places', 'explore'], ['my-work', 'work'],
+  ['discover', 'discovery'], ['openstreetmap', 'osm'], ['rockingest', 'ingest'],
+  ['imports', 'ingest'], ['administration', 'admin'],
+  ['drawing', 'draw'], ['settings', 'preferences']
+])
+
+export function isSpecialist(page: Page) {
+  return specialist.includes(page)
+}
+
+export function allowed(page: Page, access: Access) {
+  if (!isSpecialist(page)) return true
+  if (!access.development) return false
+  if (page === 'ingest') return access.ingest?.view === true
+  if (page === 'admin') return access.actions.includes('rockdev.admin')
+  if (page === 'draw') return access.actions.includes('rockdev.topo.draw')
+  if (page === 'edit') return access.actions.includes('rockdev.curate')
+  if (page === 'add') return access.actions.includes('rockdev.location.create')
+  return true
+}
+
+export function canEditOffline({ development, access }: Pick<Context, 'development' | 'access'>) {
+  return development && allowed('edit', access)
+}
+
+export type Route = Pick<Context, 'page' | 'params' | 'development'>
+
+// The URL describes the requested workspace. Only current server grants can open it.
+// Every entry point (including browser history) goes through this conversion.
+export function resolveRoute(search: string | URLSearchParams, access: Access): Route {
+  const params = new URLSearchParams(search)
+  const panel = params.get('panel')
+  const name = params.get('page') ?? panel ?? 'explore'
+  const requested = pages.find(id => id === name) ?? legacy.get(name) ?? 'explore'
+  const page = allowed(requested, access) ? requested : 'explore'
+  const development = access.development && (isSpecialist(page) || params.get('development') === '1')
+  const selected = params.get('selected') ?? params.get('problem') ?? params.get('place')
+  if (selected) params.set('selected', selected)
+  if (params.has('query') && !params.has('q')) params.set('q', params.get('query')!)
+  if (params.get('view') === 'browse' || panel === 'browse') params.set('view', 'list')
+  if (panel === 'map') params.set('view', 'map')
+  for (const key of ['query', 'panel', 'place']) params.delete(key)
+  if (page !== 'draw' && page !== 'edit') params.delete('problem')
+  if (page !== 'log') params.delete('entry')
+  if (!access.development) {
+    for (const key of ['photo', 'draft', 'candidate']) params.delete(key)
+  }
+  if (page !== 'ingest') {
+    if (requested === 'ingest' || params.has('stage') || params.has('item') || params.has('filter')) {
+      for (const key of readerParams) params.delete(key)
+    }
+    const saved = params.get('exploreOffset')
+    if (saved !== null && !params.has('offset')) params.set('offset', saved)
+    params.delete('exploreOffset')
+  }
+  if (page === 'explore') params.delete('page')
+  else params.set('page', page)
+  if (development) params.set('development', '1')
+  else params.delete('development')
+  return { page, params, development }
+}
+
+export function routeTo(current: Route, access: Access, page: Page, changes: Record<string, string | null> = {}): Route {
+  const params = new URLSearchParams(current.params)
+  // Reader and Explore paginate independently. Keep the previous Explore page on reload.
+  if (current.page !== 'ingest' && page === 'ingest') {
+    if (params.has('offset')) params.set('exploreOffset', params.get('offset')!)
+    params.delete('offset')
+  } else if (current.page === 'ingest' && page !== 'ingest') {
+    for (const key of readerParams) params.delete(key)
+    if (changes.offset === null) params.delete('exploreOffset')
+  }
+  params.set('page', page)
+  if (changes.selected === null) params.delete('problem')
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null) params.delete(key)
+    else params.set(key, value)
+  }
+  return resolveRoute(params, access)
+}
+
+export function toggleDevelopment(current: Route, access: Access, on: boolean): Route {
+  const page = !on && isSpecialist(current.page) ? 'explore' : current.page
+  return routeTo(current, access, page, { development: on ? '1' : null })
+}

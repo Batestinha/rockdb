@@ -1,0 +1,49 @@
+# Unified RockDB web candidate
+
+This is an isolated build target. The current RockDB and RockDev web images remain the rollback targets. No release, live grant change, draft transfer or publication is part of this source change.
+
+## Ownership and UI rules
+
+The specification pass examined existing behavior, operation permissions, site routing and persistent data formats. Independent presentation implementers received the product requirements, versioned data contracts, synthetic examples and Platform kit. The new presentation packages have no dependency on either previous web application. The composition pass supplies transport, authorization, offline compatibility, fixtures and tests.
+
+| Owner | Build input |
+| --- | --- |
+| RockDB | packages/rock-app owns the shell, shared navigation, community, logbook, collections, guidebooks, offline packs and composition |
+| RockExplorer | packages/rock-explorer owns map, list, filters, photos, topos and records |
+| RockDev | packages/rock-development owns contextual edits, drawing handoff, Discovery, scanning, paths, contribution browsing and source controls |
+| Rockingest reader | packages/rock-reader owns private evidence, interpretation, corrections, comparisons and release decisions |
+| Platform | packages/ui owns the components and workspace palette. Platform also owns session checks, grants, the launcher and gateway |
+
+Apply WAAP's console component choices. Use WorkspaceShell with one adaptive navigation model, centered headers, page toolbars, named Lucide actions, grouped rows, local feedback and the shared Adwaita palette. Use custom rendering only for specialized content. Preserve focus, selection, drafts, map and scroll state through mode changes. A fresh ordinary URL starts with Development off. An authorized specialist URL may open it. Disabled or revoked grants remove dependent navigation and private parameters.
+
+## Reproducible checks
+
+Use Node 22.23 or compatible and Chromium. Put the repositories side by side under the names in sources.json, with this repository named rockdb. Use the exact sibling revisions there. For private reader frontend builds only packages/rock-reader is needed. No reader reports, drafts or credentials belong in the web build.
+
+From rockdb/unified run
+
+```sh
+npm ci --workspaces=false --ignore-scripts --no-audit --no-fund
+CHROME_BIN=/path/to/chromium npm run verify
+```
+
+The verify target runs strict TypeScript, unit tests, the production web build, the browser matrix and local offline journeys. Browser fixtures use synthetic principals and records. Set SHOTS to an existing output directory to capture examples. The parity comparison covers .rock-main, excluding the granted switch. It permits up to 0.03% of pixels with at most 12 levels of channel difference for Chromium edge rounding. Mobile uses touch and desktop uses the keyboard to operate the switch.
+
+The assembly checks all five source copies of the kit and the installed copy against the pinned digest. It rejects changed external feature inputs and retired UI imports. Local CI runs the kit and dependency check without access to private repositories. Refresh copies using Platform scripts/sync-ui-kit.mjs. Review any source change before updating sources.json and headless.json. The latter permits only the RockDB vault, queue and worker, the RockExplorer offline key and shell helpers, and the RockDev offline permit client and schemas. The two legacy web module aliases resolve only to the new transport implementation. Generated modules and dist are disposable.
+
+Run the reader tests with `python3 -B -m unittest test_unified_review` in the reader repository. Platform checks include the API typecheck, access-service, external-authorization-service, rockdev-ingestion-permissions, private-reader, unified-rockdb and the gateway caddy-v2 test file.
+
+## Access and rollout
+
+1. Preserve existing Platform grant inheritance. RockDev membership already supplies baseline catalog launch and viewing. Keep explicit denials. Verify current grants with fresh checks. No new grant backfill is required.
+2. Stage the generated dist as the static document root in the digest-pinned RockDB web runtime using ops/images/nginx.conf. Preserve the worker URL and origin. Retain the prior image, gateway configuration and independent RockDev origin. Test login, return URLs, callbacks and service endpoints in an isolated environment first.
+3. Enable TOPOMARE_ROCKDB_UNIFIED=1 together for Platform API and gateway with RockDB and RockDev selected. The Hub launcher lists RockDB once. The public gateway redirects RockDev document entry points and forwards the scoped Development API through the existing RockDev web upstream. No service changes are needed for direct RockDB catalog calls. Keep the RockDev proxy, callbacks and drawing services until their replacements are independently qualified.
+4. Keep TOPOMARE_READER_INTERNAL_URL and TOPOMARE_READER_TOKEN_FILE unset until a private HTTPS service is commissioned. The only endpoint allowed is /internal/rockdb. Mount unified_review.application on an isolated copy of the validated staging snapshot with the same service credential. Never expose the shared experiment endpoint. Require RockDev launch and view plus climbing-ingest launch and climbing_ingest.view on every read. Corrections and approval also require climbing_ingest.review. Operation and configuration grants remain independent. No automatic Rockingest enrollment exists.
+5. The reader defaults to no publisher. Only a commissioned adapter that verifies real evidence, identity, rights, completeness, service seals and signed owner receipts may enable it. PENDING results are unsafe to send. Never test delivery on the live catalog. Prior approval, exact payload digest, current permission, an idempotency key and a complete matching receipt are required. The fixture publisher cannot be activated by configuration.
+6. Roll back by restoring the previous web image and disabling the coordinated switch. Keep account-bound storage, queued work and the private reader history. Do not clear browser data or databases. Check outstanding Development corrections before withdrawing access to their sync interface.
+
+## Qualification limits
+
+Offline areas use the existing encrypted vault and queue. New downloads are limited to one permitted vector basemap through zoom 17, eligible images, 800 assets, 256 MiB and five minutes. Development enrollment is opt-in per selected place and uses its own Platform permit. Only the selected record supports queued field corrections. Sync is manual, revision-bound and confirmed. Rejected changes stay on the device. Rockingest is never available offline. No legacy RockDev draft migration is included.
+
+Before replacing the live frontend, compare real owner contracts and legacy URLs against the staged app. Complete specialist parity for national field projects, offline media and paths, OSM authoring, terrain overlays, and advanced management. Verify real Drawpile sessions, large existing packs, video and guidebook jobs, keyboard and touch accessibility on devices, both stale and revoked credentials and cross-tab behavior. Qualify the reader with original imagery and evidence services. Run database and container smoke tests and rehearse rollback. Browser fixtures and simulated delivery receipts do not certify those integrations.

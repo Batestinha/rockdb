@@ -1,0 +1,55 @@
+interface Source {
+  id:string; revision:string; role:string; kind:string; offlineAllowed:boolean
+  minzoom:number; maxzoom:number; vectorSchema?:string
+}
+export interface Maps { sources:Source[]; geography?:Record<string,unknown> }
+interface Area {
+  id:string; parentId?:string
+  extent?:{coordinates:unknown}; geometry?:{coordinates:unknown}
+  media?:{kind:string;status:string;sha256:string;revisionId?:string;publication?:{imageSha256:string;revisionId:string}}[]
+}
+export function coverage(items:Area[],maps:Maps) {
+  const sources=maps.sources.filter(s=>s.offlineAllowed===true&&s.kind==='vector'&&s.role==='VECTOR_BASEMAP')
+    .sort((a,b)=>Number(b.vectorSchema==='PROTOMAPS')-Number(a.vectorSchema==='PROTOMAPS'))
+  const source=sources[0]
+  if(!source || ![source.id,source.revision].every(s=>/^[\w.-]{1,240}$/.test(s)&&s!=='.'&&s!=='..') ||
+     !Number.isInteger(source.minzoom)||!Number.isInteger(source.maxzoom)||source.minzoom<0||
+     source.maxzoom<source.minzoom||source.minzoom>17)throw Error('Offline basemap unavailable')
+  const urls=new Set<string>()
+  const parents=new Set<string>()
+  const rows=new Map(items.map(item=>[item.id,item]))
+  let parent=items[0]?.parentId
+  while(parent && !parents.has(parent)){parents.add(parent);parent=rows.get(parent)?.parentId}
+  let west=180,east=-180,south=90,north=-90
+  function include(coords:unknown,level=0){
+    if(!Array.isArray(coords)||level>5)return
+    if(Array.isArray(coords[0])){for(const child of coords)include(child,level+1);return}
+    const [lon,lat]=coords
+    if(!Number.isFinite(lon)||!Number.isFinite(lat)||Math.abs(lat)>85.05||Math.abs(lon)>180)return
+    west=Math.min(west,lon);east=Math.max(east,lon);south=Math.min(south,lat);north=Math.max(north,lat)
+  }
+  for(const item of items){
+    if(!parents.has(item.id))include(item.extent?.coordinates??item.geometry?.coordinates)
+    for(const media of item.media??[]){
+      if(media.status!=='READY'||!/^[a-f0-9]{64}$/.test(media.sha256))continue
+      if(media.kind==='TOPO'&&(!media.publication || media.publication.revisionId!==media.revisionId ||
+          media.publication.imageSha256!==media.sha256))continue
+      if(['TOPO','PHOTO','IMAGE'].includes(media.kind))urls.add('/api/v1/explorer/media/'+media.sha256)
+    }
+  }
+  if(west>east)throw Error('No map location for this area')
+  const maxzoom=Math.min(17,source.maxzoom)
+  for(let z=source.minzoom;z<=maxzoom;z++){
+    const n=2**z
+    const x=(lon:number)=>Math.floor(n*(lon+180)/360)
+    const y=(lat:number)=>Math.floor(n*(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2)
+    for(let i=Math.max(0,x(west)-1);i<=Math.min(n-1,x(east)+1);i++){
+      for(let j=Math.max(0,y(north)-1);j<=Math.min(n-1,y(south)+1);j++){
+        urls.add('/api/v1/explorer/tiles/'+[source.id,source.revision,z,i,j].join('/'))
+        if(urls.size>800)throw Error('Choose a smaller area')
+      }
+    }
+  }
+  const initialCamera={center:[(west+east)/2,(north+south)/2],zoom:Math.min(14,maxzoom)}
+  return {urls,maps:{...maps,sources:[{...source,maxzoom}],geography:{...maps.geography,initialCamera}}}
+}

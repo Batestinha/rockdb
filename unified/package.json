@@ -1,0 +1,37 @@
+{
+  "name": "@rock/unified-web",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "prepare:sources": "node assemble.mjs",
+    "typecheck": "node assemble.mjs && tsc --noEmit",
+    "build": "node assemble.mjs && vite build",
+    "test": "node --experimental-strip-types --test ../packages/rock-app/src/navigation.test.ts ../packages/rock-app/src/coverage.test.ts ../../rockdev/packages/rock-development/tests/records.test.mjs ../../rockingest-reader/packages/rock-reader/tests/review.test.mjs",
+    "test:browser": "MATRIX=1 node tests/browser.mjs && node tests/offline.mjs && FIELD=1 node tests/offline.mjs",
+    "verify": "npm run typecheck && npm test && npm run build && npm run test:browser"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@topomare/ui": "file:../packages/ui",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.21.0",
+    "maplibre-gl": "5.19.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tailwind-merge": "^3.7.3",
+    "uqr": "^0.1.3",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.1",
+    "playwright-core": "^1.63.0",
+    "pngjs": "^7.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.2",
+    "vite": "^7.3.0"
+  }
+}
