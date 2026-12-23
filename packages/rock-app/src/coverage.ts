@@ -8,7 +8,7 @@ interface Area {
   extent?:{coordinates:unknown}; geometry?:{coordinates:unknown}
   media?:{kind:string;status:string;sha256:string;revisionId?:string;publication?:{imageSha256:string;revisionId:string}}[]
 }
-export function coverage(items:Area[],maps:Maps) {
+export function coverage(items:Area[],maps:Maps,recent=false) {
   const sources=maps.sources.filter(s=>s.offlineAllowed===true&&s.kind==='vector'&&s.role==='VECTOR_BASEMAP')
     .sort((a,b)=>Number(b.vectorSchema==='PROTOMAPS')-Number(a.vectorSchema==='PROTOMAPS'))
   const source=sources[0]
@@ -39,7 +39,18 @@ export function coverage(items:Area[],maps:Maps) {
   }
   if(west>east)throw Error('No map location for this area')
   const maxzoom=Math.min(17,source.maxzoom)
-  for(let z=source.minzoom;z<=maxzoom;z++){
+  // Automatic storage follows a visit. Keep tiles close to the opening
+  // camera, even for an object with a large outline or shared approach.
+  const center:[number,number]=[(west+east)/2,(north+south)/2]
+  const zoom=Math.max(source.minzoom,Math.min(14,maxzoom))
+  const levels=Array.from({length:maxzoom-source.minzoom+1},(_,i)=>source.minzoom+i)
+  if(recent){
+    levels.sort((a,b)=>Math.abs(a-zoom)-Math.abs(b-zoom))
+    levels.splice(4)
+    west=east=center[0]
+    south=north=center[1]
+  }
+  for(const z of levels){
     const n=2**z
     const x=(lon:number)=>Math.floor(n*(lon+180)/360)
     const y=(lat:number)=>Math.floor(n*(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2)
@@ -50,6 +61,6 @@ export function coverage(items:Area[],maps:Maps) {
       }
     }
   }
-  const initialCamera={center:[(west+east)/2,(north+south)/2],zoom:Math.min(14,maxzoom)}
+  const initialCamera={center,zoom}
   return {urls,maps:{...maps,sources:[{...source,maxzoom}],geography:{...maps.geography,initialCamera}}}
 }
