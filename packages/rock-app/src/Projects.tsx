@@ -3,7 +3,8 @@ import {AdwaitaPreferencesGroup as Group, Button, AdwaitaStatusPage} from '@topo
 import {ArrowLeft, Plus, Search, Pencil, Camera, Footprints, Map, Mountain, BookOpen, Check} from 'lucide-react'
 import type {Context} from './contract'
 import {allowed} from './navigation'
-import {offlineUser} from './offline'
+import {offlineUser,savePack} from './offline'
+import {fieldPlaces} from './field'
 // These are the existing pinned RockDev feature components in the assembled app.
 import {Read,Row,Browse,kindName} from '../development/common'
 import {RecordLoader} from '../development/editor'
@@ -40,6 +41,24 @@ function Activity({ctx}:{ctx:Context}){
   </Read>
 }
 
+function KeepProject({ctx,id,name}:{ctx:Context;id:string;name:string}){
+  const {t,access,navigate}=ctx
+  const [state,set]=useState<'ready'|'saving'|'saved'|'error'>('ready')
+  if(offlineUser())return null
+  return <>
+    <Button busy={state==='saving'} onClick={async()=>{
+      if(state==='saved'||state==='error')return navigate('offline')
+      set('saving')
+      try{
+        await savePack(access.user.id,id,name,undefined,allowed('edit',access))
+        set('saved')
+      }catch{set('error')}
+    }}>{state==='error'?t('Open storage','Abrir armazenamento'):state==='saved'?t('Kept offline','Mantido sem ligação'):
+        allowed('edit',access)?t('Allow offline corrections','Permitir correções sem ligação'):t('Keep offline','Manter sem ligação')}</Button>
+    {state==='error'&&<small role="alert">{t('Could not save this place. Check device storage.','Não foi possível guardar este local. Verifique o armazenamento.')}</small>}
+  </>
+}
+
 export default function Projects(ctx:Context){
   const {t,navigate,params,access}=ctx
   const id=params.get('selected')
@@ -52,7 +71,7 @@ export default function Projects(ctx:Context){
       {(id||section!=='recent')&&<Button icon={<ArrowLeft/>} onClick={()=>navigate('work',{selected:null,section:null})}>{t('Recent','Recentes')}</Button>}
       {!offline&&section!=='places'&&<Button icon={<Search/>} onClick={()=>navigate('work',{section:'places',selected:null})}>{t('Choose a place','Escolher local')}</Button>}
       {allowed('add',access)&&<Button variant="primary" icon={<Plus/>} onClick={()=>navigate('add',{selected:id})}>{t('Add','Adicionar')}</Button>}
-      {id&&allowed('edit',access)&&<Button icon={<Pencil/>} onClick={()=>navigate('edit')}>{t('Edit','Editar')}</Button>}
+      {id&&allowed('edit',access)&&(!offline||fieldPlaces().some(row=>row.id===id))&&<Button icon={<Pencil/>} onClick={()=>navigate('edit')}>{t('Edit','Editar')}</Button>}
     </div>
     {id&&<div className="rd-actions">
       <Button icon={<BookOpen/>} aria-pressed={section==='overview'} onClick={()=>navigate('work',{section:'overview'})}>{t('Overview','Resumo')}</Button>
@@ -70,10 +89,12 @@ export default function Projects(ctx:Context){
         {record.description&&<p className="rd-pad">{record.description}</p>}
         <div className="rd-actions rd-pad">
           <Button onClick={()=>navigate('explore',{view:'map'})}>{t('Show on map','Mostrar no mapa')}</Button>
-          <Button onClick={()=>navigate('offline')}>{t('Keep for fieldwork','Guardar para trabalho de campo')}</Button>
+          <KeepProject key={id} ctx={ctx} id={id} name={record.name}/>
         </div>
       </Group>
-    }</RecordLoader>:offline?<Button onClick={()=>navigate('offline')}>{t('Saved places','Locais guardados')}</Button>:<Activity ctx={ctx}/>}
+    }</RecordLoader>:offline?<Group title={t('Saved places','Locais guardados')}>
+      {fieldPlaces().map(row=><Row key={row.id} title={row.name} open={()=>navigate('work',{selected:row.id,section:'overview'})}/>)}
+    </Group>:<Activity ctx={ctx}/>}
     {!offline&&<Group title={t('Access','Acessos')}>
       <Row icon={<Footprints/>} title={t('Approach trails','Trilhos de acesso')} open={()=>navigate('paths')}/>
       <Row icon={<Map/>} title="OpenStreetMap" open={()=>navigate('osm')}/>

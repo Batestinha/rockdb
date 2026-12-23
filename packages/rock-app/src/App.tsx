@@ -12,7 +12,7 @@ import {
 import Explorer from '@rock/explorer'
 import Community from './Community'
 import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
-import { listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
+import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
 import { allowed, isSpecialist, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
 import type { Access, Context, Page } from './contract'
 import {Sections,Review,ProjectTools} from './Sections'
@@ -216,8 +216,14 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     const handle=setTimeout(()=>void prepareVisit(access.user.id,visit).catch(()=>{}),2500)
     return ()=>clearTimeout(handle)
   },[visit,access.user.id])
-  const explorerParams = useMemo(() => page === 'ingest' ? routeTo(route, access, 'explore').params : params,
-    [page, route, access, params])
+  const explorerParams = useMemo(() => {
+    const source=page==='ingest'?routeTo(route,access,'explore').params:params
+    if(!disconnected||hasOfflineMap())return source
+    const list=new URLSearchParams(source)
+    list.set('view','list')
+    list.delete('offset')
+    return list
+  }, [page, route, access, params, disconnected])
   const activeTool = specialist ? route : null
   const Tool = page==='work'?Projects:page==='ingest'?Reader:Development
   const toolScroll = useRef<HTMLDivElement>(null)

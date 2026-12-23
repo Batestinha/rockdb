@@ -1,6 +1,6 @@
 import {deviceVault,readValue,writeValue} from './device'
 import {currentVault} from './vault'
-import {listOfflineAccounts,openOffline,rememberPlace} from './offline'
+import {autoEnabled,listOfflineAccounts,openOffline,rememberPlace} from './offline'
 import {liveField,fieldRequest} from './field'
 import {z} from 'zod'
 import type {Access} from './contract'
@@ -20,7 +20,7 @@ function rememberAccount(id?:string){
   try{if(id)localStorage.setItem(remembered,id);else localStorage.removeItem(remembered)}catch{/* No automatic resume */}
 }
 
-export async function resumeOffline(owner?:string){
+export async function resumeOffline(owner=account){
   if(offlineUser())return offlineUser()!
   const ticket=++generation
   const last=localStorage.getItem(remembered)
@@ -31,13 +31,29 @@ export async function resumeOffline(owner?:string){
   if(ticket!==generation||session.user.id!==last){resetOffline();return null}
   return session
 }
-function journal(owner:string,path:string){
-  return deviceVault(owner).then(v=>readValue(v,'journal:'+path))
+type JournalPage={entries:unknown[];nextCursor?:string}
+type Journal={path:string;data:JournalPage}[]
+async function journal(owner:string,path:string){
+  const vault=await deviceVault(owner)
+  const pages=await readValue<Journal>(vault,'journal:v1')
+  return pages?.find(page=>page.path===path)?.data
 }
-function cacheJournal(owner:string,path:string,data:unknown){
-  if(!path.includes('&after=')&&!path.includes('climbId=')){
-    void deviceVault(owner).then(v=>writeValue(v,'journal:'+path,data)).catch(()=>{})
-  }
+async function cacheJournal(owner:string,path:string,data:JournalPage){
+  if(!autoEnabled(owner)||path.includes('climbId=')||!Array.isArray(data.entries))return
+  await navigator.locks.request('rockdb-journal:'+owner,async()=>{
+    const vault=await deviceVault(owner)
+    const pages=await readValue<Journal>(vault,'journal:v1')??[]
+    await writeValue(vault,'journal:v1',[{path,data},...pages.filter(p=>p.path!==path)].slice(0,30))
+  })
+}
+function queued<T>(owner:string,id:string,payload:string){
+  const {entry,version}=JSON.parse(payload)
+  const queue=getQueue(owner)
+  let name=entry.climbId
+  try{name=(offlineRead('/v1/explorer/detail?id='+encodeURIComponent(name)) as {name:string}).name}catch{/* Only the identifier is available. */}
+  queue.enqueuePut(id,entry,version,name)
+  if(localStorage.getItem('rockdb-logbook-queue-v1:'+owner)!==JSON.stringify(queue.list()))throw Error('Unable to persist entry')
+  return {queued:true} as T
 }
 export async function loadAccess():Promise<Access|null>{
   const ticket=++generation
@@ -97,13 +113,7 @@ export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
   const localAccess=offlineUser()
   if(localAccess&&currentVault()?.device.userId!==localAccess.user.id)throw Error('Device locked')
   const entry=/^\/v1\/logbook\/entries\/([0-9a-f-]{36})$/i.exec(path)
-  if(offline && entry && user && init.method==='PUT' && typeof init.body==='string'){
-    const {entry:body,version}=JSON.parse(init.body)
-    const queue=getQueue(user)
-    queue.enqueuePut(entry[1],body,version,body.climbId)
-    if(!localStorage.getItem('rockdb-logbook-queue-v1:'+user))throw Error('Unable to persist entry')
-    return {queued:true} as T
-  }
+  if(offline&&entry&&user&&init.method==='PUT'&&typeof init.body==='string')return queued<T>(user,entry[1],init.body)
   if(offline){
     if(path.startsWith('/development/'))return await fieldRequest(path,init) as T
     if(init.method && init.method!=='GET') throw Error('Reconnect to make this change')
@@ -114,6 +124,13 @@ export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
   try{result=await network<T>(path,init)}
   catch(error){
     if(user&&account===user&&!init.signal?.aborted&&(error instanceof TypeError||error instanceof DOMException&&error.name==='TimeoutError')){
+      // A transport failure can precede the browser's offline event. The server
+      // deduplicates retries using the original entry UUID and version.
+      if(entry&&init.method==='PUT'&&typeof init.body==='string'){
+        const result=queued<T>(user,entry[1],init.body)
+        window.dispatchEvent(new Event('rockdb:reauthorize'))
+        return result
+      }
       if(history&&reading){
         const cached=await journal(user,path).catch(()=>undefined)
         if(cached)return cached as T
@@ -128,7 +145,7 @@ export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
     throw error
   }
   if(reading&&user&&account===user&&!init.signal?.aborted){
-    if(history)cacheJournal(user,path,result)
+    if(history)void cacheJournal(user,path,result as JournalPage).catch(()=>{})
     if(path.startsWith('/v1/explorer/detail?'))void rememberPlace(user,result as Parameters<typeof rememberPlace>[1]).catch(()=>{})
   }
   if(init.method && !['GET','HEAD'].includes(init.method.toUpperCase()) && !path.startsWith('/ingest/'))

@@ -15,6 +15,7 @@ let local:Access|undefined
 let user:Access['user']|undefined
 let snapshot:Snapshot|undefined
 export function offlineUser(){return local}
+export function hasOfflineMap(){return !!(snapshot?.maps as Maps|undefined)?.sources?.length}
 export function setAccount(next?:Access['user']){user=next;deviceAccount(next)}
 export function resetOffline(){closeField();lockVault();local=undefined;snapshot=undefined;setAccount()}
 export async function listOfflineAccounts(){
@@ -51,12 +52,18 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
   snapshot={items:[...rows.values()],revision:data?.revision??'local',maps:{...(data?.maps as Maps),offlinePack:selected?.id}}
   if(!user||user.id!==device.userId||currentVault()!==vault)throw Error('Device locked')
   queueAccount(user.id)
-  const editor=valid.find(p=>p.id===packId&&p.editing)??valid.find(p=>p.editing)??selected
-  const development=!!editor&&await openField(vault,editor.id,()=>{
+  let development=false
+  const expire=()=>{
     if(local?.user.id!==device.userId)return
     local={...local,development:false,actions:[],ingest:null}
     window.dispatchEvent(new Event('rockdb:field-expired'))
-  }).catch(()=>false)
+  }
+  for(const pack of valid){
+    // Older packs predate the editing flag.
+    if(pack.editing===false)continue
+    if(await openField(vault,pack.id,expire).catch(()=>false))development=true
+    if(currentVault()!==vault)throw Error('Device locked')
+  }
   if(currentVault()!==vault)throw Error('Device locked')
   return local={user,development,actions:development?['rockdev.curate']:[],ingest:null}
 }
