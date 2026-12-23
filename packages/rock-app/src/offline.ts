@@ -1,7 +1,7 @@
-import {photos} from '../explorer/album'
+import {linkedSheet,photos} from '../explorer/album'
 import type {Item} from '../explorer/records'
 import {deviceAccount,deviceVault,readValue,writeValue} from './device'
-type SavedPack=BasePack & {place?:string;automatic?:boolean;editing?:boolean}
+type SavedPack=BasePack & {place?:string;automatic?:boolean;editing?:boolean;galleryVersion?:number}
 import {closeField,openField,saveField} from './field'
 export {fieldDrafts,syncFieldDraft,discardFieldDraft} from './field'
 import {activateOffline,checkDevice,currentVault,deletePrefix,deviceNeedsPin,lockVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type SavedPack as BasePack} from './vault'
@@ -118,7 +118,7 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
     checkUser(userId)
     if(!selected||!name.trim()||local)throw Error('Select an area')
     const previous=(await listPacks(userId)).filter(p=>p.place===selected)
-    if(automatic&&previous.some(p=>!p.automatic||Date.now()-Date.parse(p.savedAt)<86400000))return
+    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===2&&Date.now()-Date.parse(p.savedAt)<86400000)))return
     const vault=await deviceVault(userId,pin)
     await buildPack(userId,selected,name,fieldEditing,visit,vault)
     for(const old of previous)if(old.automatic||!old.editing||fieldEditing)await removePack(userId,old.id)
@@ -129,12 +129,29 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
   })
 }
 
-function visitPlan(row:Row,maps:Maps){
-  const item=row as unknown as Item
+function visitPlan(row:Row,maps:Maps,recent:Row[]){
+  const detail=row as unknown as Item
+  const item={...detail,media:detail.media??[],details:detail.details??{}}
+  const children=new Map<string,Row>()
   // Only keep the same publishable slides and order shown by Explore.
-  const gallery=photos({...item,media:item.media??[],details:item.details??{}})
-    .filter(slide=>slide.kind==='PHOTO'||slide.kind==='TOPO')
-    .slice(0,6).map(slide=>'/api/v1/explorer/media/'+slide.sha256)
+  const ordered=new Set<string>()
+  for(const slide of photos(item)){
+    if(slide.kind!=='PHOTO'&&slide.kind!=='TOPO')continue
+    ordered.add('/api/v1/explorer/media/'+slide.sha256)
+    // Explore can replace the original with a cleaned sheet from a climb
+    // we just viewed. Retain the matching child record and its rendering.
+    const link=linkedSheet(item,slide)
+    const child=link&&recent.find(r=>r.id===link.id&&r.parentId===row.id)
+    if(child&&link&&ordered.size<6){
+      const sheet=photos(child as unknown as Item).find(m=>m.cleaned&&m.publication?.photoSha256===link.sha256)
+      if(sheet){
+        children.set(child.id,child)
+        ordered.add('/api/v1/explorer/media/'+sheet.sha256)
+      }
+    }
+    if(ordered.size>=6)break
+  }
+  const gallery=[...ordered]
   const urls=new Set<string>()
   if(gallery[0])urls.add(gallery[0])
   let localMaps:Maps={sources:[]}
@@ -144,7 +161,7 @@ function visitPlan(row:Row,maps:Maps){
     for(const url of plan.urls)urls.add(url)
   }catch{/* An unlocated record can still have photos. */}
   for(const url of gallery)urls.add(url)
-  return {urls,maps:localMaps}
+  return {urls,maps:localMaps,children:[...children.values()]}
 }
 
 async function buildPack(userId:string,selected:string,name:string,fieldEditing:boolean,visit:Row|undefined,vault:NonNullable<ReturnType<typeof currentVault>>){
@@ -159,7 +176,9 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
   if(!Array.isArray(data.items)||detail.id!==selected)throw Error('Invalid area')
   const id=crypto.randomUUID(), savedAt=new Date().toISOString()
   const items=[detail,...data.items.filter(row=>row.id!==selected)]
-  const plan=visit?visitPlan(visit,maps):coverage(items,maps)
+  const localPlan=visit?visitPlan(visit,maps,await readValue<Row[]>(vault,'recent:v1')??[]):undefined
+  if(localPlan)items.push(...localPlan.children)
+  const plan=localPlan??coverage(items,maps)
   const bytes=new TextEncoder().encode(JSON.stringify({items,revision:data.revision,maps:plan.maps,savedAt}))
   const verify=()=>{
     if(currentVault()!==vault||user?.id!==userId)throw Error('Device locked')
@@ -194,7 +213,7 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
     verify()
     await vaultPut(vault,'snapshot:'+id,bytes)
     const total=items.length+stored
-    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing}
+    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:2}
     await saveRecord('pack:'+id,pack)
   }catch(e){
     await deletePrefix(prefix+'asset:'+id+':')
