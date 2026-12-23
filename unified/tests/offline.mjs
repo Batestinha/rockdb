@@ -32,6 +32,16 @@ const api={
   '/api/v1/logbook/entries':{entries:[]},
   '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Map',revision:'1',kind:'vector',minzoom:1,maxzoom:2,offlineAllowed:true,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}]}
 }
+const sheet=Buffer.concat([image,Buffer.from('test sheet')])
+const sheetHash=createHash('sha256').update(sheet).digest('hex')
+const cleaned='c'.repeat(64),original='d'.repeat(64)
+const background={id:'bg',kind:'PHOTO',status:'READY',sha256:cleaned,
+  preparation:{outputSha256:cleaned,originalSha256:original,outcome:'CLEANED'}}
+const topo=(hash,photoSha256)=>({id:'drawing',kind:'TOPO',status:'READY',revisionId:'current',sha256:hash,
+  publication:{revisionId:'current',imageSha256:hash,photoSha256,routes:[{climbId:'child',number:1,color:'red'}]}})
+const boulder={...item,id:'stone',kind:'BOULDER',name:'Stone',media:[topo(sha256,original),background],
+  view:{children:[{id:'child',kind:'PROBLEM'}],media:[{id:'bg',sha256:cleaned,problemIds:['child']}]}}
+const child={...item,id:'child',parentId:'stone',name:'Linked climb',media:[topo(sheetHash,cleaned),background]}
 const second={...item,id:'route-two',name:'Granite Corner'}
 const edition={id:'edition',state:'QUEUED',createdAt:'2026-03-04',progress:0,error:null,manifest:null}
 let created=false,guideRequests=0,manifests=0
@@ -59,6 +69,10 @@ const server=createServer(async(req,res)=>{
     return reply({record:{...item,revision:2}})
   }
   if(path==='/api/v1/explorer/offline-manifest')manifests++
+  if(path==='/api/v1/explorer/detail'&&req.url.includes('id=child'))return reply(child)
+  if(path==='/api/v1/explorer/detail'&&req.url.includes('id=stone'))return reply(boulder)
+  if(path==='/api/v1/explorer/items'&&req.url.includes('q=Stone'))return reply({items:[boulder]})
+  if(path==='/api/v1/explorer/media/'+sheetHash)return reply(sheet,'image/png')
   if(api[path])return reply(api[path])
   if(path.endsWith('/devices/enroll')){
     let body=''
@@ -188,6 +202,20 @@ try{
     assert.equal(updates[1].expectedRevision,1)
     assert.equal(updates[1].patch.name,'Fern East')
     console.log('Passed field enrollment, encrypted edit, conflict retention and manual replay')
+  }
+  if(!field){
+    await page.goto(origin+'/?page=library&view=list&selected=child')
+    await button('Linked climb').waitFor()
+    await page.getByLabel('Find a place or climb').fill('Stone')
+    await button('Stone').click()
+    await button('Unsave Stone').waitFor()
+    await button('Manage storage').click()
+    await button('Remove').nth(1).waitFor()
+    await context.setOffline(true)
+    await page.reload()
+    await button('Remove').nth(1).waitFor()
+    assert.equal(await page.evaluate(async hash=>(await fetch('/api/v1/explorer/media/'+hash)).status,sheetHash),200)
+    console.log('Passed offline access to cleaned topo on a linked climb')
   }
   assert.deepEqual(problems,[])
   console.log('Passed encrypted save, offline reload, photo, tile, coverage limit, reconnect and queue replay')
