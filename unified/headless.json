@@ -1,8 +1,8 @@
 {
-  "vault.ts": "8610ccb7d21e7c50f2a3dc673cb9bb96204afa944a3fa8765c4b23424d51c5eb",
+  "vault.ts": "a0a7e0df0602c6c813cc51de5a0c95e066a49838ed64545914fb50e3b26bcefc",
   "logbook-queue.ts": "c0bff6bb7bff44b681af4d7b94da3d85ccffb6d20ffb3145f2370eacfdbdb173",
   "offline-key.ts": "9a0a24701e0016cf09781e2fb642170aea6564d4065c7b296d1bc23a762c8ed4",
-  "service-worker.js": "e3020d7422b3103777bf5da8b133ffc683f5615523ccf274f2507ff4ca66f846",
+  "service-worker.js": "b4239f2991f40aff5584df919042cc1e8efeab46d76f838f580e983267f2333a",
   "offline-shell.ts": "51c853fc1fd104e839c4074e2319e6b2a76dd7d665ab2841492d1a163cb9c622",
   "offline-permit.ts": "f55d1e7167fad7d90b3a6fc2110a254f52b5d6f89d07498252b1f6531b518cf2",
   "rockdev-offline-permit.ts": "87ed24c5320bb1e54fec7fd8fe0ce2152ecdf7f3fbfa2cab64d67415e2aa5b35",

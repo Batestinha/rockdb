@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AdwaitaBanner, AdwaitaHeaderBar, AdwaitaNavigation, AdwaitaPreferencesGroup, AdwaitaStatusPage, AdwaitaWindowTitle,
-  AppearanceProvider, Button, ComboBox, DrawerPanel, Input, KeyboardShortcuts, MainMenu, OverlayHost,
-  PreferenceField, Switch, WorkspaceMobileBar, WorkspaceShell, useAppearance, useMediaQuery,
+  AppearanceProvider, Button, ComboBox, Input, KeyboardShortcuts, MainMenu, OverlayHost,
+  PreferenceField,  WorkspaceShell, useAppearance, useMediaQuery,
   type ThemeChoice, type WorkspaceDestination
 } from '@topomare/ui'
 import {
@@ -11,10 +11,12 @@ import {
 } from 'lucide-react'
 import Explorer from '@rock/explorer'
 import Community from './Community'
-import { request, loadAccess, signIn, signOut } from './api'
-import { listOfflineAccounts, listPacks, offlineUser, openOffline } from './offline'
-import { allowed, isSpecialist, primary, resolveRoute, routeTo, toggleDevelopment, tools, type Route } from './navigation'
+import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
+import { listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
+import { allowed, isSpecialist, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
 import type { Access, Context, Page } from './contract'
+import {Sections,Review,ProjectTools} from './Sections'
+import {Surveys} from './Surveys'
 import './shell.css'
 
 // Only fetch the specialist bundles after the route has passed its grant checks.
@@ -22,16 +24,21 @@ const Development = lazy(() => import('@rock/development'))
 const Reader = lazy(() => import('@rock/reader'))
 
 const destinations: Record<Page, [string, string, LucideIcon?]> = {
+  library: ['Library', 'Biblioteca', FolderHeart],
+  projects: ['Climbing projects','Projetos de escalada'],
+  statistics: ['Statistics','Estatísticas'],
+  surveys: ['Surveys','Levantamentos'],
+  review: ['Review','Revisão',ShieldCheck],
   explore: ['Explore', 'Explorar', Compass],
   logbook: ['Logbook', 'Diário', BookOpen],
   collections: ['Collections', 'Coleções', FolderHeart],
   guidebooks: ['Guidebooks', 'Guias', BookOpenText],
-  offline: ['Offline', 'Sem ligação', WifiOff],
-  work: ['My Work', 'O meu trabalho', BriefcaseBusiness],
+  offline: ['Storage', 'Armazenamento', WifiOff],
+  work: ['Fieldwork', 'Campo', BriefcaseBusiness],
   discovery: ['Discovery', 'Descoberta', Telescope],
   paths: ['Paths', 'Trilhos', RouteIcon],
   osm: ['OpenStreetMap', 'OpenStreetMap', Map],
-  ingest: ['Rockingest', 'Rockingest', Layers],
+  ingest: ['Guide sources', 'Fontes dos guias', Layers],
   admin: ['Admin', 'Administração', ShieldCheck],
   log: ['Log a climb', 'Registar escalada'],
   edit: ['Edit', 'Editar'],
@@ -86,12 +93,12 @@ function href({ params }: Route) {
 
 function useRoute(access: Access, t: Context['t']) {
   const [search, setSearch] = useState(location.search)
-  const [more, setMore] = useState(false)
+
   const route = useMemo(() => resolveRoute(search, access), [search, access])
   const canLeave = useCallback((from: Route, to: Route) => {
-    const identifiers = ['selected', 'item', 'candidate', 'stage', 'photo', 'problem', 'entry']
+    const identifiers = ['selected', 'item', 'candidate', 'stage', 'photo', 'problem', 'entry', 'survey', 'queue']
     if (from.page === to.page && identifiers.every(key => from.params.get(key) === to.params.get(key))) return true
-    // A suspended editor survives ordinary navigation, but choosing a different tool replaces it.
+    // Confirm before replacing an editor, including browser history transitions.
     const unsaved = document.querySelector(isSpecialist(to.page)
       ? '.rock-scroll [data-unsaved=true]' : '.rock-scroll:not([hidden]) [data-unsaved=true]')
     return !unsaved || window.confirm(t('Discard unsaved changes?', 'Descartar alterações por guardar?'))
@@ -113,7 +120,6 @@ function useRoute(access: Access, t: Context['t']) {
         history.go(delta)
         return
       }
-      setMore(false)
       setSearch(location.search)
     }
     function warn(event: BeforeUnloadEvent) {
@@ -137,7 +143,6 @@ function useRoute(access: Access, t: Context['t']) {
     setSearch(location.search)
   }, [])
   const navigate = useCallback<Context['navigate']>((page, changes, replace = false) => {
-    setMore(false)
     const previous = resolveRoute(location.search, access)
     const target = routeTo(previous, access, page, changes)
     if (canLeave(previous, target)) commit(target, replace)
@@ -146,44 +151,32 @@ function useRoute(access: Access, t: Context['t']) {
     if (history.state?.rockdb > 0) history.back()
     else navigate('explore', { selected: null, search: null, problem: null }, true)
   }, [navigate])
-  return { route, navigate, back, more, setMore, commit }
+  return { route, navigate, back }
 }
 
 function Workspace({ access, disconnected, onSignOut, ...language }: LanguageProps & {
   access: Access; disconnected: boolean; onSignOut: () => void
 }) {
   const { lang, t, picker } = language
-  const { route, navigate, back, more, setMore, commit } = useRoute(access, t)
+  const { route, navigate, back } = useRoute(access, t)
   const { page, params, development } = route
-  const mobile = useMediaQuery('(max-width: 767px)')
+  const mobile = useMediaQuery('(max-width: 899px)')
   const [explored, setExplored] = useState(page === 'explore')
-  const [canUnlock, setCanUnlock] = useState(false)
-  const [suspended, setSuspended] = useState<{ route: Route; origin: string } | null>(null)
+
   const specialist = isSpecialist(page)
   const title = (id: Page) => t(destinations[id][0], destinations[id][1])
-  const currentTitle = title(page)
+  const root = workspace(page,access)
+  const currentTitle = title(root ?? page)
   useLayoutEffect(() => { document.title = currentTitle + ' · RockDB' }, [currentTitle])
-  useEffect(() => { if (!mobile) setMore(false) }, [mobile, setMore])
-  useEffect(() => {
-    let active = true
-    setCanUnlock(false)
-    if (disconnected && !offlineUser()) {
-      listOfflineAccounts().then(accounts => {
-        if (active) setCanUnlock(accounts.length > 0)
-      }).catch(() => { /* Display only the connection status if device storage is blocked. */ })
-    }
-    return () => { active = false }
-  }, [disconnected])
   useEffect(() => {
     if (page === 'explore') setExplored(true)
-    if (specialist || (suspended && !allowed(suspended.route.page, access))) setSuspended(null)
-  }, [page, specialist, suspended, access])
+  }, [page])
 
   const destination = (id: Page): WorkspaceDestination => {
     const Icon = destinations[id][2]!
     return {
       id, label: title(id), icon: <Icon size={20} />,
-      active: page === id || (id === 'logbook' && page === 'log'),
+      active: root === id || (id === 'logbook' && page === 'log'),
       href: href(routeTo(route, access, id)),
       onClick: event => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -192,33 +185,32 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
       }
     }
   }
-  const mainLinks = primary.map(destination)
-  const toolLinks = development ? tools.filter(id => allowed(id, access)).map(destination) : []
-  const devLabel = t('Development', 'Desenvolvimento')
-  const devNavigation = access.development && <section className="rock-development">
-    <div className="rock-switch">
-      <span>{devLabel}</span>
-      <Switch aria-label={devLabel} checked={development} onChange={on => {
-        const target = toggleDevelopment(route, access, on)
-        if (!on && specialist) setSuspended({ route, origin: href(target) })
-        if (on && suspended?.origin === href(route) && allowed(suspended.route.page, access)) {
-          commit(suspended.route, true)
-        } else commit(target, true)
-      }} />
-    </div>
-    <AdwaitaNavigation label={devLabel} destinations={toolLinks} />
-  </section>
-  const moreLabel = t('More', 'Mais')
+  const mainLinks = primary.filter(id=>allowed(id,access)).map(destination)
+  const [menuVersion,closeMenu] = useState(0)
+  const settings = <div className="rock-actions">{picker}
+    {(['offline','admin'] as const).filter(id=>allowed(id,access)).map(id=>
+      <Button key={id} onClick={()=>{closeMenu(n=>n+1);navigate(id)}}>{title(id)}</Button>)}
+  </div>
   const navLabel = t('Destinations', 'Destinos')
   const search = t('Search', 'Pesquisar')
   const showBack = page !== 'explore' || params.has('selected') || params.has('search') || history.state?.rockdb > 0
   const context: Context = { ...route, lang, t, access, navigate, request, back }
+  const exploreNavigate = useCallback<Context['navigate']>((next,changes,replace)=>{
+    if(next==='collections' && changes?.selected)navigate('library',changes,replace)
+    else navigate(next,changes,replace)
+  },[navigate])
+  const visit=page==='explore'&&!disconnected?params.get('selected'):null
+  useEffect(()=>{
+    if(!visit)return
+    const handle=setTimeout(()=>void prepareVisit(access.user.id,visit).catch(()=>{}),2500)
+    return ()=>clearTimeout(handle)
+  },[visit,access.user.id])
   const explorerParams = useMemo(() => page === 'ingest' ? routeTo(route, access, 'explore').params : params,
     [page, route, access, params])
-  const activeTool = specialist ? route : suspended && allowed(suspended.route.page, access) ? suspended.route : null
+  const activeTool = specialist ? route : null
   const Tool = activeTool?.page === 'ingest' ? Reader : Development
   const toolScroll = useRef<HTMLDivElement>(null)
-  // Keep the draft and scroll position when a tool is suspended, reset on a new record or stage.
+  // Reset scroll when opening another record or stage.
   const toolPage = activeTool?.page
   const toolRecord = activeTool?.params.get(toolPage === 'ingest' ? 'item' : 'selected')
   const toolStage = activeTool?.params.get('stage')
@@ -228,24 +220,16 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
 
   return <>
     <WorkspaceShell className="rock-shell" mobile={mobile}
-      chromePanel={disconnected && <AdwaitaBanner action={canUnlock && !offlineUser() &&
-        <Button onClick={() => {
-          if (!navigator.onLine && (document.querySelector('[data-unsaved=true]') ||
-            window.confirm(t('Close this workspace to choose a saved account?', 'Fechar esta área de trabalho para escolher uma conta guardada?')))) {
-            onSignOut()
-          }
-        }}>
-          {t('Unlock saved places', 'Desbloquear locais guardados')}
-        </Button>}>{t('Offline', 'Sem ligação')}</AdwaitaBanner>}
+      chromePanel={<>
+        {disconnected && <AdwaitaBanner>{t('Offline · Showing saved data','Sem ligação · Dados guardados')}</AdwaitaBanner>}
+        <Sections {...context}/>
+      </>}
       adwaita={{
-      sidebar: <>
-        <AdwaitaHeaderBar title={<div className="rock-brand"><Mountain aria-hidden size={24} />RockDB</div>} />
-        <AdwaitaNavigation label={navLabel} destinations={mainLinks} />
-        {devNavigation}
-      </>,
-      header: <AdwaitaHeaderBar title={<AdwaitaWindowTitle title={currentTitle} />}
-        start={showBack && <Button data-keyboard-back aria-label={t('Back', 'Voltar')}
-          variant="text" icon={<ArrowLeft size={20} />} onClick={back} />}
+      sidebar:null,
+      header: <AdwaitaHeaderBar title={mobile || !root ? <AdwaitaWindowTitle title={currentTitle} /> :
+        <AdwaitaNavigation label={navLabel} variant="inline" destinations={mainLinks}/>}
+        start={showBack ? <Button data-keyboard-back aria-label={t('Back', 'Voltar')}
+          variant="text" icon={<ArrowLeft size={20} />} onClick={back} /> : <div className="rock-brand"><Mountain size={21}/>{!mobile&&"RockDB"}</div>}
         end={<>
           <Button data-keyboard-search-trigger aria-label={search} aria-keyshortcuts="Control+k /"
             variant="text" icon={<Search size={20} />} onClick={() => {
@@ -256,7 +240,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
                 input?.select()
               })
             }} />
-          <MainMenu app="RockDB" language={lang === 'en' ? 'en' : 'pt'} languagePicker={picker}
+          <MainMenu key={menuVersion} app="RockDB" language={lang === 'en' ? 'en' : 'pt'} languagePicker={settings}
             description={t('Explore climbing areas, record your climbs and prepare guidebooks.',
               'Explore zonas de escalada, registe as suas escaladas e prepare guias.')}
             account={<div className="rock-actions">
@@ -264,29 +248,25 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
               <Button onClick={onSignOut}>{t('Sign out', 'Terminar sessão')}</Button>
             </div>} />
         </>} />,
-      bottom: <WorkspaceMobileBar label={navLabel} destinations={[...mainLinks, ...toolLinks]}
-        allowMore moreLabel={moreLabel} moreOpen={more} onMore={() => setMore(true)} />
+      bottom: <AdwaitaNavigation variant="bottom" label={navLabel} destinations={mainLinks}/>
     }}>
       <main className="rock-main" aria-label={currentTitle}>
         {(explored || page === 'explore') &&
-          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} params={explorerParams} /></div>}
+          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} navigate={exploreNavigate} params={explorerParams} /></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
+          {(page==='work'||page==='paths') && <ProjectTools {...context}/>}
+          {page==='review' ? <Review {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :
           <Suspense fallback={<div role="status" aria-live="polite">
             <AdwaitaStatusPage icon={<Mountain />} title={t('Loading…', 'A carregar…')} />
           </div>}>
             <Tool key={JSON.stringify([access.actions, access.ingest])} {...context} {...activeTool} development={specialist} />
-          </Suspense>
+          </Suspense>}
         </div>}
         {!specialist && page !== 'explore' && <div className="rock-scroll" key={page}>
           {page === 'preferences' ? <Preferences {...language} /> : <Community {...context} />}
         </div>}
       </main>
     </WorkspaceShell>
-    {mobile && <DrawerPanel open={more} onDismiss={() => setMore(false)} side="bottom"
-      className="rock-more" title={moreLabel} height="auto" unmountOnClose>
-      <AdwaitaNavigation label={navLabel} destinations={mainLinks.slice(4)} />
-      {devNavigation}
-    </DrawerPanel>}
     <KeyboardShortcuts language={lang === 'en' ? 'en' : 'pt'} />
   </>
 }
@@ -294,8 +274,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
 function OfflineUnlock({ t, onOpen }: { t: Context['t']; onOpen: (access: Access) => void }) {
   const [accounts, setAccounts] = useState<Awaited<ReturnType<typeof listOfflineAccounts>>>([])
   const [id, setId] = useState('')
-  const [choices, setChoices] = useState<{ value: string; label: string }[]>([])
-  const [packId, setPackId] = useState('')
+
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -306,26 +285,17 @@ function OfflineUnlock({ t, onOpen }: { t: Context['t']; onOpen: (access: Access
   const account = accounts.find(item => item.id === id) ?? accounts[0]
   if (!account) return null
   const label = t('Offline account', 'Conta sem ligação')
-  const placeLabel = t('Saved place', 'Local guardado')
+
   return <form className="rock-form" onSubmit={event => {
     event.preventDefault()
     if (busy || navigator.onLine) return
     setBusy(true)
     setFailed(false)
     const pin = new FormData(event.currentTarget).get('pin')
-    openOffline(account.id, typeof pin === 'string' ? pin : undefined, packId || undefined).then(async access => {
+    openOffline(account.id, typeof pin === 'string' ? pin : undefined).then(access => {
       if (navigator.onLine) {
         window.dispatchEvent(new Event('rockdb:reauthorize'))
         return
-      }
-      if (!packId) {
-        const available = (await listPacks(account.userId)).filter(pack => pack.deviceId === account.id)
-        if (available.length > 1) {
-          setChoices(available.map(pack => ({ value: pack.id, label: pack.name })))
-          setPackId(available[0]!.id)
-          setBusy(false)
-          return
-        }
       }
       onOpen(access)
     }).catch(() => {
@@ -333,7 +303,7 @@ function OfflineUnlock({ t, onOpen }: { t: Context['t']; onOpen: (access: Access
       setFailed(true)
     })
   }}>
-    <div hidden={choices.length > 0}>
+    <div>
       <div className="rock-stack">
         <strong>{label}</strong>
         <ComboBox<string> aria-label={label} disabled={busy} value={account.id} onChange={setId}
@@ -342,10 +312,6 @@ function OfflineUnlock({ t, onOpen }: { t: Context['t']; onOpen: (access: Access
           aria-label="PIN" placeholder="PIN" autoComplete="off" disabled={busy} required />}
       </div>
     </div>
-    {choices.length > 0 && <>
-      <strong>{placeLabel}</strong>
-      <ComboBox<string> aria-label={placeLabel} disabled={busy} value={packId} onChange={setPackId} options={choices} />
-    </>}
     {failed && <div role="alert" className="rock-alert">
       {t('Could not unlock this account.', 'Não foi possível desbloquear esta conta.')}
     </div>}
@@ -363,7 +329,13 @@ function SessionGate() {
   const generation = useRef(0)
   const refresh = useCallback(() => {
     if (!navigator.onLine) {
-      setSession(current => current === 'loading' ? null : current)
+      const ticket = ++generation.current
+      void resumeOffline().catch(()=>null).then(saved=>{
+        if(ticket!==generation.current)return
+        setDisconnected(true)
+        setSession(saved)
+        if(saved)window.dispatchEvent(new Event('rockdb:records-changed'))
+      })
       return
     }
     const ticket = ++generation.current
@@ -378,7 +350,7 @@ function SessionGate() {
   useEffect(() => {
     function visible() { if (document.visibilityState === 'visible' && navigator.onLine) refresh() }
     function restored(event: PageTransitionEvent) { if (event.persisted) refresh() }
-    function connection() { setDisconnected(!navigator.onLine || !!offlineUser()) }
+    function connection() { if (!navigator.onLine) refresh() }
     function fieldExpired() {
       const updated = offlineUser()
       if (!updated || updated.development) return
@@ -388,7 +360,7 @@ function SessionGate() {
     refresh()
     window.addEventListener('rockdb:field-expired', fieldExpired)
     window.addEventListener('offline', connection)
-    window.addEventListener('online', connection)
+
     window.addEventListener('rockdb:reauthorize', refresh)
     window.addEventListener('focus', visible)
     window.addEventListener('pageshow', restored)
@@ -397,7 +369,7 @@ function SessionGate() {
       generation.current++
       window.removeEventListener('rockdb:field-expired', fieldExpired)
       window.removeEventListener('offline', connection)
-      window.removeEventListener('online', connection)
+
       window.removeEventListener('rockdb:reauthorize', refresh)
       window.removeEventListener('focus', visible)
       window.removeEventListener('pageshow', restored)

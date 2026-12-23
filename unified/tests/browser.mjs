@@ -144,8 +144,8 @@ async function zoomContinuity(page,open,action,toggle,development) {
   }
   try{
     await open('')
-    if(development)await toggle.click()
-    assert.equal(await toggle.isChecked(),development)
+    assert.equal(await toggle.count(),0)
+    assert.equal(await action('Add place').count(),development?1:0)
     await action('Fit results').waitFor()
     const before=await settle(visible)
     hold=true
@@ -205,8 +205,7 @@ try {
     const shot=async()=>{await page.evaluate(async()=>{await document.fonts.ready; await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))) });return page.locator('.rock-main').screenshot({animations:'disabled',caret:'hide'})}
     const before=await shot();if(process.env.SHOTS&&illustrate)await page.screenshot({path:join(process.env.SHOTS,'normal-'+width+'.png')})
     await check()
-    access=developer
-    await open(selected)
+    await open(selected+'&development=1')
     await ascent.waitFor()
     const a=PNG.sync.read(before),b=PNG.sync.read(await shot())
     assert.deepEqual([a.width,a.height],[b.width,b.height])
@@ -219,12 +218,12 @@ try {
     }
     console.log('Parity',width,{different,peak})
     assert.ok(different<=a.width*a.height*0.0003 && peak<=12,'Base view changed for developer at '+width)
-    const more=action(label('More','Mais'))
-    if(width<768)await more.click()
-    if(width<768)await toggle.tap()
-    else {await toggle.focus();await page.keyboard.press('Space')}
-    assert.equal(await page.getByText('Rockingest',{exact:true}).count(),0)
-    if(width<768)await page.keyboard.press('Escape')
+    const links=page.getByRole('navigation',{name:label('Destinations','Destinos')}).getByRole('link')
+    assert.equal(await links.count(),3)
+    access=developer
+    await open(selected)
+    assert.equal(await toggle.count(),0)
+    assert.equal(await links.count(),5)
     await edit.waitFor()
     await check()
     assert.equal(new URL(page.url()).searchParams.get('selected'),route.id)
@@ -232,10 +231,18 @@ try {
     if(process.env.SHOTS&&illustrate)await page.screenshot({path:join(process.env.SHOTS,'detail-'+width+'.png')})
     await page.reload()
     await edit.waitFor()
-    if(width<768)await more.click()
-    await toggle.click()
-    if(width<768)await page.keyboard.press('Escape')
-    await edit.waitFor({state:'hidden'})
+    await links.nth(1).click()
+    await page.getByRole('link',{name:label('Statistics','Estatísticas')}).click()
+    await page.getByText(label('Climbing days','Dias de escalada')).waitFor()
+    await check()
+    await links.nth(2).click()
+    await action(label('Manage storage','Gerir armazenamento')).waitFor()
+    await check()
+    await links.nth(4).click()
+    await action(label('Map contributions','Contribuições para o mapa')).waitFor()
+    await check()
+    await links.first().click()
+    await edit.waitFor()
     await ascent.waitFor()
     await check()
     // A visible canvas can still be the MapLibre fallback inside a
@@ -273,8 +280,8 @@ try {
       await open(selected+'&page=edit')
       const name=page.getByRole('textbox',{name:'Name',exact:true})
       await name.fill('Silver Fern East')
-      await toggle.click()
-      await toggle.click()
+      page.once('dialog',dialog=>dialog.dismiss())
+      await links.nth(2).click()
       assert.equal(await name.inputValue(),'Silver Fern East')
       await action('Save').click()
       await action('Compare versions').click()
@@ -333,14 +340,17 @@ try {
       await action('Apply').click()
       await action('Reset orientation').waitFor()
       await page.evaluate(()=>{window.original=document.querySelector('canvas.maplibregl-canvas')})
-      await toggle.click()
+      await links.nth(1).click()
+      await links.first().click()
       await action('Add place').waitFor()
       assert.equal(await page.evaluate(()=>window.original===document.querySelector('canvas.maplibregl-canvas')),true)
-      await toggle.click()
       await check()
     }
     if(width===1440&&illustrate){
-      for(const development of [false,true])await zoomContinuity(page,open,action,toggle,development)
+      for(const development of [false,true]){
+        access=development?developer:viewer
+        await zoomContinuity(page,open,action,toggle,development)
+      }
       await check()
     }
     access=reviewer

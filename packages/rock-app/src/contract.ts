@@ -1,4 +1,4 @@
-export type Page = 'explore'|'logbook'|'collections'|'guidebooks'|'offline'|'work'|'discovery'|'paths'|'osm'|'admin'|'edit'|'add'|'draw'|'ingest'|'log'|'preferences'
+export type Page = 'library'|'projects'|'statistics'|'surveys'|'review'|'explore'|'logbook'|'collections'|'guidebooks'|'offline'|'work'|'discovery'|'paths'|'osm'|'admin'|'edit'|'add'|'draw'|'ingest'|'log'|'preferences'
 export interface Access {
  user: {id:string;displayName:string}
  development: boolean

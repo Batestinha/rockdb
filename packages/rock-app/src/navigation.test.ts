@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { allowed, canEditOffline, primary, resolveRoute, routeTo, toggleDevelopment, tools } from './navigation.ts'
+import { allowed, canEditOffline, primary, resolveRoute, routeTo, workspace } from './navigation.ts'
 import type { Access, Page } from './contract'
 
 const climber: Access = {
@@ -13,34 +13,35 @@ const editor: Access = {
   actions: ['rockdev.admin', 'rockdev.curate', 'rockdev.topo.draw', 'rockdev.location.create']
 }
 
-test('fresh visits begin in Explore without Development for every role', () => {
-  for (const access of [climber, developer, editor]) {
-    const current = resolveRoute('', access)
-    assert.equal(current.page, 'explore')
-    assert.equal(current.development, false)
-    assert.equal(current.params.size, 0)
+test('navigation follows independent grants and legacy links never opt into elevated features', () => {
+  const links=(access:Access)=>primary.filter(id=>allowed(id,access))
+  assert.deepEqual(links(climber),['explore','logbook','library'])
+  assert.deepEqual(links(developer),[...links(climber),'work'])
+  assert.deepEqual(links(editor),[...links(developer),'review'])
+  const maps={...developer,actions:['rockdev.osm.review']}
+  assert.equal(allowed('review',maps),true)
+  assert.equal(allowed('ingest',maps),false)
+  assert.equal(workspace('osm',maps),'review')
+  assert.equal(workspace('osm',developer),'work')
+  assert.equal(workspace('guidebooks',editor),'library')
+  assert.equal(workspace('statistics',editor),'logbook')
+  for(const access of [climber,developer,editor]) {
+    const route=resolveRoute('?development=1',access)
+    assert.equal(route.development,access.development)
+    assert.equal(route.params.size,0)
   }
-  assert.deepEqual(primary, ['explore', 'logbook', 'collections', 'guidebooks', 'offline'])
-  assert.deepEqual(tools.filter(page => allowed(page, developer)), ['work', 'discovery', 'paths', 'osm'])
 })
 
-test('mode changes preserve map, search, filters, selected record and unrelated query state', () => {
-  const start = resolveRoute('?view=map&q=Serra+da+Estrela&selected=ROUTE%3A1&search=1&grade=6a&lat=40&lon=-7&zoom=13', editor)
-  const on = toggleDevelopment(start, editor, true)
-  assert.equal(on.params.get('development'), '1')
-  const log = routeTo(on, editor, 'log')
-  const reloaded = resolveRoute(log.params.toString(), editor)
-  assert.equal(reloaded.development, true)
-  assert.equal(reloaded.page, 'log')
-  const off = toggleDevelopment(reloaded, editor, false)
-  assert.equal(off.page, 'log')
-  assert.equal(off.development, false)
-  assert.equal(routeTo(off, editor, 'explore').params.toString(), start.params.toString())
-  assert.equal(start.params.has('development'), false)
+test('switching workspaces preserves Explore state and clears private section state',()=>{
+  const start=resolveRoute('?view=map&q=Serra&selected=ROUTE%3A1&grade=6a&lat=40&lon=-7&zoom=13',editor)
+  const survey=routeTo(start,editor,'surveys',{survey:'draft'})
+  const queue=routeTo(survey,editor,'review',{queue:'active'})
+  assert.equal(queue.params.has('survey'),false)
+  assert.equal(routeTo(queue,editor,'explore').params.toString(),start.params.toString())
 })
 
 test('specialist deep links and history re-check grants every time', () => {
-  const special: Page[] = [...tools, 'add', 'draw', 'edit']
+  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit']
   for (const page of special) {
     const deepLink = resolveRoute('?page=' + page + '&selected=area&stage=history&item=12&draft=3', editor)
     assert.equal(deepLink.page, page)
@@ -49,9 +50,6 @@ test('specialist deep links and history re-check grants every time', () => {
     assert.equal(afterRevocation.page, 'explore')
     assert.equal(afterRevocation.development, false)
     assert.equal(afterRevocation.params.toString(), 'selected=area')
-    const disabled = toggleDevelopment(deepLink, editor, false)
-    assert.equal(disabled.page, 'explore')
-    assert.equal(disabled.development, false)
   }
 })
 
@@ -61,7 +59,7 @@ test('individual grants cannot be inferred from Development or from a URL', () =
   }
   assert.equal(resolveRoute('?panel=imports', editor).page, 'ingest')
   assert.equal(resolveRoute('?panel=administration', editor).page, 'admin')
-  assert.equal(resolveRoute('?panel=imports', developer).development, false)
+  assert.equal(resolveRoute('?panel=imports', developer).page, 'explore')
   assert.equal(resolveRoute('?page=ingest', { ...editor, development: false }).page, 'explore')
   assert.equal(resolveRoute('?page=__proto__', editor).page, 'explore')
 })
@@ -90,7 +88,7 @@ test('Reader pagination, private search and source identifiers never cross into 
   assert.equal(reloaded.params.get('offset'), '20')
   for (const route of [
     routeTo(reloaded, editor, 'explore'), routeTo(reloaded, editor, 'work'),
-    toggleDevelopment(reloaded, editor, false),
+    routeTo(reloaded,editor,'library'),
     resolveRoute(deep.params, developer), resolveRoute(deep.params, climber)
   ]) {
     for (const key of ['stage', 'item', 'filter', 'exploreOffset']) assert.equal(route.params.has(key), false)
@@ -106,11 +104,10 @@ test('old or denied Reader URLs cannot set Explorer pagination', () => {
   }
 })
 
-test('offline editing requires both Development mode and the effective curation grant', () => {
+test('offline editing requires contributor access and the effective curation grant', () => {
   const grant = { ...developer, actions: ['rockdev.curate'] }
   const route = resolveRoute('?page=offline&development=1', grant)
   assert.equal(canEditOffline({ ...route, access: grant }), true)
-  assert.equal(canEditOffline({ ...toggleDevelopment(route, grant, false), access: grant }), false)
   assert.equal(canEditOffline({ ...route, access: developer }), false)
   assert.equal(canEditOffline({ ...route, access: { ...grant, development: false } }), false)
   assert.equal(canEditOffline({ ...route, access: { ...editor, actions: ['rockdev.admin'] } }), false)

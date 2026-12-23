@@ -1,12 +1,11 @@
 import type { Access, Context, Page } from './contract'
 
-export const primary: readonly Page[] = ['explore', 'logbook', 'collections', 'guidebooks', 'offline']
-export const tools: readonly Page[] = ['work', 'discovery', 'paths', 'osm', 'ingest', 'admin']
-const specialist: readonly Page[] = [...tools, 'edit', 'add', 'draw']
-const pages: readonly Page[] = [...primary, ...specialist, 'preferences', 'log']
+export const primary: readonly Page[] = ['explore', 'logbook', 'library', 'work', 'review']
+const specialist: readonly Page[] = ['work','discovery','surveys','paths','osm','review','ingest','admin','edit','add','draw']
+const pages: readonly Page[] = [...primary, ...specialist, 'preferences','offline','collections','guidebooks','log','projects','statistics']
 const readerParams = ['stage', 'item', 'filter', 'offset']
 const legacy = new Map<string, Page>([
-  ['map', 'explore'], ['browse', 'explore'], ['places', 'explore'], ['my-work', 'work'],
+  ['fieldwork','work'], ['saved','library'], ['guides','guidebooks'], ['storage','offline'], ['map', 'explore'], ['browse', 'explore'], ['places', 'explore'], ['my-work', 'work'],
   ['discover', 'discovery'], ['openstreetmap', 'osm'], ['rockingest', 'ingest'],
   ['imports', 'ingest'], ['administration', 'admin'],
   ['drawing', 'draw'], ['settings', 'preferences']
@@ -19,6 +18,7 @@ export function isSpecialist(page: Page) {
 export function allowed(page: Page, access: Access) {
   if (!isSpecialist(page)) return true
   if (!access.development) return false
+  if (page === 'review') return !!access.ingest?.view || access.actions.some(a=>['rockdev.osm.review','rockdev.osm.publish'].includes(a))
   if (page === 'ingest') return access.ingest?.view === true
   if (page === 'admin') return access.actions.includes('rockdev.admin')
   if (page === 'draw') return access.actions.includes('rockdev.topo.draw')
@@ -41,7 +41,7 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   const name = params.get('page') ?? panel ?? 'explore'
   const requested = pages.find(id => id === name) ?? legacy.get(name) ?? 'explore'
   const page = allowed(requested, access) ? requested : 'explore'
-  const development = access.development && (isSpecialist(page) || params.get('development') === '1')
+  const development = access.development
   const selected = params.get('selected') ?? params.get('problem') ?? params.get('place')
   if (selected) params.set('selected', selected)
   if (params.has('query') && !params.has('q')) params.set('q', params.get('query')!)
@@ -63,8 +63,9 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   }
   if (page === 'explore') params.delete('page')
   else params.set('page', page)
-  if (development) params.set('development', '1')
-  else params.delete('development')
+  params.delete('development')
+  if (page !== 'review') params.delete('queue')
+  if (page !== 'surveys') params.delete('survey')
   return { page, params, development }
 }
 
@@ -87,7 +88,10 @@ export function routeTo(current: Route, access: Access, page: Page, changes: Rec
   return resolveRoute(params, access)
 }
 
-export function toggleDevelopment(current: Route, access: Access, on: boolean): Route {
-  const page = !on && isSpecialist(current.page) ? 'explore' : current.page
-  return routeTo(current, access, page, { development: on ? '1' : null })
+export function workspace(page: Page, access: Access): Page | undefined {
+  if (['log','projects','statistics'].includes(page)) return 'logbook'
+  if (page === 'collections' || page === 'guidebooks') return 'library'
+  if (page === 'ingest' || (page === 'osm' && allowed('review', access))) return 'review'
+  if (['admin','offline','preferences'].includes(page)) return
+  return isSpecialist(page) && page !== 'review' ? 'work' : page
 }

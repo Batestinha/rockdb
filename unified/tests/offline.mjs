@@ -77,7 +77,6 @@ try{
   await page.goto(origin+'/?page=offline&view=list&selected=route-one')
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
   if(field){
-    await page.getByRole('switch',{name:'Development'}).click()
     await page.getByText('Enable offline Development editing for this place').click()
   }
   await button('Save offline').click()
@@ -85,9 +84,8 @@ try{
   assert.ok(tile)
   await context.setOffline(true)
   await page.reload()
-  await button('Open offline').click()
   await button('Remove').waitFor()
-  assert.equal(await page.getByRole('switch',{name:'Development'}).count(),field?1:0)
+  assert.equal(await page.getByRole('link',{name:'Fieldwork'}).count(),field?1:0)
   const statuses=await page.evaluate(async paths=>Promise.all(paths.map(async path=>{
     const result=await fetch(path)
     return [result.status,(await result.arrayBuffer()).byteLength]
@@ -96,8 +94,7 @@ try{
   assert.equal(statuses[2][0],404)
   if(field){
     await page.goto(origin+'/?page=edit&selected=route-one')
-    await button('Open offline').click()
-    await page.getByRole('textbox',{name:'Name',exact:true}).fill('Fern East')
+      await page.getByRole('textbox',{name:'Name',exact:true}).fill('Fern East')
     await button('Save').click()
     await page.getByText('Saved on this device. Sync from Offline when connected.').waitFor()
     await page.goto(origin+'/?page=offline&view=list&development=1&selected=route-one')
@@ -106,14 +103,13 @@ try{
     {op:'PUT',id:'aa723f6c-b19c-4654-a74b-2a7f739fa598',version:0,queuedAt:new Date().toISOString(),entry:{climbId:'route-one'}}
   ])),user.id)
   await page.reload()
-  await button('Open offline').click()
   await button('Remove').waitFor()
   if(field){
     await button('Sync').waitFor()
     assert.equal(await button('Sync').isEnabled(),false)
   }
   await context.setOffline(false)
-  await page.getByRole('switch',{name:'Development'}).waitFor()
+  await page.getByRole('link',{name:'Fieldwork'}).waitFor()
   await page.waitForFunction(id=>!JSON.parse(localStorage.getItem('rockdb-logbook-queue-v1:'+id)||'[]').length,user.id)
   assert.equal(saves,1)
   if(field){

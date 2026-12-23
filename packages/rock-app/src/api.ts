@@ -1,3 +1,6 @@
+import {deviceVault,readValue,writeValue} from './device'
+import {currentVault} from './vault'
+import {listOfflineAccounts,openOffline,rememberPlace} from './offline'
 import {liveField,fieldRequest} from './field'
 import {z} from 'zod'
 import type {Access} from './contract'
@@ -12,6 +15,30 @@ const projection=z.object({
 }).strict().refine(c=>c.development||!c.ingest)
 let generation=0
 let account:string|undefined
+const remembered='rockdb-last-account'
+function rememberAccount(id?:string){
+  try{if(id)localStorage.setItem(remembered,id);else localStorage.removeItem(remembered)}catch{/* No automatic resume */}
+}
+
+export async function resumeOffline(owner?:string){
+  if(offlineUser())return offlineUser()!
+  const ticket=++generation
+  const last=localStorage.getItem(remembered)
+  if(!last||owner&&last!==owner)return null
+  const device=(await listOfflineAccounts()).find(d=>d.userId===last&&!d.pin)
+  if(!device||ticket!==generation)return null
+  const session=await openOffline(device.id)
+  if(ticket!==generation||session.user.id!==last){resetOffline();return null}
+  return session
+}
+function journal(owner:string,path:string){
+  return deviceVault(owner).then(v=>readValue(v,'journal:'+path))
+}
+function cacheJournal(owner:string,path:string,data:unknown){
+  if(!path.includes('&after=')&&!path.includes('climbId=')){
+    void deviceVault(owner).then(v=>writeValue(v,'journal:'+path,data)).catch(()=>{})
+  }
+}
 export async function loadAccess():Promise<Access|null>{
   const ticket=++generation
   if(!navigator.onLine && offlineUser())return offlineUser()!
@@ -28,6 +55,7 @@ export async function loadAccess():Promise<Access|null>{
       if(changed)resetOffline()
       if(reconnect)window.dispatchEvent(new Event('rockdb:records-changed'))
       account=access?.user.id
+      rememberAccount(account)
       queueAccount(account)
       setAccount(access?.user)
       await liveField(access??undefined)
@@ -35,7 +63,13 @@ export async function loadAccess():Promise<Access|null>{
     }
     return access
   } catch(error) {
-    if(ticket===generation){account=undefined;queueAccount();resetOffline()}
+    if(ticket===generation){
+      if(error instanceof TypeError || error instanceof DOMException && error.name==='TimeoutError'){
+        const saved=await resumeOffline(account).catch(()=>null)
+        if(saved)return saved
+      }else rememberAccount()
+      account=undefined;queueAccount();resetOffline()
+    }
     throw error
   }
 }
@@ -45,6 +79,7 @@ export function signIn() {
 }
 export async function signOut(){
   generation++
+  rememberAccount()
   account=undefined;queueAccount();resetOffline()
   window.dispatchEvent(new Event('topomare:signed-out'))
   if(!navigator.onLine)return
@@ -57,6 +92,10 @@ export async function signOut(){
 export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
   const user=offlineUser()?.user.id??account
   const offline=!!offlineUser()||!navigator.onLine
+  const history=path.startsWith('/v1/logbook/entries?')||path==='/v1/logbook/entries'
+  const reading=!init.method||init.method==='GET'
+  const localAccess=offlineUser()
+  if(localAccess&&currentVault()?.device.userId!==localAccess.user.id)throw Error('Device locked')
   const entry=/^\/v1\/logbook\/entries\/([0-9a-f-]{36})$/i.exec(path)
   if(offline && entry && user && init.method==='PUT' && typeof init.body==='string'){
     const {entry:body,version}=JSON.parse(init.body)
@@ -68,10 +107,30 @@ export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
   if(offline){
     if(path.startsWith('/development/'))return await fieldRequest(path,init) as T
     if(init.method && init.method!=='GET') throw Error('Reconnect to make this change')
-    if(path.startsWith('/v1/logbook/entries?')||path==='/v1/logbook/entries')return {entries:[]} as T
+    if(history&&user)return (await journal(user,path)??{entries:[]}) as T
     return offlineRead(path) as T
   }
-  const result=await network<T>(path,init)
+  let result:T
+  try{result=await network<T>(path,init)}
+  catch(error){
+    if(user&&account===user&&!init.signal?.aborted&&(error instanceof TypeError||error instanceof DOMException&&error.name==='TimeoutError')){
+      if(history&&reading){
+        const cached=await journal(user,path).catch(()=>undefined)
+        if(cached)return cached as T
+      }
+      if(reading&&path.startsWith('/v1/explorer/detail?')){
+        const key=new URLSearchParams(path.split('?')[1]).get('id')
+        const rows=await deviceVault(user).then(v=>readValue<{id:string}[]>(v,'recent:v1')).catch(()=>undefined)
+        const found=rows?.find(r=>r.id===key)
+        if(found)return found as T
+      }
+    }
+    throw error
+  }
+  if(reading&&user&&account===user&&!init.signal?.aborted){
+    if(history)cacheJournal(user,path,result)
+    if(path.startsWith('/v1/explorer/detail?'))void rememberPlace(user,result as Parameters<typeof rememberPlace>[1]).catch(()=>{})
+  }
   if(init.method && !['GET','HEAD'].includes(init.method.toUpperCase()) && !path.startsWith('/ingest/'))
     window.dispatchEvent(new Event('rockdb:records-changed'))
   return result
