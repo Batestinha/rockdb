@@ -3,7 +3,7 @@ import {join, relative} from "node:path"
 import {createHash} from "node:crypto"
 import {fileURLToPath} from "node:url"
 process.chdir(fileURLToPath(new URL(".",import.meta.url)))
-const modules = {app:"rockdb",explorer:"rockexplorer",development:"rockdev",reader:"rockingest-reader"}
+const modules = {app:"rockdb",explorer:"rockexplorer",development:"rockdev",reader:"rockingest"}
 function files(base,dir=base) {
   return readdirSync(dir,{withFileTypes:true}).flatMap(f=>{
     const path=join(dir,f.name)

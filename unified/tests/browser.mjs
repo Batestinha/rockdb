@@ -14,9 +14,12 @@ const route={id:'route-one',name:'Silver Fern',kind:'ROUTE',parentId:'cliff',geo
   description:'Follow the corner to a ledge.',source:'ROCKEXPLORER'}
 const pageData={items:[route],offset:0,limit:36,total:1,unlocated:0,revision:'1'}
 const user={id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'}
-const developer={user,development:true,actions:['rockdev.curate','rockdev.location.create','rockdev.topo.draw'],ingest:null}
+const developer={user,development:true,actions:['rockdev.curate','rockdev.osm.review','rockdev.photo.add','rockdev.location.create','rockdev.topo.draw'],ingest:null}
 const reviewer={...developer,ingest:{view:true,review:true,operate:false,configure:false}}
 const viewer={user,development:false,actions:[],ingest:null}
+const fieldId='7231a908-3576-4355-adc5-738e72b549ab'
+const origin='https://master.apis.dev.openstreetmap.org'
+const proposal={id:fieldId,origin,revision:1,state:'READY',issues:[],sections:[{segmentId:fieldId,revision:1}]}
 let access=viewer, revision=1
 const editRequests=[]
 const reading={id:'source',title:'Private reading',subtitle:'Guide',status:'Draft',facts:[],links:[],citations:[],
@@ -47,6 +50,17 @@ async function serve(r){
     return r.fulfill({json:{...reading,edit:{...change,revision:1,actor:'Alex',at:'2026-01-01'}}})
   }
   const fixtures={
+    '/development/api/v1/rockdev/work-feed':{items:[],limited:false},
+    ['/development/api/v7/rockdev/places/'+fieldId+'/media']:{placeId:fieldId,scopeKind:'BOULDER',acceptsNewBoulderMedia:true,
+      boulders:[{id:fieldId,name:'Ridge',photos:[]}],capabilities:{canAddPhoto:true,canDrawTopo:true}},
+    ['/development/api/v4/rockdev/places/'+fieldId+'/field-projections']:{placeId:fieldId,projections:[
+      {projectionId:fieldId,projectId:'Survey',attemptCount:1,status:'BLOCKED',blockedReason:'Needs confirmation',updatedAt:'2026-03-01T10:00:00Z'}]},
+    '/development/api/v3/rockdev/osm/contributions':{items:[],limited:false},
+    '/development/api/v1/rockdev/path-network':{sections:[{metadata:{segmentId:fieldId,revision:1,attributes:{realName:'Ridge'}},
+      coordinates:[[-9,38],[-9.01,38.01]]}],nextCursor:null},
+    '/development/api/v2/rockdev/osm/contributions':proposal,
+    ['/development/api/v2/rockdev/osm/contributions/'+fieldId]:proposal,
+    '/development/api/v1/rockdev/osm/capabilities':{canReview:true,canPublish:false,publishingEnabled:false,origin},
     '/platform-api/v1/rockdb/reader/item':reading,
     '/development/api/v7/rockdev/places/route-one/media':{boulders:[{id:'cliff',name:'West Wall',photos:[{
       id:'image',drawing:{problems:[{id:'topo-one',presentationName:'Fern',archiveState:'ACTIVE',
@@ -57,7 +71,9 @@ async function serve(r){
     '/platform-api/v1/rockdb/capabilities':access,
     '/api/v1/explorer/items':pageData,'/api/v1/explorer/map':pageData,
     '/api/v1/explorer/detail':route,
-    '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],geography:{initialCamera:{center:[-9,38],zoom:10}}},
+    '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'},
+      {id:'dtm',title:'Relief',revision:'1',kind:'dem',role:'LIDAR_DEM',encoding:'terrarium',terrainPurpose:'BOTH',
+        tileSize:256,minzoom:0,maxzoom:14,attribution:'test'}],geography:{initialCamera:{center:[-9,38],zoom:10}}},
     '/api/v1/logbook/entries':{entries:[]},
     '/platform-api/v1/rockdb/reader/items':{items:[{id:'source',title:'Private reading',subtitle:'Guide',status:'Draft'}],total:1}
   }
@@ -76,6 +92,7 @@ try {
     page=await context.newPage()
     page.setDefaultTimeout(5000)
     page.on('pageerror',err=>issues.push(err.message))
+    if(process.env.DEBUG_BROWSER)page.on('console',msg=>{if(msg.type()==='error')console.error(msg.text().slice(0,320))})
     await page.route('**/*',serve)
     const open=async query=>{
       await page.goto(site+query)
@@ -157,8 +174,24 @@ try {
       await action('Finish drawing').click()
       await action('Start drawing').waitFor()
       assert.ok(calls.includes(draw+'editor-done'))
+      await open('?page=work&selected='+fieldId)
+      await action('Add photo').click()
+      await action('Upload photo').waitFor()
+      await action('Field projects').click()
+      await page.getByText('Survey · Blocked',{exact:true}).waitFor()
+      await open('?page=osm')
+      await action('Propose path').click()
+      await page.getByText('Ridge',{exact:true}).click()
+      await action('Create proposal').click()
+      await page.getByText('Publishing is disabled.',{exact:true}).waitFor()
+      assert.equal(await action('Publish to OpenStreetMap').count(),0)
       await open('')
       await page.locator('canvas.maplibregl-canvas').waitFor()
+      await action('Map layers').click()
+      await page.getByText('Relief',{exact:false}).first().click()
+      await page.getByText('3D terrain',{exact:true}).click()
+      await action('Apply').click()
+      await action('Reset orientation').waitFor()
       await page.evaluate(()=>{window.original=document.querySelector('canvas.maplibregl-canvas')})
       await toggle.click()
       await action('Add place').waitFor()
