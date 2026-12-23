@@ -340,10 +340,16 @@ try {
       await action('Apply').click()
       await action('Reset orientation').waitFor()
       await page.evaluate(()=>{window.original=document.querySelector('canvas.maplibregl-canvas')})
+      // Resizing the shell preserves an active renderer. Leaving Explore
+      // releases WebGL by design, so check the restored view after returning.
+      await page.setViewportSize({width:840,height:820})
+      await page.setViewportSize({width,height:820})
+      assert.equal(await page.evaluate(()=>window.original===document.querySelector('canvas.maplibregl-canvas')),true)
       await links.nth(1).click()
       await links.first().click()
       await action('Add place').waitFor()
-      assert.equal(await page.evaluate(()=>window.original===document.querySelector('canvas.maplibregl-canvas')),true)
+      await page.locator('canvas.maplibregl-canvas').waitFor()
+      await action('Reset orientation').waitFor()
       await check()
     }
     if(width===1440&&illustrate){

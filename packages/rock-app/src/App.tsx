@@ -195,8 +195,12 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const search = t('Search', 'Pesquisar')
   const showBack = page !== 'explore' || params.has('selected') || params.has('search') || history.state?.rockdb > 0
   const context: Context = { ...route, lang, t, access, navigate, request, back }
+  const [bookmark,saveBookmark]=useState<string>()
   const exploreNavigate = useCallback<Context['navigate']>((next,changes,replace)=>{
-    if(next==='collections' && changes?.selected)navigate('library',changes,replace)
+    if(next==='collections' && changes?.selected){
+      saveBookmark(changes.selected)
+      navigate('library',changes,replace)
+    }
     else navigate(next,changes,replace)
   },[navigate])
   const visit=page==='explore'&&!disconnected?params.get('selected'):null
@@ -222,11 +226,12 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     <WorkspaceShell className="rock-shell" mobile={mobile}
       chromePanel={<>
         {disconnected && <AdwaitaBanner>{t('Offline · Showing saved data','Sem ligação · Dados guardados')}</AdwaitaBanner>}
+        {!mobile && !root && <div className="rock-sections"><AdwaitaWindowTitle title={currentTitle}/></div>}
         <Sections {...context}/>
       </>}
       adwaita={{
       sidebar:null,
-      header: <AdwaitaHeaderBar title={mobile || !root ? <AdwaitaWindowTitle title={currentTitle} /> :
+      header: <AdwaitaHeaderBar title={mobile ? <AdwaitaWindowTitle title={currentTitle} /> :
         <AdwaitaNavigation label={navLabel} variant="inline" destinations={mainLinks}/>}
         start={showBack ? <Button data-keyboard-back aria-label={t('Back', 'Voltar')}
           variant="text" icon={<ArrowLeft size={20} />} onClick={back} /> : <div className="rock-brand"><Mountain size={21}/>{!mobile&&"RockDB"}</div>}
@@ -263,7 +268,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
           </Suspense>}
         </div>}
         {!specialist && page !== 'explore' && <div className="rock-scroll" key={page}>
-          {page === 'preferences' ? <Preferences {...language} /> : <Community {...context} />}
+          {page === 'preferences' ? <Preferences {...language} /> : <Community {...context} bookmark={bookmark} onSaved={()=>saveBookmark(undefined)} />}
         </div>}
       </main>
     </WorkspaceShell>
