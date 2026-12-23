@@ -16,6 +16,7 @@ import { listOfflineAccounts, listPacks, offlineUser, openOffline } from './offl
 import { allowed, isSpecialist, primary, resolveRoute, routeTo, toggleDevelopment, tools, type Route } from './navigation'
 import type { Access, Context, Page } from './contract'
 import './shell.css'
+import { workspaceRole, WorkspaceRole } from './WorkspaceRole'
 
 // Only fetch the specialist bundles after the route has passed its grant checks.
 const Development = lazy(() => import('@rock/development'))
@@ -213,6 +214,8 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const search = t('Search', 'Pesquisar')
   const showBack = page !== 'explore' || params.has('selected') || params.has('search') || history.state?.rockdb > 0
   const context: Context = { ...route, lang, t, access, navigate, request, back }
+  const mode = workspaceRole(context)
+  const roleTag = <WorkspaceRole mode={mode} t={t} />
   const explorerParams = useMemo(() => page === 'ingest' ? routeTo(route, access, 'explore').params : params,
     [page, route, access, params])
   const activeTool = specialist ? route : suspended && allowed(suspended.route.page, access) ? suspended.route : null
@@ -227,7 +230,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   }, [toolPage, toolRecord, toolStage])
 
   return <>
-    <WorkspaceShell className="rock-shell" mobile={mobile}
+    <WorkspaceShell className={'rock-shell rock-role-' + mode} mobile={mobile}
       chromePanel={disconnected && <AdwaitaBanner action={canUnlock && !offlineUser() &&
         <Button onClick={() => {
           if (!navigator.onLine && (document.querySelector('[data-unsaved=true]') ||
@@ -243,10 +246,11 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
         <AdwaitaNavigation label={navLabel} destinations={mainLinks} />
         {devNavigation}
       </>,
-      header: <AdwaitaHeaderBar title={<AdwaitaWindowTitle title={currentTitle} />}
+      header: <AdwaitaHeaderBar title={<><AdwaitaWindowTitle title={currentTitle} />{mobile && roleTag}</>}
         start={showBack && <Button data-keyboard-back aria-label={t('Back', 'Voltar')}
           variant="text" icon={<ArrowLeft size={20} />} onClick={back} />}
         end={<>
+          {!mobile && roleTag}
           <Button data-keyboard-search-trigger aria-label={search} aria-keyshortcuts="Control+k /"
             variant="text" icon={<Search size={20} />} onClick={() => {
               navigate('explore', { search: '1', selected: null })

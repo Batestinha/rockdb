@@ -1,0 +1,40 @@
+/* Only the shell reflects the active task. Maps, action buttons and status
+   colours keep their own meaning in every workspace. */
+.rock-role-climber { --rock-role-ink: #006657; }
+.rock-role-developer { --rock-role-ink: #164fa3; }
+.rock-role-reviewer { --rock-role-ink: #753197; }
+[data-theme="dark"] .rock-role-climber { --rock-role-ink: #50dfbf; }
+[data-theme="dark"] .rock-role-developer { --rock-role-ink: #92c3ff; }
+[data-theme="dark"] .rock-role-reviewer { --rock-role-ink: #dab0ff; }
+
+.rock-shell [data-workspace-role] {
+  --ui-tag-tint: 10%;
+  margin-inline-end: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+[data-theme] .rock-shell [data-workspace-area="main"] > [data-ui="adwaita-headerbar"] {
+  background: color-mix(in srgb, var(--rock-role-ink) 5%, var(--adw-header));
+}
+[data-theme] .rock-shell [data-ui="adwaita-navigation"] a[aria-current] {
+  color: var(--rock-role-ink);
+  background: color-mix(in srgb, var(--rock-role-ink) 12%, transparent);
+}
+.rock-shell [data-adwaita-header="title"] [data-workspace-role] {
+  display: flex;
+  justify-content: center;
+  font-size: 11px;
+  height: 15px;
+  line-height: 15px;
+  margin: 0;
+  padding: 0;
+  gap: 4px;
+  --ui-tag-tint: 0%;
+  --ui-window-bg: transparent;
+}
+.rock-shell [data-adwaita-header="title"] [data-workspace-role] svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}

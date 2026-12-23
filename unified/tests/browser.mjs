@@ -231,6 +231,24 @@ try {
     }
     const label=(en,pt)=>locale==='en'?en:pt
     const action=name=>page.getByRole('button',{name,exact:true})
+    const roleColors=new Map()
+    const assertRole=async (mode)=>{
+      const tag=page.locator('[data-workspace-role]')
+      await tag.waitFor()
+      assert.equal(await tag.getAttribute('data-workspace-role'),mode)
+      const names={climber:label('Climber','Escalador'),developer:label('Developer','Equipador'),reviewer:label('Reviewer','Revisor')}
+      assert.equal(await tag.textContent(),names[mode])
+      assert.equal(await tag.locator('svg').count(),1)
+      const {color,fits}=await tag.evaluate(el=>{
+        const text=el.lastElementChild
+        const rect=el.getBoundingClientRect()
+        const bar=el.closest('header').getBoundingClientRect()
+        return {color:getComputedStyle(el).color,fits:text.scrollWidth<=text.clientWidth+1&&rect.left>=bar.left&&rect.right<=bar.right&&rect.height>0}
+      })
+      assert.ok(fits,'Role indicator clipped at '+width)
+      roleColors.set(mode,color)
+      assert.equal(new Set(roleColors.values()).size,roleColors.size)
+    }
     const ascent=action(label('Log ascent','Registar ascensão'))
     const edit=action(label('Edit','Editar'))
     const toggle=page.getByRole('switch',{name:label('Development','Desenvolvimento')})
@@ -242,6 +260,7 @@ try {
     access=viewer
     await open(selected+'&page=ingest&development=1')
     await ascent.waitFor()
+    await assertRole('climber')
     assert.equal(await toggle.count(),0)
     assert.equal(await edit.count(),0)
     assert.equal(calls.some(p=>p.includes('/reader/')||p.startsWith('/development')),false)
@@ -251,6 +270,7 @@ try {
     access=developer
     await open(selected)
     await ascent.waitFor()
+    await assertRole('climber')
     const a=PNG.sync.read(before),b=PNG.sync.read(await shot())
     assert.deepEqual([a.width,a.height],[b.width,b.height])
     // Chromium can round a few antialiased shadow pixels differently when repainting.
@@ -269,6 +289,7 @@ try {
     assert.equal(await page.getByText('Rockingest',{exact:true}).count(),0)
     if(width<768)await page.keyboard.press('Escape')
     await edit.waitFor()
+    await assertRole('developer')
     await check()
     assert.equal(new URL(page.url()).searchParams.get('selected'),route.id)
     assert.equal(new URL(page.url()).searchParams.get('q'),'Silver')
@@ -279,6 +300,7 @@ try {
     await toggle.click()
     if(width<768)await page.keyboard.press('Escape')
     await edit.waitFor({state:'hidden'})
+    await assertRole('climber')
     await ascent.waitFor()
     await check()
     // A visible canvas can still be the MapLibre fallback inside a
@@ -342,6 +364,7 @@ try {
       await action('Field projects').click()
       await page.getByText('Survey · Blocked',{exact:true}).waitFor()
       await open('?page=osm')
+      await assertRole('reviewer')
       await action('Propose path').click()
       await page.getByText('Ridge',{exact:true}).click()
       await action('Create proposal').click()
@@ -401,11 +424,14 @@ try {
     }
     await open('?page=ingest')
     await page.getByText('Private reading',{exact:true}).waitFor()
+    await assertRole('reviewer')
+    if(process.env.SHOTS&&illustrate)await page.screenshot({path:join(process.env.SHOTS,'review-'+width+'.png')})
     await check()
     access=developer
     await page.evaluate(()=>window.dispatchEvent(new Event('rockdb:reauthorize')))
     await page.getByText('Private reading',{exact:true}).waitFor({state:'detached'})
     assert.equal(new URL(page.url()).searchParams.has('page'),false)
+    assert.equal(await page.locator('[data-workspace-role=reviewer]').count(),0)
     calls.length=0
     await context.close()
     console.log('Passed',width,locale,theme)
