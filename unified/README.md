@@ -20,7 +20,7 @@ Apply WAAP's console component choices. Use WorkspaceShell with one adaptive nav
 
 Both modes mount the same map. The original styles, hierarchy, marker art, map fonts and saved appearance come from the catalog map and the pinned RockExplorer source. The unified host supplies permission-filtered sources, requests, offline storage, translations and record navigation. The adapter list in assemble.mjs excludes the former application shell and its UI library. The kit renders the map controls, popovers, tool panels and accordions. MapLibre supplies the zoom and compass artwork.
 
-The Layers panel retains its map view, paths and environment settings. More map sources opens the additional imagery and terrain choices. Three-dimensional terrain waits for decoded elevation data. The map container and canvas must always fill their viewport, including when returning from the list or resizing a phone.
+The Layers panel retains its map view, paths and environment settings. More map sources opens the additional imagery and terrain choices. Three-dimensional terrain waits for decoded elevation data. The map container and canvas must always fill their viewport, including when returning from the list or resizing a phone. During a viewport refresh, the map keeps the last successful page visible and reprojects its features. A new search, permission change, catalog revision or explicit data refresh invalidates that page.
 
 ## Reproducible checks
 

@@ -83,6 +83,70 @@ async function serve(r){
   if(fixtures[path])return r.fulfill({json:fixtures[path]})
   return r.fulfill({status:404,json:{error:'No fixture'}})
 }
+// Keep the next viewport pending long enough to inspect both rendered layers.
+// This sector stays open on both sides of the zoom, with its west edge in view.
+async function zoomContinuity(page,open,action,toggle,development) {
+  const shape=[[-9.05,37.95],[-8.28,37.95],[-8.28,38.3],[-9.05,38.3],[-9.05,37.95]]
+  const sector={...route,kind:'SECTOR',id:'sector',name:'Ridge',parentId:null,path:[],details:{},
+    extent:{type:'Polygon',coordinates:[shape]}}
+  const boulder={...route,kind:'BOULDER',id:'rock',name:'Stone',parentId:'sector',path:[],details:{}}
+  const fixture={...pageData,items:[sector,boulder],total:2}
+  const api=url=>url.pathname==='/api/v1/explorer/map'
+  let hold=false
+  const gate=Promise.withResolvers()
+  await page.route(api,async r=>{
+    if(hold)await gate.promise
+    // A real empty response must still clear stale data.
+    return r.fulfill({json:hold && development ? {...pageData,total:0,items:[]} : fixture})
+  })
+  const canvas=page.locator('.rx-map canvas.maplibregl-canvas')
+  const sample=async()=>{
+    const {width,height,data}=PNG.sync.read(await canvas.screenshot({timeout:5000}))
+    let marker=0,border=0,west=0
+    // The stone is at the camera center. The west edge moves from 73 to
+    // 146 pixels left of center, in the fixture's green sector color.
+    for(let y=-50;y<50;y++)for(let x=-180;x<22;x++){
+      const i=4*((Math.floor(height/2)+y)*width+Math.floor(width/2)+x)
+      if(Math.abs(x)<22&&Math.abs(y)<22&&Math.min(data[i],data[i+1],data[i+2])<145)marker++
+      if(x<-45&&data[i]<95&&data[i+1]>100&&data[i+2]<110){border++;west+=x}
+    }
+    return {marker,border,edgeX:border?Math.round(west/border):null}
+  }
+  const visible=frame=>frame.marker>40 && frame.border>60
+  const settle=async expected=>{
+    const deadline=Date.now()+6000
+    do{
+      const frame=await sample()
+      if(expected(frame))return frame
+      await page.waitForTimeout(100)
+    }while(Date.now()<deadline)
+    assert.fail('Map did not render the expected zoom result')
+  }
+  try{
+    await open('')
+    if(development)await toggle.click()
+    assert.equal(await toggle.isChecked(),development)
+    await action('Fit results').waitFor()
+    const before=await settle(visible)
+    hold=true
+    const next=page.waitForRequest(r=>api(new URL(r.url())),{timeout:8000})
+    await action('Zoom in').click()
+    await next
+    await page.waitForTimeout(600)
+    const during=await sample()
+    assert.ok(visible(during),'Zoom dropped a marker or sector border while loading')
+    assert.ok(during.edgeX<before.edgeX-60,"Sector border did not follow the zoom")
+    const response=page.waitForResponse(r=>api(new URL(r.url())))
+    gate.resolve()
+    await response
+    const after=await settle(development ? frame=>!frame.marker && !frame.border : visible)
+    console.log('Zoom layers',{development,before,during,after})
+  }finally{
+    gate.resolve()
+    await page.unroute(api)
+  }
+}
+
 const selected='?view=list&q=Silver&selected=route-one'
 let page
 try {
@@ -249,6 +313,10 @@ try {
       await action('Add place').waitFor()
       assert.equal(await page.evaluate(()=>window.original===document.querySelector('canvas.maplibregl-canvas')),true)
       await toggle.click()
+      await check()
+    }
+    if(width===1440&&illustrate){
+      for(const development of [false,true])await zoomContinuity(page,open,action,toggle,development)
       await check()
     }
     access=reviewer
