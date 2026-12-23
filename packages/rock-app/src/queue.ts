@@ -1,5 +1,5 @@
 import {LogbookQueue,browserStorage} from './logbook-queue'
-import type {LogbookEntry} from './queue-types'
+import type {LogbookEntry} from '@topomare/rockdb-contracts'
 import {network} from './transport'
 let active:string|undefined
 let instance:LogbookQueue|undefined

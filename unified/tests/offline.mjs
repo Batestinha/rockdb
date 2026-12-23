@@ -54,6 +54,9 @@ const server=createServer(async(req,res)=>{
   if(path.startsWith('/api/v1/explorer/tiles/')){tile=path;res.statusCode=204;return res.end()}
   if(path==='/api/v1/explorer/media/'+sha256)return reply(image,'image/png')
   if(path.startsWith('/api/v1/logbook/entries/')&&req.method==='PUT'){saves++;return reply({id:path.split('/').pop(),version:1})}
+  if(/^\/map-assets\/fonts\/Noto%20Sans%20(Regular|Italic)\/\d+-\d+\.pbf$/.test(path)){
+    return reply(await readFile(join('dist',decodeURIComponent(path))),'application/octet-stream')
+  }
   if(path==='/'||/^\/(assets\/)?[a-zA-Z0-9._-]+$/.test(path)){
     try{return reply(await readFile(join('dist',path==='/'?'index.html':path)),
       path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream')}catch{}

@@ -4,7 +4,7 @@ The RockDB web image serves this single shell. RockDev retains its own API, draw
 
 ## Ownership and UI rules
 
-The specification pass examined existing behavior, operation permissions, site routing and persistent data formats. Independent presentation implementers received the product requirements, versioned data contracts, synthetic examples and Platform kit. The new presentation packages have no dependency on either previous web application. The composition pass supplies transport, authorization, offline compatibility, fixtures and tests.
+The specification pass examined existing behavior, operation permissions, site routing and persistent data formats. Independent presentation implementers received the product requirements, versioned data contracts, synthetic examples and Platform kit. The shared shell and feature packages are independent of both prior shells. The map deliberately reuses the catalog map and RockExplorer renderer. The composition pass supplies transport, authorization, offline compatibility, fixtures and tests.
 
 | Owner | Build input |
 | --- | --- |
@@ -15,6 +15,12 @@ The specification pass examined existing behavior, operation permissions, site r
 | Platform | packages/ui owns the components and workspace palette. Platform also owns session checks, grants, the launcher and gateway |
 
 Apply WAAP's console component choices. Use WorkspaceShell with one adaptive navigation model, centered headers, page toolbars, named Lucide actions, grouped rows, local feedback and the shared Adwaita palette. Use custom rendering only for specialized content. Preserve focus, selection, drafts, map and scroll state through mode changes. A fresh ordinary URL starts with Development off. An authorized specialist URL may open it. Disabled or revoked grants remove dependent navigation and private parameters.
+
+## Shared map
+
+Both modes mount the same map. The original styles, hierarchy, marker art, map fonts and saved appearance come from the catalog map and the pinned RockExplorer source. The unified host supplies permission-filtered sources, requests, offline storage, translations and record navigation. The adapter list in assemble.mjs excludes the former application shell and its UI library. The kit renders the map controls, popovers, tool panels and accordions. MapLibre supplies the zoom and compass artwork.
+
+The Layers panel retains its map view, paths and environment settings. More map sources opens the additional imagery and terrain choices. Three-dimensional terrain waits for decoded elevation data. The map container and canvas must always fill their viewport, including when returning from the list or resizing a phone.
 
 ## Reproducible checks
 

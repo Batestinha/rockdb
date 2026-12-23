@@ -38,6 +38,9 @@ import {useExplorerNavigation} from '@topomare/rockexplorer/map/use-explorer-nav
 import '@topomare/rockexplorer/styles.css';
 
 import {t} from './i18n.js';
+export {t as mapText};
+export {missingAncestorIds,withMatchedAncestors} from './explorer-hierarchy.js';
+export type {ExplorerItemV1};
 import {createExplorerNavigationProvider,inspectionProvider,loadToolCapabilities} from './explorer-tools.js';
 import {loadFerrostar} from './ferrostar-loader.js';
 import {ExplorerGeology} from './ExplorerGeology.js';
@@ -73,7 +76,10 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+export function ExplorerMap({toolbarExtension,layerExtension,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+  toolbarExtension?:React.ReactNode;layerExtension?:React.ReactNode;
+  augmentStyle?:(style:StyleSpecification)=>StyleSpecification;relief?:boolean;
+  onReady?:(map:import('maplibre-gl').Map)=>void;
   accessActive?:boolean;accessCameraRequest?:{placeId:string;key:string}|undefined;
   routeRequest?:{coordinate:[number,number];id:string}|undefined;highlightedPlaceGeometry?:GeoJSON.Geometry|undefined;highlightedPlaceKind?:string|undefined;closeInspectionRevision?:number;items:ExplorerItemV1[];accessItems?:readonly ExplorerItemV1[];manifest:MapManifest|null;selected:ExplorerItemV1|null;
   /** What frames a selected record with no geometry of its own: a climb's rock (2.8.2), or the nearest located ancestor of a
@@ -99,10 +105,11 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
   useEffect(()=>{setCoordinate(undefined);setMapHits(undefined);setObject(undefined);setHighlight(undefined);},[selectionId,closeInspectionRevision]);
   useEffect(()=>{if(!active||coordinate||geographicSelection){setHighlight(undefined);setObject(undefined);setMapHits(undefined);}},[active,coordinate,geographicSelection]);
   useEffect(()=>{if(!active){setMeasuring(false);setInspecting(false);}},[active]);
-  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){setMeasuring(false);setInspecting(false);}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[]);
+  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!e.defaultPrevented){setMeasuring(false);setInspecting(false);setLegendOpen(false);setLayersOpen(false);}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[]);
   const thematic=useExplorerLayers(manifest,appearance,onAppearance,offline);
   const styleKey=JSON.stringify([appearance.basemap,appearance.roads,appearance.trails,appearance.viaFerratas,appearance.officialRoutes,appearance.names,appearance.pois,appearance.poiCategories]);
-  const style=useMemo(()=>manifest?explorerStyle(manifest,appearance):buildCatalogStyle(undefined,undefined,[],{source:()=>{throw Error('No sources');}}),[manifest,styleKey]);
+  const baseStyle=useMemo(()=>manifest?explorerStyle(manifest,appearance):buildCatalogStyle(undefined,undefined,[],{source:()=>{throw Error('No sources');}}),[manifest,styleKey]);
+  const style=useMemo(()=>augmentStyle?augmentStyle(baseStyle):baseStyle,[baseStyle,augmentStyle]);
   const renderRevision=useMemo(()=>({appearance,retry:thematic.retry,trails:authored.features}),[appearance,thematic.retry,authored.features]);
   const shownItems=useMemo(()=>filterMapItems(items,appearance),[items,appearance.hiddenKinds,appearance.hiddenStages]);
   const places=useAdministrativePlaces(useMemo(()=>hierarchyPlaces(shownItems),[shownItems]),getPreferences().language==='pt'?'pt':'en');
@@ -145,9 +152,9 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
   const placement=selected&&fieldVerification({verification:explorerItemVerification(selected)},'climb','rockId');
   const namedCliff=placement&&(selected!.path??selected!.view?.ancestors)?.find(part=>part.id===selected!.parentId&&part.kind==='CLIFF');
   const cliffNameVerification=namedCliff&&'verification' in namedCliff?VerificationSchema.safeParse(namedCliff.verification).data:undefined;
-  const tools=<><MapControls toolbar={<MapToolbar routeAvailable={routeAvailable} active={[...route.toolbarActive,...(measuring?['measure' as const]:[]),...(inspecting?['inspect' as const]:[])]}
+  const tools=<><MapControls toolbar={<MapToolbar extension={toolbarExtension} routeAvailable={routeAvailable} active={[...route.toolbarActive,...(measuring?['measure' as const]:[]),...(inspecting?['inspect' as const]:[])]}
     onTool={tool=>{if(tool==='route'){route.toggle();setMeasuring(false);setInspecting(false);setLayersOpen(false);setLegendOpen(false);return;}
-      route.giveWay();if(tool==='measure'){setInspecting(false);if(!measuring)setPoints([]);setMeasuring(v=>!v);}else{setMeasuring(false);setInspecting(v=>!v);}}}/>}
+      setLayersOpen(false);setLegendOpen(false);route.giveWay();if(tool==='measure'){setInspecting(false);if(!measuring)setPoints([]);setMeasuring(v=>!v);}else{setMeasuring(false);setInspecting(v=>!v);}}}/>}
     legend={<MapLegend open={legendOpen} onOpenChange={open=>{setLegendOpen(open);if(open){setLayersOpen(false);route.giveWay();}}} content={explorerLegendContent({trailsToggle:{checked:appearance.trails,onChange:trails=>patch({trails})},roadsToggle:{checked:appearance.roads,onChange:roads=>patch({roads})},
       places:{kinds:placeKinds,toggle:{checked:placeKinds.some(kind=>!hiddenKinds.includes(kind)),onChange:on=>patch({hiddenKinds:on?[]:[...placeKinds]})},
         kindToggle:kind=>({checked:!hiddenKinds.includes(kind),onChange:on=>patch({hiddenKinds:on?hiddenKinds.filter(value=>value!==kind):[...hiddenKinds,kind]})}),containerColors,
@@ -156,7 +163,7 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
       lifecycle:{toggle:{checked:developmentStages.some(stage=>!hiddenStages.includes(stage)),onChange:on=>patch({hiddenStages:on?[]:[...developmentStages]})},
         stageToggle:stage=>({checked:!hiddenStages.includes(stage),onChange:on=>patch({hiddenStages:on?hiddenStages.filter(value=>value!==stage):[...hiddenStages,stage]})})},
       approaches:appearance.access,osmTrails:appearance.trails,rockdevTrails:appearance.rockdevTrails!==false,roads:appearance.roads,viaFerratas:appearance.viaFerratas??appearance.trails,officialRoutes:appearance.officialRoutes!==false,outdoor:sources.some(s=>s.outdoorContract),pois:appearance.pois,rasters:[]})}/>}
-    layers={<MapLayers controls={{open:layersOpen,onOpenChange:open=>{setLayersOpen(open);if(open){setLegendOpen(false);route.giveWay();}},
+    layers={<MapLayers controls={{extensions:layerExtension,open:layersOpen,onOpenChange:open=>{setLayersOpen(open);if(open){setLegendOpen(false);route.giveWay();}},
       view:<Segmented block aria-label={t('Basemap')} value={appearance.basemap} onChange={basemap=>patch({basemap:basemap as MapAppearance['basemap']})} options={[{value:'TOPOGRAPHIC',label:t('Topographic')},{value:'PLAIN',label:t('Plain')}]} />,
       namesEnabled:appearance.names!==false,onNamesEnabled:names=>patch({names}),roadsEnabled:appearance.roads,roadsAvailable:true,onRoadsEnabled:roads=>patch({roads}),
       trailsEnabled:appearance.trails,trailsAvailable:true,onTrailsEnabled:trails=>patch({trails}),viaFerratasEnabled:appearance.viaFerratas??appearance.trails,onViaFerratasEnabled:viaFerratas=>patch({viaFerratas}),
@@ -173,11 +180,11 @@ export function ExplorerMap({accessActive=false,accessCameraRequest,routeRequest
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" tone="info" title={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>} />:null}
   </>;
   if(!manifest)return <div role="status">Loading map coverage…</div>;
-  return <div className="explorer-map-shell"><MapView accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selectionId} selectionRevision={selectionRevision} selectedGeometry={selected?.id===selectionId?geographicSelectionGeometry(selected)??(selectionRock&&['BOULDER','CLIFF'].includes(selectionRock.kind)?geographicSelectionGeometry(selectionRock):undefined):undefined} active={active}
+  return <div className="explorer-map-shell"><MapView onStyleReady={onReady} canvasClassName="rx-canvas" accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={selectionId} selectionRevision={selectionRevision} selectedGeometry={selected?.id===selectionId?geographicSelectionGeometry(selected)??(selectionRock&&['BOULDER','CLIFF'].includes(selectionRock.kind)?geographicSelectionGeometry(selectionRock):undefined):undefined} active={active}
     onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}
-    navigation={navigation.state} navigationMode={navigation.mode} allowPitch={route.navigating} onNavigationPan={()=>navigation.controller.follow(false)} distancePoints={points} highlightedGeometry={highlightedPlaceGeometry??highlight} highlightedColor={containerFootprintStyle((highlightedPlaceGeometry?highlightedPlaceKind:highlightKind)??'',true,containerColors).color} cursor={measuring||inspecting||route.picking?'crosshair':''}
+    navigation={navigation.state} navigationMode={navigation.mode} allowPitch={route.navigating||!!relief} onNavigationPan={()=>navigation.controller.follow(false)} distancePoints={points} highlightedGeometry={highlightedPlaceGeometry??highlight} highlightedColor={containerFootprintStyle((highlightedPlaceGeometry?highlightedPlaceKind:highlightKind)??'',true,containerColors).color} cursor={measuring||inspecting||route.picking?'crosshair':''}
     onContextPoint={setContext} onMapHits={collection=>{if(collection.hits.length===1)selectHit(collection.hits[0]!);else{setHighlight(undefined);setObject(undefined);setCoordinate(undefined);setMapHits(collection);}}}
     onMapPoint={point=>{if(route.consumeMapPoint(point))return true;
       if(measuring){setPoints(p=>p.length<200?[...p,point]:p);return true;}if(inspecting){setCoordinate(point);setInspecting(false);return true;}return false;}}

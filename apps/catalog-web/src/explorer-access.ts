@@ -16,7 +16,7 @@ export async function loadExplorerAccess(kind:'trails'|'parkings',bbox:string,si
    do {
     signal?.throwIfAborted();
     const query=new URLSearchParams({bbox:box.join(','),limit:'100',...(cursor?{cursor}:{})});
-    const raw=await catalogRequest('/v1/explorer/'+kind+'?'+query,signal?{signal}:{});
+    const raw:unknown=await catalogRequest('/v1/explorer/'+kind+'?'+query,signal?{signal}:{});
     const result=kind==='trails'?ExplorerTrailsSchema.parse(raw):ExplorerParkingsSchema.parse(raw);
     for(const record of result.records){
       if(seen.has(record.id))continue;

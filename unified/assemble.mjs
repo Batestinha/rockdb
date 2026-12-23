@@ -37,7 +37,7 @@ if(local){
   console.log('Unified RockDB kit and dependency check passed')
   process.exit(0)
 }
-// Only isolated feature packages and explicitly audited, non-visual data modules enter this build.
+// Only isolated feature packages and explicit map and data modules enter this build.
 if (existsSync("modules") && !existsSync("modules/.assembled")) throw Error("Unmanaged modules folder")
 rmSync("modules",{recursive:true,force:true})
 mkdirSync("modules")
@@ -69,4 +69,28 @@ for(const [name,path] of Object.entries({
   if(createHash("sha256").update(code).digest("hex")!==expected)throw Error("Re-audit "+path)
   writeFileSync("modules/app/"+name,code)
 }
+// Keep the catalog map in one place. Its host supplies transport, locale and offline storage.
+const core='../../rockexplorer/src'
+identity.mapCore=hash(core,files(core))
+if(identity.mapCore!==sha256.mapCore) throw Error("Check pinned RockExplorer map source")
+cpSync(core,'modules/map-core',{recursive:true})
+const catalogFiles = [
+  'ExplorerMap.tsx','explorer-map-style.ts','explorer-hierarchy.ts','catalog-access.ts',
+  'use-container-colors.ts','useExplorerTrails.ts','useExplorerLayers.tsx','explorer-tools.ts',
+  'ferrostar-loader.ts','ExplorerGeology.tsx','navigation-worker.ts','offline-navigation.ts','explorer-access.ts',
+  'offline-coverage.ts','i18n.ts','pt-PT.json'
+]
+const catalog='../apps/catalog-web/src'
+mkdirSync("modules/map")
+for(const file of catalogFiles) cpSync(join(catalog,file),join("modules/map",file))
+identity.map=hash(catalog,catalogFiles)
+cpSync('../packages/contracts/src','modules/catalog-contracts',{recursive:true,filter:f=>!f.endsWith('.test.ts')})
+writeFileSync("modules/map/offline-vault.ts","export * from '../app/vault'\n")
+writeFileSync("modules/map/catalog-request.ts",`export {network as catalogRequest} from '../app/transport'
+export {CatalogRequestError} from '../app/catalog-request'
+`)
+writeFileSync("modules/map/workspace-preferences.ts",`export function getPreferences(){
+  return {language: document.documentElement.lang.startsWith("pt")?"pt":"en"}
+}
+`)
 writeFileSync("modules/build.json",JSON.stringify(identity,null,2))

@@ -29,9 +29,9 @@ const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 async function serve(r){
   const u=new URL(r.request().url()),path=u.pathname
   if(u.origin+'/'!==site){issues.push('External request '+u.origin);return r.abort()}
-  if(path==='/'||path.startsWith('/assets/')){
-    const contentType=path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.ttf')?'font/ttf':'application/javascript'
-    return r.fulfill({contentType,body:await readFile(join('dist',path==='/'?'index.html':path))})
+  if(path==='/'||path.startsWith('/assets/')||path.startsWith('/map-assets/')){
+    const contentType=path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.pbf')?'application/octet-stream':path.endsWith('.wasm')?'application/wasm':path.endsWith('.ttf')?'font/ttf':'application/javascript'
+    return r.fulfill({contentType,body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
   }
   calls.push(path)
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
@@ -71,6 +71,9 @@ async function serve(r){
     '/platform-api/v1/rockdb/capabilities':access,
     '/api/v1/explorer/items':pageData,'/api/v1/explorer/map':pageData,
     '/api/v1/explorer/detail':route,
+    '/api/v2/explorer/tools':{schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:true,inspect:true},
+    '/api/v1/explorer/trails':{schemaVersion:1,contract:'topomare.explorer-trails.v1',records:[],nextCursor:null},
+    '/api/v1/explorer/map-appearance':{schemaVersion:1,revision:1,containerColors:{REGION:'#004444',AREA:'#227755',SECTOR:'#447755'},updatedAt:'2026-03-01T10:00:00Z',updatedBy:null},
     '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'},
       {id:'dtm',title:'Relief',revision:'1',kind:'dem',role:'LIDAR_DEM',encoding:'terrarium',terrainPurpose:'BOTH',
         tileSize:256,minzoom:0,maxzoom:14,attribution:'test'}],geography:{initialCamera:{center:[-9,38],zoom:10}}},
@@ -159,6 +162,7 @@ try {
     },{timeout:15000})
     await open('')
     const request=await viewportRequest
+    assert.equal(new URL(request.url()).searchParams.get('limit'),'5000')
     const box=new URL(request.url()).searchParams.get('bounds').split(',').map(Number)
     assert.ok(box[0]<-9 && box[2]>-9 && box[1]<38 && box[3]>38,'Viewport includes the opening camera')
     const map=page.locator('.rx-map')
@@ -167,6 +171,18 @@ try {
     for(const selector of ['.rx-canvas','canvas.maplibregl-canvas']){
       const area=await map.locator(selector).boundingBox()
       assert.ok(area && Math.abs(area.height-rect.height)<=1 && Math.abs(area.width-rect.width)<=1,selector+' must fill the map')
+    }
+    await map.locator('.map-navigation [data-ui=button]').first().waitFor()
+    if(width<=390){
+      const layers=map.locator('button.rockdev-map-legend')
+      await layers.click()
+      const options=map.locator('.map-options')
+      await options.waitFor()
+      const frame=await options.boundingBox()
+      assert.ok(frame && frame.y>=rect.y && frame.y+frame.height<=rect.y+rect.height)
+      assert.equal(await map.locator('.workspace-location-button').isVisible(),false)
+      await layers.click()
+      await map.locator('.workspace-location-button').waitFor()
     }
     await check()
     if(width===1440&&illustrate){
@@ -205,7 +221,25 @@ try {
       assert.equal(await action('Publish to OpenStreetMap').count(),0)
       await open('')
       await page.locator('canvas.maplibregl-canvas').waitFor()
-      await action('Map layers').click()
+      for(const name of ['Zoom in','Zoom out','Reset bearing to north','Measure distance','Inspect a point','Map legend','Map legend and controls']){
+        assert.equal(await action(name).getAttribute('data-ui'),'button')
+      }
+      await action('Measure distance').click()
+      await page.getByText('Click the map to start measuring.').waitFor()
+      await map.locator('canvas.maplibregl-canvas').click({position:{x:420,y:215}})
+      await action('Finish').click()
+      await action('Clear').click()
+      await action('Inspect a point').click()
+      await map.locator('canvas.maplibregl-canvas').click({position:{x:420,y:215}})
+      await page.locator('#workspace-context .explorer-detail-panel:visible').waitFor()
+      await action('Close selection').click()
+      await action('Map legend').click()
+      await map.locator('[data-ui=card] .map-key-content').waitFor()
+      await action('Map legend and controls').click()
+      await action('Environment').click()
+      await page.getByRole('switch',{name:'Show OSM labels'}).waitFor()
+      await action('Environment').click()
+      await action('More map sources').click()
       await page.getByText('Relief',{exact:false}).first().click()
       await page.getByText('3D terrain',{exact:true}).click()
       await action('Apply').click()

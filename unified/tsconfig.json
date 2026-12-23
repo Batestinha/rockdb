@@ -1,16 +1,18 @@
 {
   "compilerOptions": {
     "jsx":"react-jsx","target":"ES2022","module":"ESNext","moduleResolution":"Bundler",
-    "lib":["ES2023","DOM","DOM.Iterable"], "types":["vite/client"],"noEmit":true,
+    "lib":["ES2023","DOM","DOM.Iterable"], "types":["vite/client","node"],"noEmit":true,
     "strict":true, "skipLibCheck":true, "allowImportingTsExtensions":true,
-    "paths":{
+    "resolveJsonModule":true, "paths":{
+      "@rock/map":["./modules/map/ExplorerMap.tsx"],
       "@topomare/rockdev-contracts":["./modules/app/rockdev-offline-permit.ts"],
       "@topomare/rockdev-web-ui":["./modules/app/transport.ts"],
       "@rock/contract":["./modules/app/contract.ts"],
       "@rock/*":["./modules/*/index.tsx"],
-      "@topomare/rockdb-contracts":["./modules/app/queue-types.ts"],
+      "@topomare/rockdb-contracts":["./modules/catalog-contracts/index.ts"],
       "@topomare/rockdb-web-ui":["./modules/app/transport.ts"],
-      "@topomare/rockexplorer/map/offline-key":["./modules/app/offline-key.ts"]
+      "@topomare/rockexplorer":["./modules/map-core/index.ts"],
+      "@topomare/rockexplorer/*":["./modules/map-core/*"]
     }
   },
   "include":["modules/**/*.ts","modules/**/*.tsx"],"exclude":["**/*.test.ts"]
