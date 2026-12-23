@@ -151,6 +151,24 @@ try {
     await edit.waitFor({state:'hidden'})
     await ascent.waitFor()
     await check()
+    // A visible canvas can still be the MapLibre fallback inside a
+    // zero-height host. Check the actual viewport and its data request.
+    const viewportRequest=page.waitForRequest(request=>{
+      const u=new URL(request.url())
+      return u.pathname==='/api/v1/explorer/map' && u.searchParams.has('bounds')
+    },{timeout:15000})
+    await open('')
+    const request=await viewportRequest
+    const box=new URL(request.url()).searchParams.get('bounds').split(',').map(Number)
+    assert.ok(box[0]<-9 && box[2]>-9 && box[1]<38 && box[3]>38,'Viewport includes the opening camera')
+    const map=page.locator('.rx-map')
+    const rect=await map.boundingBox()
+    assert.ok(rect && rect.height>300 && rect.width>0)
+    for(const selector of ['.rx-canvas','canvas.maplibregl-canvas']){
+      const area=await map.locator(selector).boundingBox()
+      assert.ok(area && Math.abs(area.height-rect.height)<=1 && Math.abs(area.width-rect.width)<=1,selector+' must fill the map')
+    }
+    await check()
     if(width===1440&&illustrate){
       await open(selected+'&page=edit')
       const name=page.getByRole('textbox',{name:'Name',exact:true})
