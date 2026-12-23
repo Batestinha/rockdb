@@ -15,13 +15,17 @@ export function endpoint(path:string) {
 export async function send(url:string,init:RequestInit={}) {
   const headers=new Headers(init.headers)
   const method=init.method?.toUpperCase()??'GET'
-  if(method!=='GET' && method!=='HEAD'){
+  const needsCsrf=method!=='GET' && method!=='HEAD'
+  if(needsCsrf){
     const token=document.cookie.split(/;\s*/).find(c=>/^(?:__Host-topomare-csrf|topomare_csrf)=/.test(c))
     if (token) headers.set('x-topomare-csrf',decodeURIComponent(token.slice(token.indexOf('=')+1)))
     if(typeof init.body==='string' && !headers.has('content-type'))headers.set('content-type','application/json')
   }
   const timer=AbortSignal.timeout(30000)
-  return fetch(url,{...init,headers,cache:'no-store',mode:'same-origin',credentials:'same-origin',
+  // Firefox sends Origin: null on POST under the document's no-referrer policy.
+  // Keep the origin for CSRF checks without including the page path or query.
+  const referrerPolicy=needsCsrf?'strict-origin':init.referrerPolicy
+  return fetch(url,{...init,headers,referrerPolicy,cache:'no-store',mode:'same-origin',credentials:'same-origin',
     redirect:'error',signal:init.signal?AbortSignal.any([init.signal,timer]):timer})
 }
 

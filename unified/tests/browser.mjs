@@ -36,6 +36,26 @@ async function serve(r){
   calls.push(path)
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
   if(r.request().method()!=='GET' && r.request().headers()['x-topomare-csrf']!=='fixture')issues.push('Missing CSRF token')
+  if(path.startsWith('/api/v1/explorer/inspect/')){
+    const request=r.request(), headers=await request.allHeaders()
+    // Firefox sends Origin: null for same-origin POSTs under the page's no-referrer policy.
+    if(request.method()!=='POST'||headers.origin!==u.origin||headers.referer!==site)
+      issues.push('Missing origin or incorrect referrer for '+path)
+    const {coordinate}=request.postDataJSON()
+    const observedAt='2026-01-01T00:00:00Z'
+    const land={schemaVersion:1,
+      classification:{status:'READY',records:[],estimate:'UNCERTAIN',ruleVersion:1,message:null},
+      ownership:{status:'READY',category:'UNKNOWN',evidence:[],message:null}}
+    const replies={
+      geology:{schemaVersion:5,contract:'topomare.rockdev.geology-context.v5',source:'LNEG OGC API',observedAt,
+        samples:[{coordinate,status:'MAPPED',selectedScale:50000,maps:[],units:[
+          {collectionId:'local',featureId:'1',scale:50000,name:'Test granite',lithology:null,age:null}]}]},
+      icnf:{schemaVersion:1,status:'READY',releaseId:null,items:[],sources:[],expectedSources:0,nextCursor:null},
+      classification:land,ownership:land,
+      cadastral:{schemaVersion:1,status:'READY',observedAt,sourceUrl:site,viewerUrl:site,message:null,parcels:[]}
+    }
+    return r.fulfill({json:replies[path.split('/').pop()]})
+  }
   if(path==='/development/api/v1/rockdev/climbing/records/route-one'){
     const record={...route,grade:null,spatial:{point:null},revision}
     if(r.request().method()==='GET')return r.fulfill({json:record})
@@ -295,7 +315,11 @@ try {
       await action('Clear').click()
       await action('Inspect a point').click()
       await map.locator('canvas.maplibregl-canvas').click({position:{x:420,y:215}})
-      await page.locator('#workspace-context .explorer-detail-panel:visible').waitFor()
+      const details=page.locator('#workspace-context .explorer-detail-panel:visible')
+      await details.getByText('Test granite').waitFor()
+      await details.getByRole('button',{name:'Refresh',exact:true}).nth(4).waitFor()
+      assert.equal(await details.getByRole('button',{name:'Retry'}).count(),0)
+      await check()
       await action('Close selection').click()
       await action('Map legend').click()
       await map.locator('[data-ui=card] .map-key-content').waitFor()
