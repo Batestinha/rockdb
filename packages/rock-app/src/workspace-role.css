@@ -1,5 +1,4 @@
-/* Only the shell reflects the active task. Maps, action buttons and status
-   colours keep their own meaning in every workspace. */
+/* Navigation follows the active workspace. The account badge has its own accent. */
 .rock-role-climber { --rock-role-ink: #006657; }
 .rock-role-developer { --rock-role-ink: #164fa3; }
 .rock-role-reviewer { --rock-role-ink: #753197; }
@@ -7,7 +6,7 @@
 [data-theme="dark"] .rock-role-developer { --rock-role-ink: #92c3ff; }
 [data-theme="dark"] .rock-role-reviewer { --rock-role-ink: #dab0ff; }
 
-.rock-shell [data-workspace-role] {
+.rock-shell [data-account-role] {
   --ui-tag-tint: 10%;
   margin-inline-end: 6px;
   font-size: 13px;
@@ -21,7 +20,7 @@
   color: var(--rock-role-ink);
   background: color-mix(in srgb, var(--rock-role-ink) 12%, transparent);
 }
-.rock-shell [data-adwaita-header="title"] [data-workspace-role] {
+.rock-shell [data-adwaita-header="title"] [data-account-role] {
   display: flex;
   justify-content: center;
   font-size: 11px;
@@ -33,7 +32,7 @@
   --ui-tag-tint: 0%;
   --ui-window-bg: transparent;
 }
-.rock-shell [data-adwaita-header="title"] [data-workspace-role] svg {
+.rock-shell [data-adwaita-header="title"] [data-account-role] svg {
   width: 12px;
   height: 12px;
   flex-shrink: 0;

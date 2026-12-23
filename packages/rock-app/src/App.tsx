@@ -18,7 +18,7 @@ import type { Access, Context, Page } from './contract'
 import {Sections,Review,ProjectTools} from './Sections'
 import {Surveys} from './Surveys'
 import './shell.css'
-import { workspaceRole, WorkspaceRole } from './WorkspaceRole'
+import { workspaceRole, AccountBadge } from './WorkspaceRole'
 
 // Only fetch the specialist bundles after the route has passed its grant checks.
 const Development = lazy(() => import('@rock/development'))
@@ -204,7 +204,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const showBack = page !== 'explore' || params.has('selected') || params.has('search') || history.state?.rockdb > 0
   const context: Context = { ...route, lang, t, access, navigate, request, back }
   const mode = workspaceRole(context)
-  const roleTag = <WorkspaceRole mode={mode} t={t} />
+  const roleTag = <AccountBadge access={access} t={t} />
   const [bookmark,saveBookmark]=useState<string>()
   const exploreNavigate = useCallback<Context['navigate']>((next,changes,replace)=>{
     if(next==='collections' && changes?.selected){

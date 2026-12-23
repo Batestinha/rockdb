@@ -320,10 +320,11 @@ try {
     const label=(en,pt)=>locale==='en'?en:pt
     const action=name=>page.getByRole('button',{name,exact:true})
     const roleColors=new Map()
-    const assertRole=async (mode)=>{
-      const tag=page.locator('[data-workspace-role]')
+    const assertRole=async (mode,workspace='climber')=>{
+      assert.equal(await page.locator('.rock-shell.rock-role-'+workspace).count(),1)
+      const tag=page.locator('[data-account-role]')
       await tag.waitFor()
-      assert.equal(await tag.getAttribute('data-workspace-role'),mode)
+      assert.equal(await tag.getAttribute('data-account-role'),mode)
       const names={climber:label('Climber','Escalador'),developer:label('Developer','Equipador'),reviewer:label('Reviewer','Revisor')}
       assert.equal(await tag.textContent(),names[mode])
       assert.equal(await tag.locator('svg').count(),1)
@@ -371,12 +372,20 @@ try {
     assert.ok(different<=a.width*a.height*0.0003 && peak<=12,'Base view changed for developer at '+width)
     const links=page.getByRole('navigation',{name:label('Destinations','Destinos')}).getByRole('link')
     assert.equal(await links.count(),3)
+    // Fieldwork alone qualifies as development even on Explore. Map review
+    // also qualifies for the reviewer badge, independently of guide access.
+    const fieldOnly={...developer,actions:developer.actions.filter(a=>a!=='rockdev.osm.review')}
+    access=fieldOnly
+    await open(selected)
+    await edit.waitFor()
+    await assertRole('developer')
+    assert.equal(await links.count(),4)
     access=developer
     await open(selected)
     assert.equal(await toggle.count(),0)
     assert.equal(await links.count(),5)
     await edit.waitFor()
-    await assertRole('climber')
+    await assertRole('reviewer')
     await check()
     assert.equal(new URL(page.url()).searchParams.get('selected'),route.id)
     assert.equal(new URL(page.url()).searchParams.get('q'),'Silver')
@@ -390,18 +399,18 @@ try {
     await links.nth(2).click()
     await action(label('Manage storage','Gerir armazenamento')).waitFor()
     await check()
-    await assertRole('climber')
+    await assertRole('reviewer')
     await links.nth(3).click()
     await action(label('Overview','Resumo')).waitFor()
-    await assertRole('developer')
+    await assertRole('reviewer','developer')
     await check()
     await links.nth(4).click()
     await action(label('Map contributions','Contribuições para o mapa')).waitFor()
-    await assertRole('reviewer')
+    await assertRole('reviewer','reviewer')
     await check()
     await links.first().click()
     await edit.waitFor()
-    await assertRole('climber')
+    await assertRole('reviewer')
     await ascent.waitFor()
     await check()
     // A visible canvas can still be the MapLibre fallback inside a
@@ -466,7 +475,7 @@ try {
       await action('Field projects').click()
       await page.getByText('Survey · Blocked',{exact:true}).waitFor()
       await open('?page=osm')
-      await assertRole('reviewer')
+      await assertRole('reviewer','reviewer')
       await action('Propose path').click()
       await page.getByText('Ridge',{exact:true}).click()
       await action('Create proposal').click()
@@ -527,27 +536,33 @@ try {
       await page.getByLabel('Reviewer note').fill('Check the guide')
       await action('Save correction').click()
       await page.getByText('Saved · Revision 1').waitFor()
-      access={...reviewer,ingest:{...reviewer.ingest,review:false}}
+      access={...fieldOnly,ingest:{...reviewer.ingest,review:false}}
       await open('?page=ingest&stage=drafts&item=source')
       await page.getByText('Private reading',{exact:true}).first().waitFor()
       assert.equal(await action('Save correction').count(),0)
+      await assertRole('developer','reviewer')
       access=reviewer
     }
     await open('?page=review')
     await action('Private reading').waitFor()
-    await assertRole('reviewer')
+    await assertRole('reviewer','reviewer')
     await action('Private reading').click()
     assert.equal(new URL(page.url()).searchParams.get('item'),'source')
     await open('?page=ingest')
     await page.getByText('Private reading',{exact:true}).waitFor()
-    await assertRole('reviewer')
+    await assertRole('reviewer','reviewer')
     if(process.env.SHOTS&&illustrate)await page.screenshot({path:join(process.env.SHOTS,'review-'+width+'.png')})
     await check()
-    access=developer
+    access=fieldOnly
     await page.evaluate(()=>window.dispatchEvent(new Event('rockdb:reauthorize')))
     await page.getByText('Private reading',{exact:true}).waitFor({state:'detached'})
     assert.equal(new URL(page.url()).searchParams.has('page'),false)
-    assert.equal(await page.locator('[data-workspace-role=reviewer]').count(),0)
+    await assertRole('developer')
+    access=viewer
+    await page.evaluate(()=>window.dispatchEvent(new Event('rockdb:reauthorize')))
+    await page.locator('[data-account-role=climber]').waitFor()
+    await assertRole('climber')
+    assert.equal(await links.count(),3)
     calls.length=0
     await context.close()
     console.log('Passed',width,locale,theme)

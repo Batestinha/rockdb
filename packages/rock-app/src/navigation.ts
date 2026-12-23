@@ -15,10 +15,21 @@ export function isSpecialist(page: Page) {
   return specialist.includes(page)
 }
 
+export function canReviewMaps(access: Access) {
+  return access.development && access.actions.some(a=>['rockdev.osm.review','rockdev.osm.publish'].includes(a))
+}
+
+// The badge follows effective grants even on a shared page. Reading source
+// material alone does not grant review rights. Never authorize from this label.
+export function accountRole(access: Access) {
+  if (!access.development) return 'climber'
+  return access.ingest?.review || canReviewMaps(access) ? 'reviewer' : 'developer'
+}
+
 export function allowed(page: Page, access: Access) {
   if (!isSpecialist(page)) return true
   if (!access.development) return false
-  if (page === 'review') return !!access.ingest?.view || access.actions.some(a=>['rockdev.osm.review','rockdev.osm.publish'].includes(a))
+  if (page === 'review') return !!access.ingest?.view || canReviewMaps(access)
   if (page === 'ingest') return access.ingest?.view === true
   if (page === 'admin') return access.actions.includes('rockdev.admin')
   if (page === 'draw') return access.actions.includes('rockdev.topo.draw')

@@ -166,6 +166,7 @@ try{
   await page.reload()
   await button('Remove').first().waitFor()
   assert.equal(await page.getByRole('link',{name:'Fieldwork'}).count(),field?1:0)
+  assert.equal(await page.locator('[data-account-role]').getAttribute('data-account-role'),field?'developer':'climber')
   const statuses=await page.evaluate(async paths=>Promise.all(paths.map(async path=>{
     const result=await fetch(path)
     return [result.status,(await result.arrayBuffer()).byteLength]

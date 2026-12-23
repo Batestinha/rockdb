@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { allowed, canEditOffline, primary, resolveRoute, routeTo, workspace } from './navigation.ts'
+import { accountRole, allowed, canEditOffline, primary, resolveRoute, routeTo, workspace } from './navigation.ts'
 import type { Access, Page } from './contract'
 
 const climber: Access = {
@@ -118,5 +118,18 @@ test('obsolete boulder filter cannot override a grant or persist into a shared l
     const route=resolveRoute('?within=coast&hideEmptyBoulders='+old,access)
     assert.equal(route.params.has('hideEmptyBoulders'),false)
     assert.equal(route.params.get('within'),'coast')
+  }
+})
+
+test('account badges distinguish view access from review authority and follow revocation',()=>{
+  assert.equal(accountRole(climber),'climber')
+  assert.equal(accountRole(developer),'developer')
+  assert.equal(accountRole(editor),'developer')
+  assert.equal(accountRole({...editor,ingest:{...editor.ingest!,review:true}}),'reviewer')
+  for(const action of ['rockdev.osm.review','rockdev.osm.publish']){
+    const maps={...developer,actions:[action]}
+    assert.equal(accountRole(maps),'reviewer')
+    assert.equal(allowed('ingest',maps),false)
+    assert.equal(accountRole({...maps,development:false}),'climber')
   }
 })

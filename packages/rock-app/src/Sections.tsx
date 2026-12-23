@@ -3,7 +3,7 @@ import type {Page as EvidencePage,Stage} from '../reader/contracts'
 import {AdwaitaNavigation, AdwaitaPreferencesGroup, Button, type WorkspaceDestination} from '@topomare/ui'
 import {Map, NotebookPen, ShieldCheck, FolderSearch, Files, Layers, History} from 'lucide-react'
 import type {Context,Page} from './contract'
-import {routeTo,workspace} from './navigation'
+import {canReviewMaps,routeTo,workspace} from './navigation'
 
 type Link = [Page,string,string,Record<string,string|null>?]
 export function Sections(ctx:Context){
@@ -58,7 +58,7 @@ export function Review(ctx:Context){
     : [['drafts','Check extracted climbs','Verificar escaladas extraídas',NotebookPen],
        ['reconciliation','Compare readings','Comparar leituras',FolderSearch],
        ['publication','Publication decisions','Decisões de publicação',ShieldCheck]] as const
-  const maps=access.actions.some(a=>['rockdev.osm.review','rockdev.osm.publish'].includes(a))
+  const maps=canReviewMaps(access)
   return <div className="rock-page">
     {access.ingest?.view && <AdwaitaPreferencesGroup title={t('Guide sources','Fontes dos guias')}>
       {sources.map(([stage,en,pt,Icon])=><div key={stage} className="rock-row"><Button variant="text" icon={<Icon/>}
