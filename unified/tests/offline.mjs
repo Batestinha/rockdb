@@ -34,7 +34,7 @@ const api={
 }
 const second={...item,id:'route-two',name:'Granite Corner'}
 const edition={id:'edition',state:'QUEUED',createdAt:'2026-03-04',progress:0,error:null,manifest:null}
-let created=false,guideRequests=0
+let created=false,guideRequests=0,manifests=0
 let tile, saves=0
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://127.0.0.1').pathname
@@ -58,6 +58,7 @@ const server=createServer(async(req,res)=>{
     if(updates.length===1){res.statusCode=409;return reply({error:'conflict'})}
     return reply({record:{...item,revision:2}})
   }
+  if(path==='/api/v1/explorer/offline-manifest')manifests++
   if(api[path])return reply(api[path])
   if(path.endsWith('/devices/enroll')){
     let body=''
@@ -113,6 +114,7 @@ try{
   await button('Unsave Silver Fern').waitFor()
   await context.setOffline(false)
   await page.getByRole('link',{name:'Fieldwork'}).waitFor()
+  assert.equal(manifests,0,'A recent visit does not request a full area export')
   console.log('Passed automatic retention and offline library without manual download')
   if(field){
     await page.goto(origin+'/?page=surveys')

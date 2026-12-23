@@ -22,3 +22,12 @@ test('ancestor extents do not inflate coverage and excessive selections fail bef
   assert.throws(()=>coverage([country],{sources:[source]}),/smaller area/)
   assert.doesNotThrow(()=>coverage([{...item,parentId:country.id},country],{sources:[source]}))
 })
+
+test('recent views retain the opening zoom and at most four local tile grids',()=>{
+  const large={id:'area',extent:{coordinates:[[-120,25],[45,60]]}}
+  const plan=coverage([large],{sources:[source]},true)
+  const levels=new Set([...plan.urls].map(url=>url.split('/').at(-3)))
+  assert.equal(levels.size,4)
+  assert.ok(levels.has('14'))
+  assert.ok(plan.urls.size<=36)
+})

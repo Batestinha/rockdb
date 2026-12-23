@@ -1,3 +1,5 @@
+import {photos} from '../explorer/album'
+import type {Item} from '../explorer/records'
 import {deviceAccount,deviceVault,readValue,writeValue} from './device'
 type SavedPack=BasePack & {place?:string;automatic?:boolean;editing?:boolean}
 import {closeField,openField,saveField} from './field'
@@ -39,7 +41,7 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
       const part=JSON.parse(new TextDecoder().decode(bytes)) as Snapshot
       if(!Array.isArray(part.items))continue
       valid.push(pack)
-      if(!data||pack.id===packId)data=part
+      if(!data||pack.id===packId||(!(data.maps as Maps)?.sources?.length&&(part.maps as Maps)?.sources?.length))data=part
       for(const row of part.items)if(!rows.has(row.id))rows.set(row.id,row)
     }catch{continue}
   }
@@ -92,12 +94,15 @@ export async function needsPin(userId:string){
   return !!device&&deviceNeedsPin(device)
 }
 
-async function download(url:string,signal:AbortSignal){
+async function download(url:string,signal:AbortSignal,remaining:number){
   const res=await send(url,{signal})
   const media=url.startsWith('/api/v1/explorer/media/')
   const type=res.headers.get('content-type')??'application/octet-stream'
   if((res.status!==200 && (media||res.status!==204))||type.includes('text/html')||
-      Number(res.headers.get('content-length'))>32*1024*1024)throw Error('Cannot save asset')
+      Number(res.headers.get('content-length'))>Math.min(remaining,32*1024*1024)){
+    await res.body?.cancel()
+    throw Error('Cannot save asset')
+  }
   const bytes=new Uint8Array(await res.arrayBuffer())
   if(bytes.length>32*1024*1024 || (media && await digest(bytes)!==url.split('/').pop()))throw Error('Invalid asset')
   const header=new TextEncoder().encode(JSON.stringify({type,status:res.status}))
@@ -107,14 +112,15 @@ async function download(url:string,signal:AbortSignal){
   return data
 }
 
-export async function savePack(userId:string,selected:string,name:string,pin?:string,fieldEditing=false,automatic=false){
+export async function savePack(userId:string,selected:string,name:string,pin?:string,fieldEditing=false,visit?:Row){
+  const automatic=!!visit
   return navigator.locks.request('rockdb-pack:'+userId,async()=>{
     checkUser(userId)
     if(!selected||!name.trim()||local)throw Error('Select an area')
     const previous=(await listPacks(userId)).filter(p=>p.place===selected)
     if(automatic&&previous.some(p=>!p.automatic||Date.now()-Date.parse(p.savedAt)<86400000))return
     const vault=await deviceVault(userId,pin)
-    await buildPack(userId,selected,name,fieldEditing,automatic,vault)
+    await buildPack(userId,selected,name,fieldEditing,visit,vault)
     for(const old of previous)if(old.automatic||!old.editing||fieldEditing)await removePack(userId,old.id)
     const recent=(await listPacks(userId)).filter(p=>p.automatic).sort((a,b)=>b.savedAt.localeCompare(a.savedAt))
     let used=0
@@ -123,38 +129,71 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
   })
 }
 
-async function buildPack(userId:string,selected:string,name:string,fieldEditing:boolean,automatic:boolean,vault:NonNullable<ReturnType<typeof currentVault>>){
+function visitPlan(row:Row,maps:Maps){
+  const item=row as unknown as Item
+  // Only keep the same publishable slides and order shown by Explore.
+  const gallery=photos({...item,media:item.media??[],details:item.details??{}})
+    .filter(slide=>slide.kind==='PHOTO'||slide.kind==='TOPO')
+    .slice(0,6).map(slide=>'/api/v1/explorer/media/'+slide.sha256)
+  const urls=new Set<string>()
+  if(gallery[0])urls.add(gallery[0])
+  let localMaps:Maps={sources:[]}
+  try{
+    const plan=coverage([{id:row.id,...(row.geometry?{geometry:row.geometry}:{extent:item.extent??undefined})}],maps,true)
+    localMaps=plan.maps
+    for(const url of plan.urls)urls.add(url)
+  }catch{/* An unlocated record can still have photos. */}
+  for(const url of gallery)urls.add(url)
+  return {urls,maps:localMaps}
+}
+
+async function buildPack(userId:string,selected:string,name:string,fieldEditing:boolean,visit:Row|undefined,vault:NonNullable<ReturnType<typeof currentVault>>){
   await checkDevice(vault)
+  const automatic=!!visit
   const [detail,data,maps]=await Promise.all([
-    network<Row>('/v1/explorer/detail?'+new URLSearchParams({id:selected})),
-    network<Snapshot>('/v1/explorer/offline-manifest?'+new URLSearchParams({within:selected})),
+    visit??network<Row>('/v1/explorer/detail?'+new URLSearchParams({id:selected})),
+    visit?{items:[],revision:String((visit as {revision?:unknown}).revision??'local')}:
+      network<Snapshot>('/v1/explorer/offline-manifest?'+new URLSearchParams({within:selected})),
     network<Maps>('/v2/explorer/maps')
   ])
   if(!Array.isArray(data.items)||detail.id!==selected)throw Error('Invalid area')
   const id=crypto.randomUUID(), savedAt=new Date().toISOString()
   const items=[detail,...data.items.filter(row=>row.id!==selected)]
-  const plan=coverage(items,maps)
-  if(automatic&&plan.urls.size>240)throw Error('Pin this area to download it')
+  const plan=visit?visitPlan(visit,maps):coverage(items,maps)
   const bytes=new TextEncoder().encode(JSON.stringify({items,revision:data.revision,maps:plan.maps,savedAt}))
   const verify=()=>{
     if(currentVault()!==vault||user?.id!==userId)throw Error('Device locked')
   }
   const prefix=userId+':'+vault.device.id+':'
   const timeout=AbortSignal.timeout(300000)
-  let size=bytes.length
+  const budget=(automatic?32:256)*1024*1024
+  let size=bytes.length,stored=0
+  if(size>budget)throw Error('Choose a smaller area')
   try{
     if(fieldEditing)await saveField(vault,id,selected)
     for(const url of plan.urls){
       verify()
-      const data=await download(url,timeout)
-      if((size+=data.length)>(automatic?32:256)*1024*1024)throw Error('Choose a smaller area')
+      if(automatic&&(timeout.aborted||budget-size<1024||!navigator.onLine))break
+      let asset:Uint8Array
+      try{
+        asset=await download(url,timeout,budget-size)
+        if(size+asset.length>budget)throw Error('Choose a smaller area')
+      }catch(error){
+        // Keep the usable parts of a recent visit. Explicit downloads
+        // still guarantee all requested assets or preserve the old copy.
+        if(automatic)continue
+        throw error
+      }
       verify()
-      await vaultPut(vault,'asset:'+id+':'+url,data)
+      await vaultPut(vault,'asset:'+id+':'+url,asset)
+      size+=asset.length
+      stored++
     }
+    if(automatic&&plan.urls.size&&!stored)throw Error('No assets available')
     await checkDevice(vault)
     verify()
     await vaultPut(vault,'snapshot:'+id,bytes)
-    const total=items.length+plan.urls.size
+    const total=items.length+stored
     const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing}
     await saveRecord('pack:'+id,pack)
   }catch(e){
@@ -206,5 +245,5 @@ export async function prepareVisit(owner:string,id:string){
   const vault=await deviceVault(owner)
   const row=(await readValue<Row[]>(vault,'recent:v1'))?.find(r=>r.id===id)
   if(!row||!['BOULDER','CLIFF','SECTOR','ROUTE','PROBLEM'].includes(row.kind))return
-  await savePack(owner,id,row.name,undefined,false,true)
+  await savePack(owner,id,row.name,undefined,false,row)
 }
