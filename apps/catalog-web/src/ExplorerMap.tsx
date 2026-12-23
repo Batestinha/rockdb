@@ -23,7 +23,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {StyleSpecification} from 'maplibre-gl';
 import type {GeographyProfile,ExplorerParking,ExplorerTrail,ExplorerOverlay,NavigationDataset,ExplorerItemV1} from '@topomare/rockdb-contracts';
-import {lifecycleLegendStages,explorerLegendContent,OfficialRouteSwatch,RockTypeTree,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,NavigationView,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
+import {explorerLegendContent,OfficialRouteSwatch,RockTypeTree,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,NavigationView,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
 import {mapMarkerImageId,lifecyclePresentation,placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry';
 import type {MapSource as PresentationSource,PlaceLifecycle,PoiCategory} from '@topomare/rockexplorer/map/presentation-types';
@@ -59,7 +59,7 @@ export function readAppearance():MapAppearance{
     }
     const overlays=z.record(z.object({visible:z.boolean(),opacity:z.number().min(0).max(1),categories:z.array(z.string().max(100)).max(100).optional()}).strip()).refine(o=>Object.keys(o).length<=200).safeParse(value.overlays);if(overlays.success)result.overlays=overlays.data;
     const rockTypes=z.array(z.string().max(100)).max(96).safeParse(value.rockTypes);if(rockTypes.success)result.rockTypes=rockTypes.data;
-    for(const key of ['geologyRockTypes','icnfDatasets','hiddenKinds','hiddenStages'] as const){const list=z.array(z.string().max(100)).max(96).safeParse(value[key]);if(list.success)result[key]=list.data;}
+    for(const key of ['geologyRockTypes','icnfDatasets','hiddenKinds'] as const){const list=z.array(z.string().max(100)).max(96).safeParse(value[key]);if(list.success)result[key]=list.data;}
     if(Array.isArray(value.poiCategories))result.poiCategories=defaultAppearance.poiCategories!.filter(c=>(value.poiCategories as unknown[]).includes(c));
   }catch{/* Use defaults when the browser preference is unavailable or corrupt. */}
   return result;
@@ -69,7 +69,6 @@ export function selectedMapSources(manifest:MapManifest,a:MapAppearance){return 
   s.role==='LIDAR_DEM'&&a.basemap==='TOPOGRAPHIC'&&s.terrainPurpose!=='ANALYSIS'&&s.resolutionClass!=='DETAIL'||s.role==='LIDAR_CONTOURS'&&a.basemap==='TOPOGRAPHIC'||
   s.role==='IMAGERY_BASEMAP'&&a.imagery||s.role==='GEOLOGY_OVERLAY'&&a.geology||s.role==='THEMATIC_OVERLAY'&&a.overlays?.[s.id]?.visible); }
 const EMPTY_KINDS:readonly string[]=[];
-const developmentStages=lifecycleLegendStages.map(stage=>stage.key);
 export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true,
   administrative?:ReadonlyMap<string,AdministrativeAssignment>):GeoJSON.FeatureCollection{
   // Far zooms collapse into regions, then countries (Rockexplorer marker-collapse step 5).
@@ -147,7 +146,7 @@ export function ExplorerMap({toolbarExtension,layerExtension,augmentStyle,relief
   const highlightHit=useCallback((hit:MapHit|undefined)=>{setHighlight(hit?.geometry);setHighlightKind(hit?.kind==='PLACE'?hit.objectType:undefined);},[]);
   const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'||(hit.kind==='PARKING'||hit.kind==='APPROACH')&&accessRecords.some(item=>item.id===hit.id)){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlightKind(undefined);setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
   const patch=(p:Partial<MapAppearance>)=>onAppearance({...appearance,...p});
-  const placeKinds=(['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'] as const),hiddenKinds=appearance.hiddenKinds??EMPTY_KINDS,hiddenStages=appearance.hiddenStages??EMPTY_KINDS;
+  const placeKinds=(['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'] as const),hiddenKinds=appearance.hiddenKinds??EMPTY_KINDS;
   const assessments=selected?explorerSourceAssessments(selected):[];
   const placement=selected&&fieldVerification({verification:explorerItemVerification(selected)},'climb','rockId');
   const namedCliff=placement&&(selected!.path??selected!.view?.ancestors)?.find(part=>part.id===selected!.parentId&&part.kind==='CLIFF');
@@ -160,8 +159,6 @@ export function ExplorerMap({toolbarExtension,layerExtension,augmentStyle,relief
         kindToggle:kind=>({checked:!hiddenKinds.includes(kind),onChange:on=>patch({hiddenKinds:on?hiddenKinds.filter(value=>value!==kind):[...hiddenKinds,kind]})}),containerColors,
         parking:{checked:appearance.parking!==false,onChange:parking=>patch({parking})},approaches:{checked:appearance.access,onChange:access=>patch({access})},
         footer:<ContainerLegendHelp/>},
-      lifecycle:{toggle:{checked:developmentStages.some(stage=>!hiddenStages.includes(stage)),onChange:on=>patch({hiddenStages:on?[]:[...developmentStages]})},
-        stageToggle:stage=>({checked:!hiddenStages.includes(stage),onChange:on=>patch({hiddenStages:on?hiddenStages.filter(value=>value!==stage):[...hiddenStages,stage]})})},
       approaches:appearance.access,osmTrails:appearance.trails,rockdevTrails:appearance.rockdevTrails!==false,roads:appearance.roads,viaFerratas:appearance.viaFerratas??appearance.trails,officialRoutes:appearance.officialRoutes!==false,outdoor:sources.some(s=>s.outdoorContract),pois:appearance.pois,rasters:[]})}/>}
     layers={<MapLayers controls={{extensions:layerExtension,open:layersOpen,onOpenChange:open=>{setLayersOpen(open);if(open){setLegendOpen(false);route.giveWay();}},
       view:<Segmented block aria-label={t('Basemap')} value={appearance.basemap} onChange={basemap=>patch({basemap:basemap as MapAppearance['basemap']})} options={[{value:'TOPOGRAPHIC',label:t('Topographic')},{value:'PLAIN',label:t('Plain')}]} />,

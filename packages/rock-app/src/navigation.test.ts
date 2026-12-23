@@ -112,3 +112,11 @@ test('offline editing requires contributor access and the effective curation gra
   assert.equal(canEditOffline({ ...route, access: { ...grant, development: false } }), false)
   assert.equal(canEditOffline({ ...route, access: { ...editor, actions: ['rockdev.admin'] } }), false)
 })
+
+test('obsolete boulder filter cannot override a grant or persist into a shared link',()=>{
+  for(const access of [climber,developer,editor])for(const old of ['true','false']){
+    const route=resolveRoute('?within=coast&hideEmptyBoulders='+old,access)
+    assert.equal(route.params.has('hideEmptyBoulders'),false)
+    assert.equal(route.params.get('within'),'coast')
+  }
+})

@@ -191,7 +191,7 @@ async function zoomContinuity(page,open,action,toggle,development) {
   const shape=[[-9.05,37.95],[-8.28,37.95],[-8.28,38.3],[-9.05,38.3],[-9.05,37.95]]
   const sector={...route,kind:'SECTOR',id:'sector',name:'Ridge',parentId:null,path:[],details:{},
     extent:{type:'Polygon',coordinates:[shape]}}
-  const boulder={...route,kind:'BOULDER',id:'rock',name:'Stone',parentId:'sector',path:[],details:{}}
+  const boulder={...route,kind:'BOULDER',lifecycle:'DEVELOPMENT_STARTED',hasProblems:true,id:'rock',name:'Stone',parentId:'sector',path:[],details:{}}
   const fixture={...pageData,items:[sector,boulder],total:2}
   const api=url=>url.pathname==='/api/v1/explorer/map'
   let hold=false
@@ -225,11 +225,22 @@ async function zoomContinuity(page,open,action,toggle,development) {
     assert.fail('Map did not render the expected zoom result')
   }
   try{
-    await open('')
+    await page.evaluate(()=>localStorage.setItem('rockdb-map-presentation-v1',JSON.stringify({hiddenStages:['DEVELOPMENT_STARTED']})))
+    const request=page.waitForRequest(r=>api(new URL(r.url())))
+    await open('?hideEmptyBoulders='+development)
+    const query=new URL((await request).url()).searchParams
+    assert.equal(query.get('hideEmptyBoulders'),String(!development))
+    assert.ok(query.has('bounds'))
     assert.equal(await toggle.count(),0)
     assert.equal(await action('Add place').count(),development?1:0)
     await action('Fit results').waitFor()
     const before=await settle(visible)
+    await action('Map legend').click()
+    const stages=page.locator('[data-legend-section=lifecycle]')
+    await stages.getByText('Early',{exact:true}).waitFor()
+    await stages.getByText('Advanced',{exact:true}).waitFor()
+    assert.equal(await stages.getByRole('switch').count(),0)
+    await action('Map legend').click()
     hold=true
     const next=page.waitForRequest(r=>api(new URL(r.url())),{timeout:8000})
     await action('Zoom in').click()
@@ -246,6 +257,44 @@ async function zoomContinuity(page,open,action,toggle,development) {
   }finally{
     gate.resolve()
     await page.unroute(api)
+  }
+}
+
+async function visibilityCheck(page,open,action) {
+  const boulder={...route,kind:'BOULDER',parentId:'coast',details:{},path:[]}
+  const named={...boulder,id:'forno',name:'Forno das Feiticeiras',lifecycle:'DEVELOPMENT_STARTED',hasProblems:true}
+  const empty={...boulder,id:'seagle',name:'Parede do Seagle',lifecycle:'DEVELOPMENT_ADVANCED',hasProblems:false}
+  const sector={...route,id:'coast',parentId:null,kind:'SECTOR',name:'Coast',path:[],details:{},
+    view:{children:[named,empty].map(({id,kind,name})=>({id,kind,name})),access:[],ancestors:[],counts:{problems:1,routes:0,climbs:1},credits:[]}}
+  const api=url=>url.pathname==='/api/v1/explorer/items'||url.pathname==='/api/v1/explorer/detail'
+  await page.route(api,r=>{
+    const u=new URL(r.request().url()),id=u.searchParams.get('id')
+    if(id)return r.fulfill({json:id===sector.id?sector:empty})
+    const items=u.searchParams.get('hideEmptyBoulders')==='true'?[named]:[named,empty]
+    return r.fulfill({json:{...pageData,items,total:items.length}})
+  })
+  try{
+    for(const grant of [developer,reviewer,viewer]){
+      access=grant
+      await open('?view=list&kind=BOULDER&hideEmptyBoulders='+grant.development)
+      const list=page.locator('.rx-results')
+      await list.getByText(named.name,{exact:true}).waitFor()
+      assert.equal(await list.getByText(empty.name,{exact:true}).count(),Number(grant.development))
+      await open('?view=list&selected=coast')
+      const detail=page.locator('.rx-detail')
+      await detail.getByText(named.name,{exact:true}).waitFor()
+      assert.equal(await detail.getByText(empty.name,{exact:true}).count(),Number(grant.development))
+    }
+    await open('?view=list&selected=seagle&development=1&hideEmptyBoulders=false')
+    await page.getByText('No problems recorded yet',{exact:true}).waitFor()
+    await action('Filters').click()
+    await page.locator('#rx-filters').waitFor()
+    assert.equal(await page.getByText('Hide boulders without problems').count(),0)
+    await action('Cancel').click()
+    console.log('Passed grant-based boulder list, sector, old links and removed filter')
+  }finally{
+    await page.unroute(api)
+    access=developer
   }
 }
 
@@ -387,6 +436,7 @@ try {
     }
     await check()
     if(width===1440&&illustrate){
+      await visibilityCheck(page,open,action)
       await galleryCheck(page,open,action)
       await open(selected+'&page=edit')
       const name=page.getByRole('textbox',{name:'Name',exact:true})

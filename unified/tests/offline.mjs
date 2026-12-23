@@ -27,7 +27,10 @@ const item={id:'route-one',name:'Silver Fern',kind:'ROUTE',revision:1,details:{}
   geometry:{type:'Point',coordinates:[-9,38]},description:'A test route',media:[{id:'one',kind:'PHOTO',status:'READY',sha256}]}
 const api={
   '/platform-api/v1/rockdb/capabilities':{user,development:true,actions:field?['rockdev.curate']:[],ingest:null},
-  '/api/v1/explorer/detail':item,'/api/v1/explorer/offline-manifest':{items:[item],revision:'1'},
+  '/api/v1/explorer/detail':item,'/api/v1/explorer/offline-manifest':{items:[item,
+    {...item,id:'outao',name:'Outão',kind:'BOULDER',lifecycle:'DEVELOPMENT_STARTED',hasProblems:true},
+    {...item,id:'empty',name:'Empty rock',kind:'BOULDER',lifecycle:'DEVELOPMENT_ADVANCED',hasProblems:false}
+  ],revision:'1'},
   '/api/v1/explorer/items':{items:[item],offset:0,limit:30,total:1,unlocated:0,revision:'1'},
   '/api/v1/logbook/entries':{entries:[]},
   '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Map',revision:'1',kind:'vector',minzoom:1,maxzoom:2,offlineAllowed:true,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}]}
@@ -169,6 +172,11 @@ try{
   })),[tile,'/api/v1/explorer/media/'+sha256,'/api/v1/explorer/media/'+'0'.repeat(64)])
   assert.deepEqual(statuses.slice(0,2),[[204,0],[200,image.length]])
   assert.equal(statuses[2][0],404)
+  await page.goto(origin+'/?view=list&kind=BOULDER&hideEmptyBoulders='+field)
+  const list=page.locator('.rx-results')
+  await list.getByText('Outão',{exact:true}).waitFor()
+  assert.equal(await list.getByText('Empty rock',{exact:true}).count(),Number(field))
+  console.log('Passed offline boulder visibility with field access',field)
   if(field){
     await page.goto(origin+'/?page=work')
     await page.getByText('Granite Corner',{exact:true}).waitFor()

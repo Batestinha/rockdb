@@ -1,3 +1,4 @@
+import {browsePath} from '../explorer/visibility'
 import {autoEnabled,prepareVisit} from './offline'
 import { useDeviceList } from './device'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -124,7 +125,7 @@ function RecordPicker({ ctx, kinds, choose }: { ctx: Context; kinds: string[]; c
     return () => clearTimeout(timer)
   }, [query])
   const { data, status } = useData<{ items: RecordItem[] }>(ctx,
-    term ? '/v1/explorer/items?limit=100&q=' + encode(term) : null)
+    term ? browsePath('items',new URLSearchParams({limit:'100',q:term}),ctx.access) : null)
   const matches = data?.items.filter(item => kinds.includes(item.kind)).slice(0, 12)
   const label = kinds.includes('PROBLEM') && kinds.includes('REGION') ? t('Find a place or climb','Procurar local ou escalada') : kinds === climbs ? t('Find a climb', 'Procurar uma via ou bloco') : t('Find a place', 'Procurar um local')
   return <div className="rock-stack">
