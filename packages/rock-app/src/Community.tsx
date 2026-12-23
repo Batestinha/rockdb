@@ -1,3 +1,5 @@
+import {autoEnabled,prepareVisit} from './offline'
+import { useDeviceList } from './device'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AdwaitaPreferencesGroup, AdwaitaStatusPage, Button, Checkbox, ComboBox, Input, SearchField,
@@ -124,7 +126,7 @@ function RecordPicker({ ctx, kinds, choose }: { ctx: Context; kinds: string[]; c
   const { data, status } = useData<{ items: RecordItem[] }>(ctx,
     term ? '/v1/explorer/items?limit=100&q=' + encode(term) : null)
   const matches = data?.items.filter(item => kinds.includes(item.kind)).slice(0, 12)
-  const label = kinds === climbs ? t('Find a climb', 'Procurar uma via ou bloco') : t('Find a place', 'Procurar um local')
+  const label = kinds.includes('PROBLEM') && kinds.includes('REGION') ? t('Find a place or climb','Procurar local ou escalada') : kinds === climbs ? t('Find a climb', 'Procurar uma via ou bloco') : t('Find a place', 'Procurar um local')
   return <div className="rock-stack">
     <SearchField type="search" aria-label={label} placeholder={label} maxLength={240}
       value={query} onChange={event => setQuery(event.target.value)} />
@@ -176,6 +178,7 @@ function QueuePanel({ ctx, refresh }: { ctx: Context; refresh: () => void }) {
   const { access, t } = ctx
   const action = useAction(t)
   const queue = getQueue(access.user.id)
+  useEffect(()=>queue.subscribe(refresh),[queue,refresh])
   const pending = queue.list()
   if (!pending.length) return null
   return <AdwaitaPreferencesGroup title={t('Waiting to sync', 'Por sincronizar')}>
@@ -272,6 +275,130 @@ function Videos({ ctx, entry, refresh }: { ctx: Context; entry: Entry; refresh: 
   </details>
 }
 
+type Bookmark = {id:string;name:string;kind:string}
+type CommunityProps=Context & {bookmark?:string;onSaved:()=>void}
+function Saved(ctx:CommunityProps){
+  const {t,access,navigate,params}=ctx
+  const owner=access.user.id
+  const {items,error,update,retry}=useDeviceList<Bookmark>(owner,'bookmarks:v1')
+  const selected=params.get('selected')
+  const current=useData<RecordItem>(ctx,selected?detail(selected):null)
+  const [picked,pick]=useState<string>()
+  const record=useData<RecordItem>(ctx,picked?detail(picked):null)
+  const action=useAction(t)
+  const [packs,show]=useState<Awaited<ReturnType<typeof listPacks>>>([])
+  useEffect(()=>{
+    const refresh=()=>{void listPacks(owner).then(show).catch(()=>{})}
+    refresh()
+    window.addEventListener('rockdb:packs',refresh)
+    return ()=>window.removeEventListener('rockdb:packs',refresh)
+  },[owner])
+  const add=useCallback(async(item:RecordItem)=>{
+    const ok=await update(list=>list.some(row=>row.id===item.id)?list:
+      [{id:item.id,name:item.name,kind:item.kind},...list])
+    if(ok&&!offlineUser())void prepareVisit(owner,item.id).catch(()=>{})
+  },[update,owner])
+  const handled=useRef(false)
+  useEffect(()=>{
+    if(!handled.current&&ctx.bookmark&&current.data?.id===ctx.bookmark){
+      handled.current=true
+      ctx.onSaved()
+      void add(current.data)
+    }
+  },[current.data,ctx.bookmark,ctx.onSaved,add])
+  useEffect(()=>{
+    if(record.data&&picked===record.data.id){pick(undefined);void add(record.data)}
+  },[record.data,picked,add])
+  return <>
+    <AdwaitaPreferencesGroup title={t('Save a place or climb','Guardar um local ou escalada')}>
+      <div className="rock-form">
+        {error&&<div role="alert">{t('Unlock device storage or try again.','Desbloqueie o armazenamento ou tente novamente.')} <Button onClick={retry}>{t('Retry','Tentar novamente')}</Button></div>}
+        {selected&&current.data&&!items?.some(item=>item.id===selected)&&<Button icon={<Plus/>} onClick={()=>void add(current.data!)}>{current.data.name}</Button>}
+        <RecordPicker ctx={ctx} kinds={[...places,...climbs,'CLIMBING_FACILITY']} choose={pick}/>
+        {current.status}
+        {record.status}
+        {action.feedback}
+      </div>
+    </AdwaitaPreferencesGroup>
+    {items&&items.length>0&&<AdwaitaPreferencesGroup title={t('Saved on this device','Guardados neste dispositivo')}>
+      {items.map(item=>{
+        const pinned=packs.some(pack=>pack.place===item.id&&!pack.automatic)
+        return <article className="rock-form" key={item.id}>
+          <div className="rock-actions">
+            <Button variant="text" onClick={()=>navigate('explore',{selected:item.id})}>{item.name}</Button>
+            <Button variant="text" icon={<Trash2/>} aria-label={t('Unsave','Deixar de guardar')+' '+item.name}
+              onClick={()=>void update(list=>list.filter(row=>row.id!==item.id))}/>
+          </div>
+          <div className="rock-actions">
+            <Button icon={<Download/>} busy={action.busy} onClick={()=>{
+              if(pinned||offlineUser())return navigate('offline',{selected:item.id})
+              void action.run(()=>savePack(owner,item.id,item.name))
+            }}>{pinned?t('Kept offline','Disponível sem ligação'):t('Keep offline','Manter sem ligação')}</Button>
+            {places.includes(item.kind)&&<Button onClick={()=>navigate('collections',{selected:item.id})}>
+              {t('Collections','Coleções')}</Button>}
+            {access.development&&<Button onClick={()=>navigate('work',{selected:item.id,section:'overview'})}>{t('Fieldwork','Campo')}</Button>}
+          </div>
+        </article>
+      })}
+    </AdwaitaPreferencesGroup>}
+    <Button onClick={()=>navigate('offline')}>{t('Manage storage','Gerir armazenamento')}</Button>
+  </>
+}
+
+function Summary(ctx:Context){
+  const {t,request,navigate,page}=ctx
+  const [rows,set]=useState<Entry[]>([])
+  const [state,status]=useState<'loading'|'ready'|'partial'|'error'>('loading')
+  const [version,retry]=useState(0)
+  useEffect(()=>{
+    const controller=new AbortController()
+    const {signal}=controller
+    status('loading')
+    async function read(){
+      const entriesById=new Map<string,Entry>()
+      const cursors=new Set<string>()
+      let after:string|undefined
+      do{
+        const data:{entries:Entry[];nextCursor?:string}=await request(entries+'?limit=30'+(after?'&after='+encode(after):''),{signal})
+        if(signal.aborted)return
+        for(const row of data.entries)entriesById.set(row.id,row)
+        after=data.nextCursor
+        if(after&&cursors.has(after))break
+        if(after)cursors.add(after)
+      }while(after&&cursors.size<30)
+      set([...entriesById.values()])
+      status(after?'partial':'ready')
+    }
+    void read().catch(()=>{if(!signal.aborted)status('error')})
+    return ()=>controller.abort()
+  },[request,version])
+  if(state==='loading')return <p role="status">{t('Loading…','A carregar…')}</p>
+  if(state==='error')return <Button onClick={()=>retry(n=>n+1)}>{t('Retry','Tentar novamente')}</Button>
+  const sends=rows.filter(e=>e.kind==='ASCENT'&&e.completion!=='PARTIAL')
+  const done=new Set(sends.map(e=>e.climbId))
+  const projects=new Map<string,Entry>()
+  for(const entry of rows){
+    if(!done.has(entry.climbId)&&!projects.has(entry.climbId)&&(entry.kind==='ATTEMPT'||entry.completion==='PARTIAL'))projects.set(entry.climbId,entry)
+  }
+  return <>
+    {(state==='partial'||offlineUser())&&<small>{t('Based on available entries only.','Só com os registos disponíveis.')}</small>}
+    {page==='projects'?projects.size?<AdwaitaPreferencesGroup title={t('Climbing projects','Projetos de escalada')}>
+      {[...projects.values()].map(e=><div key={e.id} className="rock-row"><div><strong>{e.climbName} {e.climbGrade}</strong>
+        <small> · {localDate(ctx.lang,e.climbedOn)}</small></div>
+        {e.climbListed&&<Button onClick={()=>navigate('explore',{selected:e.climbId})}>{t('Open climb','Abrir escalada')}</Button>}</div>)}
+    </AdwaitaPreferencesGroup>:<AdwaitaStatusPage icon={<BookOpen/>} title={t('No open projects','Sem projetos em curso')}
+      description={t('Attempts and partial climbs appear here until you complete the climb.','As tentativas e escaladas parciais aparecem aqui até concluir a escalada.')}/>:
+    <AdwaitaPreferencesGroup title={t('Climbing statistics','Estatísticas de escalada')}>
+      {[[t('Climbing days','Dias de escalada'),new Set(rows.filter(e=>e.kind!=='BETA_DEMO').map(e=>e.climbedOn)).size],
+        [t('Ascents','Ascensões'),sends.length],[t('Distinct climbs completed','Escaladas distintas concluídas'),done.size],
+        [t('Open projects','Projetos em curso'),projects.size],
+        [t('Flashes','Flashes'),sends.filter(e=>e.style==='FLASH').length],
+        [t('Onsights','À vista'),sends.filter(e=>e.style==='ONSIGHT').length]
+      ].map(([label,count])=><div key={label} className="rock-row"><span>{label}</span><strong>{count}</strong></div>)}
+    </AdwaitaPreferencesGroup>}
+  </>
+}
+
 function Logbook(ctx: Context) {
   const { t, params, navigate, request, lang } = ctx
   const action = useAction(t)
@@ -291,10 +418,11 @@ function Logbook(ctx: Context) {
       : <>
         <div className="rock-actions">{add}<Refresh t={t} onClick={refresh} /></div>
         <AdwaitaPreferencesGroup>
-          {data.entries.map(entry => <article key={entry.id} className="rock-form">
+          {data.entries.map((entry,index) => <article key={entry.id} className="rock-form">
+            {data.entries[index-1]?.climbedOn!==entry.climbedOn&&<h3>{localDate(lang,entry.climbedOn)}</h3>}
             <div className="rock-actions">
               <strong>{entry.climbName} {entry.climbGrade}</strong>
-              <small>{localDate(lang, entry.climbedOn)}</small>
+
             </div>
             {entry.climbPath.length > 0 && <p>{entry.climbPath.join(' › ')}</p>}
             <p>{[labelFor(entry.kind, kindLabels(t)), entry.style && labelFor(entry.style, styleLabels(t)), labelFor(entry.visibility, audiences(t)),
@@ -412,6 +540,7 @@ function LogForm({ ctx, climb, previous }: { ctx: Context; climb: RecordItem; pr
           </div>
         })}
       </details> : null}
+      <details open={!!previous}><summary>{t('Notes, ratings and visibility','Notas, avaliações e visibilidade')} · {labelFor(visibility,audiences(t))}</summary>
       {vote && <div className="rock-grid">
         <Field label={t('Suggested grade', 'Grau sugerido')}>
           <Input name="suggestedGrade" maxLength={20} defaultValue={previous?.suggestedGrade ?? ''}
@@ -435,6 +564,7 @@ function LogForm({ ctx, climb, previous }: { ctx: Context; climb: RecordItem; pr
       {visibility === 'PRIVATE' && vote && <Checkbox checked={countPrivateVote} onChange={event => setCountPrivateVote(event.target.checked)}>
         {t('Include my anonymous grade vote', 'Incluir o meu voto anónimo no grau')}
       </Checkbox>}
+      </details>
       {action.feedback}
       <div className="rock-actions">
         <Button onClick={ctx.back}>{t('Cancel', 'Cancelar')}</Button>
@@ -550,6 +680,39 @@ function CollectionForm({ ctx, record, done }: {
   </AdwaitaPreferencesGroup>
 }
 
+function CollectionPlaces({ctx,record}:{ctx:Context;record:Collection}){
+  const {t,navigate,access,request}=ctx
+  const [open,show]=useState(false)
+  const [count,more]=useState(10)
+  const [progress,set]=useState(0)
+  const action=useAction(t)
+  const ids=record.definition.places
+  const selected=ctx.params.get('selected')
+  const current=useData<RecordItem>(ctx,open&&selected&&!ids.includes(selected)?detail(selected):null)
+  const pin=async()=>{
+    set(0)
+    for(const [index,id] of ids.entries()){
+      const item=await request<RecordItem>(detail(id))
+      await savePack(access.user.id,id,item.name)
+      set(index+1)
+    }
+  }
+  return <details onToggle={e=>show(e.currentTarget.open)}>
+    <summary>{t('Places','Locais')} · {ids.length}</summary>
+    {open&&<div className="rock-stack">
+      {ids.slice(0,count).map(id=><div key={id} className="rock-actions">
+        <RecordName ctx={ctx} id={id}/>
+        <Button onClick={()=>navigate('explore',{selected:id,view:'map'})}>{t('Show on map','Mostrar no mapa')}</Button>
+      </div>)}
+      {ids.length>count&&<Button onClick={()=>more(n=>n+10)}>{t('Show more','Mostrar mais')}</Button>}
+      {current.data&&places.includes(current.data.kind)&&<small>{t('Use Edit to include','Use Editar para incluir')} {current.data.name}</small>}
+      <Button busy={action.busy} icon={<Download/>} onClick={()=>action.run(pin)}>{t('Keep all places offline','Manter todos os locais sem ligação')}</Button>
+      {(progress>0||action.busy)&&<small role="status">{progress} / {ids.length}</small>}
+      {action.feedback}
+    </div>}
+  </details>
+}
+
 function Collections(ctx: Context) {
   const { t, navigate, request } = ctx
   const { data, status, refresh } = useData<Collection[]>(ctx, collections)
@@ -570,8 +733,8 @@ function Collections(ctx: Context) {
           {data.map(record => <article key={record.id} className="rock-form">
             <div className="rock-actions">
               <strong>{record.definition.name}</strong>
-              <small>{t('Places', 'Locais')} · {record.definition.places.length}</small>
-            </div>
+              </div>
+            <CollectionPlaces ctx={ctx} record={record}/>
             <div className="rock-actions">
               <Button onClick={() => navigate('guidebooks', { collection: record.id, edition: null })}>
                 {t('Guidebooks', 'Guias')}
@@ -624,10 +787,23 @@ function JobActions({ ctx, job, path, refresh }: { ctx: Context; job: Job; path:
   </>
 }
 
-function GuideJobs({ ctx, edition }: { ctx: Context; edition: Edition }) {
+function useJobRefresh(jobs:Job[]|undefined,refresh:()=>void){
+  const pending=jobs?.some(j=>j.state==='QUEUED'||j.state==='BUILDING')
+  useEffect(()=>{
+    if(!pending)return
+    const handle=setTimeout(()=>{if(!document.hidden)refresh()},10000)
+    const resume=()=>{if(!document.hidden)refresh()}
+    document.addEventListener('visibilitychange',resume)
+    return ()=>{clearTimeout(handle);document.removeEventListener('visibilitychange',resume)}
+  },[jobs,pending,refresh])
+}
+
+type GuideOptions={format:string; mapStyle:string; language:string}
+function GuideJobs({ctx,edition,create}:{ctx:Context;edition?:Edition;create:(options:GuideOptions)=>Promise<void>}){
   const { t, request, lang } = ctx
-  const path = editions + edition.id + '/guidebooks'
+  const path = edition?editions + edition.id + '/guidebooks':null
   const { data, status, refresh } = useData<Guidebook[]>(ctx, path)
+  useJobRefresh(data,refresh)
   const action = useAction(t)
   const [format, setFormat] = useState('A5')
   const [mapStyle, setMapStyle] = useState('VECTOR')
@@ -645,7 +821,9 @@ function GuideJobs({ ctx, edition }: { ctx: Context; edition: Edition }) {
       {action.feedback}
       <div className="rock-actions">
         <Button variant="primary" busy={action.busy} onClick={() => action.run(async () => {
-          await request(path, json('POST', { format, mapStyle, language }))
+          const options={format,mapStyle,language}
+          if(!edition)return create(options)
+          await request(editions+edition.id+'/guidebooks',json('POST',options))
           refresh()
         })}>{t('Create guidebook', 'Criar guia')}</Button>
         <Refresh t={t} onClick={refresh} />
@@ -673,15 +851,36 @@ function Guidebooks(ctx: Context) {
   const selected = all.data?.find(item => item.id === params.get('collection')) ?? all.data?.[0]
   const path = selected ? collections + '/' + selected.id + '/editions' : null
   const { data, status, refresh } = useData<Edition[]>(ctx, path)
+  useJobRefresh(data,refresh)
   const edition = data?.find(item => item.id === params.get('edition')) ?? data?.[0]
   const action = useAction(t)
+  const pending=useRef<{edition:string;collection:string;options:GuideOptions}|undefined>(undefined)
+  const [submitted,setSubmitted]=useState(0)
+  async function create(options:GuideOptions){
+    if(!selected||!path)return
+    const created=await request<Edition>(path,{method:'POST'})
+    pending.current={edition:created.id,collection:selected.id,options}
+    navigate('guidebooks',{collection:selected.id,edition:created.id},true)
+    refresh()
+  }
+  useEffect(()=>{
+    const job=pending.current
+    if(!job)return
+    if(job.collection!==selected?.id||params.get('edition')!==job.edition){pending.current=undefined;return}
+    if(!edition||edition.id!==job.edition||['QUEUED','BUILDING'].includes(edition.state))return
+    pending.current=undefined
+    if(edition.state==='READY')void action.run(async()=>{
+      await request(editions+job.edition+'/guidebooks',json('POST',job.options))
+      setSubmitted(n=>n+1)
+    })
+  },[edition,selected,params,request])
   if (!all.data) return all.status
   if (!selected) return <AdwaitaStatusPage icon={<FolderHeart />} title={t('Choose places first', 'Escolha primeiro os locais')}
     description={t('Guidebooks are made from a saved edition of a collection.', 'Os guias são criados a partir de uma edição guardada de uma coleção.')}
     action={<Button variant="primary" onClick={() => navigate('collections')}>{t('Collections', 'Coleções')}</Button>} />
   return <>
-    <AdwaitaPreferencesGroup title={t('Collection edition', 'Edição da coleção')}
-      description={t('Save an edition to capture the climbs as they are today.', 'Guarde uma edição com os dados atuais das escaladas.')}>
+    <AdwaitaPreferencesGroup title={t('Collection', 'Coleção')}
+      description={t('Each edition keeps the climbs as they were when saved.', 'Cada edição guarda as escaladas tal como estavam nessa data.')}>
       <div className="rock-form">
         <Choice label={t('Collection', 'Coleção')} value={selected.id} options={all.data.map(item => [item.id, item.definition.name])}
           onChange={collection => navigate('guidebooks', { collection, edition: null })} />
@@ -706,7 +905,7 @@ function Guidebooks(ctx: Context) {
         </>}
       </div>
     </AdwaitaPreferencesGroup>
-    {edition?.state === 'READY' && <GuideJobs key={edition.id} ctx={ctx} edition={edition} />}
+    {data&&(!edition||edition.state==='READY')&&<GuideJobs key={selected.id+submitted} ctx={ctx} edition={edition} create={create}/>}
   </>
 }
 
@@ -816,6 +1015,7 @@ function Offline(ctx: Context) {
   const { t, params, access } = ctx
   const owner = access.user.id
   const canEdit = canEditOffline(ctx)
+  const [automatic,toggle]=useState(()=>autoEnabled(owner))
   const [packs, setPacks] = useState<Awaited<ReturnType<typeof listPacks>>>()
   const [selected, setSelected] = useState(params.get('selected'))
   const [pinRequired, setPinRequired] = useState<boolean>()
@@ -830,10 +1030,24 @@ function Offline(ctx: Context) {
     }
     catch (error) { setError(error) }
   }, [owner])
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    void refresh()
+    window.addEventListener('rockdb:packs',refresh)
+    return ()=>window.removeEventListener('rockdb:packs',refresh)
+  }, [refresh])
   const { data, status } = useData<RecordItem>(ctx, selected ? detail(selected) : null)
   return <>
-    <AdwaitaPreferencesGroup title={t('Save a place', 'Guardar um local')}>
+    <AdwaitaPreferencesGroup title={t('Automatic storage','Armazenamento automático')}>
+      <div className="rock-form">
+        <Checkbox checked={automatic} onChange={event=>{
+          const enabled=event.target.checked
+          try{localStorage.setItem('rockdb-auto:'+owner,enabled?'on':'off');toggle(enabled)}catch(err){setError(err)}
+        }}>{t('Keep recently visited places','Guardar locais recentes')}</Checkbox>
+        <small>{t('Recent maps and photos use up to 128 MB. Pinned places are kept separately.',
+          'Mapas e fotos recentes ocupam até 128 MB. Os locais fixados são guardados separadamente.')}</small>
+      </div>
+    </AdwaitaPreferencesGroup>
+    <AdwaitaPreferencesGroup title={t('Keep offline', 'Manter sem ligação')}>
       <div className="rock-form">
         {selected ? <form className="rock-stack" onSubmit={event => {
           event.preventDefault()
@@ -855,7 +1069,7 @@ function Offline(ctx: Context) {
             <Input required type="password" autoComplete="off" disabled={action.busy} inputMode="numeric" name="pin" />
           </Field>}
           {data && canEdit && <Checkbox key={selected} name="fieldEditing" defaultChecked={false} disabled={action.busy}>
-            {t('Enable offline Development editing for this place', 'Ativar a edição de desenvolvimento sem ligação para este local')}
+            {t('Allow field corrections here offline', 'Permitir correções de campo sem ligação neste local')}
           </Checkbox>}
           <div className="rock-actions">
             <Button disabled={action.busy} onClick={() => setSelected(null)}>{t('Change place', 'Mudar local')}</Button>
@@ -874,7 +1088,8 @@ function Offline(ctx: Context) {
     {error ? <div role="alert" className="rock-alert">{message(t, error)}</div> : null}
     {packs && (packs.length ? <AdwaitaPreferencesGroup>
       {packs.map(pack => <div key={pack.id} className="rock-row">
-        <strong>{pack.name}</strong>
+        <div><strong>{pack.name}</strong>
+          <small> · {(pack.bytes/1048576).toFixed(1)} MB · {pack.automatic?t('Recent','Recente'):t('Kept offline','Mantido sem ligação')}</small></div>
         <Button destructive variant="text" disabled={action.busy} onClick={() => {
           if (confirm(t('Remove the saved copy from this device?', 'Remover a cópia guardada neste dispositivo?'))) {
             void action.run(async () => { await removePack(owner, pack.id); await refresh() })
@@ -885,9 +1100,11 @@ function Offline(ctx: Context) {
   </>
 }
 
-export default function Community(ctx: Context) {
+export default function Community(ctx: CommunityProps) {
   return <div className="rock-page">
     {ctx.page === 'log' && <Log {...ctx} />}
+    {ctx.page === 'library' && <Saved {...ctx}/>}
+    {(ctx.page === 'projects'||ctx.page === 'statistics') && <Summary {...ctx}/>}
     {ctx.page === 'logbook' && <Logbook {...ctx} />}
     {ctx.page === 'collections' && <Collections {...ctx} />}
     {ctx.page === 'guidebooks' && <Guidebooks {...ctx} />}

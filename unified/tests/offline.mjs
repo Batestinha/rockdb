@@ -32,10 +32,24 @@ const api={
   '/api/v1/logbook/entries':{entries:[]},
   '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Map',revision:'1',kind:'vector',minzoom:1,maxzoom:2,offlineAllowed:true,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}]}
 }
+const second={...item,id:'route-two',name:'Granite Corner'}
+const edition={id:'edition',state:'QUEUED',createdAt:'2026-03-04',progress:0,error:null,manifest:null}
+let created=false,guideRequests=0
 let tile, saves=0
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://127.0.0.1').pathname
   function reply(body,type='application/json'){res.setHeader('content-type',type);res.end(type==='application/json'?JSON.stringify(body):body)}
+  if(path==='/api/v1/collections')return reply([{id:'guide',version:1,definition:{name:'Spring',places:['route-one'],filter:{}}}])
+  if(path==='/api/v1/collections/guide/editions'){
+    if(req.method==='POST'){created=true;return reply(edition)}
+    return reply(created?[edition]:[])
+  }
+  if(path==='/api/v1/collection-editions/edition/guidebooks'){
+    if(req.method==='POST')guideRequests++
+    return reply([])
+  }
+  if(path==='/api/v1/explorer/detail'&&req.url.includes('route-two'))return reply(second)
+  if(path==='/development/api/v1/rockdev/climbing/records/route-two')return reply({...second,grade:null,spatial:{point:null}})
   if(path==='/development/api/v1/rockdev/climbing/records/route-one'){
     if(req.method==='GET')return reply({...item,grade:null,spatial:{point:null}})
     let body=''
@@ -74,20 +88,61 @@ try{
   page.on('pageerror',err=>problems.push(err.message))
   page.setDefaultTimeout(7500)
   const button=name=>page.getByRole('button',{name,exact:true})
-  await page.goto(origin+'/?page=offline&view=list&selected=route-one')
-  await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
-  if(field){
-    await page.getByRole('switch',{name:'Development'}).click()
-    await page.getByText('Enable offline Development editing for this place').click()
+  if(!field){
+    await page.goto(origin+'/?page=guidebooks')
+    await button('Create guidebook').click()
+    await button('Cancel').waitFor()
+    assert.equal(guideRequests,0)
+    edition.state='READY'
+    const ready=page.waitForResponse(r=>r.url().endsWith('edition/guidebooks')&&r.request().method()==='POST')
+    await button('Refresh').first().click()
+    await ready
+    await button('Create guidebook').waitFor()
+    assert.equal(guideRequests,1)
+    console.log('Passed single guide request when queued edition becomes ready')
   }
-  await button('Save offline').click()
-  await button('Remove').waitFor()
+  await page.goto(origin+'/?page=library&view=list&selected=route-one')
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+  await button('Silver Fern').first().click()
+  await button('Unsave Silver Fern').waitFor()
+  await button('Manage storage').click()
+  await button('Remove').first().waitFor()
   assert.ok(tile)
   await context.setOffline(true)
+  await page.goto(origin+'/?page=library&view=list')
+  await button('Unsave Silver Fern').waitFor()
+  await context.setOffline(false)
+  await page.getByRole('link',{name:'Fieldwork'}).waitFor()
+  console.log('Passed automatic retention and offline library without manual download')
+  if(field){
+    await page.goto(origin+'/?page=surveys')
+    await page.getByLabel('Survey name').fill('Trailhead')
+    await button('Start survey').click()
+    await page.getByLabel('Notes').fill('Stay left')
+    await button('Save observation').click()
+    await page.getByText('Stay left',{exact:true}).waitFor()
+    await page.reload()
+    await page.getByText('Stay left',{exact:true}).waitFor()
+    const download=page.waitForEvent('download')
+    await button('GeoJSON').click()
+    const file=await download
+    const data=JSON.parse(await readFile(await file.path(),'utf8'))
+    assert.equal(data.features[0].properties.note,'Stay left')
+    console.log('Passed local survey, reload and GeoJSON export')
+  }
+  for(const id of field?['route-one','route-two']:['route-one']){
+    await page.goto(origin+'/?page=offline&view=list&selected='+id)
+    await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+    if(field)await page.getByText('Allow field corrections here offline').click()
+    await button('Save offline').click()
+    await button('Save offline').waitFor({state:'hidden'})
+    await button('Remove').first().waitFor()
+    assert.ok(tile)
+  }
+  await context.setOffline(true)
   await page.reload()
-  await button('Open offline').click()
-  await button('Remove').waitFor()
-  assert.equal(await page.getByRole('switch',{name:'Development'}).count(),field?1:0)
+  await button('Remove').first().waitFor()
+  assert.equal(await page.getByRole('link',{name:'Fieldwork'}).count(),field?1:0)
   const statuses=await page.evaluate(async paths=>Promise.all(paths.map(async path=>{
     const result=await fetch(path)
     return [result.status,(await result.arrayBuffer()).byteLength]
@@ -95,25 +150,28 @@ try{
   assert.deepEqual(statuses.slice(0,2),[[204,0],[200,image.length]])
   assert.equal(statuses[2][0],404)
   if(field){
-    await page.goto(origin+'/?page=edit&selected=route-one')
-    await button('Open offline').click()
+    await page.goto(origin+'/?page=work')
+    await page.getByText('Granite Corner',{exact:true}).waitFor()
+    await page.getByText('Silver Fern',{exact:true}).click()
+    await button('Edit').click()
     await page.getByRole('textbox',{name:'Name',exact:true}).fill('Fern East')
     await button('Save').click()
-    await page.getByText('Saved on this device. Sync from Offline when connected.').waitFor()
+    await page.getByText('Saved on this device. Sync from Storage when connected.').waitFor()
     await page.goto(origin+'/?page=offline&view=list&development=1&selected=route-one')
   }
-  await page.evaluate(id=>localStorage.setItem('rockdb-logbook-queue-v1:'+id,JSON.stringify([
-    {op:'PUT',id:'aa723f6c-b19c-4654-a74b-2a7f739fa598',version:0,queuedAt:new Date().toISOString(),entry:{climbId:'route-one'}}
-  ])),user.id)
-  await page.reload()
-  await button('Open offline').click()
-  await button('Remove').waitFor()
+  await page.goto(origin+'/?page=log&selected=route-one')
+  await button('Save entry').click()
+  await page.getByText('Waiting to sync',{exact:true}).waitFor()
+  await page.getByText('Silver Fern',{exact:true}).waitFor()
+  assert.equal(saves,0)
+  await page.goto(origin+'/?page=offline&view=list&selected=route-one')
+  await button('Remove').first().waitFor()
   if(field){
     await button('Sync').waitFor()
     assert.equal(await button('Sync').isEnabled(),false)
   }
   await context.setOffline(false)
-  await page.getByRole('switch',{name:'Development'}).waitFor()
+  await page.getByRole('link',{name:'Fieldwork'}).waitFor()
   await page.waitForFunction(id=>!JSON.parse(localStorage.getItem('rockdb-logbook-queue-v1:'+id)||'[]').length,user.id)
   assert.equal(saves,1)
   if(field){

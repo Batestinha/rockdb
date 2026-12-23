@@ -1,6 +1,8 @@
+import {deviceAccount,deviceVault,readValue,writeValue} from './device'
+type SavedPack=BasePack & {place?:string;automatic?:boolean;editing?:boolean}
 import {closeField,openField,saveField} from './field'
 export {fieldDrafts,syncFieldDraft,discardFieldDraft} from './field'
-import {activateOffline,checkDevice,createVault,currentVault,deletePrefix,deviceNeedsPin,lockVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type SavedPack} from './vault'
+import {activateOffline,checkDevice,currentVault,deletePrefix,deviceNeedsPin,lockVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type SavedPack as BasePack} from './vault'
 import {queueAccount} from './queue'
 import type {Access} from './contract'
 import {network,send} from './transport'
@@ -13,11 +15,11 @@ let local:Access|undefined
 let user:Access['user']|undefined
 let snapshot:Snapshot|undefined
 export function offlineUser(){return local}
-export function setAccount(next?:Access['user']){user=next}
-export function resetOffline(){closeField();lockVault();local=undefined;snapshot=undefined;user=undefined}
+export function hasOfflineMap(){return !!(snapshot?.maps as Maps|undefined)?.sources?.length}
+export function setAccount(next?:Access['user']){user=next;deviceAccount(next)}
+export function resetOffline(){closeField();lockVault();local=undefined;snapshot=undefined;setAccount()}
 export async function listOfflineAccounts(){
-  const packs=await records<SavedPack>('pack:')
-  return (await records<Device>('device:')).filter(d=>!d.revoked && packs.some(p=>p.deviceId===d.id&&p.userId===d.userId&&p.complete))
+  return (await records<Device>('device:')).filter(d=>!d.revoked)
     .map(d=>({id:d.id,userId:d.userId,displayName:d.displayName,pin:deviceNeedsPin(d)}))
 }
 export async function openOffline(id:string,pin?:string,packId?:string):Promise<Access>{
@@ -26,21 +28,42 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
   if(!device || device.revoked || device.id!==id)throw Error('Device unavailable')
   const vault=await unlockVault(device,pin)
   const packs=(await records<SavedPack>('pack:')).filter(p=>p.complete&&p.deviceId===id&&p.userId===device.userId)
-  const selected=packId?packs.find(p=>p.id===packId):packs.sort((a,b)=>b.savedAt.localeCompare(a.savedAt))[0]
-  if(!selected)throw Error('Saved area unavailable')
-  const bytes=await vaultGet(vault,'snapshot:'+selected.id)
-  if(!bytes)throw Error('Incomplete saved area')
-  const data=JSON.parse(new TextDecoder().decode(bytes)) as Snapshot
-  if(!Array.isArray(data.items)||currentVault()!==vault)throw Error('Unavailable')
-  if(navigator.serviceWorker?.controller)await activateOffline(vault,selected.id)
-  user={id:device.userId,displayName:device.displayName}
-  snapshot={...data,maps:{...(data.maps as Maps),offlinePack:selected.id}}
+  packs.sort((a,b)=>b.savedAt.localeCompare(a.savedAt))
+  const rows=new Map<string,Row>()
+  const valid:SavedPack[]=[]
+  let data:Snapshot|undefined
+  for(const pack of packs){
+    try{
+      const bytes=await vaultGet(vault,'snapshot:'+pack.id)
+      if(!bytes)continue
+      const part=JSON.parse(new TextDecoder().decode(bytes)) as Snapshot
+      if(!Array.isArray(part.items))continue
+      valid.push(pack)
+      if(!data||pack.id===packId)data=part
+      for(const row of part.items)if(!rows.has(row.id))rows.set(row.id,row)
+    }catch{continue}
+  }
+  if(currentVault()!==vault)throw Error('Unavailable')
+  const selected=valid.find(p=>p.id===packId)??valid[0]
+  if(selected&&navigator.serviceWorker?.controller)await activateOffline(vault,selected.id,valid.map(p=>p.id))
+  setAccount({id:device.userId,displayName:device.displayName})
+  const recent=await readValue<Row[]>(vault,'recent:v1')??[]
+  for(const row of recent)if(!rows.has(row.id))rows.set(row.id,row)
+  snapshot={items:[...rows.values()],revision:data?.revision??'local',maps:{...(data?.maps as Maps),offlinePack:selected?.id}}
+  if(!user||user.id!==device.userId||currentVault()!==vault)throw Error('Device locked')
   queueAccount(user.id)
-  const development=await openField(vault,selected.id,()=>{
+  let development=false
+  const expire=()=>{
     if(local?.user.id!==device.userId)return
     local={...local,development:false,actions:[],ingest:null}
     window.dispatchEvent(new Event('rockdb:field-expired'))
-  }).catch(()=>false)
+  }
+  for(const pack of valid){
+    // Older packs predate the editing flag.
+    if(pack.editing===false)continue
+    if(await openField(vault,pack.id,expire).catch(()=>false))development=true
+    if(currentVault()!==vault)throw Error('Device locked')
+  }
   if(currentVault()!==vault)throw Error('Device locked')
   return local={user,development,actions:development?['rockdev.curate']:[],ingest:null}
 }
@@ -58,6 +81,7 @@ export async function removePack(userId:string,id:string){
   const prefix=pack.userId+':'+pack.deviceId+':'
   for(const key of ['asset:'+id+':','field:'+id,'snapshot:'+id,'download-plan:'+id])await deletePrefix(prefix+key)
   await deletePrefix('pack:'+id)
+  window.dispatchEvent(new Event("rockdb:packs"))
   if(local){resetOffline();location.reload()}
 }
 
@@ -83,12 +107,23 @@ async function download(url:string,signal:AbortSignal){
   return data
 }
 
-export async function savePack(userId:string,selected:string,name:string,pin?:string,fieldEditing=false){
-  const account=checkUser(userId)
-  if(!selected || !name.trim())throw Error('Select an area')
-  const device=(await records<Device>('device:')).find(d=>d.userId===userId&&!d.revoked)
-  const existing=currentVault()
-  const vault=existing?.device.userId===userId?existing:device?await unlockVault(device,pin):await createVault({authenticated:true,user:account},pin)
+export async function savePack(userId:string,selected:string,name:string,pin?:string,fieldEditing=false,automatic=false){
+  return navigator.locks.request('rockdb-pack:'+userId,async()=>{
+    checkUser(userId)
+    if(!selected||!name.trim()||local)throw Error('Select an area')
+    const previous=(await listPacks(userId)).filter(p=>p.place===selected)
+    if(automatic&&previous.some(p=>!p.automatic||Date.now()-Date.parse(p.savedAt)<86400000))return
+    const vault=await deviceVault(userId,pin)
+    await buildPack(userId,selected,name,fieldEditing,automatic,vault)
+    for(const old of previous)if(old.automatic||!old.editing||fieldEditing)await removePack(userId,old.id)
+    const recent=(await listPacks(userId)).filter(p=>p.automatic).sort((a,b)=>b.savedAt.localeCompare(a.savedAt))
+    let used=0
+    for(const pack of recent)if((used+=pack.bytes)>128*1024*1024)await removePack(userId,pack.id)
+    window.dispatchEvent(new Event('rockdb:packs'))
+  })
+}
+
+async function buildPack(userId:string,selected:string,name:string,fieldEditing:boolean,automatic:boolean,vault:NonNullable<ReturnType<typeof currentVault>>){
   await checkDevice(vault)
   const [detail,data,maps]=await Promise.all([
     network<Row>('/v1/explorer/detail?'+new URLSearchParams({id:selected})),
@@ -99,6 +134,7 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
   const id=crypto.randomUUID(), savedAt=new Date().toISOString()
   const items=[detail,...data.items.filter(row=>row.id!==selected)]
   const plan=coverage(items,maps)
+  if(automatic&&plan.urls.size>240)throw Error('Pin this area to download it')
   const bytes=new TextEncoder().encode(JSON.stringify({items,revision:data.revision,maps:plan.maps,savedAt}))
   const verify=()=>{
     if(currentVault()!==vault||user?.id!==userId)throw Error('Device locked')
@@ -111,7 +147,7 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
     for(const url of plan.urls){
       verify()
       const data=await download(url,timeout)
-      if((size+=data.length)>256*1024*1024)throw Error('Choose a smaller area')
+      if((size+=data.length)>(automatic?32:256)*1024*1024)throw Error('Choose a smaller area')
       verify()
       await vaultPut(vault,'asset:'+id+':'+url,data)
     }
@@ -119,7 +155,7 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
     verify()
     await vaultPut(vault,'snapshot:'+id,bytes)
     const total=items.length+plan.urls.size
-    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision}
+    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing}
     await saveRecord('pack:'+id,pack)
   }catch(e){
     await deletePrefix(prefix+'asset:'+id+':')
@@ -131,7 +167,10 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
 export function offlineRead(path:string){
   if(!local||!snapshot || currentVault()?.device.userId!==local.user.id)throw Error('Unlock a saved area')
   const {pathname,searchParams:p}=new URL(path,location.origin)
-  if(pathname==='/v2/explorer/maps')return snapshot.maps
+  if(pathname==='/v2/explorer/maps'){
+    if(!(snapshot.maps as Maps).sources)throw Error('Map not downloaded')
+    return snapshot.maps
+  }
   if(pathname==='/v1/explorer/detail'){
     const found=snapshot.items.find(item=>item.id===p.get('id'))
     if(!found)throw Error('Outside the saved area')
@@ -147,4 +186,25 @@ export function offlineRead(path:string){
   const offset=Number(p.get('offset'))||0,limit=Number(p.get('limit'))||100
   return {contract:'rockdb.explorer-page.v1',schemaVersion:1,items:rows.slice(offset,offset+limit),offset,limit,total:rows.length,
     unlocated:rows.filter(r=>!r.geometry).length,revision:snapshot.revision}
+}
+
+export function autoEnabled(id:string){
+  try{return localStorage.getItem('rockdb-auto:'+id)!=='off'}catch{return false}
+}
+export async function rememberPlace(owner:string,item:Row){
+  if(!item.id||!item.name||local||!autoEnabled(owner)||user?.id!==owner)return
+  await navigator.locks.request('rockdb-recent:'+owner,async()=>{
+    const vault=await deviceVault(owner)
+    const recent=await readValue<Row[]>(vault,'recent:v1')??[]
+    await writeValue(vault,'recent:v1',[item,...recent.filter(r=>r.id!==item.id)].slice(0,60))
+  })
+}
+export async function prepareVisit(owner:string,id:string){
+  if(!autoEnabled(owner)||local||user?.id!==owner||!navigator.onLine||document.hidden)return
+  const net=(navigator as Navigator&{connection?:{saveData?:boolean;type?:string}}).connection
+  if(net?.saveData||net?.type==='cellular')return
+  const vault=await deviceVault(owner)
+  const row=(await readValue<Row[]>(vault,'recent:v1'))?.find(r=>r.id===id)
+  if(!row||!['BOULDER','CLIFF','SECTOR','ROUTE','PROBLEM'].includes(row.kind))return
+  await savePack(owner,id,row.name,undefined,false,true)
 }

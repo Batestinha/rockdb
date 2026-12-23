@@ -1,6 +1,7 @@
 import { Tag } from '@topomare/ui'
 import { ClipboardCheck, DraftingCompass, Mountain } from 'lucide-react'
 import type { Context } from './contract'
+import {workspace} from './navigation'
 import './workspace-role.css'
 
 const roles = {
@@ -13,10 +14,9 @@ const roles = {
 // in review mode, and a workspace label must never enable a capability.
 export function workspaceRole({page, development, access}: Context) {
   if (!development || !access.development) return 'climber'
-  const reviewingMap = page === 'osm' && access.actions.some(a =>
-    a === 'rockdev.osm.review' || a === 'rockdev.osm.publish')
-  if ((page === 'ingest' && access.ingest?.view) || reviewingMap) return 'reviewer'
-  return 'developer'
+  const current=workspace(page,access)
+  if(current==='review')return 'reviewer'
+  return current==='work'||page==='admin'?'developer':'climber'
 }
 
 export function WorkspaceRole({mode, t}: {mode: keyof typeof roles; t: Context['t']}) {

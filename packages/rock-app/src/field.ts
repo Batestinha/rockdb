@@ -17,7 +17,7 @@ type Entry={id:string;name:string;revision:number;[key:string]:unknown}
 type Draft={original:Entry;update:z.infer<typeof change>}
 type Field={record:Entry;permit:Awaited<ReturnType<typeof enrollRockdevOfflineDevice>>}
 let live:Access|undefined
-let opened:Field|undefined
+const opened=new Map<string,{record:Entry;expiry:number}>()
 let expires=0
 let expiryTimer:number|undefined
 const address=(id:string)=>root+encodeURIComponent(id)
@@ -25,7 +25,7 @@ const fence=(userId:string)=>'field-revoked:'+userId
 const permitted=(access:Access|undefined)=>access?.development&&access.actions.includes(permission)
 export function closeField(){
   window.clearTimeout(expiryTimer)
-  opened=undefined;live=undefined;expires=0
+  opened.clear();live=undefined;expires=0
 }
 export async function liveField(access?:Access){
   live=access
@@ -35,7 +35,7 @@ export async function liveField(access?:Access){
   }
 }
 function verify(v:Vault){
-  if(v!==currentVault()||!(opened&&Date.now()<expires||permitted(live)&&live?.user.id===v.device.userId))
+  if(v!==currentVault()||!(opened.size>0&&Date.now()<expires||permitted(live)&&live?.user.id===v.device.userId))
     throw Error('Development access required')
 }
 async function readDrafts(v:Vault):Promise<Draft[]> {
@@ -45,7 +45,7 @@ async function readDrafts(v:Vault):Promise<Draft[]> {
   return list?data(list):[]
 }
 async function device(userId:string,pin?:string) {
-  if(!((live?.user.id===userId&&permitted(live))||(opened&&Date.now()<expires&&currentVault()?.device.userId===userId)))
+  if(!((live?.user.id===userId&&permitted(live))||(opened.size>0&&Date.now()<expires&&currentVault()?.device.userId===userId)))
     throw Error('Access denied')
   let v=currentVault()
   if(!v||v.device.userId!==userId){
@@ -82,19 +82,33 @@ export async function openField(v:Vault,pack:string,onExpire:()=>void){
   const claims=await readVerifiedRockdevOfflinePermit(field.permit,v.device.userId,v.device.id,permission)
   const blocked=await record<number>(fence(v.device.userId))
   if(!claims.permissions.includes('rockdev.view')||blocked&&claims.iat*1000<=blocked||currentVault()!==v)return false
-  opened=field
-  expires=Math.min(claims.exp*1000,v.expiry)
+  const expiry=Math.min(claims.exp*1000,v.expiry)
+  const path=address(field.record.id)
+  // The newest snapshot of each place wins. Each record keeps its own permit.
+  if(expiry<=Date.now())return false
+  if(!opened.has(path))opened.set(path,{record:field.record,expiry})
+  window.clearTimeout(expiryTimer)
   function checkExpiry(){
-    if(opened!==field)return
-    if(Date.now()>=expires || currentVault()!==v){closeField();onExpire();return}
-    expiryTimer=window.setTimeout(checkExpiry,Math.min(60000,expires-Date.now()))
+    if(currentVault()!==v){closeField();onExpire();return}
+    const now=Date.now()
+    expires=0
+    for(const [key,item] of opened){
+      if(now>=item.expiry)opened.delete(key)
+      else expires=Math.max(expires,item.expiry)
+    }
+    if(!opened.size){closeField();onExpire();return}
+    expiryTimer=window.setTimeout(checkExpiry,Math.min(60000,...[...opened.values()].map(item=>item.expiry-now)))
   }
   checkExpiry()
-  return true
+  return opened.size>0
+}
+export function fieldPlaces(){
+  return [...opened.values()].filter(row=>row.expiry>Date.now()).map(({record})=>({id:record.id,name:record.name}))
 }
 export async function fieldRequest(path:string,init:RequestInit){
-  const v=currentVault(),item=opened?.record
-  if(!v||!item||path!==address(item.id))throw Error('Save this place for Development first')
+  const v=currentVault(),row=opened.get(path)
+  if(!v||!row||row.expiry<=Date.now())throw Error('Save this place for fieldwork first')
+  const item=row.record
   if(!init.method||init.method==='GET'){
     const draft=(await readDrafts(v)).find(d=>d.original.id===item.id)
     return draft?{...draft.original,...draft.update.patch}:item

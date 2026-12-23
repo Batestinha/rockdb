@@ -7,7 +7,7 @@ const base = parseEnvironment(await readFile(new URL("./.env.example", import.me
 base.delete("ROCKEXPLORER_PROVIDER_ORIGIN");base.delete("ROCKEXPLORER_PROVIDER_TOKEN_FILE");
 base.set("ROCKDB_EXPLORER_PROVIDER_CA_FILE","/etc/topomare/rockdb/secrets/explorer-provider-ca");
 const flags = ["ROCKDB_ENABLE_ROCKINGEST_TOPO", "ROCKDB_ENABLE_ACCESS_FEATURE", "ROCKDB_ENABLE_ACCESS_MAP", "ROCKDB_ENABLE_PLACE_CONTEXT"];
-test("member pages confine map workers and raster images to local origins", async () => {
+test("member pages keep workers local and limit external image and upload access to Fieldwork photos", async () => {
   const nginx = await readFile(new URL("../images/nginx.conf", import.meta.url), "utf8");
   const policies = [...nginx.matchAll(/add_header Content-Security-Policy "([^"]+)" always;/g)];
   assert.equal(policies.length, 3);
@@ -15,11 +15,16 @@ test("member pages confine map workers and raster images to local origins", asyn
   assert.equal(documents.length,2);assert.equal(workers.length,1);
   assert.ok(workers[0][1].includes("script-src 'self' 'unsafe-eval'"));
   assert.match(nginx,/location ~ \^\/assets\/navigation-worker-/);
+  // Fieldwork uses signed photo URLs for both image display and direct PUTs.
+  const photos = "https://rockdevphotos.topomare.de";
   for (const [, policy] of documents) {
     const directives = new Map(policy.split(";").map(value => value.trim().split(/\s+/)).filter(parts => parts[0]).map(([name, ...sources]) => [name, sources]));
-    assert.deepEqual(directives.get("img-src"), ["'self'", "data:", "blob:"]);
+    assert.deepEqual(directives.get("img-src"), ["'self'", "data:", "blob:", photos]);
     assert.deepEqual(directives.get("default-src"), ["'self'"]);
-    assert.deepEqual(directives.get("connect-src"), ["'self'", "blob:"]);
+    assert.deepEqual(directives.get("connect-src"), ["'self'", "blob:", photos]);
+    for (const [directive, sources] of directives) {
+      if (!["img-src", "connect-src"].includes(directive)) assert.ok(!sources.includes(photos));
+    }
     assert.deepEqual(directives.get("worker-src"), ["'self'", "blob:"]);
     if(directives.has("media-src")) assert.deepEqual(directives.get("media-src"), ["'self'", "blob:"]);
     assert.deepEqual(directives.get("object-src"), ["'none'"]);

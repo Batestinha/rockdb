@@ -18,7 +18,14 @@ self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(ur
   if(url.pathname.startsWith('/api/v1/explorer/tiles/')||url.pathname.startsWith('/api/v1/explorer/media/')){
     if(!session)return;
     event.respondWith((async()=>{const device=await getRecord('device:'+session.device);if(session.expiry<=Date.now()||device?.revoked){sessions.delete(event.clientId);return new Response('Offline access expired',{status:403});}
-      const id=session.account+':'+session.device+':asset:'+session.packId+':'+url.pathname,record=await getRecord(id);if(!record)return new Response('Outside saved coverage',{status:404});
+      let id,record;
+      for(const pack of (session.packIds??[session.packId])){
+        if(typeof pack!=='string'||!/^[a-zA-Z0-9_-]+$/.test(pack))continue;
+        id=session.account+':'+session.device+':asset:'+pack+':'+url.pathname;
+        record=await getRecord(id);
+        if(record)break;
+      }
+      if(!record)return new Response('Outside saved coverage',{status:404});
       const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:new TextEncoder().encode(id)},session.key,record.data);
       const data=new Uint8Array(bytes),view=new DataView(bytes),metaLength=view.getUint32(0),meta=JSON.parse(new TextDecoder().decode(data.slice(4,4+metaLength)));
       return new Response(meta.status===204?null:data.slice(4+metaLength),{status:meta.status,headers:{'content-type':meta.type,'cache-control':'no-store'}});
