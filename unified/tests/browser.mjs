@@ -26,6 +26,49 @@ const reading={id:'source',title:'Private reading',subtitle:'Guide',status:'Draf
   edit:{name:'',grade:'',note:'',state:'open',revision:0,actor:'',at:''}}
 const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 
+async function galleryCheck(page,open,action){
+  const sheet=new PNG({width:400,height:400})
+  sheet.data.fill(255)
+  for(let y=5;y<395;y++) for(let x=5;x<395;x++){
+    if(Math.abs(y-200)<4||Math.abs(x-200)<4)continue
+    const i=4*(400*y+x)
+    sheet.data.fill(x<200?(x+y)%2*90:170,i,i+3)
+  }
+  const bytes=PNG.sync.write(sheet)
+  const raw='a'.repeat(64),output='b'.repeat(64),published='c'.repeat(64)
+  const source={id:'raw',kind:'PHOTO',sha256:raw,status:'READY'}
+  const record={...route,media:[source,{...source,id:'clean',sha256:output,
+    preparation:{originalSha256:raw,outputSha256:output,outcome:'CLEANED'}},
+    {...source,id:'render',kind:'TOPO',sha256:published,revisionId:'r',publication:{
+      imageSha256:published,revisionId:'r',originalSha256:raw,photoSha256:output,
+      routes:[{climbId:'other',number:1,start:[40,100]},{climbId:route.id,number:4,start:[40,300]}]}},
+    {...source,id:'map',kind:'SOURCE_MAP'}]}
+  const detail='**/api/v1/explorer/detail?*',media='**/api/v1/explorer/media/*'
+  await page.route(detail,r=>r.fulfill({json:record}))
+  await page.route(media,r=>r.fulfill({contentType:'image/png',body:bytes}))
+  try{
+    await open(selected)
+    const gallery=page.locator('.rx-gallery:visible')
+    const frame=gallery.locator('.rx-frame')
+    await frame.waitFor()
+    assert.equal(await gallery.locator('.rx-num').allTextContents().then(x=>x.join(',')),'4')
+    assert.match(await gallery.innerText(),/1 \/ 2/)
+    assert.equal(await frame.locator('img').evaluate(img=>parseFloat(img.style.top)<-100),true)
+    await action('Enlarge').click()
+    await page.locator('.rx-lightbox .rx-frame').waitFor()
+    await action('Zoom').click()
+    await page.locator('.rx-lightbox[data-zoom=true] .rx-frame').waitFor()
+    await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click()
+    await gallery.getByRole('button',{name:'Next image'}).click()
+    await gallery.getByText('Guide map').waitFor()
+    assert.equal(await frame.count(),0)
+    assert.equal(await gallery.locator('img').getAttribute('src'),'/api/v1/explorer/media/'+raw)
+  }finally{
+    await page.unroute(detail)
+    await page.unroute(media)
+  }
+}
+
 async function serve(r){
   const u=new URL(r.request().url()),path=u.pathname
   if(u.origin+'/'!==site){issues.push('External request '+u.origin);return r.abort()}
@@ -270,6 +313,7 @@ try {
     }
     await check()
     if(width===1440&&illustrate){
+      await galleryCheck(page,open,action)
       await open(selected+'&page=edit')
       const name=page.getByRole('textbox',{name:'Name',exact:true})
       await name.fill('Silver Fern East')
