@@ -22,7 +22,7 @@ const origin='https://master.apis.dev.openstreetmap.org'
 const proposal={id:fieldId,origin,revision:1,state:'READY',issues:[],sections:[{segmentId:fieldId,revision:1}]}
 let access=viewer, revision=1
 const editRequests=[]
-const reading={id:'source',title:'Private reading',subtitle:'Guide',status:'Draft',facts:[],links:[],citations:[],
+const reading={id:'source',lookup:{kind:'ROUTE',name:'Silver Fern',grades:['6a'],sectors:[]},title:'Private reading',subtitle:'Guide',status:'Draft',facts:[],links:[],citations:[],
   edit:{name:'',grade:'',note:'',state:'open',revision:0,actor:'',at:''}}
 const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 
@@ -536,6 +536,9 @@ try {
       await page.getByLabel('Reviewer note').fill('Check the guide')
       await action('Save correction').click()
       await page.getByText('Saved · Revision 1').waitFor()
+      await open('?page=ingest&stage=reconciliation&item=source')
+      await page.getByText('Silver Fern · 6b',{exact:true}).waitFor()
+      await page.getByText(/grade differs/).waitFor()
       access={...fieldOnly,ingest:{...reviewer.ingest,review:false}}
       await open('?page=ingest&stage=drafts&item=source')
       await page.getByText('Private reading',{exact:true}).first().waitFor()
