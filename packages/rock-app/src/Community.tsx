@@ -178,6 +178,7 @@ function QueuePanel({ ctx, refresh }: { ctx: Context; refresh: () => void }) {
   const { access, t } = ctx
   const action = useAction(t)
   const queue = getQueue(access.user.id)
+  useEffect(()=>queue.subscribe(refresh),[queue,refresh])
   const pending = queue.list()
   if (!pending.length) return null
   return <AdwaitaPreferencesGroup title={t('Waiting to sync', 'Por sincronizar')}>
@@ -335,7 +336,7 @@ function Saved(ctx:CommunityProps){
             }}>{pinned?t('Kept offline','Disponível sem ligação'):t('Keep offline','Manter sem ligação')}</Button>
             {places.includes(item.kind)&&<Button onClick={()=>navigate('collections',{selected:item.id})}>
               {t('Collections','Coleções')}</Button>}
-            {access.development&&<Button onClick={()=>navigate('work',{selected:item.id})}>{t('Fieldwork','Campo')}</Button>}
+            {access.development&&<Button onClick={()=>navigate('work',{selected:item.id,section:'overview'})}>{t('Fieldwork','Campo')}</Button>}
           </div>
         </article>
       })}
@@ -797,7 +798,8 @@ function useJobRefresh(jobs:Job[]|undefined,refresh:()=>void){
   },[jobs,pending,refresh])
 }
 
-function GuideJobs({ctx,edition,collection,refreshEditions}:{ctx:Context;edition?:Edition;collection:string;refreshEditions:()=>void}){
+type GuideOptions={format:string; mapStyle:string; language:string}
+function GuideJobs({ctx,edition,create}:{ctx:Context;edition?:Edition;create:(options:GuideOptions)=>Promise<void>}){
   const { t, request, lang } = ctx
   const path = edition?editions + edition.id + '/guidebooks':null
   const { data, status, refresh } = useData<Guidebook[]>(ctx, path)
@@ -819,18 +821,10 @@ function GuideJobs({ctx,edition,collection,refreshEditions}:{ctx:Context;edition
       {action.feedback}
       <div className="rock-actions">
         <Button variant="primary" busy={action.busy} onClick={() => action.run(async () => {
-          let target=edition
-          if(!target){
-            target=await request<Edition>(collections+'/'+collection+'/editions',{method:'POST'})
-            refreshEditions()
-          }
-          if(target.state!=='READY'){
-            ctx.navigate('guidebooks',{collection,edition:target.id},true)
-            return
-          }
-          await request(editions+target.id+'/guidebooks',json('POST',{format,mapStyle,language}))
-          if(!edition)ctx.navigate('guidebooks',{collection,edition:target.id},true)
-          else refresh()
+          const options={format,mapStyle,language}
+          if(!edition)return create(options)
+          await request(editions+edition.id+'/guidebooks',json('POST',options))
+          refresh()
         })}>{t('Create guidebook', 'Criar guia')}</Button>
         <Refresh t={t} onClick={refresh} />
       </div>
@@ -860,6 +854,26 @@ function Guidebooks(ctx: Context) {
   useJobRefresh(data,refresh)
   const edition = data?.find(item => item.id === params.get('edition')) ?? data?.[0]
   const action = useAction(t)
+  const pending=useRef<{edition:string;collection:string;options:GuideOptions}|undefined>(undefined)
+  const [submitted,setSubmitted]=useState(0)
+  async function create(options:GuideOptions){
+    if(!selected||!path)return
+    const created=await request<Edition>(path,{method:'POST'})
+    pending.current={edition:created.id,collection:selected.id,options}
+    navigate('guidebooks',{collection:selected.id,edition:created.id},true)
+    refresh()
+  }
+  useEffect(()=>{
+    const job=pending.current
+    if(!job)return
+    if(job.collection!==selected?.id||params.get('edition')!==job.edition){pending.current=undefined;return}
+    if(!edition||edition.id!==job.edition||['QUEUED','BUILDING'].includes(edition.state))return
+    pending.current=undefined
+    if(edition.state==='READY')void action.run(async()=>{
+      await request(editions+job.edition+'/guidebooks',json('POST',job.options))
+      setSubmitted(n=>n+1)
+    })
+  },[edition,selected,params,request])
   if (!all.data) return all.status
   if (!selected) return <AdwaitaStatusPage icon={<FolderHeart />} title={t('Choose places first', 'Escolha primeiro os locais')}
     description={t('Guidebooks are made from a saved edition of a collection.', 'Os guias são criados a partir de uma edição guardada de uma coleção.')}
@@ -891,7 +905,7 @@ function Guidebooks(ctx: Context) {
         </>}
       </div>
     </AdwaitaPreferencesGroup>
-    {data&&(!edition||edition.state==='READY')&&<GuideJobs key={selected.id} ctx={ctx} edition={edition} collection={selected.id} refreshEditions={refresh}/>}
+    {data&&(!edition||edition.state==='READY')&&<GuideJobs key={selected.id+submitted} ctx={ctx} edition={edition} create={create}/>}
   </>
 }
 
@@ -1016,7 +1030,11 @@ function Offline(ctx: Context) {
     }
     catch (error) { setError(error) }
   }, [owner])
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    void refresh()
+    window.addEventListener('rockdb:packs',refresh)
+    return ()=>window.removeEventListener('rockdb:packs',refresh)
+  }, [refresh])
   const { data, status } = useData<RecordItem>(ctx, selected ? detail(selected) : null)
   return <>
     <AdwaitaPreferencesGroup title={t('Automatic storage','Armazenamento automático')}>
@@ -1051,7 +1069,7 @@ function Offline(ctx: Context) {
             <Input required type="password" autoComplete="off" disabled={action.busy} inputMode="numeric" name="pin" />
           </Field>}
           {data && canEdit && <Checkbox key={selected} name="fieldEditing" defaultChecked={false} disabled={action.busy}>
-            {t('Enable offline Development editing for this place', 'Ativar a edição de desenvolvimento sem ligação para este local')}
+            {t('Allow field corrections here offline', 'Permitir correções de campo sem ligação neste local')}
           </Checkbox>}
           <div className="rock-actions">
             <Button disabled={action.busy} onClick={() => setSelected(null)}>{t('Change place', 'Mudar local')}</Button>

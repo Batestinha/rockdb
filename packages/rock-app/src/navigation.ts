@@ -65,6 +65,7 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   else params.set('page', page)
   params.delete('development')
   if (page !== 'review') params.delete('queue')
+  if (page !== 'work') params.delete('section')
   if (page !== 'surveys') params.delete('survey')
   return { page, params, development }
 }

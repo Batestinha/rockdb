@@ -1,5 +1,5 @@
 import {AdwaitaNavigation, AdwaitaPreferencesGroup, Button, type WorkspaceDestination} from '@topomare/ui'
-import {BookOpen, Footprints, Map, NotebookPen, ShieldCheck, FolderSearch, Files, Layers, History} from 'lucide-react'
+import {Map, NotebookPen, ShieldCheck, FolderSearch, Files, Layers, History} from 'lucide-react'
 import type {Context,Page} from './contract'
 import {allowed,routeTo,workspace} from './navigation'
 
@@ -44,12 +44,9 @@ export function Review({access,params,navigate,t}:Context){
   </div>
 }
 
-export function ProjectTools({navigate,t,params,access,page}:Context){
-  const id=params.get('selected')
+export function ProjectTools({navigate,t}:Context){
   return <div className="rock-actions rock-project-tools">
-    {id && page==='work' && <Button icon={<BookOpen/>} onClick={()=>navigate('explore')}>{t('Overview','Resumo')}</Button>}
-    {id && page==='work' && allowed('edit',access) && <Button icon={<NotebookPen/>} onClick={()=>navigate('edit')}>{t('Edit place','Editar local')}</Button>}
-    {page==='work' && <Button icon={<Footprints/>} onClick={()=>navigate('paths')}>{t('Access and trails','Acessos e trilhos')}</Button>}
+    <Button onClick={()=>navigate('work',{section:'overview'})}>{t('Projects','Projetos')}</Button>
     <Button icon={<Map/>} onClick={()=>navigate('osm')}>OpenStreetMap</Button>
   </div>
 }

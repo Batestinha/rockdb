@@ -21,6 +21,7 @@ import './shell.css'
 
 // Only fetch the specialist bundles after the route has passed its grant checks.
 const Development = lazy(() => import('@rock/development'))
+const Projects = lazy(() => import('./Projects'))
 const Reader = lazy(() => import('@rock/reader'))
 
 const destinations: Record<Page, [string, string, LucideIcon?]> = {
@@ -58,7 +59,12 @@ function preferredLanguage(): Language {
 
 function useLanguage() {
   const [lang, setLang] = useState(preferredLanguage)
-  const t = useCallback<Context['t']>((en, pt) => lang === 'en' ? en : pt, [lang])
+  const t = useCallback<Context['t']>((en, pt) => {
+    // RockDev's offline editor still names the former destination.
+    if(en==='Saved on this device. Sync from Offline when connected.')
+      return lang==='en'?'Saved on this device. Sync from Storage when connected.':'Guardado neste dispositivo. Sincronize em Armazenamento quando tiver ligação.'
+    return lang === 'en' ? en : pt
+  }, [lang])
   useLayoutEffect(() => { document.documentElement.lang = lang }, [lang])
   const picker = <ComboBox<Language> aria-label={t('Language', 'Idioma')} value={lang}
     options={[{ value: 'en', label: 'English' }, { value: 'pt-PT', label: 'Português (Portugal)' }]}
@@ -96,7 +102,7 @@ function useRoute(access: Access, t: Context['t']) {
 
   const route = useMemo(() => resolveRoute(search, access), [search, access])
   const canLeave = useCallback((from: Route, to: Route) => {
-    const identifiers = ['selected', 'item', 'candidate', 'stage', 'photo', 'problem', 'entry', 'survey', 'queue']
+    const identifiers = ['selected', 'item', 'candidate', 'stage', 'photo', 'problem', 'entry', 'survey', 'queue', 'section']
     if (from.page === to.page && identifiers.every(key => from.params.get(key) === to.params.get(key))) return true
     // Confirm before replacing an editor, including browser history transitions.
     const unsaved = document.querySelector(isSpecialist(to.page)
@@ -174,14 +180,15 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
 
   const destination = (id: Page): WorkspaceDestination => {
     const Icon = destinations[id][2]!
+    const changes=id==='work'&&page!=='work'?{section:params.has('selected')?'overview':null}:undefined
     return {
       id, label: title(id), icon: <Icon size={20} />,
       active: root === id || (id === 'logbook' && page === 'log'),
-      href: href(routeTo(route, access, id)),
+      href: href(routeTo(route, access, id, changes)),
       onClick: event => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
-        navigate(id)
+        navigate(id,changes)
       }
     }
   }
@@ -212,7 +219,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const explorerParams = useMemo(() => page === 'ingest' ? routeTo(route, access, 'explore').params : params,
     [page, route, access, params])
   const activeTool = specialist ? route : null
-  const Tool = activeTool?.page === 'ingest' ? Reader : Development
+  const Tool = page==='work'?Projects:page==='ingest'?Reader:Development
   const toolScroll = useRef<HTMLDivElement>(null)
   // Reset scroll when opening another record or stage.
   const toolPage = activeTool?.page
@@ -259,7 +266,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
         {(explored || page === 'explore') &&
           <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} navigate={exploreNavigate} params={explorerParams} /></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
-          {(page==='work'||page==='paths') && <ProjectTools {...context}/>}
+          {page==='paths' && <ProjectTools {...context}/>}
           {page==='review' ? <Review {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :
           <Suspense fallback={<div role="status" aria-live="polite">
             <AdwaitaStatusPage icon={<Mountain />} title={t('Loading…', 'A carregar…')} />
@@ -338,7 +345,8 @@ function SessionGate() {
       void resumeOffline().catch(()=>null).then(saved=>{
         if(ticket!==generation.current)return
         setDisconnected(true)
-        setSession(saved)
+        setSession(current=>saved??(current&&typeof current==='object'?
+          {user:current.user,development:false,actions:[],ingest:null}:null))
         if(saved)window.dispatchEvent(new Event('rockdb:records-changed'))
       })
       return
