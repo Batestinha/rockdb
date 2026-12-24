@@ -62,3 +62,17 @@ describe('viewer climbing owner transport',()=>{
     expect(churning.fetcher).toHaveBeenCalledTimes(6);
   });
 });
+
+it('requires both originals in the same readable place and reauthorizes each source when fetching a spread',async()=>{
+  const originals=['a'.repeat(64),'b'.repeat(64)],sha='c'.repeat(64);
+  const place={...index.item(record.id)!,kind:'SECTOR',media:originals.map(sha256=>({sha256,status:'READY'}))};
+  const media=vi.fn(async(_credential:string,sha256:string)=>({sha256}));
+  const client={explorerDetail:vi.fn(async()=>place),media} as unknown as ClimbingClient;
+  const pool={query:vi.fn(async()=>({rows:[{place_id:place.id,asset_id:'joined',originals,size:123}]}))} as unknown as Pick<DatabasePool,'query'>;
+  const service=new ClimbingExplorer(client,credential,pool);
+  await expect(service.media(sha)).resolves.toMatchObject({assetId:'joined',provider:'CATALOG',sha256:sha});
+  expect(media.mock.calls).toEqual(originals.map(h=>[credential,h]));
+  place.media.pop();
+  await expect(service.media(sha)).rejects.toMatchObject({statusCode:404});
+  expect(media).toHaveBeenCalledTimes(2);
+});

@@ -18,7 +18,36 @@ export class ClimbingExplorer{
     }
   }
   private async annotate(items:ClimbingExplorerItem[]):Promise<ExplorerItemV1[]>{
-    return publicExplorerItems(items.map(item=>ExplorerItemV1Schema.parse(item)));
+    const visible=publicExplorerItems(items.map(item=>ExplorerItemV1Schema.parse(item)));
+    // Only the Catalog may supply crop recipes.
+    for(const item of visible)delete item.details.guideVisuals;
+    const places=visible.filter(i=>['SECTOR','AREA','REGION'].includes(i.kind)&&i.media.length);
+    if(!places.length)return visible;
+    // The returned owner projection supplies the complete allow-list, even in an offline snapshot.
+    const rows=await this.community.query(`SELECT v.place_id,v.originals,v.info,a.asset_id,a.sha256,octet_length(a.bytes) AS size
+      FROM catalog.guide_visuals v JOIN catalog.climb_assets a USING(asset_id)
+      WHERE v.place_id=ANY($1::text[]) ORDER BY v.place_id,v.asset_id`,[places.map(i=>i.id)]);
+    for(const place of places){
+      const originals=new Map(place.media.filter(m=>m.status==='READY').map(m=>[m.sha256,m]));
+      const additions=[];
+      for(const row of rows.rows){
+        if(row.place_id!==place.id||!row.originals.every((h:string)=>originals.has(h)))continue;
+        const source=originals.get(row.originals[0])!;
+        const publication='publication' in source?source.publication:undefined;
+        if(row.info.kind==='panel'&&(!publication||
+          ![publication.originalSha256,publication.photoSha256].includes(row.info.original)||
+          !row.info.links.every((l:{id:string;number:number})=>publication.routes.some(r=>r.climbId===l.id&&r.number===l.number))))continue;
+        if(row.info.kind==='spread'&&!row.originals.every((h:string)=>originals.get(h)?.kind==='SOURCE_MAP'))continue;
+        // The owner may trace a cleaned background to its earlier scan. Both
+        // identities belong to the same exact, digest-bound publication.
+        const info=row.info.kind==='panel'?{...row.info,original:publication!.originalSha256}:row.info;
+        additions.push({sha:row.sha256,inputs:row.originals,...info});
+        place.media.push({id:row.asset_id,kind:'PHOTO',sha256:row.sha256,status:'READY',byteSize:row.size,
+          mimeType:'image/jpeg',revisionId:null,attribution:source.attribution});
+      }
+      if(additions.length)place.details={...place.details,guideVisuals:additions};
+    }
+    return visible;
   }
 
   async page(query:unknown){return this.read(async credential=>{
@@ -54,7 +83,25 @@ export class ClimbingExplorer{
     const page=await this.client.explorerExportPage(credential,query);return {...page,items:await this.annotate(page.items)};
   });}
   async aliases(id:string){return this.read(credential=>this.client.aliases(credential,id));}
-  async media(sha:string){return this.read(async credential=>{const media=await this.client.media(credential,sha);
+  async media(sha:string){return this.read(async credential=>{
+    // A derived image cannot outlive authorization to any source image. Check the
+    // exact record as well as the content hashes, including both halves of a map.
+    const result=await this.community.query(`SELECT v.place_id,v.originals,a.asset_id,octet_length(a.bytes) AS size
+      FROM catalog.guide_visuals v JOIN catalog.climb_assets a USING(asset_id)
+      WHERE a.sha256=$1 LIMIT 1`,[sha]);
+    const row=result.rows[0];
+    if(row){
+      const place=await this.client.explorerDetail(credential,row.place_id);
+      if(place.id!==row.place_id||!publicExplorerItems([place]).length||!row.originals.every((h:string)=>place.media.some(m=>m.status==='READY'&&m.sha256===h)))
+        throw new ProjectionError('media_unavailable',404);
+      for(const h of row.originals){
+        const original=await this.client.media(credential,h);
+        if(original.sha256!==h)throw new ProjectionError('media_integrity',503);
+      }
+      return {provider:'CATALOG' as const,assetId:String(row.asset_id),versionId:null,sha256:sha,
+        mimeType:'image/jpeg',byteSize:Number(row.size)};
+    }
+    const media=await this.client.media(credential,sha);
     if(media.sha256!==sha)throw new ProjectionError('media_integrity',503);return media;});}
   async resolveVisibleDetails(ids:string[]){
     const values=new Map<string,{canonical:string;grade:string|null;gradeSystem:string|null;kind:string}>();
