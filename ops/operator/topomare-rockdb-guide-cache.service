@@ -1,0 +1,18 @@
+[Unit]
+Description=Receive verified guide images in the RockDB private display cache
+Requires=docker.service
+After=docker.service
+ConditionPathExists=@STATE@/owner/eligible.json
+StartLimitIntervalSec=900
+StartLimitBurst=3
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartSec=120
+TimeoutStopSec=75
+ExecStart=/usr/bin/docker run --rm --init --name topomare-rockdb-guide-cache --pull=never --read-only --memory 512m --memory-swap 512m --cpu-shares 128 --cpus .5 --cgroup-parent topomare-work-light.slice --pids-limit 80 --cap-drop ALL --security-opt no-new-privileges --network topomare-rockdb-database-v1 --user 62006:62006 --tmpfs /tmp:rw,noexec,size=16m,mode=1777 -e HOME=/tmp -e OPENBLAS_NUM_THREADS=1 -v @STATE@/receiver/@DBREV@/guide_cache.py:/receiver.py:ro -v @STATE@/owner/eligible.json:/eligible.json:ro -v @STATE@/delivery.key:/key:ro -v @STATE@/database.key:/password:ro -v @STATE@/out:/inbox:ro -v @STATE@/acks:/acks --entrypoint /usr/local/bin/python 169.254.74.1:5055/topomare/rockingest-engine-qualified@sha256:3625db918368e11d68e8d12257ec3535f6e7432143ed238e6a8dcc83d3c9e68e -IB -u /receiver.py @RUN@
+ExecStop=/usr/bin/docker stop -t 55 topomare-rockdb-guide-cache
+
+[Install]
+WantedBy=multi-user.target
