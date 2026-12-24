@@ -8,7 +8,7 @@
     "typecheck": "node assemble.mjs && tsc --noEmit",
     "build": "node assemble.mjs && vite build",
     "test": "node --experimental-strip-types --test ../packages/rock-app/src/navigation.test.ts ../packages/rock-app/src/coverage.test.ts ../../rockdev/packages/rock-development/tests/*.test.mjs ../../rockexplorer/packages/rock-explorer/tests/*.test.mjs ../../rockingest/packages/rock-reader/tests/review.test.mjs",
-    "test:browser": "MATRIX=1 node tests/browser.mjs && node tests/offline.mjs && FIELD=1 node tests/offline.mjs",
+    "test:browser": "MATRIX=1 node tests/browser.mjs && node tests/access.mjs && node tests/offline.mjs && FIELD=1 node tests/offline.mjs",
     "verify": "npm run typecheck && npm test && npm run build && npm run test:browser"
   },
   "dependencies": {

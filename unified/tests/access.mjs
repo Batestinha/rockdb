@@ -1,0 +1,131 @@
+// Parking first: the access journeys a climber takes, on the built application with synthetic records.
+import {chromium} from 'playwright-core'
+import {readFile} from 'node:fs/promises'
+import assert from 'node:assert/strict'
+import {PNG} from 'pngjs'
+import {join} from 'node:path'
+
+const site='https://rockdb.invalid/'
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
+  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const line=n=>({type:'LineString',coordinates:[[-9.49,38.77],[-9.48,38.77+n/1000]]})
+const spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}
+const metrics=(metres,seconds)=>({schemaVersion:1,distanceMetres:metres,toblerSeconds:seconds,steepnessStars:1,safetyStars:3,
+  elevation:{status:'COMPLETE',ascentMetres:42.4,descentMetres:95.2}})
+const base={revision:1,description:'',characteristics:[],spatial,sectorIds:[],sectorId:null,parkingId:null}
+const parkings=[{...base,id:'p1',kind:'PARKING',name:'Parking Espinhaço',sectorIds:['ridge','bay']},{...base,id:'p2',kind:'PARKING',name:'Parking Pirolita',sectorIds:['ridge']}]
+const walks=[{...base,id:'w1',kind:'APPROACH',name:'Approach',sectorId:'ridge',parkingId:'p1',description:'Follow the flat path.'},
+  {...base,id:'w2',kind:'APPROACH',name:'Acesso Força na Verga',sectorId:'ridge',parkingId:'p1',approachMetrics:metrics(1061.477,1500),approachPreference:{preferred:true,basis:'TERRAIN'}},
+  {...base,id:'w3',kind:'APPROACH',name:'Acesso Baieta C',sectorId:'ridge',parkingId:'p2',approachMetrics:metrics(420,360)},
+  {...base,id:'w4',kind:'APPROACH',name:'Approach',sectorId:'ridge',parkingId:null,description:'1 minute from the parking.'},
+  {...base,id:'w5',kind:'APPROACH',name:'Approach',sectorId:'bay',parkingId:'p1'}]
+const ridge={id:'ridge',kind:'SECTOR',name:'Espinhaço'},bay={id:'bay',kind:'SECTOR',name:'Baía'},area={id:'area',kind:'AREA',name:'Forte do Espinhaço'}
+const falcon='Restrições de escalada devido à nidificação de aves, nomeadamente do Falcão-peregrino.'
+const notice=[{placeId:'ridge',placeKind:'SECTOR',placeName:'Espinhaço',text:falcon}]
+const make=(record,ancestors,access,extra={},view={})=>({...record,parentId:ancestors.at(-1)?.id??null,revision:1,source:'ROCKEXPLORER',sourceId:record.id,subjectId:record.id,context:false,rootIds:[],provenance:{owner:'ROCKEXPLORER'},lifecycle:'DEVELOPMENT_ADVANCED',updatedAt:'2026-12-24T00:00:00Z',media:[],geometry:null,extent:null,description:'',
+  path:[...ancestors,{id:record.id,kind:record.kind,name:record.name}],hasChildren:false,...extra,details:{...extra.details},
+  view:{record:{...base,...record},children:[],access,ancestors,counts:{climbs:0,problems:0,routes:0,pitches:0},credits:[],...view}})
+const ridgeAccess=[walks[0],parkings[1],walks[3],parkings[0],walks[2],walks[1]]
+const records={
+  cliff:make({id:'cliff',kind:'CLIFF',name:'Força na Verga'},[area,ridge],ridgeAccess,{description:'A fine wall.\n\nAccess: Cross the stream.',details:{accessNotices:notice}}),
+  ridge:make(ridge,[area],ridgeAccess,{description:'Main wall.\n\nAccess: Park by the last houses.\n\nAccess: '+falcon,details:{accessNotices:notice}}),
+  // A place saved before the owner sent notices and sector names.
+  saved:make({id:'ridge',kind:'SECTOR',name:'Espinhaço'},[area],ridgeAccess,{description:'Main wall.\n\nAccess: '+falcon}),
+  area:make(area,[],[...parkings,...walks],{details:{accessPlaces:[ridge,bay]}}),
+  empty:make({id:'empty',kind:'SECTOR',name:'Quiet'},[area],[]),
+  p1:make(parkings[0],[],[walks[0],walks[1],walks[4]],{geometry:{type:'Point',coordinates:[-9.49,38.77]},details:{accessPlaces:[ridge,bay],accessNotices:notice}}),
+  w2:make(walks[1],[area],[parkings[0]],{geometry:line(1),details:{approximate:true,distanceMetres:1061.477,sectorName:'Espinhaço',parkingName:'Parking Espinhaço',accessPlaces:[ridge],
+    characteristics:[{key:'APPROACH_DISTANCE',value:{distanceMetres:1061.477,stars:2}},{key:'APPROACH_STEEPNESS',value:{stars:1}},{key:'APPROACH_SAFETY',value:{stars:3}}]}},
+    {located:false,walks:{w2:{legs:[['FOLLOW',554],['LEFT',299],['LEFT',11],['LEFT',17],['RIGHT',180]].map(([instruction,metres])=>({instruction,metres}))}}}),
+  w4:make(walks[3],[area],[],{description:'1 minute from the parking.',details:{sectorName:'Espinhaço',accessPlaces:[ridge]}},{located:false})
+}
+const access={user:{id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'},development:false,actions:[],ingest:null}
+const issues=[]
+async function serve(r){
+  const u=new URL(r.request().url()),path=u.pathname
+  if(u.origin+'/'!==site){issues.push('External '+u.origin);return r.abort()}
+  if(path==='/'||path.startsWith('/assets/')||path.startsWith('/map-assets/'))return r.fulfill({
+    contentType:path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream',
+    body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
+  if(path==='/platform-api/v1/rockdb/capabilities')return r.fulfill({json:access})
+  if(path==='/api/v1/explorer/detail'){const found=records[u.searchParams.get('id')];return r.fulfill(found?{json:found}:{status:404,json:{}})}
+  if(['/api/v1/explorer/items','/api/v1/explorer/map'].includes(path))return r.fulfill({json:{items:[],offset:0,limit:36,total:0,unlocated:0,revision:'1'}})
+  return r.fulfill({status:404,json:{error:'No fixture'}})
+}
+// The map draws only the walks that start at the chosen parking, and only the chosen walk.
+const at=(x,y)=>[-9.49+x/1000,38.77+y/1000]
+const drawn=(id,name,parkingId,to)=>({...make({...base,id,kind:'APPROACH',name,sectorId:'ridge',parkingId},[area],[]),view:undefined,
+  geometry:{type:'LineString',coordinates:[at(0,0),to]},details:{sectors:['ridge'],parkingId,preferred:false}})
+const mapped=[{...make(ridge,[area],[]),view:undefined,extent:{type:'Polygon',coordinates:[[at(-12,-9),at(12,-9),at(12,9),at(-12,9),at(-12,-9)]]}},
+  {...make(parkings[0],[],[]),view:undefined,geometry:{type:'Point',coordinates:at(0,0)},details:{places:['ridge']}},
+  drawn('east','East walk','p1',at(8,0)),drawn('west','West walk','p2',at(-8,0))]
+async function mapJourney(){
+  const context=await browser.newContext({viewport:{width:1100,height:800},locale:'en',serviceWorkers:'block',colorScheme:'light'})
+  const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>issues.push(e.message))
+  await page.route('**/*',serve)
+  let away=false
+  const detail={p1:{...records.p1,geometry:{type:'Point',coordinates:at(0,0)}},east:{...records.w2,id:'east',name:'East walk',geometry:mapped[2].geometry}}
+  await page.route('**/api/v1/explorer/detail?*',r=>r.fulfill({json:detail[new URL(r.request().url()).searchParams.get('id')]}))
+  await page.route('**/api/v1/explorer/map?*',r=>r.fulfill({json:{items:mapped,offset:0,limit:5000,total:mapped.length,unlocated:0,revision:'1'}}))
+  await page.route('**/api/v2/explorer/maps',r=>r.fulfill({json:{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],geography:{initialCamera:{center:away?[-9.2,38.9]:[-9.49,38.77],zoom:14}}}}))
+  await page.route('**/api/v1/explorer/map-appearance',r=>r.fulfill({json:{schemaVersion:1,revision:1,containerColors:{REGION:'#004444',AREA:'#227755',SECTOR:'#447755'},updatedAt:'2026-03-01T10:00:00Z',updatedBy:null}}))
+  await page.route('**/api/v1/explorer/tiles/**',r=>r.fulfill({status:204}))
+  try{
+    // Pixels of the walk colour on either side of the parking, which sits where both walks begin.
+    const lines=async()=>{
+      const {width,height,data}=PNG.sync.read(await page.locator('.rx-map canvas.maplibregl-canvas').screenshot())
+      let min=width,max=0,count=0
+      for(let y=60;y<height-90;y++)for(let x=60;x<width;x++){const i=4*(y*width+x);if(data[i]>95&&data[i]<150&&data[i+1]<90&&data[i+2]>200){count++;min=Math.min(min,x);max=Math.max(max,x)}}
+      return {count,min,max,width}
+    }
+    for(const [id,elsewhere] of [['p1',false],['east',true]]){
+      away=elsewhere
+      await page.goto(site+'?view=map&selected='+id);await page.locator('.rx-map canvas.maplibregl-canvas').waitFor()
+      let seen;const end=Date.now()+9000
+      do{await page.waitForTimeout(300);seen=await lines()}while(seen.count<60&&Date.now()<end)
+      if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,`map-${id}.png`)})
+      assert.ok(seen.count>=60,id+' drew no walk '+JSON.stringify(seen))
+      if(id==='p1')assert.ok(seen.min>seen.width/2-25,'A walk from another parking is drawn '+JSON.stringify(seen))
+    }
+    console.log('Passed map access')
+  }catch(error){failures.push('map: '+error.message)}finally{await context.close()}
+}
+const failures=[]
+async function journey(width,locale){
+  const context=await browser.newContext({viewport:{width,height:900},locale,serviceWorkers:'block',colorScheme:width<500?'dark':'light'})
+  const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
+  await page.route('**/*',serve)
+  const en=locale==='en',detail=page.locator('.rx-detail')
+  const open=async id=>{await page.goto(site+'?view=list&selected='+id);await detail.locator('h2').waitFor();
+    if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,`access-${id}-${width}-${locale}.png`),fullPage:false})
+    assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.rx-detail,.rx-pane')].some(n=>n.scrollWidth>n.clientWidth+1)),false,'overflow on '+id)
+    return detail.innerText()}
+  const before=(text,...parts)=>{let at=-1;for(const p of parts){const next=text.indexOf(p,at+1);assert.ok(next>at,`"${p}" missing or out of order in:\n${text}`);at=next}}
+  try{
+    const unknown=en?'Parking not known':'Estacionamento desconhecido',there=en?'Getting there':'Como chegar',to=en?'Approach to ':'Aproximação a '
+    let text=await open('cliff')
+    before(text,en?'Restrictions':'Restrições','Espinhaço: ',falcon,'A fine wall.',there,'Cross the stream.','Parking Espinhaço','Acesso Força na Verga',en?'Preferred':'Preferida',
+      en?'25 min · 1.1 km':'25 min · 1,1 km',to+'Espinhaço','Parking Pirolita','Acesso Baieta C',unknown,to+'Espinhaço','1 minute from the parking.')
+    assert.equal(text.includes('Access:'),false)
+    text=await open('ridge');before(text,falcon,'Main wall.',there,'Park by the last houses.','Parking Espinhaço');assert.equal(text.split(falcon).length,2)
+    text=await open('saved');before(text,falcon,there,'Parking Espinhaço')
+    text=await open('area');before(text,there,'Baía','Parking Espinhaço',to+'Baía','Espinhaço','Parking Espinhaço','Acesso Força na Verga','Parking Pirolita')
+    assert.equal(/^Approach$/m.test(text),false)
+    text=await open('empty');before(text,there,en?'No parking or approach recorded yet':'Ainda sem estacionamento ou aproximação registados')
+    text=await open('p1');before(text,falcon,en?'Where you can go from here':'Onde pode ir a partir daqui','Espinhaço','Acesso Força na Verga','Baía',to+'Baía')
+    text=await open('w2');before(text,'Parking Espinhaço','Espinhaço',en?'about 25 min':'cerca de 25 min',en?'1.1 km':'1,1 km','42 m',en?'Steep':'Íngreme',en?'Low':'Baixa')
+    assert.equal(/1061|★|Unlocated|Por localizar|Approximate|aproximada/.test(text),false,text)
+    await page.locator('.rx-steps summary').click()
+    assert.equal(await page.locator('.rx-steps li').count(),3)
+    text=await open('w4');before(text,to+'Espinhaço',unknown)
+    await open('cliff');await page.getByRole('button',{name:/^Parking Espinhaço/}).click()
+    await detail.getByRole('heading',{name:'Parking Espinhaço'}).waitFor()
+    await page.getByRole('button',{name:/^Acesso Força na Verga/}).click()
+    await detail.getByRole('heading',{name:'Acesso Força na Verga'}).waitFor()
+    console.log('Passed access journeys',width,locale)
+  }catch(error){failures.push(`${width} ${locale}: ${error.message}`)}finally{await context.close()}
+}
+await Promise.all([journey(1440,'en'),journey(390,'pt-PT')])
+await Promise.all([journey(320,'en'),journey(768,'pt-PT'),mapJourney()])
+await browser.close()
+assert.deepEqual(failures,[]);assert.deepEqual(issues,[])
