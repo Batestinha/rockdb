@@ -20,12 +20,24 @@ describe("RockDB API configuration", () => {
     const config = await loadConfig(environment);
     expect(config.platformProvider).toEqual({
       origin: "http://platform-provider:3100",
+      ascentOrigin: "http://platform-provider:3100",
       oidcIssuer: "http://platform-provider:3100/realms/topomare",
       oidcAudience: "topomare-api",
       oidcClientId: "topomare-rockdb-api-service",
       oidcClientSecret: "p".repeat(40),
     });
     expect(environment.ROCKDB_PLATFORM_PROVIDER_TOKEN_FILE).toBeUndefined();
+  });
+
+  it("keeps ascent delivery on the Platform origin when reads use a private one", async () => {
+    const config = await loadConfig({
+      ...await developmentEnvironment(),
+      ROCKDB_PLATFORM_PRIVATE_PROVIDER_ORIGIN: "http://platform-private:3100",
+    });
+    expect(config.platformProvider).toMatchObject({
+      origin: "http://platform-private:3100",
+      ascentOrigin: "http://platform-provider:3100",
+    });
   });
 
   it("accepts standard Base64 characters in an OIDC client secret", async () => {

@@ -47,7 +47,8 @@ export class ClimbingExplorer{
       }
       if(additions.length)place.details={...place.details,guideVisuals:additions};
     }
-    const mapPlaces=places.filter(p=>p.media.some(m=>m.kind==='SOURCE_MAP'));
+    // Only owner records can hold guide maps; the older record shape has photos and topos.
+    const mapPlaces=places.filter((p):p is ClimbingExplorerItem=>p.media.some(m=>m.kind==='SOURCE_MAP'));
     if(!mapPlaces.length)return visible;
     const views=await this.community.query(`SELECT v.place_id,v.source_sha256,v.covered,v.crop,
       a.asset_id,a.sha256,octet_length(a.bytes) AS size

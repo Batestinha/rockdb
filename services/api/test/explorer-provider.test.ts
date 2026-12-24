@@ -10,7 +10,10 @@ afterEach(()=>vi.unstubAllGlobals());
 
 describe('climbing owner media authorization',()=>{
   it('authorizes every read before cached bytes and preserves the original request',async()=>{
-    const never=vi.fn(async()=>{throw Error('Unexpected old catalog read');}),pool={query:never,connect:never} as never;
+    const never=vi.fn(async()=>{throw Error('Unexpected old catalog read');});
+    // The one allowed Catalog read asks whether these bytes are a derived guide image. They are not.
+    const derived=vi.fn(async(sql:string,_values:unknown[])=>sql.includes('catalog.guide_visuals')&&sql.includes('catalog.guide_map_views')?{rows:[]}:never());
+    const pool={query:derived,connect:never} as never;
     const bytes=Buffer.from('owner-authorized photo'),sha=createHash('sha256').update(bytes).digest('hex');
     const reference={provider:'ROCKDEV',assetId:'00000000-0000-4000-8000-000000000001',versionId:null,sha256:sha,byteSize:bytes.length,mimeType:'image/jpeg'};
     let allowed=true;const owner=vi.fn<typeof fetch>(async()=>Response.json(allowed?reference:{error:'not_found'},{status:allowed?200:404}));
@@ -25,6 +28,7 @@ describe('climbing owner media authorization',()=>{
       expect(owner.mock.calls[0]![1]?.headers).toMatchObject({'x-topomare-climbing-credential':Buffer.from(JSON.stringify({kind:'BEARER',authorization:'Bearer synthetic-human'})).toString('base64url')});
       allowed=false;expect((await server.inject(request)).statusCode).toBe(404);
       expect(cached).toHaveBeenCalledOnce();expect(never).not.toHaveBeenCalled();
+      expect(derived.mock.calls.map(call=>call[1])).toEqual([[sha],[sha]]);
     }finally{await server.close();}
   });
   it('recovers a frozen exact native revision without consulting the legacy projection',async()=>{
