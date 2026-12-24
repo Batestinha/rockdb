@@ -243,6 +243,9 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     <WorkspaceShell className={'rock-shell rock-role-' + mode} mobile={mobile}
       chromePanel={<>
         {disconnected && <AdwaitaBanner>{t('Offline · Showing saved data','Sem ligação · Dados guardados')}</AdwaitaBanner>}
+        {!disconnected && page==='explore' && params.get('guides') && params.get('guides')!=='0' &&
+          !access.ingest?.view && <AdwaitaBanner>{t('Guide locations require Rockingest reader access.',
+            'Os locais dos guias requerem acesso de leitura no Rockingest.')}</AdwaitaBanner>}
         {!mobile && !root && <div className="rock-sections"><AdwaitaWindowTitle title={currentTitle}/></div>}
         <Sections {...context}/>
       </>}

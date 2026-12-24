@@ -121,6 +121,8 @@ async function serve(r){
     const pins=['west','east'].map(id=>({id,title:'Guide '+id,source:'Topo',cite:'p. 7',kind:'parking',lat:38,lon:-9,count:5}))
     return r.fulfill({json:{items:[],total:0,guideMap:{version:1,pins}}})
   }
+  if(path==='/platform-api/v1/rockdb/reader/items' && u.searchParams.get('stage')==='sources' && u.searchParams.get('q')==='@pin/west')
+    return r.fulfill({json:{total:1,items:[{id:'source',title:'Map problem',grades:['6b+']}]}})
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
   if(r.request().method()!=='GET' && r.request().headers()['x-topomare-csrf']!=='fixture')issues.push('Missing CSRF token')
   if(path.startsWith('/api/v1/explorer/inspect/')){
@@ -538,13 +540,16 @@ try {
     }
     access=reviewer
     if(illustrate){
-      await open('?view=map&guides=1')
+      await open('?view=map')
       const marker=page.locator('.rock-guide-pin')
       await marker.click({timeout:15000})
       assert.equal(await marker.textContent(),'2')
       const panel=page.locator('.rock-guide-list')
       await panel.getByText('Guide east').waitFor()
       await panel.locator('article button').first().click()
+      await panel.getByText('Map problem').waitFor()
+      await panel.getByText('6b+', {exact:true}).waitFor()
+      await panel.getByRole('button',{name:/Open entries|Abrir registos/}).click()
       await page.getByText('Private reading',{exact:true}).waitFor()
       assert.equal(new URL(page.url()).searchParams.get('filter'),'@pin/west')
       assert.equal(await marker.count(),0)

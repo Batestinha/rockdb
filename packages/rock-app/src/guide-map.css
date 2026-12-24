@@ -44,3 +44,51 @@
   padding-top: .75rem;
   border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
 }
+
+.rock-guide-pin > span:first-child:empty {
+  display: block;
+  width: 15px;
+  height: 12px;
+  margin: auto;
+  border: 1.5px solid white;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent 46%, white 46% 54%, transparent 54%);
+}
+.rock-guide-label {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 4px;
+  pointer-events: none;
+  padding: 2px 6px;
+  max-width: 10rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #422556ed;
+  color: white;
+  font: 600 12px system-ui;
+}
+.rock-guide-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: start;
+  gap: .6rem;
+  cursor: pointer;
+  padding: .5rem .3rem;
+  border: 0;
+  border-radius: .45rem;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  min-height: 2.5rem;
+}
+.rock-guide-entry:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.rock-guide-entry span:last-child { display: flex; align-items: center; gap: .25rem }
+.rock-guide-entry svg { width: 1rem; height: 1rem }
+.rock-guide-entry strong:last-child { max-width: 42% }

@@ -1,5 +1,5 @@
 import {useCallback, useContext, useEffect, useRef, useState, type ComponentProps} from 'react'
-import {BookOpen, X, ZoomIn} from 'lucide-react'
+import {BookOpen, ChevronDown, ChevronUp, X, ZoomIn} from 'lucide-react'
 import {Button} from '@topomare/ui'
 import {LngLatBounds, Marker, type Map as LibreMap} from 'maplibre-gl'
 import {z} from 'zod'
@@ -37,7 +37,8 @@ function markers(map:LibreMap,pins:Pin[],choose:(pins:Pin[])=>void,t:Context['t'
     if(group) group.entries.push(p)
     else groups.push({x,y,entries:[p]})
   }
-  return groups.map(({entries})=>{
+  const labels:{x:number;y:number}[]=[]
+  return groups.map(({x,y,entries})=>{
     const first=entries[0]
     const button=document.createElement('button')
     button.type='button'
@@ -45,14 +46,70 @@ function markers(map:LibreMap,pins:Pin[],choose:(pins:Pin[])=>void,t:Context['t'
     button.title=entries.length>1 ? t('Guide locations','Locais dos guias')+' · '+entries.length
       : first.source+' · '+first.title
     button.setAttribute('aria-label',button.title)
-    button.textContent=entries.length>1 ? String(entries.length) : '1'
+    const count=document.createElement('span')
+    count.textContent=entries.length>1 ? String(entries.length) : ''
+    button.append(count)
+    if(entries.length===1 && map.getZoom()>=14 &&
+        !labels.some(l=>Math.abs(l.x-x)<172 && Math.abs(l.y-y)<26) &&
+        !groups.some(g=>Math.abs(g.x-x)<104 && Math.abs(g.y-y-32)<27)){
+      labels.push({x,y})
+      const name=document.createElement('span')
+      name.className='rock-guide-label'
+      name.textContent=first.title
+      button.append(name)
+    }
     button.onclick=e=>{e.stopPropagation();choose(entries)}
     return new Marker({element:button}).setLngLat([first.lon,first.lat]).addTo(map)
   })
 }
 
-function Guides({ctx,map,close}:{ctx:Context;map:LibreMap;close:()=>void}){
+const pageResponse=z.object({
+  total:z.number().int().nonnegative(),
+  items:z.array(z.object({id:z.string(), title:z.string(), grades:z.array(z.string()).optional()})).max(8)
+})
+
+function Entries({ctx,location}:{ctx:Context;location:Pin}){
   const {request,t,navigate}=ctx
+  const [page,setPage]=useState<z.infer<typeof pageResponse>>()
+  const [failed,fail]=useState(false)
+  const filter='@pin/'+location.id
+  useEffect(()=>{
+    const abort=new AbortController()
+    const params=new URLSearchParams({stage:'sources',q:filter,limit:'8',offset:'0'})
+    void request<unknown>('/ingest/v1/items?'+params,{cache:'no-store',signal:abort.signal})
+      .then(data=>{if(!abort.signal.aborted)setPage(pageResponse.parse(data))})
+      .catch(()=>{if(!abort.signal.aborted)fail(true)})
+    return ()=>abort.abort()
+  },[filter,request])
+  const open=(item:string|null)=>navigate('ingest',{stage:'drafts',filter,item,offset:null})
+  return <>
+    {failed?<small>{t('Preview unavailable','Pré-visualização indisponível')}</small>:
+      !page?<small>{t('Loading…','A carregar…')}</small>:page.items.map(row=>
+        <button key={row.id} type="button" className="rock-guide-entry" onClick={()=>open(row.id)}>
+          <span>{row.title}</span><strong>{row.grades?.join(' · ')}</strong>
+        </button>)}
+    <Button variant="tonal" onClick={()=>open(null)}>
+      {t('Open entries','Abrir registos')} · {page?.total??location.count}</Button>
+  </>
+}
+
+function GuideCard({ctx,location,kind,expanded}:{ctx:Context;location:Pin;kind:string;expanded:boolean}){
+  const [open,show]=useState(expanded)
+  const p=location
+  return <article>
+    <button className="rock-guide-entry" type="button" aria-expanded={open} onClick={()=>show(!open)}>
+      <strong>{p.title}</strong>
+      <span>{p.count}{open?<ChevronUp/>:<ChevronDown/>}</span>
+    </button>
+    {p.source!==p.title&&<span>{p.source}</span>}
+    <span>{kind} · {p.cite}</span>
+    {open&&<Entries ctx={ctx} location={p}/>}
+  </article>
+}
+
+function Guides({ctx,map,close}:{ctx:Context;map:LibreMap;close:()=>void}){
+  const {request,t}=ctx
+  const focus=ctx.params.get('guides')
   const [pins,setPins]=useState<Pin[]>()
   const [group,select]=useState<Pin[]>()
   const [failed,fail]=useState(false)
@@ -65,10 +122,15 @@ function Guides({ctx,map,close}:{ctx:Context;map:LibreMap;close:()=>void}){
       const entries=response.parse(data).guideMap.pins
       if(!entries.length)throw Error('Empty guide map')
       setPins(entries)
-      fit(map,entries)
+      // Normal visits retain the user's viewport. Only explicit guide links reframe it.
+      if(focus){
+        const target=focus==='1'?entries:entries.filter(p=>
+          (p.source+' '+p.title).toLowerCase().includes(focus.toLowerCase()))
+        if(target.length)fit(map,target)
+      }
     }).catch(()=>{if(!abort.signal.aborted)fail(true)})
     return ()=>abort.abort()
-  },[map,request])
+  },[map,request,focus])
   useEffect(()=>{
     if(!pins)return
     let current:Marker[]=[]
@@ -80,7 +142,9 @@ function Guides({ctx,map,close}:{ctx:Context;map:LibreMap;close:()=>void}){
     map.on('moveend',draw)
     return ()=>{map.off('moveend',draw);current.forEach(m=>m.remove())}
   },[map,pins,t])
-  useEffect(()=>{if(group)panel.current?.focus()},[group])
+  useEffect(()=>{
+    if(group&&panel.current){panel.current.scrollTop=0;panel.current.focus({preventScroll:true})}
+  },[group])
   const kinds={
     rock:t('Rock GPS','GPS da rocha'), crag:t('Crag GPS','GPS da falésia'),
     parking:t('Parking','Estacionamento'), overview:t('Area overview','Vista da zona'),
@@ -97,13 +161,7 @@ function Guides({ctx,map,close}:{ctx:Context;map:LibreMap;close:()=>void}){
     </header>
     {group&&<small>{t('Markers locate guide references. Individual climbs may be elsewhere.',
       'Os pontos indicam referências dos guias. As vias podem ficar noutro local.')}</small>}
-    {group?.map(p=><article key={p.id}>
-      <strong>{p.title}</strong>
-      {p.source!==p.title&&<span>{p.source}</span>}
-      <span>{kinds[p.kind]} · {p.cite}</span>
-      <Button variant="tonal" onClick={()=>navigate('ingest',{stage:'drafts',filter:'@pin/'+p.id,item:null,offset:null})}>
-        {t('Open entries','Abrir registos')} · {p.count}</Button>
-    </article>)}
+    {group?.map(p=><GuideCard key={p.id} ctx={ctx} location={p} kind={kinds[p.kind]} expanded={group.length===1}/>)}
   </section>
 }
 
@@ -113,8 +171,8 @@ export function ExplorerMap(props:ComponentProps<typeof Catalog>){
   const {onReady}=props
   const attach=useCallback((m:LibreMap)=>{ready(m);onReady?.(m)},[onReady])
   if(!ctx || props.offline || !props.active)return <Catalog {...props} onReady={attach}/>
-  const enabled=ctx.params.get('guides')==='1'
-  const toggle=()=>ctx.navigate('explore',{guides:enabled?null:'1',view:'map'},true)
+  const enabled=ctx.params.get('guides')!=='0'
+  const toggle=()=>ctx.navigate('explore',{guides:enabled?'0':null,view:'map'},true)
   const title=ctx.t('Guide locations','Locais dos guias')
   return <>
     <Catalog {...props} onReady={attach} toolbarExtension={<>{props.toolbarExtension}
