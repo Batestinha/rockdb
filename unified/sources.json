@@ -4,13 +4,13 @@
     "waap": "20ac0fd992b1ef86fa3fc36e2aac6df964c8222c",
     "rockexplorer": "7f783c20d13ef1524c355ccfc0a47152b44db186",
     "rockdev": "7867a575e67469875834af81b5186f13ec6526cd",
-    "rockingest": "7f7270cad440c27f41bd660b5dbcb1698903d37d"
+    "rockingest": "ea54932c0e370601384d2861b06714a050991b89"
   },
   "sha256": {
     "ui": "3d00431a7ade3edb8d1185cf5fadce20ad9d0d16578db93b75ee358e7fc7fa84",
     "explorer": "56256017e8a31e096eb31326599a1447cc12bb4974c4b83d09e8ea066a826cd3",
     "development": "5e58feea53838cd86db19ef7d9ad10e8d9c911b3202495b56e9c2688d11f0c60",
-    "reader": "9d7851831ec050b9a8e3b2639b8b1ce0b7f0f46fcacbde3ebceadae18a36a23e",
+    "reader": "c9e277d327a82da557167d0f8f3391a1b0ea9a50d3ea26e8499f9dfcd45b5919",
     "mapCore": "0ee3372934cbc322562f47e2ca1fc52b36781e4fa2033be88a40a9478486767b"
   }
 }

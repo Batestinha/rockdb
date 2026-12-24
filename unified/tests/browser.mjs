@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {PNG} from 'pngjs'
 import {chromium} from 'playwright-core'
 import {readFile} from 'node:fs/promises'
@@ -116,6 +117,20 @@ async function serve(r){
     return r.fulfill({contentType,body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
   }
   calls.push(path)
+  if(path.startsWith('/platform-api/v1/rockdb/reader/')&&
+     (u.searchParams.get('id')==='native-guide-index'||['approve','publish'].includes(path.split('/').pop()))){
+    const payload=JSON.stringify({contract:'rocksuite.reviewed-guide-index.v1',inventory:2,held:1,
+      places:[{id:'sector',name:'West'}],
+      climbs:[{id:'climb',name:'Test climb',book:'Test guide',sector:'sector',key:'test/P1.2',grade:['Font','6A'],printed:'6a',label:'1'}]})
+    const id='native-guide-index',sha256=createHash('sha256').update(payload).digest('hex')
+    const op=path.split('/').pop()
+    if(op!=='item'){
+      assert.equal(r.request().headers()['x-topomare-csrf'],'fixture')
+      assert.deepEqual(r.request().postDataJSON(),{id,sha256,revision:1})
+    }
+    return r.fulfill({json:{id,title:'Native Explorer import',subtitle:'',status:'',facts:[],citations:[],links:[],
+      seal:{payload,sha256,revision:1,approved:op!=='item',queued:op==='publish',live:true,blockers:[]}}})
+  }
   if(path==='/platform-api/v1/rockdb/reader/items' && u.searchParams.get('q')==='@guide-map-v1'){
     assert.equal(access.ingest?.view,true)
     const pins=['west','east'].map(id=>({id,title:'Guide '+id,source:'Topo',cite:'p. 7',kind:'parking',lat:38,lon:-9,count:5}))
@@ -540,6 +555,10 @@ try {
     }
     access=reviewer
     if(illustrate){
+      await open('?page=ingest&stage=publication&item=native-guide-index')
+      await page.getByText('Test climb · Font 6A',{exact:true}).waitFor()
+      await page.getByRole('button',{name:/Approve and queue all|Aprovar e enviar todas/}).click()
+      await page.getByText(/Queued for Explorer|Na fila do Explorer/).waitFor()
       await open('?view=map')
       const marker=page.locator('.rock-guide-pin')
       await marker.click({timeout:15000})
