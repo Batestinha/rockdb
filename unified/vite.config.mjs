@@ -7,7 +7,7 @@ import {resolve} from 'node:path'
 export default defineConfig({
   plugins:[react(),tailwind(),uiNotices(resolve('../packages/ui/src')),offlineShell()],
   resolve:{alias:{
-    '@rock/map':resolve('modules/map/ExplorerMap.tsx'),
+    '@rock/map':resolve('modules/app/GuideMap.tsx'),
     '@topomare/rockdb-contracts':resolve('modules/catalog-contracts/index.ts'),
     '@topomare/rockdev-contracts':resolve('modules/app/rockdev-offline-permit.ts'),
     '@topomare/rockdev-web-ui':resolve('modules/app/transport.ts'),

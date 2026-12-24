@@ -1,0 +1,46 @@
+.rock-guide-pin {
+  width: 34px;
+  height: 34px;
+  border: 2px solid white;
+  border-radius: 50%;
+  color: white;
+  background: #663b96;
+  box-shadow: 0 2px 6px #0005;
+  font: bold 13px system-ui;
+  cursor: pointer;
+}
+.rock-guide-pin:is(:hover,:focus-visible) { background: #402365; outline: 3px solid #c9acf5 }
+.rock-guide-list {
+  position: absolute;
+  z-index: 20;
+  bottom: 3.5rem;
+  left: 1rem;
+  width: min(22rem, 100% - 2rem);
+  max-height: 55%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 0 1rem 1rem;
+  border-radius: 1rem;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 4px 20px #0004;
+  overflow-wrap: anywhere;
+}
+.rock-guide-list header {
+  display: flex;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  background: Canvas;
+  padding-block: .4rem;
+}
+.rock-guide-list header strong { flex: 1 }
+.rock-guide-list article {
+  display: grid;
+  gap: .35rem;
+  font-size: .9rem;
+  margin-top: .75rem;
+  padding-top: .75rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}

@@ -1,3 +1,4 @@
+import {GuideContext} from './GuideContext'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AdwaitaBanner, AdwaitaHeaderBar, AdwaitaNavigation, AdwaitaPreferencesGroup, AdwaitaStatusPage, AdwaitaWindowTitle,
@@ -274,7 +275,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     }}>
       <main className="rock-main" aria-label={currentTitle}>
         {(explored || page === 'explore') &&
-          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} navigate={exploreNavigate} params={explorerParams} /></div>}
+          <div className="rock-explore" hidden={page !== 'explore'}><GuideContext.Provider value={!disconnected && access.development && access.ingest?.view ? context : null}><Explorer {...context} navigate={exploreNavigate} params={explorerParams} /></GuideContext.Provider></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
           {page==='paths' && <ProjectTools {...context}/>}
           {page==='review' ? <Review {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :

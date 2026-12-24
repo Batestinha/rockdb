@@ -64,3 +64,16 @@ The device vault stores recent place details, up to 30 pages of visited logbook 
 A valid device permit permits automatic offline reopen for the last account using a device key. Explicit sign-out clears automatic resume. PIN-protected devices still require the PIN. The account-scoped logbook queue replays after reauthentication. Field corrections require an individual opt-in for each record and a separate Platform permit. Review and confirm pending corrections in Storage. Rejected changes stay on the device. Rockingest needs a connection. No legacy RockDev draft migration is included.
 
 Test specialist workflows against their owner contracts. The shell includes field project history, photo upload, OSM proposal review and terrain controls. Keep the previous clients available for specialist workflows outside this scope, including advanced project administration and offline media authoring. Verify real Drawpile sessions, large existing packs, video and guidebook jobs, keyboard and touch accessibility on devices, both stale and revoked credentials and cross-tab behavior. Qualify the reader with original imagery and evidence services. Run database and container smoke tests and rehearse rollback. Browser fixtures and simulated delivery receipts do not certify those integrations.
+
+## Guide locations
+
+Open Explore in map view and use the book button, or open
+`/?view=map&guides=1`. The online layer requires the current Rockingest
+reader grant. Its purple markers count guide references. Select one to
+see its location type and citation, then open the source rows in the reader.
+Catalog filters apply to catalog features independently of this layer.
+
+RockDB supplies this overlay to the shared map through the unified build.
+The browser receives no row identifiers in the marker list. Requests use the
+same private Platform reader bridge as the review workspace. The layer is
+excluded from offline packs and public shell assets.

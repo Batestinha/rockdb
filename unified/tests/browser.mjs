@@ -116,6 +116,11 @@ async function serve(r){
     return r.fulfill({contentType,body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
   }
   calls.push(path)
+  if(path==='/platform-api/v1/rockdb/reader/items' && u.searchParams.get('q')==='@guide-map-v1'){
+    assert.equal(access.ingest?.view,true)
+    const pins=['west','east'].map(id=>({id,title:'Guide '+id,source:'Topo',cite:'p. 7',kind:'parking',lat:38,lon:-9,count:5}))
+    return r.fulfill({json:{items:[],total:0,guideMap:{version:1,pins}}})
+  }
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
   if(r.request().method()!=='GET' && r.request().headers()['x-topomare-csrf']!=='fixture')issues.push('Missing CSRF token')
   if(path.startsWith('/api/v1/explorer/inspect/')){
@@ -419,8 +424,9 @@ try {
       const u=new URL(request.url())
       return u.pathname==='/api/v1/explorer/map' && u.searchParams.has('bounds')
     },{timeout:15000})
-    await open('')
+    await open('?guides=1')
     const request=await viewportRequest
+    assert.equal(await page.locator('.rock-guide-pin').count(),0)
     assert.equal(new URL(request.url()).searchParams.get('limit'),'5000')
     const box=new URL(request.url()).searchParams.get('bounds').split(',').map(Number)
     assert.ok(box[0]<-9 && box[2]>-9 && box[1]<38 && box[3]>38,'Viewport includes the opening camera')
@@ -531,6 +537,18 @@ try {
       await check()
     }
     access=reviewer
+    if(illustrate){
+      await open('?view=map&guides=1')
+      const marker=page.locator('.rock-guide-pin')
+      await marker.click({timeout:15000})
+      assert.equal(await marker.textContent(),'2')
+      const panel=page.locator('.rock-guide-list')
+      await panel.getByText('Guide east').waitFor()
+      await panel.locator('article button').first().click()
+      await page.getByText('Private reading',{exact:true}).waitFor()
+      assert.equal(new URL(page.url()).searchParams.get('filter'),'@pin/west')
+      assert.equal(await marker.count(),0)
+    }
     if(width===1440&&illustrate){
       await open('?page=ingest&stage=drafts&item=source')
       await page.getByLabel('Reviewer note').fill('Check the guide')
