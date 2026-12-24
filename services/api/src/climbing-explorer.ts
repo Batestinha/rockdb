@@ -47,6 +47,35 @@ export class ClimbingExplorer{
       }
       if(additions.length)place.details={...place.details,guideVisuals:additions};
     }
+    const mapPlaces=places.filter(p=>p.media.some(m=>m.kind==='SOURCE_MAP'));
+    if(!mapPlaces.length)return visible;
+    const views=await this.community.query(`SELECT v.place_id,v.source_sha256,v.covered,v.crop,
+      a.asset_id,a.sha256,octet_length(a.bytes) AS size
+      FROM catalog.guide_map_views v LEFT JOIN catalog.climb_assets a USING(asset_id)
+      WHERE v.place_id=ANY($1::text[])`,[mapPlaces.map(p=>p.id)]);
+    for(const place of mapPlaces){
+      const suppressed=new Set<string>();
+      const visuals=place.details.guideVisuals as {kind:string;sha:string}[]|undefined;
+      for(const row of views.rows){
+        if(row.place_id!==place.id)continue;
+        const source=place.media.find(m=>m.kind==='SOURCE_MAP'&&m.status==='READY'&&m.sha256===row.source_sha256);
+        // Only a currently visible original or an authorized spread can replace another view.
+        if(!source&&!visuals?.some(v=>v.kind==='spread'&&v.sha===row.source_sha256))continue;
+        if(row.asset_id){
+          if(!source||!('source' in source)||!source.source||source.source.role!=='PAGE')continue;
+          place.media.push({...source,id:row.asset_id,assetId:row.asset_id,provider:'CATALOG',revisionId:null,
+            sha256:row.sha256,byteSize:row.size,mimeType:'image/jpeg',
+            source:{...source.source,role:'FIGURE',crop:row.crop}});
+        }
+        for(const h of row.covered)suppressed.add(h);
+      }
+      // Only remove duplicate map references from this view, never other kinds
+      // sharing the same bytes or independent maps with the same page number.
+      for(let i=place.media.length-1;i>=0;i--){
+        const m=place.media[i]!;
+        if(m.kind==='SOURCE_MAP'&&m.sha256&&suppressed.has(m.sha256))place.media.splice(i,1);
+      }
+    }
     return visible;
   }
 
@@ -88,12 +117,19 @@ export class ClimbingExplorer{
     // exact record as well as the content hashes, including both halves of a map.
     const result=await this.community.query(`SELECT v.place_id,v.originals,a.asset_id,octet_length(a.bytes) AS size
       FROM catalog.guide_visuals v JOIN catalog.climb_assets a USING(asset_id)
-      WHERE a.sha256=$1 LIMIT 1`,[sha]);
-    const row=result.rows[0];
-    if(row){
-      const place=await this.client.explorerDetail(credential,row.place_id);
-      if(place.id!==row.place_id||!publicExplorerItems([place]).length||!row.originals.every((h:string)=>place.media.some(m=>m.status==='READY'&&m.sha256===h)))
-        throw new ProjectionError('media_unavailable',404);
+      WHERE a.sha256=$1
+      UNION ALL
+      SELECT v.place_id,ARRAY[v.source_sha256],a.asset_id,octet_length(a.bytes)
+      FROM catalog.guide_map_views v JOIN catalog.climb_assets a USING(asset_id)
+      WHERE a.sha256=$1`,[sha]);
+    // The same overview can be shown at several places with different grants.
+    for(const row of result.rows){
+      const place=await this.client.explorerDetail(credential,row.place_id).catch((error:unknown)=>{
+        if(error instanceof ClimbingTransportError&&(error.status===404||error.status===403))return null;
+        throw error;
+      });
+      if(!place||place.id!==row.place_id||!publicExplorerItems([place]).length||
+        !row.originals.every((h:string)=>place.media.some(m=>m.status==='READY'&&m.sha256===h)))continue;
       for(const h of row.originals){
         const original=await this.client.media(credential,h);
         if(original.sha256!==h)throw new ProjectionError('media_integrity',503);
@@ -101,6 +137,7 @@ export class ClimbingExplorer{
       return {provider:'CATALOG' as const,assetId:String(row.asset_id),versionId:null,sha256:sha,
         mimeType:'image/jpeg',byteSize:Number(row.size)};
     }
+    if(result.rows.length)throw new ProjectionError('media_unavailable',404);
     const media=await this.client.media(credential,sha);
     if(media.sha256!==sha)throw new ProjectionError('media_integrity',503);return media;});}
   async resolveVisibleDetails(ids:string[]){

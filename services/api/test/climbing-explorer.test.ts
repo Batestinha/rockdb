@@ -76,3 +76,21 @@ it('requires both originals in the same readable place and reauthorizes each sou
   await expect(service.media(sha)).rejects.toMatchObject({statusCode:404});
   expect(media).toHaveBeenCalledTimes(2);
 });
+
+it('presents a crop and keeps distinct maps even when their PDF page numbers coincide',async()=>{
+  const page=index.page({}),id=record.id;
+  const map=(letter:string)=>({id:letter,kind:'SOURCE_MAP',sha256:letter.repeat(64),byteSize:120,
+    mimeType:'image/jpeg',status:'READY',revisionId:null,attribution:'Guide',source:{
+      sourceId:id,sourceDocumentId:id,mapId:letter,page:5,role:'PAGE',crop:null,order:1}});
+  const media=[map('a'),map('b'),map('c')];
+  const {service,pool}=fixture(()=>({...page,items:[{...page.items[0],kind:'SECTOR',media}]}));
+  const rule={place_id:id,source_sha256:'a'.repeat(64),covered:['b'.repeat(64)],asset_id:id,
+    sha256:'d'.repeat(64),size:70,crop:[0,0.5,1,0.5]};
+  vi.mocked(pool.query).mockResolvedValueOnce({rows:[]} as never).mockResolvedValueOnce({rows:[rule]} as never);
+  const out=(await service.page({})).items[0]!;
+  expect(out.media.map(m=>m.id)).toEqual(['a','c',id]);
+  expect(out.media[2]).toMatchObject({source:{mapId:'a',role:'FIGURE',crop:rule.crop}});
+  media.shift();
+  vi.mocked(pool.query).mockResolvedValueOnce({rows:[]} as never).mockResolvedValueOnce({rows:[rule]} as never);
+  expect((await service.page({})).items[0]!.media.map(m=>m.id)).toEqual(['b','c']);
+});
