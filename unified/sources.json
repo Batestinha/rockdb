@@ -2,15 +2,15 @@
   "revisions": {
     "platform": "d24073fce285669b6690b02dd856a9e031ebc87b",
     "waap": "20ac0fd992b1ef86fa3fc36e2aac6df964c8222c",
-    "rockexplorer": "71daa099f83fc5570e25d753ce4ceb3f9e1ee6e1",
+    "rockexplorer": "8659527469cce75a65e0367818fce564714dde71",
     "rockdev": "7867a575e67469875834af81b5186f13ec6526cd",
     "rockingest": "98b895c167d4f1a9f0c994dd04ab984c263a00d7"
   },
   "sha256": {
     "ui": "3d00431a7ade3edb8d1185cf5fadce20ad9d0d16578db93b75ee358e7fc7fa84",
-    "explorer": "0b5bebd881a6e5385e3c56cfaa75b0146ecb4765c60d68b71b165c536667a0f0",
+    "explorer": "f5b970610da8a85e8a30a41f652e23a179dc708cc5a7fde3d65def7701b19ba7",
     "development": "5e58feea53838cd86db19ef7d9ad10e8d9c911b3202495b56e9c2688d11f0c60",
     "reader": "d47d7460c783ac9d530319f3783875f39b530d3ea9fcfda97239554412945f44",
-    "mapCore": "fe3a29e56d0f0cd339f4b210faaa2fbcd83c50b3da64fe69b301c9f4e3b0185c"
+    "mapCore": "3042b09032fd1b63ee46ce13e61c72015196ad071c3af9790fd24ac44b760e46"
   }
 }
