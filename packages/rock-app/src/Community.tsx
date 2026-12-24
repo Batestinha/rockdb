@@ -1,4 +1,5 @@
 import {browsePath} from '../explorer/visibility'
+import {isMachinePlace} from '@topomare/rockexplorer/climbing/explorer-browse'
 import {autoEnabled,prepareVisit} from './offline'
 import { useDeviceList } from './device'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -95,7 +96,7 @@ interface RecordItem {
   id: string
   name: string
   kind: string
-  path?: { name: string }[]
+  path?: { id: string; name: string; kind: string }[]
   details?: { grade?: string; gradeValue?: string; route?: { pitchIds?: string[] } }
 }
 
@@ -135,7 +136,7 @@ function RecordPicker({ ctx, kinds, choose }: { ctx: Context; kinds: string[]; c
       {status}
       {matches?.length === 0 && <p role="status">{t('No matching results.', 'Sem resultados.')}</p>}
       {matches?.map(item => <Button key={item.id} onClick={() => { choose(item.id); setQuery('') }}>
-        {[...(item.path ?? []).map(parent => parent.name), item.name].join(' › ')}
+        {[...(item.path ?? []).filter(parent => parent.id !== item.id && !isMachinePlace(parent)).map(parent => parent.name), item.name].join(' › ')}
       </Button>)}
     </>}
   </div>

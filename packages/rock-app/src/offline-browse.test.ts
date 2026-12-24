@@ -1,0 +1,23 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {browseList,type SavedRow} from './offline-browse.ts'
+const sector={id:'s',kind:'SECTOR',name:'Espinhaço'},made={id:'m',kind:'SECTOR',name:'Arca · sector'}
+const climb=(id:string,name:string,gradeValue:string,above=sector,more={}):SavedRow=>({id,kind:'PROBLEM',name,parentId:above.id,path:[above],details:{gradeValue,...more}})
+const all:SavedRow[]=[climb('a','3000 lagos','6B'),climb('b','Bloco','7A',sector,{characteristics:[{key:'QUALITY',value:{stars:3}}]}),climb('c','Arca','6B',made),
+  {...sector,description:''},made,{id:'r',kind:'ROUTE',name:'Via',parentId:'x',path:[{id:'x',kind:'SECTOR',name:'Longe'}],details:{gradeValue:'6a'}}]
+all[0]!.description='No Espinhaço'
+const ids=(q:string)=>browseList(all,all,new URLSearchParams(q)).items.map(i=>i.id)
+test('a saved area searches as the server does',()=>{
+  assert.deepEqual(ids('q=espinhaco'),['s','a']);assert.deepEqual(ids('q=ESPINHA%C3%87O'),['s','a'])
+  assert.deepEqual(ids('q=bloco+espinhaco'),['b']);assert.deepEqual(ids('q=nada'),[])
+  assert.ok(ids('').includes('m'));assert.ok(!ids('browse=true').includes('m'));assert.deepEqual(ids('placeUnknown=true'),['c'])
+})
+test('a saved area filters, sorts and counts by sector',()=>{
+  assert.deepEqual(ids('discipline=BOULDERING&minimumGrade=6A&maximumGrade=6C'),['a','c'])
+  assert.deepEqual(ids('discipline=BOULDERING&sort=QUALITY'),['b','a','c'])
+  assert.deepEqual(ids('discipline=ROPED&protectionStyle=UNKNOWN'),['r']);assert.deepEqual(ids('discipline=ROPED&protectionStyle=TRAD'),[])
+  const page=browseList(all,all,new URLSearchParams('discipline=BOULDERING&group=SECTOR'))
+  assert.deepEqual(page.items.map(i=>[i.id,i.details?.matches]),[['s',2]]);assert.deepEqual([page.matches,page.unplaced],[3,1])
+  // The sector above this route was not saved.
+  assert.equal(browseList(all,all,new URLSearchParams('discipline=ROPED&group=SECTOR')).unplaced,1)
+})
