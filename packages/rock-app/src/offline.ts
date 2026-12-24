@@ -1,4 +1,5 @@
 import {matchesProblemFilter} from '../explorer/visibility'
+import {browseList} from './offline-browse'
 import {linkedSheet,photos} from '../explorer/album'
 import type {Item} from '../explorer/records'
 import {legendPath,type Note} from '../explorer/legend'
@@ -13,7 +14,7 @@ import {network,send} from './transport'
 import {coverage,type Maps} from './coverage'
 import {digest} from './vault'
 
-type Row={hasProblems?:boolean;id:string;name:string;kind:string;parentId?:string;description?:string;geometry?:{type:string;coordinates:number[]};path?:{id:string}[]}
+type Row={hasProblems?:boolean;id:string;name:string;kind:string;parentId?:string;description?:string;geometry?:{type:string;coordinates:number[]};path?:{id:string;name:string;kind:string}[];details?:Record<string,unknown>}
 type Snapshot={items:Row[];revision:string;maps:unknown}
 let local:Access|undefined
 let user:Access['user']|undefined
@@ -256,18 +257,17 @@ export function offlineRead(path:string){
     return found
   }
   if(!['/v1/explorer/items','/v1/explorer/map'].includes(pathname))throw Error('Reconnect to use this feature')
-  const q=(p.get('q')??'').toLocaleLowerCase()
   const hideEmpty=p.get('hideEmptyBoulders')==='true'
   const rows=snapshot.items.filter(item=>
     (!hideEmpty||matchesProblemFilter(item))&&
-    (!q||[item.name,item.description].join(' ').toLocaleLowerCase().includes(q))&&
     (!p.get('kind')||item.kind===p.get('kind'))&&
     (!p.get('parent')||item.parentId===p.get('parent'))&&
     (!p.get('related')||item.parentId===p.get('related'))&&
     (!p.get('within')||item.path?.some(n=>n.id===p.get('within'))))
   const offset=Number(p.get('offset'))||0,limit=Number(p.get('limit'))||100
-  return {contract:'rockdb.explorer-page.v1',schemaVersion:1,items:rows.slice(offset,offset+limit),offset,limit,total:rows.length,
-    unlocated:rows.filter(r=>!r.geometry).length,revision:snapshot.revision}
+  const {items,...counts}=browseList(rows,snapshot.items,p)
+  return {contract:'rockdb.explorer-page.v1',schemaVersion:1,items:items.slice(offset,offset+limit),offset,limit,total:items.length,
+    unlocated:items.filter(r=>!r.geometry).length,revision:snapshot.revision,...counts}
 }
 
 export function autoEnabled(id:string){
