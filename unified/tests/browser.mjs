@@ -21,7 +21,7 @@ const viewer={user,development:false,actions:[],ingest:null}
 const fieldId='7231a908-3576-4355-adc5-738e72b549ab'
 const origin='https://master.apis.dev.openstreetmap.org'
 const proposal={id:fieldId,origin,revision:1,state:'READY',issues:[],sections:[{segmentId:fieldId,revision:1}]}
-let access=viewer, revision=1
+let access=viewer, revision=1, delivered=false
 const editRequests=[]
 const reading={id:'source',lookup:{kind:'ROUTE',name:'Silver Fern',grades:['6a'],sectors:[]},title:'Private reading',subtitle:'Guide',status:'Draft',facts:[],links:[],citations:[],
   edit:{name:'',grade:'',note:'',state:'open',revision:0,actor:'',at:''}}
@@ -129,15 +129,9 @@ async function serve(r){
       assert.deepEqual(r.request().postDataJSON(),{id,sha256,revision:1})
     }
     return r.fulfill({json:{id,title:'Native Explorer import',subtitle:'',status:'',facts:[],citations:[],links:[],
-      seal:{payload,sha256,revision:1,approved:op!=='item',queued:op==='publish',live:true,blockers:[]}}})
+      seal:{payload,sha256,revision:1,approved:op!=='item',queued:op==='publish',live:!delivered,receipt:delivered?'fixture-receipt':undefined,blockers:[]}}})
   }
-  if(path==='/platform-api/v1/rockdb/reader/items' && u.searchParams.get('q')==='@guide-map-v1'){
-    assert.equal(access.ingest?.view,true)
-    const pins=['west','east'].map(id=>({id,title:'Guide '+id,source:'Topo',cite:'p. 7',kind:'parking',lat:38,lon:-9,count:5}))
-    return r.fulfill({json:{items:[],total:0,guideMap:{version:1,pins}}})
-  }
-  if(path==='/platform-api/v1/rockdb/reader/items' && u.searchParams.get('stage')==='sources' && u.searchParams.get('q')==='@pin/west')
-    return r.fulfill({json:{total:1,items:[{id:'source',title:'Map problem',grades:['6b+']}]}})
+  if(u.searchParams.get('q')==='@guide-map-v1')issues.push('Requested retired overlay')
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
   if(r.request().method()!=='GET' && r.request().headers()['x-topomare-csrf']!=='fixture')issues.push('Missing CSRF token')
   if(path.startsWith('/api/v1/explorer/inspect/')){
@@ -559,19 +553,13 @@ try {
       await page.getByText('Test climb · Font 6A',{exact:true}).waitFor()
       await page.getByRole('button',{name:/Approve and queue all|Aprovar e enviar todas/}).click()
       await page.getByText(/Queued for Explorer|Na fila do Explorer/).waitFor()
-      await open('?view=map')
-      const marker=page.locator('.rock-guide-pin')
-      await marker.click({timeout:15000})
-      assert.equal(await marker.textContent(),'2')
-      const panel=page.locator('.rock-guide-list')
-      await panel.getByText('Guide east').waitFor()
-      await panel.locator('article button').first().click()
-      await panel.getByText('Map problem').waitFor()
-      await panel.getByText('6b+', {exact:true}).waitFor()
-      await panel.getByRole('button',{name:/Open entries|Abrir registos/}).click()
-      await page.getByText('Private reading',{exact:true}).waitFor()
-      assert.equal(new URL(page.url()).searchParams.get('filter'),'@pin/west')
-      assert.equal(await marker.count(),0)
+      delivered=true
+      await open('?page=ingest&stage=publication&item=native-guide-index')
+      await page.getByText('fixture-receipt',{exact:true}).waitFor()
+      assert.equal(await page.getByRole('button',{name:/Approve and queue all|Aprovar e enviar todas/}).count(),0)
+      delivered=false
+      await open('?view=map&guides=1')
+      assert.equal(await page.locator('.rock-guide-pin').count(),0)
     }
     if(width===1440&&illustrate){
       await open('?page=ingest&stage=drafts&item=source')

@@ -65,21 +65,10 @@ A valid device permit permits automatic offline reopen for the last account usin
 
 Test specialist workflows against their owner contracts. The shell includes field project history, photo upload, OSM proposal review and terrain controls. Keep the previous clients available for specialist workflows outside this scope, including advanced project administration and offline media authoring. Verify real Drawpile sessions, large existing packs, video and guidebook jobs, keyboard and touch accessibility on devices, both stale and revoked credentials and cross-tab behavior. Qualify the reader with original imagery and evidence services. Run database and container smoke tests and rehearse rollback. Browser fixtures and simulated delivery receipts do not certify those integrations.
 
-## Guide locations
+## Guide imports
 
-Online readers see private guide markers by default. The book button
-toggles them without moving the map. A direct link such as
-`/?view=map&guides=Sintra` frames the guide or marker names that contain
-the supplied text. Use `guides=1` to fit all locations or `guides=0` to
-hide them. A link does not grant reader access.
-
-Purple numbers count guide locations in a group. Select one to see its
-location type and citation. Expand the location for a preview of up to
-eight source rows with grades. Open any row for details or the full list
-for pagination. Catalog filters apply to catalog features independently
-of this layer. Guide coordinates never change catalog geometry.
-
-RockDB supplies this overlay to the shared map through the unified build.
-The marker response omits row identifiers. The preview uses the same
-private Platform reader bridge as the review workspace. Guide data is
-excluded from offline packs and public shell assets.
+Published climbs and places use the standard Explorer hierarchy, search and
+map filters. A climb can be listed under a located boulder without a point
+of its own. The reader shows the owner receipt for a delivered index and
+keeps held entries available for review. Old guides query parameters no
+longer enable a separate layer.

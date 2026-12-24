@@ -1,4 +1,3 @@
-import {GuideContext} from './GuideContext'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AdwaitaBanner, AdwaitaHeaderBar, AdwaitaNavigation, AdwaitaPreferencesGroup, AdwaitaStatusPage, AdwaitaWindowTitle,
@@ -243,9 +242,6 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     <WorkspaceShell className={'rock-shell rock-role-' + mode} mobile={mobile}
       chromePanel={<>
         {disconnected && <AdwaitaBanner>{t('Offline · Showing saved data','Sem ligação · Dados guardados')}</AdwaitaBanner>}
-        {!disconnected && page==='explore' && params.get('guides') && params.get('guides')!=='0' &&
-          !access.ingest?.view && <AdwaitaBanner>{t('Guide locations require Rockingest reader access.',
-            'Os locais dos guias requerem acesso de leitura no Rockingest.')}</AdwaitaBanner>}
         {!mobile && !root && <div className="rock-sections"><AdwaitaWindowTitle title={currentTitle}/></div>}
         <Sections {...context}/>
       </>}
@@ -278,7 +274,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     }}>
       <main className="rock-main" aria-label={currentTitle}>
         {(explored || page === 'explore') &&
-          <div className="rock-explore" hidden={page !== 'explore'}><GuideContext.Provider value={!disconnected && access.development && access.ingest?.view ? context : null}><Explorer {...context} navigate={exploreNavigate} params={explorerParams} /></GuideContext.Provider></div>}
+          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} navigate={exploreNavigate} params={explorerParams} /></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
           {page==='paths' && <ProjectTools {...context}/>}
           {page==='review' ? <Review {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :
