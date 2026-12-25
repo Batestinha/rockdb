@@ -9,6 +9,7 @@ import {registerExplorerAssets,type ExplorerProvider} from './explorer-provider.
 import {GeographyProviderError} from '@topomare/geography-client';
 import {RockdevProjectionService,ProjectionError} from './rockdev-projection-service.js';
 import {ExplorerService} from './explorer-service.js';
+import {privateTopos} from './private-topos.js';
 import {ClimbingExplorer} from './climbing-explorer.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {RockSuiteClimbDeliverySchema} from '@topomare/rockexplorer/climbing/climb-delivery';
@@ -533,10 +534,16 @@ export function createServer(input: {
     if(input.climbing)return endpoint==='map'?climbingExplorer(request)!.map(request.query):climbingExplorer(request)!.page(request.query);
     return explorer.page(request.query,authorization.catalogVisibilities,endpoint==='items',endpoint==='map');
   });
+  const topos=privateTopos(input.readPool);
+  topos.register(server,req=>authorize(req,'catalog.view'));
   server.get('/v1/explorer/detail',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
-    if(input.climbing)return climbingExplorer(request)!.detail(ExplorerIdSchema.parse((request.query as {id?:unknown}).id));
+    if(input.climbing){
+      const item=await climbingExplorer(request)!.detail(ExplorerIdSchema.parse((request.query as {id?:unknown}).id));
+      const originals=topos.links(item.id,authorization);
+      return originals?{...item,details:{...item.details,originals}}:item;
+    }
     return explorer.detail((request.query as {id?:unknown}).id,authorization.catalogVisibilities);
   });
   server.get('/v1/explorer/offline-manifest',async(request,reply)=>{

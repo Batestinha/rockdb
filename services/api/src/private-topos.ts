@@ -1,0 +1,80 @@
+import {existsSync, readFileSync} from 'node:fs';
+import {z} from 'zod';
+import type {FastifyInstance, FastifyRequest} from 'fastify';
+import type {DatabasePool} from './database.js';
+import {ClimbAssets} from './climb-assets.js';
+
+const key=z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u);
+const position=z.number().int().positive().max(10000);
+const page=z.object({
+  assetId:z.string().uuid(),sha256:z.string().regex(/^[a-f0-9]{64}$/u),
+  part:z.string().max(300),number:position,title:z.string().max(500),
+  caption:z.string().max(16000),terms:z.array(z.string().max(300)).max(500),
+}).strict();
+const edition=z.object({
+  id:key,title:z.string().min(1).max(300),web:z.boolean(),
+  tables:z.array(z.object({part:z.string().max(300),headers:z.array(z.string().max(120)).max(32),
+    rows:z.array(z.array(z.string().max(3000)).max(32)).max(2000)}).strict()).max(100).optional(),
+  pages:z.array(page).min(1).max(10000)
+}).strict();
+const binding=z.object({book:key,page:position}).strict();
+const publication=z.object({
+  contract:z.literal('rockdb.private-topos.v1'),books:z.array(edition).max(250),
+  links:z.record(z.string().uuid(),z.array(binding).min(1).max(100)),
+}).strict();
+type Scope={catalogVisibilities:readonly string[]};
+type Lookup=(id:string,sha:string)=>ReturnType<ClimbAssets['read']>;
+
+// Only the signed deployment supplies the edition manifest. The general
+// media cache, unpublished crops and arbitrary asset IDs are never browsable.
+export function privateTopos(pool:DatabasePool) {
+  const path=new URL('./private-topos.json',import.meta.url);
+  const bytes=existsSync(path)?readFileSync(path):null;
+  if(bytes && bytes.length>32*1024*1024)throw Error('Oversize topo manifest');
+  const raw:unknown=bytes?JSON.parse(bytes.toString('utf8')):{contract:'rockdb.private-topos.v1',books:[],links:{}};
+  const assets=new ClimbAssets(pool);
+  return topoLibrary(raw,(id,sha)=>assets.read(id,sha));
+}
+
+export function topoLibrary(raw:unknown,read:Lookup) {
+  const data=publication.parse(raw);
+  const books=new Map(data.books.map(b=>[b.id,b]));
+  if(books.size!==data.books.length)throw Error('Duplicate edition');
+  for(const links of Object.values(data.links))for(const link of links){
+    if(!books.get(link.book)?.pages[link.page-1])throw Error('Unknown topo page');
+  }
+  const visible=(scope:Scope)=>scope.catalogVisibilities.includes('PUBLIC');
+  const list=data.books.map(({id,title,web,pages})=>({id,title,web,count:pages.length}));
+  return {
+    // Called only on an authorized, current Explorer detail.
+    links(id:string,scope:Scope) {
+      return visible(scope)?data.links[id]?.map(l=>({...l,title:books.get(l.book)!.title})):undefined;
+    },
+    register(server:FastifyInstance,authorize:(req:FastifyRequest)=>Promise<Scope>) {
+      server.get('/v1/topos',async(req,reply)=>{
+        reply.header('Cache-Control','private, no-store');
+        if(!visible(await authorize(req)))return reply.code(403).send();
+        return list;
+      });
+      server.get('/v1/topos/:book',async(req,reply)=>{
+        reply.header('Cache-Control','private, no-store');
+        if(!visible(await authorize(req)))return reply.code(403).send();
+        const book=books.get((req.params as {book:string}).book);
+        if(!book)return reply.code(404).send();
+        return {id:book.id,title:book.title,web:book.web,tables:book.tables,
+          pages:book.pages.map(({part,number,title,caption,terms})=>({part,number,title,caption,terms}))};
+      });
+      server.get('/v1/topos/:book/:page',async(req,reply)=>{
+        reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff')
+          .header('Cross-Origin-Resource-Policy','same-origin');
+        if(!visible(await authorize(req)))return reply.code(403).send();
+        const params=req.params as {book:string;page:string};
+        const entry=/^[1-9][0-9]{0,4}$/u.test(params.page) && books.get(params.book)?.pages[Number(params.page)-1];
+        if(!entry)return reply.code(404).send();
+        const asset=await read(entry.assetId,entry.sha256);
+        if(!asset||asset.type!=='image/jpeg')return reply.code(404).send();
+        return reply.type('image/jpeg').send(asset.bytes);
+      });
+    }
+  };
+}

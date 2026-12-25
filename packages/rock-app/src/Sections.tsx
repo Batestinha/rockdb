@@ -10,7 +10,7 @@ export function Sections(ctx:Context){
   const {t,page,access,params,navigate}=ctx
   const root=workspace(page,access)
   const links: Link[] = root==='library' ? [
-    ['library','Saved','Guardados'],['collections','Collections','Coleções'],['guidebooks','Guides','Guias']
+    ['library','Saved','Guardados'],['collections','Collections','Coleções'],['guidebooks','Guides','Guias'],['topos','Topos','Croquis']
   ] : root==='logbook' && page!=='log' ? [
     ['logbook','History','Histórico'],['projects','Projects','Projetos'],['statistics','Statistics','Estatísticas']
   ] : page==='review' ? [

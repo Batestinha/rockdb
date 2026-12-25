@@ -10,6 +10,7 @@ import {
   Mountain, Route as RouteIcon, Search, ShieldCheck, Telescope, WifiOff, type LucideIcon
 } from 'lucide-react'
 import Explorer from '@rock/explorer'
+import { Topos } from './Topos'
 import Community from './Community'
 import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
 import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
@@ -34,6 +35,7 @@ const destinations: Record<Page, [string, string, LucideIcon?]> = {
   explore: ['Explore', 'Explorar', Compass],
   logbook: ['Logbook', 'Diário', BookOpen],
   collections: ['Collections', 'Coleções', FolderHeart],
+  topos: ['Original topos','Croquis originais',BookOpenText],
   guidebooks: ['Guidebooks', 'Guias', BookOpenText],
   offline: ['Storage', 'Armazenamento', WifiOff],
   work: ['Fieldwork', 'Campo', BriefcaseBusiness],
@@ -274,7 +276,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     }}>
       <main className="rock-main" aria-label={currentTitle}>
         {(explored || page === 'explore') &&
-          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} navigate={exploreNavigate} params={explorerParams} /></div>}
+          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} openOriginal={disconnected?undefined:(edition,sheet)=>navigate('topos',{topo:edition,sheet:String(sheet)})} navigate={exploreNavigate} params={explorerParams} /></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
           {page==='paths' && <ProjectTools {...context}/>}
           {page==='review' ? <Review {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :
@@ -285,7 +287,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
           </Suspense>}
         </div>}
         {!specialist && page !== 'explore' && <div className="rock-scroll" key={page}>
-          {page === 'preferences' ? <Preferences {...language} /> : <Community {...context} bookmark={bookmark} onSaved={()=>saveBookmark(undefined)} />}
+          {page === 'topos' ? <Topos {...context}/> : page === 'preferences' ? <Preferences {...language} /> : <Community {...context} bookmark={bookmark} onSaved={()=>saveBookmark(undefined)} />}
         </div>}
       </main>
     </WorkspaceShell>

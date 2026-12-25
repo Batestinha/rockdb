@@ -2,7 +2,7 @@ import type { Access, Context, Page } from './contract'
 
 export const primary: readonly Page[] = ['explore', 'logbook', 'library', 'work', 'review']
 const specialist: readonly Page[] = ['work','discovery','surveys','paths','osm','review','ingest','admin','edit','add','draw']
-const pages: readonly Page[] = [...primary, ...specialist, 'preferences','offline','collections','guidebooks','log','projects','statistics']
+const pages: readonly Page[] = [...primary, ...specialist, 'preferences','offline','collections','guidebooks','topos','log','projects','statistics']
 const readerParams = ['stage', 'item', 'filter', 'offset']
 const legacy = new Map<string, Page>([
   ['fieldwork','work'], ['saved','library'], ['guides','guidebooks'], ['storage','offline'], ['map', 'explore'], ['browse', 'explore'], ['places', 'explore'], ['my-work', 'work'],
@@ -79,6 +79,7 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   if (page !== 'review') params.delete('queue')
   if (page !== 'work') params.delete('section')
   if (page !== 'surveys') params.delete('survey')
+  if (page !== 'topos') for(const key of ['topo','sheet']) params.delete(key)
   return { page, params, development }
 }
 
@@ -103,7 +104,7 @@ export function routeTo(current: Route, access: Access, page: Page, changes: Rec
 
 export function workspace(page: Page, access: Access): Page | undefined {
   if (['log','projects','statistics'].includes(page)) return 'logbook'
-  if (page === 'collections' || page === 'guidebooks') return 'library'
+  if (page === 'collections' || page === 'guidebooks' || page === 'topos') return 'library'
   if (page === 'ingest' || (page === 'osm' && allowed('review', access))) return 'review'
   if (['admin','offline','preferences'].includes(page)) return
   return isSpecialist(page) && page !== 'review' ? 'work' : page

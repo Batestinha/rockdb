@@ -133,3 +133,15 @@ test('account badges distinguish view access from review authority and follow re
     assert.equal(accountRole({...maps,development:false}),'climber')
   }
 })
+
+test('original topo navigation is independent from queued collection editions',()=>{
+  const selected=resolveRoute('?page=guidebooks&collection=c&edition=e',climber)
+  const reader=routeTo(selected,climber,'topos',{topo:'sintra',sheet:'24'})
+  assert.equal(workspace(reader.page,climber),'library')
+  assert.equal(reader.params.get('topo'),'sintra')
+  assert.equal(reader.params.get('sheet'),'24')
+  const back=routeTo(reader,climber,'guidebooks')
+  assert.equal(back.params.get('edition'),'e')
+  assert.equal(back.params.has('topo'),false)
+  assert.equal(back.params.has('sheet'),false)
+})

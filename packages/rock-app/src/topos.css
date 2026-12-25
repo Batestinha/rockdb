@@ -1,0 +1,32 @@
+.rt-book { width:100%; min-width:0; display:flex; align-items:center; gap:12px; text-align:start; background:transparent; color:inherit; border:0; padding:13px 15px; font:inherit; cursor:pointer; }
+.rt-book:hover,.rt-book:focus-visible { background:color-mix(in srgb,currentColor 8%,transparent); }
+.rt-book span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.rt-book small { display:block; margin-top:3px; color:var(--ui-dim-fg); }
+.rt-book svg { flex:none; }
+.rt-reader { display:flex; flex-direction:column; height:100%; gap:8px; padding:10px clamp(8px,2vw,24px); }
+.rt-header,.rt-controls,.rt-controls form { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; }
+.rt-header { justify-content:space-between; }
+.rt-header > * { min-width:0; max-width:100%; }
+.rt-controls form { flex-wrap:nowrap; }
+.rt-controls form > :first-child { width:5em; }
+.rt-controls input { max-width:5em; }
+.rt-heading { text-align:center; font-size:.92em; }
+.rt-results { overflow:auto; max-width:760px; width:100%; margin:auto; flex:1; }
+.rt-results button ~ .rt-empty { display:none; }
+.rt-stage { overflow:auto; min-height:220px; flex:1; background:#101312; border-radius:var(--adw-radius-md); }
+.rt-pages { display:flex; align-items:center; justify-content:center; }
+.rt-pages img { display:block; flex:1; min-width:0; width:0; height:100%; object-fit:contain; }
+.rt-pages img:first-child:not(:last-child) { object-position:right; }
+.rt-pages img + img { object-position:left; }
+.rt-caption { white-space:pre-wrap; overflow:auto; max-height:26vh; padding:6px 12px; line-height:1.55; tab-size:4; overflow-wrap:anywhere; }
+@media(max-width:600px){
+ .rt-header { justify-content:center; }
+ .rt-header strong { font-size:.88em; }
+ .rt-controls { gap:3px; }
+ .rt-reader { padding:6px; }
+}
+.rt-table summary { cursor:pointer; padding:6px; font-weight:600; }
+.rt-table > div { max-height:32vh; overflow:auto; }
+.rt-table table { border-spacing:0; font-size:.92em; }
+.rt-table :is(td,th) { text-align:start; padding:5px 10px; white-space:nowrap; border-bottom:1px solid color-mix(in srgb,currentColor 14%,transparent); }
+.rt-table th { position:sticky; top:0; background:var(--adw-window-bg-color,#30383b); color:var(--adw-window-fg-color,white); }
