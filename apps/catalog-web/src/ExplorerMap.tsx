@@ -75,7 +75,9 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({contextActions,toolbarExtension,layerExtension,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+export function ExplorerMap({pointConsumer,contextActions,toolbarExtension,layerExtension,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+  /** Takes a map click before any selection or tool of the map itself, while the host draws on the map. */
+  pointConsumer?:((point:[number,number],detail:{point:{x:number;y:number}})=>boolean)|undefined;
   /** Contextual actions the host offers on a map location, listed before the map's own. */
   contextActions?:((coordinate:[number,number])=>readonly {label:string;run:()=>void}[])|undefined;
   toolbarExtension?:React.ReactNode;layerExtension?:React.ReactNode;
@@ -185,7 +187,7 @@ export function ExplorerMap({contextActions,toolbarExtension,layerExtension,augm
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} onLocationOff={()=>location.toggle(false)}
     navigation={navigation.state} navigationMode={navigation.mode} allowPitch={route.navigating||!!relief} onNavigationPan={()=>navigation.controller.follow(false)} distancePoints={points} highlightedGeometry={highlightedPlaceGeometry??highlight} highlightedColor={containerFootprintStyle((highlightedPlaceGeometry?highlightedPlaceKind:highlightKind)??'',true,containerColors).color} cursor={measuring||inspecting||route.picking?'crosshair':''}
     onContextPoint={setContext} onMapHits={collection=>{if(collection.hits.length===1)selectHit(collection.hits[0]!);else{setHighlight(undefined);setObject(undefined);setCoordinate(undefined);setMapHits(collection);}}}
-    onMapPoint={point=>{if(route.consumeMapPoint(point))return true;
+    onMapPoint={(point,detail)=>{if(pointConsumer?.(point,detail))return true;if(route.consumeMapPoint(point))return true;
       if(measuring){setPoints(p=>p.length<200?[...p,point]:p);return true;}if(inspecting){setCoordinate(point);setInspecting(false);return true;}return false;}}
     attach={thematic.attach} renderRevision={renderRevision} onFrame={map=>{thematic.frame();updateThematicLayers(map,authored.features);updateRasterLayers(map,rasters,underlays(appearance),!offline);applyDisplayHillshade(map,sources,twoDPresentation(sources,appearance.basemap,underlays(appearance),appearance.trails).hillshadeEnabled);}}
     tools={tools}/>

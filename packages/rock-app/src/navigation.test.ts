@@ -41,7 +41,7 @@ test('switching workspaces preserves Explore state and clears private section st
 })
 
 test('specialist deep links and history re-check grants every time', () => {
-  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit','photos','lead','area','mywork','activity']
+  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit','photos','position','lead','area','mywork','activity']
   for (const page of special) {
     const deepLink = resolveRoute('?page=' + page + '&selected=area&stage=history&item=12&draft=3', editor)
     assert.equal(deepLink.page, page)
@@ -148,7 +148,7 @@ test('original topo navigation is independent from queued collection editions',(
 
 test('editing tools open inside Explore and keep its geographical context',()=>{
   const start=resolveRoute('?view=map&q=Serra&selected=boulder&grade=6a&bounds=1,2,3,4',editor)
-  for(const tool of ['edit','add','draw','photos','paths','lead','area','mywork'] as Page[]){
+  for(const tool of ['edit','add','draw','photos','position','paths','lead','area','mywork'] as Page[]){
     const open=routeTo(start,editor,tool)
     assert.equal(open.page,tool)
     assert.equal(workspace(open.page,editor),'explore')
@@ -184,5 +184,9 @@ test('tool grants are checked one by one',()=>{
   assert.equal(allowed('area',drawOnly),false)
   assert.equal(allowed('area',{...developer,actions:['rockdev.location.create']}),true)
   assert.equal(allowed('lead',developer),true)
+  // Moving a boulder needs the boulder grant or curation, not the general editing grant.
+  assert.equal(allowed('position',{...developer,actions:['rockdev.boulder.add']}),true)
+  assert.equal(allowed('position',{...developer,actions:['rockdev.curate']}),true)
+  assert.equal(allowed('position',drawOnly),false)
   assert.equal(allowed('mywork',climber),false)
 })

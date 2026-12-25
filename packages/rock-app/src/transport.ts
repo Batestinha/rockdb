@@ -48,7 +48,11 @@ export async function decode<T>(response:Response):Promise<T> {
     }
     parts.push(decoder.decode())
   }finally{reader.releaseLock()}
-  if(!response.ok)throw new CatalogRequestError('Request failed ('+response.status+')',response.status)
+  if(!response.ok){
+    let body:unknown
+    try{body=total?JSON.parse(parts.join("")):undefined}catch{/* Not JSON: the status is all there is. */}
+    throw new CatalogRequestError('Request failed ('+response.status+')',response.status,body)
+  }
   return (total?JSON.parse(parts.join("")):undefined) as T
 }
 export async function network<T>(path:string,init?:RequestInit):Promise<T>{

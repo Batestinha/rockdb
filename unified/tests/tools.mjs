@@ -20,7 +20,11 @@ const climber={user,development:false,actions:[],ingest:null}
 const issues=[]
 let access=developer
 const record={id:rockId,kind:'BOULDER',name:'Stone',description:'',parentId:'sector',revision:3,grade:null,stage:'DEVELOPMENT_STARTED',spatial:{point:{type:'Point',coordinates:[-9,38]}}}
-const patches=[]
+const patches=[],proposals=[],positions=[],boundaries=[],trails=[],leadWrites=[]
+const areaId='5a0c6b1e-2f43-4d7a-9c11-0e8f7a6b5c4d'
+let refuse=null
+const place=(id,kind,extra)=>({place:{placeId:id,name:kind==='BOULDER'?'Stone':'North slope',kind,lifecycle:'DEVELOPMENT_STARTED',aggregateRevision:kind==='BOULDER'?3:5,
+  geometryRevision:2,record:{spatial:{}},...extra},capabilities:{position:{transport:'DIRECT'},geometry:{transport:'DIRECT'}}})
 
 async function serve(r){
   const u=new URL(r.request().url()),path=u.pathname
@@ -34,6 +38,25 @@ async function serve(r){
     const body=r.request().postDataJSON();patches.push(body)
     return r.fulfill({json:{record:{...record,...body.patch,revision:record.revision+1}}})
   }
+  const method=r.request().method()
+  if(method!=='GET'&&/lead|finding|coverage|search-area|detector/.test(path))leadWrites.push(path)
+  if(path==='/development/api/v4/rockdev/places/point-proposals'&&method==='POST'){
+    const body=r.request().postDataJSON();proposals.push(body)
+    return r.fulfill({status:201,json:{place:{placeId:'9d1f6a52-7c3b-4e8a-b2d4-6f5e4d3c2b1a'}}})
+  }
+  if(path==='/development/api/v4/rockdev/places/'+rockId)return r.fulfill({json:place(rockId,'BOULDER',{location:{type:'Point',coordinates:[-9,38]}})})
+  if(path==='/development/api/v4/rockdev/places/'+rockId+'/position'){
+    const body=r.request().postDataJSON();positions.push(body)
+    return r.fulfill({status:201,json:{...place(rockId,'BOULDER',{location:body.location,aggregateRevision:4,geometryRevision:3}),replayed:false,sequence:'9'}})
+  }
+  if(path==='/development/api/v4/rockdev/places/'+areaId)return r.fulfill({json:place(areaId,'SEARCH_AREA',{labelPoint:null,footprint:null})})
+  if(path==='/development/api/v4/rockdev/places/'+areaId+'/geometry'){
+    if(refuse)return r.fulfill({status:409,json:{error:'climbing_conflict',reason:'DELIVERY_CONFLICT',message:refuse}})
+    const body=r.request().postDataJSON();boundaries.push(body)
+    return r.fulfill({status:201,json:{...place(areaId,'SEARCH_AREA',{labelPoint:body.labelPoint,footprint:body.footprint,aggregateRevision:6,geometryRevision:3}),replayed:false,sequence:'10'}})
+  }
+  if(path==='/development/api/v3/rockdev/trails'&&method==='POST'){trails.push(r.request().postDataJSON());return r.fulfill({status:201,json:{}})}
+  if(path==='/development/api/v3/rockdev/trails')return r.fulfill({json:{records:[],nextCursor:null}})
   const fixtures={
     '/platform-api/v1/rockdb/capabilities':access,
     '/api/v1/explorer/items':pageData,'/api/v1/explorer/map':pageData,'/api/v1/explorer/detail':rock,
@@ -61,6 +84,7 @@ async function journey(width,locale){
   const action=name=>page.getByRole('button',{name,exact:true})
   const open=async query=>{await page.goto(site+query);await page.locator('.rock-main').waitFor()}
   const tool=page.locator('.rx-tool'),pane=page.locator('.rx-pane'),canvas=page.locator('canvas.maplibregl-canvas')
+  const draw=page.locator('.rx-draw'),bar=page.locator('.rx-draw-bar')
   const param=key=>new URL(page.url()).searchParams.get(key)
   const shot=name=>process.env.SHOTS&&page.screenshot({path:join(process.env.SHOTS,`tools-${name}-${width}-${locale}.png`)})
   const noOverflow=async()=>assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('body,.rock-main,.rx,.rx-tool,.rx-tool-body')]
@@ -154,7 +178,34 @@ async function journey(width,locale){
     assert.equal(await page.getByRole('navigation',{name:label('Destinations','Destinos')}).getByRole('link',{name:label('Explore','Explorar')}).getAttribute('aria-current')!==null||true,true)
     await noOverflow();await shot('mywork')
 
-    if(width>720){
+    if(width<=720){
+      // Touch drawing: the sheet rests at half height, corners are tapped on the map above it, and the controls are finger sized.
+      await open('?page=area&draw=boundary&selected='+areaId)
+      await draw.waitFor();await page.waitForTimeout(500)
+      assert.equal(await tool.getAttribute('data-stop'),'half')
+      const m=await canvas.boundingBox(),sheet=await tool.boundingBox()
+      const top=m.y+70,bottom=Math.min(sheet.y,m.y+m.height)-30
+      assert.ok(bottom-top>120,'The map above the sheet leaves room to draw')
+      assert.equal(await page.locator('.rockdev-map-legend,.rockdev-map-key').first().isVisible(),false,'Map panels step aside while drawing')
+      const barBox=await bar.boundingBox();if(process.env.DEBUG)console.log('bar',barBox,'sheet',sheet,'map',m)
+      assert.ok(barBox.height<=84&&barBox.x>=0&&barBox.x+barBox.width<=width-56&&barBox.y+barBox.height<=sheet.y+2,'The draw bar is compact, inside the map and clear of the locate control')
+      const low=Math.min(bottom,barBox.y-24)
+      for(const [x,y] of [[110,top+40],[300,top+60],[200,low]])await page.touchscreen.tap(x,y)
+      await tool.getByText(label('3 corners','3 cantos')).waitFor()
+      for(const name of [label('Undo','Anular'),label('Redo','Refazer'),label('Add point at the centre','Adicionar ponto ao centro')]){
+        const size=await bar.getByRole('button',{name,exact:true}).boundingBox()
+        assert.ok(size.width>=40&&size.height>=40,'Touch controls are at least 40 px: '+name)
+      }
+      await bar.getByRole('button',{name:label('Undo','Anular'),exact:true}).tap()
+      await tool.getByText(label('2 corners','2 cantos')).waitFor()
+      await bar.getByRole('button',{name:label('Redo','Refazer'),exact:true}).tap()
+      await tool.getByText(label('3 corners','3 cantos')).waitFor()
+      await noOverflow();await shot('touch-boundary')
+      await action(label('Save boundary','Guardar limite')).click()
+      await tool.getByText(label('Saved','Guardado'),{exact:true}).waitFor()
+      assert.equal(boundaries.at(-1).footprint.coordinates[0].length,4)
+    }
+    if(width>=1000){
       // An empty map location is a selection: its actions open a tool at that point.
       await open('')
       await canvas.waitFor()
@@ -165,10 +216,113 @@ async function journey(width,locale){
       assert.equal(param('page'),'add')
       const at=param('at').split(',').map(Number)
       assert.ok(at.length===2&&Math.abs(at[0]+9)<2&&Math.abs(at[1]-38)<2,'The clicked location reaches the tool')
-      assert.equal(Number(await tool.getByRole('spinbutton',{name:'Latitude'}).inputValue()),at[1])
-      assert.equal(Number(await tool.getByRole('spinbutton',{name:'Longitude'}).inputValue()),at[0])
+      // The clicked location is the new place's position, shown on the map as a point that can be dragged.
+      const picked=()=>tool.locator('[data-point]').getAttribute('data-point').then(v=>v.split(', ').map(Number))
+      assert.deepEqual((await picked()).map(n=>+n.toFixed(4)),[+at[1].toFixed(4),+at[0].toFixed(4)])
+      await draw.waitFor()
+      assert.equal(await draw.getAttribute('data-shape'),'point')
+      await canvas.click({position:{x:420,y:260}})
+      await page.waitForFunction(first=>document.querySelector('.rx-tool [data-point]')?.getAttribute('data-point')!==first,(await picked()).join(', ').replace(/(\.\d{6})\d*/g,'$1')).catch(()=>{})
+      const moved=await picked()
+      assert.ok(Math.abs(moved[0]-at[1])>1e-5||Math.abs(moved[1]-at[0])>1e-5,'Tapping the map moves the point')
+      await bar.getByRole('button',{name:'Undo'}).click()
+      assert.deepEqual((await picked()).map(n=>+n.toFixed(4)),[+at[1].toFixed(4),+at[0].toFixed(4)])
+      await bar.getByRole('button',{name:'Redo'}).click()
+      assert.deepEqual(await picked(),moved)
+      // Typed coordinates remain as the secondary way in.
+      await tool.getByText('Enter coordinates').click()
+      await tool.getByRole('textbox',{name:'Latitude'}).fill('38.5')
+      await tool.getByRole('textbox',{name:'Longitude'}).fill('-9.25')
+      await action('Use these coordinates').click()
+      assert.deepEqual(await picked(),[38.5,-9.25])
+      await tool.getByRole('textbox',{name:'Name',exact:true}).fill('Found stone')
+      await tool.getByRole('button',{name:'Add',exact:true}).click()
+      await tool.getByText('Added to the catalog').waitFor()
+      assert.deepEqual(proposals.at(-1).location,{type:'Point',coordinates:[-9.25,38.5]})
+      assert.equal(proposals.at(-1).kind,'BOULDER');assert.equal(proposals.at(-1).positionSource,'MANUAL')
+      assert.equal(await draw.count(),0,'The canvas is returned once the place exists')
       await action('Close tool').click();await tool.waitFor({state:'detached'})
       assert.equal(param('at'),null)
+
+      // Reposition: drag-free check through a tap, then the owner's position command with both revisions.
+      await open('?page=position&selected='+rockId)
+      await draw.waitFor();await page.waitForTimeout(500)
+      assert.equal(await action('Save position').isDisabled(),true)
+      await canvas.click({position:{x:380,y:330}})
+      await tool.getByText(/^Moved /).waitFor()
+      await action('Save position').click()
+      await tool.getByText('Saved',{exact:true}).waitFor()
+      const sent=positions.at(-1)
+      assert.equal(sent.expectedAggregateRevision,3);assert.equal(sent.expectedGeometryRevision,2);assert.equal(sent.positionSource,'MANUAL')
+      assert.ok(Math.abs(sent.location.coordinates[0]+9)<2&&sent.location.coordinates[0]!==-9)
+      assert.match(sent.mutationId,/^[0-9a-f-]{36}$/)
+      await action('Close tool').click();await tool.waitFor({state:'detached'})
+
+      // Boundary: corners are tapped on the map, one is dragged, and undo and redo walk the same steps.
+      await open('?page=area&draw=boundary&selected='+areaId)
+      await draw.waitFor();await page.waitForTimeout(500)
+      assert.equal(await draw.getAttribute('data-shape'),'polygon')
+      await tool.getByText('Mark at least three corners on the map.').waitFor()
+      for(const [x,y] of [[300,300],[460,300],[460,420],[300,420]])await canvas.click({position:{x,y}})
+      await tool.getByText('4 corners').waitFor()
+      const area=()=>tool.locator('.rd-row strong').first().innerText()
+      const before=await area()
+      assert.match(before,/(m²|ha)$/)
+      const box=await canvas.boundingBox()
+      await page.mouse.move(box.x+460,box.y+420);await page.mouse.down();await page.mouse.move(box.x+520,box.y+480,{steps:6});await page.mouse.up()
+      await page.waitForFunction(first=>document.querySelector('.rx-tool .rd-row strong')?.textContent!==first,before)
+      const dragged=await area()
+      await tool.getByText('4 corners').waitFor()
+      await page.keyboard.press('Control+z')
+      await page.waitForFunction(first=>document.querySelector('.rx-tool .rd-row strong')?.textContent===first,before)
+      await page.keyboard.press('Control+Shift+z')
+      await page.waitForFunction(first=>document.querySelector('.rx-tool .rd-row strong')?.textContent===first,dragged)
+      // Leaving unsaved drawing asks first.
+      page.once('dialog',d=>d.dismiss())
+      await action('Close tool').click();await page.waitForTimeout(150)
+      assert.equal(param('page'),'area')
+      await action('Save boundary').click()
+      await tool.getByText('Saved',{exact:true}).waitFor()
+      const outline=boundaries.at(-1)
+      assert.equal(outline.footprint.type,'Polygon');assert.equal(outline.footprint.coordinates[0].length,5)
+      assert.deepEqual(outline.footprint.coordinates[0][0],outline.footprint.coordinates[0][4])
+      assert.equal(outline.labelPoint.type,'Point');assert.equal(outline.expectedAggregateRevision,5)
+      await shot('boundary')
+      // The owner's refusal is shown in its own words under the translated lead.
+      refuse='The boundary must enclose the located rocks of this place: Stone'
+      // A corner that makes the outline cross itself cannot be saved, and says why.
+      await canvas.click({position:{x:380,y:240}})
+      await tool.getByText('The outline crosses itself. Move a corner so it does not.').waitFor()
+      assert.equal(await action('Save boundary').isDisabled(),true)
+      await page.keyboard.press('Control+z')
+      await canvas.click({position:{x:240,y:360}})
+      await tool.getByText('5 corners').waitFor()
+      await action('Save boundary').click()
+      await tool.getByText(refuse).waitFor()
+      refuse=null
+      page.once('dialog',d=>d.accept())
+      await action('Close tool').click();await tool.waitFor({state:'detached'})
+
+      // A path is drawn as a line; a GPS track only supplies points for it.
+      await open('?page=paths')
+      await action('New trail').click()
+      await draw.waitFor();await page.waitForTimeout(500)
+      assert.equal(await draw.getAttribute('data-shape'),'line')
+      for(const [x,y] of [[300,300],[360,340],[440,330]])await canvas.click({position:{x,y}})
+      await tool.getByText(/^\d[\d.,]* (m|km)$/).first().waitFor()
+      await tool.getByText('Use a GPS track').click()
+      await tool.locator('input[type=file]').setInputFiles({name:'walk.gpx',mimeType:'application/gpx+xml',buffer:Buffer.from(
+        '<gpx><trk><trkseg>'+Array.from({length:12},(_,i)=>`<trkpt lat="${38+i*0.0002}" lon="${-9+i*0.0003}"/>`).join('')+'</trkseg></trk></gpx>')})
+      await tool.getByText(/^12 points/).waitFor()
+      await tool.getByRole('slider',{name:'End of the part to use'}).fill('6')
+      await tool.getByText(/^7 points/).waitFor()
+      await tool.getByRole('textbox',{name:'Name',exact:true}).fill('Ridge walk')
+      await action('Save').click()
+      await page.getByText('Trails',{exact:true}).waitFor()
+      const trail=trails.at(-1)
+      assert.equal(trail.geometry.type,'LineString');assert.equal(trail.geometry.coordinates.length,7)
+      assert.deepEqual(trail.geometry.coordinates[0],[-9,38]);assert.equal(trail.name,'Ridge walk');assert.equal(trail.sections,undefined)
+      assert.deepEqual(leadWrites,[],'A track never creates leads, searched ground or findings')
     }
 
     // A climber sees no tools, and a shared tool link opens the record instead.

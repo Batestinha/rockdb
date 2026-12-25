@@ -50,6 +50,7 @@ const destinations: Record<Page, [string, string, LucideIcon?]> = {
   add: ['Add', 'Adicionar'],
   draw: ['Draw topo', 'Desenhar croqui'],
   photos: ['Photos', 'Fotografias'],
+  position: ['Position', 'Posição'],
   mywork: ['My work', 'O meu trabalho'],
   lead: ['Lead', 'Pista'],
   area: ['Search area', 'Área de pesquisa'],
