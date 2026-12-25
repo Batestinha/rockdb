@@ -535,7 +535,6 @@ export function createServer(input: {
     return explorer.page(request.query,authorization.catalogVisibilities,endpoint==='items',endpoint==='map');
   });
   const topos=privateTopos(input.readPool);
-  topos.register(server,req=>authorize(req,'catalog.view'));
   server.get('/v1/explorer/detail',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     const authorization=await authorize(request,'catalog.view');
@@ -751,6 +750,8 @@ export function createServer(input: {
     reply.header("cache-control", "no-store");
     const authorization = await authorize(request, "catalog.view");
     if (!authorization.catalogVisibilities.includes("MEMBERS")) return reply.code(403).send({ error: "members_required" });
+    if ((request.query as {collection?:string}).collection === 'original-topos')
+      return topos.index(request.query,authorization,reply);
     const query = z.object({ placeId: UuidSchema.optional(), entityKind: z.enum(["TOPO", "ACCESS_FEATURE", "ACCESS_MAP", "PLACE_CONTEXT"]).optional(),
       q: z.string().trim().max(240).default(""), limit: z.coerce.number().int().min(1).max(100).default(25),
       offset: z.coerce.number().int().min(0).max(100_000).default(0) }).strict().parse(request.query);
@@ -763,6 +764,8 @@ export function createServer(input: {
     const authorization = await authorize(request, "catalog.view");
     if (!authorization.catalogVisibilities.includes("MEMBERS")) return reply.code(403).send({ error: "members_required" });
     const { id } = z.object({ id: UuidSchema }).strict().parse(request.params);
+    if ((request.query as {collection?:string}).collection === 'original-topos')
+      return topos.raster(id,authorization,reply);
     const presentation = await sourceRead.get(id, authorization.catalogVisibilities);
     if (!presentation?.media) return reply.code(404).send({ error: "source_raster_not_found" });
     return sendSourceRaster(presentation.media, reply);

@@ -12,18 +12,25 @@ describe('authenticated originals',()=>{
     const read=vi.fn(async()=>({bytes:Buffer.from('jpeg'),type:'image/jpeg'}));
     const library=topoLibrary(input,read);
     const scope={catalogVisibilities:[] as string[]};
-    library.register(app,async()=>scope);
+    const prefix='/v2/catalog/source-evidence';
+    const query='?collection=original-topos';
+    const url=prefix+query;
+    const raster=(id:string)=>prefix+'/'+id+'/raster'+query;
+    app.get(prefix,(req,reply)=>library.index(req.query,scope,reply));
+    app.get(prefix+'/:id/raster',(req,reply)=>library.raster((req.params as {id:string}).id,scope,reply));
     try{
-      for(const path of ['/v1/topos','/v1/topos/book','/v1/topos/book/1'])
+      scope.catalogVisibilities.push('PUBLIC');
+      for(const path of [url,url+'&book=book',raster(assetId)])
         expect((await app.inject(path)).statusCode).toBe(403);
       expect(library.links(assetId,scope)).toBeUndefined();
-      scope.catalogVisibilities.push('PUBLIC');
+      scope.catalogVisibilities.push('MEMBERS');
       expect(library.links(assetId,scope)).toEqual([{book:'book',page:1,title:'Edition'}]);
-      for(const part of ['unknown/1','book/01','book/0','book/2','book/1.5','book/'+assetId])
-        expect((await app.inject('/v1/topos/'+part)).statusCode).toBe(404);
+      expect((await app.inject(url+'&book=unknown')).statusCode).toBe(404);
+      expect((await app.inject(raster(assetId))).statusCode).toBe(404);
       expect(read).not.toHaveBeenCalled();
-      expect((await app.inject('/v1/topos/book')).body).not.toContain(assetId);
-      const response=await app.inject('/v1/topos/book/1');
+      const edition=await app.inject(url+'&book=book');
+      expect(edition.body).not.toContain(assetId);
+      const response=await app.inject(raster(edition.json().pages[0].raster));
       expect(response.headers['cache-control']).toBe('private, no-store');
       expect(response.body).toBe('jpeg');
       expect(read).toHaveBeenCalledWith(assetId,sha256);

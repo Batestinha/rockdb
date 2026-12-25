@@ -5,7 +5,7 @@ import type {Context} from './contract'
 import './topos.css'
 
 type Book={id:string;title:string;count:number;web:boolean}
-type Sheet={title:string;part:string;number:number;terms:string[];caption:string}
+type Sheet={raster:string;title:string;part:string;number:number;terms:string[];caption:string}
 type Edition=Omit<Book,'count'>&{pages:Sheet[];tables?:{part:string;headers:string[];rows:string[][]}[]}
 const fold=(s:string)=>s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'')
 function useTopos<T>({request}:Context,path:string){
@@ -15,7 +15,7 @@ function useTopos<T>({request}:Context,path:string){
   useEffect(()=>{
     const controller=new AbortController()
     setFailed(false)
-    request<T>('/v1/topos'+path,{signal:controller.signal}).then(d=>{
+    request<T>('/v2/catalog/source-evidence?collection=original-topos'+path,{signal:controller.signal}).then(d=>{
       if(!controller.signal.aborted)setData(d)
     }).catch(()=>{if(!controller.signal.aborted)setFailed(true)})
     return ()=>controller.abort()
@@ -51,7 +51,7 @@ function ImagePage({src,label,ctx}:{src:string;label:string;ctx:Context}){
 
 function Reader({ctx,id}:{ctx:Context;id:string}){
   const {t,navigate,params}=ctx
-  const {data:book,failed,retry}=useTopos<Edition>(ctx,'/'+encodeURIComponent(id))
+  const {data:book,failed,retry}=useTopos<Edition>(ctx,'&book='+encodeURIComponent(id))
   const [zoom,setZoom]=useState(1)
   const [spread,toggle]=useState(false)
   const [query,search]=useState('')
@@ -114,7 +114,7 @@ function Reader({ctx,id}:{ctx:Context;id:string}){
     }}>
       <div className="rt-pages" style={{width:zoom*100+'%',height:zoom*100+'%'}}>
         {pages.slice(pos-1,pos+(show?1:0)).map((p,i)=><ImagePage key={pos+i} ctx={ctx} label={book.title+' · '+heading(p)+' · '+(pos+i)}
-          src={'/api/v1/topos/'+book.id+'/'+(pos+i)}/>)}
+          src={'/api/v2/catalog/source-evidence/'+p.raster+'/raster?collection=original-topos'}/>)}
       </div>
     </div>
     {page.caption&&<div className="rt-caption" tabIndex={0}>{page.caption}</div>}

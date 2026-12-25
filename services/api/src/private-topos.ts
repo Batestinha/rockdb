@@ -1,6 +1,6 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {z} from 'zod';
-import type {FastifyInstance, FastifyRequest} from 'fastify';
+import type {FastifyReply} from 'fastify';
 import type {DatabasePool} from './database.js';
 import {ClimbAssets} from './climb-assets.js';
 
@@ -43,38 +43,44 @@ export function topoLibrary(raw:unknown,read:Lookup) {
   for(const links of Object.values(data.links))for(const link of links){
     if(!books.get(link.book)?.pages[link.page-1])throw Error('Unknown topo page');
   }
-  const visible=(scope:Scope)=>scope.catalogVisibilities.includes('PUBLIC');
+  // Stable presentation IDs are separate from internal RockDB asset IDs.
+  const rasterId=(sha:string)=>[sha.slice(0,8),sha.slice(8,12),'5'+sha.slice(13,16),
+    'a'+sha.slice(17,20),sha.slice(20,32)].join('-');
+  const rasters=new Map<string,z.infer<typeof page>>();
+  for(const book of data.books)for(const p of book.pages){
+    const id=rasterId(p.sha256);
+    const prev=rasters.get(id);
+    if(prev&&(prev.assetId!==p.assetId||prev.sha256!==p.sha256))throw Error('Ambiguous source raster');
+    rasters.set(id,p);
+  }
+  const visible=(scope:Scope)=>scope.catalogVisibilities.includes('MEMBERS');
   const list=data.books.map(({id,title,web,pages})=>({id,title,web,count:pages.length}));
   return {
     // Called only on an authorized, current Explorer detail.
     links(id:string,scope:Scope) {
       return visible(scope)?data.links[id]?.map(l=>({...l,title:books.get(l.book)!.title})):undefined;
     },
-    register(server:FastifyInstance,authorize:(req:FastifyRequest)=>Promise<Scope>) {
-      server.get('/v1/topos',async(req,reply)=>{
-        reply.header('Cache-Control','private, no-store');
-        if(!visible(await authorize(req)))return reply.code(403).send();
-        return list;
-      });
-      server.get('/v1/topos/:book',async(req,reply)=>{
-        reply.header('Cache-Control','private, no-store');
-        if(!visible(await authorize(req)))return reply.code(403).send();
-        const book=books.get((req.params as {book:string}).book);
-        if(!book)return reply.code(404).send();
-        return {id:book.id,title:book.title,web:book.web,tables:book.tables,
-          pages:book.pages.map(({part,number,title,caption,terms})=>({part,number,title,caption,terms}))};
-      });
-      server.get('/v1/topos/:book/:page',async(req,reply)=>{
-        reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff')
-          .header('Cross-Origin-Resource-Policy','same-origin');
-        if(!visible(await authorize(req)))return reply.code(403).send();
-        const params=req.params as {book:string;page:string};
-        const entry=/^[1-9][0-9]{0,4}$/u.test(params.page) && books.get(params.book)?.pages[Number(params.page)-1];
-        if(!entry)return reply.code(404).send();
-        const asset=await read(entry.assetId,entry.sha256);
-        if(!asset||asset.type!=='image/jpeg')return reply.code(404).send();
-        return reply.type('image/jpeg').send(asset.bytes);
-      });
+    index(query:unknown,scope:Scope,reply:FastifyReply) {
+      reply.header('Cache-Control','private, no-store');
+      if(!visible(scope))return reply.code(403).send();
+      const {book:id}=z.object({collection:z.literal('original-topos'),book:key.optional()}).strict().parse(query);
+      if(!id)return list;
+      const book=books.get(id);
+      if(!book)return reply.code(404).send();
+      return {id:book.id,title:book.title,web:book.web,tables:book.tables,
+        pages:book.pages.map(({part,number,title,caption,terms,sha256})=>({
+          part,number,title,caption,terms,raster:rasterId(sha256)
+        }))};
+    },
+    async raster(id:string,scope:Scope,reply:FastifyReply) {
+      reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff')
+        .header('Cross-Origin-Resource-Policy','same-origin');
+      if(!visible(scope))return reply.code(403).send();
+      const entry=rasters.get(id);
+      if(!entry)return reply.code(404).send();
+      const asset=await read(entry.assetId,entry.sha256);
+      if(!asset||asset.type!=='image/jpeg')return reply.code(404).send();
+      return reply.type('image/jpeg').send(asset.bytes);
     }
   };
 }

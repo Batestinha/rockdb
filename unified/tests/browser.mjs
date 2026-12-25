@@ -27,6 +27,42 @@ const reading={id:'source',lookup:{kind:'ROUTE',name:'Silver Fern',grades:['6a']
   edit:{name:'',grade:'',note:'',state:'open',revision:0,actor:'',at:''}}
 const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 
+async function originalTopoCheck(page,open,label){
+  const root='/api/v2/catalog/source-evidence'
+  const raster='8219b9c9-a516-5924-a3f6-a6b37713684d'
+  const original={book:'sample',title:'Granite',page:1}
+  const detail='**/api/v1/explorer/detail?*'
+  const evidence='**/api/v2/catalog/source-evidence**'
+  const sheet={title:'North',number:1,terms:['Silver Fern'],caption:'',part:'Test',raster}
+  const book={id:'sample',title:'Granite',web:false}
+  const bytes=PNG.sync.write(new PNG({width:10,height:20}))
+  await page.route(detail,r=>r.fulfill({json:{...route,details:{...route.details,originals:[original]}}}))
+  await page.route(evidence,r=>{
+    const url=new URL(r.request().url())
+    assert.equal(url.searchParams.get('collection'),'original-topos')
+    if(url.pathname===root)return r.fulfill({json:url.searchParams.has('book')?
+      {...book,pages:[sheet,{...sheet,number:2}]}:[{...book,count:2}]})
+    assert.equal(url.pathname,root+'/'+raster+'/raster')
+    return r.fulfill({body:bytes,contentType:'image/png'})
+  })
+  try{
+    await open(selected)
+    await page.getByRole('button',{name:label('Original topo','Croqui original'),exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('.rt-pages img')?.naturalWidth===10)
+    await page.getByRole('button',{name:label('Two pages','Duas páginas')}).click()
+    await page.locator('.rt-pages img').nth(1).waitFor()
+    await page.locator('.rt-header input').fill('Silver')
+    await page.locator('.rt-results button').last().click()
+    await page.locator('.rt-pages img').first().waitFor()
+    assert.equal(new URL(page.url()).searchParams.get('sheet'),'2')
+    await page.getByRole('button',{name:label('All topos','Todos os croquis')}).click()
+    await page.locator('.rt-shelf .rt-book').click()
+    await page.locator('.rt-pages img').waitFor()
+    assert.ok(await page.locator('.rt-reader').evaluate(el=>el.scrollWidth<=el.clientWidth+2))
+    console.log('Passed original topo, source raster, spread, index and shelf')
+  }finally{await page.unroute(detail);await page.unroute(evidence)}
+}
+
 async function galleryCheck(page,open,action){
   const sheet=new PNG({width:400,height:400})
   sheet.data.fill(255)
@@ -390,6 +426,7 @@ try {
     assert.equal(await links.count(),3)
     // Fieldwork alone qualifies as development even on Explore. Map review
     // also qualifies for the reviewer badge, independently of guide access.
+    if(illustrate)await originalTopoCheck(page,open,label)
     const fieldOnly={...developer,actions:developer.actions.filter(a=>a!=='rockdev.osm.review')}
     access=fieldOnly
     await open(selected)
