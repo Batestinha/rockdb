@@ -1,0 +1,316 @@
+// Progressive exploration in Explore: search areas and leads on the shared map, the two independent busted switches
+// (both off until someone turns them on), and the steps of exploring an area: finds that leave it open, searched
+// ground drawn on the map, completion, reopening and busting. Built application, synthetic records.
+import {chromium} from 'playwright-core'
+import {readFile} from 'node:fs/promises'
+import assert from 'node:assert/strict'
+import {join} from 'node:path'
+
+const site='https://rockdb.invalid/'
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
+  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const user={id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'}
+const all=['rockdev.view','rockdev.curate','rockdev.location.create','rockdev.location.transition']
+const developer={user,development:true,actions:all,ingest:null}
+const viewer={user,development:true,actions:['rockdev.view'],ingest:null}
+const climber={user,development:false,actions:[],ingest:null}
+const issues=[]
+let access=developer
+const square=(x,y,d=0.004)=>({type:'Polygon',coordinates:[[[x-d,y-d],[x+d,y-d],[x+d,y+d],[x-d,y+d],[x-d,y-d]]]})
+const openId='5a0c6b1e-2f43-4d7a-9c11-0e8f7a6b5c4d',bustedId='6b1d7c2f-3a54-4e8b-8d22-1f9a8b7c6d5e',doneId='7c2e8d3a-4b65-4f9c-9e33-2a0b9c8d7e6f'
+const area=(id,name,state,x,extra={})=>({id,name,revision:5,target:'BOULDER',state,closedByFirstFind:false,location:{type:'Point',coordinates:[x,38]},footprint:square(x,38),
+  exploration:{revision:1,reopened:0,discoveries:0,placeIds:[],searched:{share:null,squareMetres:null,areaSquareMetres:480000,patches:0}},searchedGround:[],updatedAt:'2026-03-01T10:00:00.000Z',...extra})
+let areas
+const leadId='8d3f9e4b-5c76-4a0d-af44-3b1c0d9e8f70',bustedLead='9e4a0f5c-6d87-4b1e-b055-4c2d1e0f9a81',pointLead='af5b1a6d-7e98-4c2f-8166-5d3e2f1a0b92'
+const lead=(id,resolution,x,extra={})=>({id,revision:3,target:'BOULDER',scope:'AREA',areaType:'COMPLEX_CLUSTER',state:'ACTIVE',resolution,placeId:null,
+  location:{type:'Point',coordinates:[x,38.05]},geometry:square(x,38.05,0.003),uncertaintyMetres:null,label:null,sources:['LIDAR_SCANNER'],evidenceCount:2,currentEvidenceCount:2,
+  findingCount:0,lastFinding:null,lastFindingAt:null,discoveryCount:2,searched:{share:null,squareMetres:null,patches:0},explorationRevision:1,excluded:false,exclusionReasons:[],
+  confidence:null,heightMetres:null,areaSquareMetres:270000,potential:null,accessibility:null,uncertainty:null,rank:null,nearestPlaceMetres:null,
+  createdAt:'2026-03-01T10:00:00.000Z',updatedAt:'2026-03-01T10:00:00.000Z',legacyObjectId:null,...extra})
+let leads,ground
+const unknown={share:null,status:'UNKNOWN',basis:null}
+const dossier=id=>{
+  const one=leads.find(entry=>entry.id===id),patches=ground.filter(patch=>!patch.withdrawn)
+  const share=patches.length?patches.some(patch=>patch.whole)?1:0.25:null
+  return {contract:'topomare.rockdev.leads.v1',lead:{...one,searched:{share,squareMetres:share===null?null:share*270000,patches:patches.length}},requestedId:null,assessment:null,assessmentHistory:[],
+    evidence:[],findings:[],resolutions:[],discoveries:[],
+    exploration:{revision:one.explorationRevision,dataCoverage:unknown,processingCoverage:unknown,
+      searched:{share,status:share===null?'UNKNOWN':'MEASURED',basis:null,squareMetres:share===null?null:share*270000,patches:patches.length},discoveries:one.discoveryCount},
+    searchedGround:ground,identity:[],matches:[],nearby:{leads:[],places:[]}}
+}
+const reads=[],writes=[]
+function reset(){
+  areas=[area(openId,'North slope','OPEN',-9,{exploration:{revision:1,reopened:0,discoveries:3,placeIds:['a','b','c'],searched:{share:null,squareMetres:null,areaSquareMetres:480000,patches:0}}}),
+    area(bustedId,'Dry gully','BUSTED',-9.05),area(doneId,'Old quarry','COMPLETED',-8.95)]
+  leads=[lead(leadId,'OPEN',-9),lead(bustedLead,'BUSTED',-9.05),lead(pointLead,'OPEN',-8.95,{scope:'OBJECT',areaType:null,geometry:{type:'Point',coordinates:[-8.95,38.05]},discoveryCount:0,areaSquareMetres:null})]
+  ground=[];reads.length=0;writes.length=0
+}
+reset()
+const empty={items:[],offset:0,limit:36,total:0,unlocated:0,revision:'1'}
+
+async function serve(r){
+  const u=new URL(r.request().url()),path=u.pathname,method=r.request().method()
+  if(u.origin+'/'!==site){issues.push('External '+u.origin);return r.abort()}
+  if(path==='/'||path.startsWith('/assets/')||path.startsWith('/map-assets/'))return r.fulfill({
+    contentType:path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream',
+    body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
+  if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
+  if(path==='/api/v1/explorer/detail'){issues.push('Catalogue detail asked for '+u.searchParams.get('id'));return r.fulfill({status:404,json:{}})}
+  const dev='/development/api/v1/rockdev/'
+  if(path===dev+'search-areas'){
+    reads.push(path+u.search)
+    return r.fulfill({json:{contract:'topomare.rockdev.search-areas.v1',unreadable:0,areas:areas.filter(a=>
+      (a.state!=='BUSTED'||u.searchParams.get('busted')==='true')&&(a.state!=='COMPLETED'||u.searchParams.get('completed')==='true'))}})
+  }
+  const explored=path.match(/^\/development\/api\/v1\/rockdev\/search-areas\/([0-9a-f-]+)\/exploration$/)
+  if(explored&&method==='POST'){
+    const body=r.request().postDataJSON(),one=areas.find(a=>a.id===explored[1]);writes.push({path,body})
+    if(body.expectedAggregateRevision!==one.revision)return r.fulfill({status:409,json:{error:'climbing_conflict',reason:'STALE_REVISION',message:'The record changed'}})
+    const {action}=body,searched={...one.exploration.searched}
+    let patches=one.searchedGround,state=one.state
+    if(action.type==='SEARCHED'||action.type==='SEARCHED_WHOLE')patches=[...patches,{id:action.patchId,whole:action.type==='SEARCHED_WHOLE',geometry:action.geometry??null,actor:user.id,
+      searchedAt:action.searchedAt,recordedAt:'2026-03-02T10:00:00.000Z',explorationRevision:1}]
+    if(action.type==='WITHDRAW_SEARCHED')patches=patches.filter(patch=>patch.id!==action.patchId)
+    if(action.type==='COMPLETE')state='COMPLETED'
+    if(action.type==='REOPEN')state='OPEN'
+    // The fixture owner answers a quarter per drawn patch, capped, and everything for the whole area.
+    searched.patches=patches.length
+    searched.share=!patches.length?null:patches.some(patch=>patch.whole)?1:Math.min(1,0.25*patches.length)
+    searched.squareMetres=searched.share===null?null:searched.share*searched.areaSquareMetres
+    const next={...one,revision:one.revision+1,state,searchedGround:patches,exploration:{...one.exploration,searched,reopened:one.exploration.reopened+(action.type==='REOPEN'?1:0)}}
+    areas=areas.map(a=>a.id===one.id?next:a)
+    return r.fulfill({status:201,json:{place:{placeId:one.id},replayed:false,sequence:'12',area:next}})
+  }
+  const transition=path.match(/^\/development\/api\/v4\/rockdev\/places\/([0-9a-f-]+)\/transitions$/)
+  if(transition&&method==='POST'){
+    const body=r.request().postDataJSON();writes.push({path,body})
+    areas=areas.map(a=>a.id===transition[1]?{...a,state:'BUSTED',revision:a.revision+1}:a)
+    return r.fulfill({status:201,json:{place:{placeId:transition[1]},replayed:false,sequence:'13'}})
+  }
+  if(path===dev+'leads'&&method==='GET'){
+    reads.push(path+u.search)
+    return r.fulfill({json:{contract:'topomare.rockdev.leads.v1',nextCursor:null,leads:leads.filter(l=>l.resolution==='OPEN'||l.resolution==='BUSTED'&&u.searchParams.get('busted')==='true')}})
+  }
+  const one=path.match(/^\/development\/api\/v1\/rockdev\/leads\/([0-9a-f-]+)(\/searched|\/resolution)?$/)
+  if(one&&method==='GET'&&!one[2])return r.fulfill({json:dossier(one[1])})
+  if(one&&method==='POST'){
+    const body=r.request().postDataJSON();writes.push({path,body})
+    if(one[2]==='/searched')ground=[...ground,{id:body.patchId,whole:body.whole,geometry:body.geometry??null,actor:user.id,searchedAt:body.searchedAt??'2026-03-02T12:00:00.000Z',
+      recordedAt:'2026-03-02T12:00:00.000Z',leadRevision:3,explorationRevision:1,note:'',withdrawn:false}]
+    else leads=leads.map(l=>l.id===one[1]?{...l,resolution:body.resolution,revision:l.revision+1,explorationRevision:l.explorationRevision+(body.resolution==='OPEN'?1:0)}:l)
+    return r.fulfill({status:201,json:{contract:'topomare.rockdev.leads.v1',leadId:one[1],replayed:false}})
+  }
+  const fixtures={
+    '/platform-api/v1/rockdb/capabilities':access,
+    '/api/v1/explorer/items':empty,'/api/v1/explorer/map':empty,
+    '/api/v2/explorer/tools':{schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:true,inspect:true},
+    '/api/v1/explorer/trails':{schemaVersion:1,contract:'topomare.explorer-trails.v1',records:[],nextCursor:null},
+    '/api/v1/explorer/map-appearance':{schemaVersion:1,revision:1,containerColors:{REGION:'#004444',AREA:'#227755',SECTOR:'#447755'},updatedAt:'2026-03-01T10:00:00Z',updatedBy:null},
+    '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],
+      geography:{initialCamera:{center:[-9,38.02],zoom:11}}}
+  }
+  if(fixtures[path])return r.fulfill({json:fixtures[path]})
+  return r.fulfill({status:404,json:{error:'No fixture'}})
+}
+
+async function journey(width,locale){
+  reset()
+  const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
+  await context.addCookies([{name:'topomare_csrf',value:'fixture',url:site}])
+  const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
+  await page.route('**/*',serve)
+  const en=locale==='en',label=(a,b)=>en?a:b
+  const action=name=>page.getByRole('button',{name,exact:true})
+  const open=async query=>{await page.goto(site+query);await page.locator('.rock-main').waitFor()}
+  const tool=page.locator('.rx-tool'),canvas=page.locator('canvas.maplibregl-canvas')
+  const param=key=>new URL(page.url()).searchParams.get(key)
+  const shot=name=>process.env.SHOTS&&page.screenshot({path:join(process.env.SHOTS,`exploration-${name}-${width}-${locale}.png`)})
+  const shown=async(count,what='data-search-areas')=>page.waitForFunction(([attribute,n])=>
+    document.querySelector('['+attribute+']')?.getAttribute(attribute)===String(n),[what,count])
+  const box=name=>page.getByRole('switch',{name,exact:true})
+  const names={areas:label('Search areas','Áreas de procura'),leads:label('Leads','Pistas'),
+    bustedAreas:label('Show busted search areas','Mostrar áreas de procura sem interesse'),bustedLeads:label('Show busted leads','Mostrar pistas sem interesse')}
+  const layersButton=page.locator('button.rockdev-map-legend')
+  const layers=async()=>{if(!await box(names.areas).isVisible())await layersButton.click();await box(names.areas).waitFor()}
+  try{
+    // A climber's map is the one they had: no exploration is read and no switch is offered.
+    access=climber
+    await open('')
+    await canvas.waitFor({state:'attached'});await page.waitForTimeout(600)
+    assert.deepEqual(reads,[]);assert.equal(await page.locator('[data-search-areas]').getAttribute('data-search-areas'),'0')
+    await layersButton.click();await page.locator('.map-options').waitFor()
+    assert.equal(await page.locator('[data-exploration-controls]').count(),0)
+
+    // Someone who works in RockDev sees open search areas. Busted ones and leads wait for their own switches.
+    access=developer
+    await open('')
+    await canvas.waitFor({state:'attached'})
+    await shown(1)
+    assert.match(reads.find(path=>path.includes('search-areas')),/busted=false/)
+    assert.equal(reads.some(path=>path.includes('/leads')),false,'Leads are read only when their layer is on')
+    await layers()
+    assert.equal(await box(names.areas).isChecked(),true)
+    for(const off of [names.leads,names.bustedAreas,names.bustedLeads])assert.equal(await box(off).isChecked(),false,off+' starts off')
+    await shot('layers')
+
+    // The two busted switches are independent.
+    await box(names.bustedAreas).check()
+    await shown(2);await shown(0,'data-leads-shown')
+    assert.equal(reads.some(path=>path.includes('/leads')),false)
+    await box(names.bustedAreas).uncheck();await shown(1)
+    await box(names.bustedLeads).check()
+    await shown(1,'data-leads-shown');await shown(1,'data-leads-busted');await shown(1)
+    assert.match(reads.findLast(path=>path.includes('/leads')),/busted=true/)
+    await box(names.leads).check()
+    await shown(3,'data-leads-shown');await shown(1,'data-leads-busted')
+    await box(names.bustedLeads).uncheck()
+    await shown(2,'data-leads-shown');await shown(0,'data-leads-busted')
+    // The busted area alone, with open areas hidden: each switch decides only its own kind.
+    await box(names.areas).uncheck();await shown(0)
+    await box(names.bustedAreas).check();await shown(1)
+    await shot('busted')
+    await box(names.areas).check();await shown(3-1)
+    await box(names.bustedAreas).uncheck();await shown(1)
+    await page.keyboard.press('Escape')
+
+    // The switches are remembered on this device.
+    await open('')
+    await canvas.waitFor({state:'attached'});await shown(2,'data-leads-shown')
+
+    if(width>=1000){
+      // The markers are the map's own: a tap on a search area opens its tool, a tap on a lead opens the lead.
+      await page.waitForTimeout(1200)
+      const m=await canvas.boundingBox(),cx=m.x+m.width/2,cy=m.y+m.height/2
+      await shot('map')
+      await page.mouse.click(cx,cy+74)
+      await tool.locator('[data-area-state=OPEN]').waitFor()
+      assert.equal(param('page'),'area');assert.equal(param('selected'),openId)
+      await shot('map-area')
+      await action('Close tool').click();await tool.waitFor({state:'detached'})
+      assert.equal(param('page'),null);assert.equal(param('selected'),null)
+      await page.mouse.click(cx,cy-111)
+      await tool.locator('[data-lead-resolution=OPEN]').waitFor()
+      assert.equal(param('page'),'lead');assert.equal(param('lead'),leadId)
+      await action('Close tool').click();await tool.waitFor({state:'detached'})
+    }
+
+    // A search area with three finds is still open, and nothing says how much of it was searched.
+    await open('?page=area&selected='+openId)
+    await tool.waitFor()
+    await tool.locator('[data-area-state=OPEN]').waitFor()
+    assert.equal(await tool.locator('[data-found]').innerText(),'3')
+    assert.equal(await tool.locator('[data-searched]').innerText(),label('Not recorded','Sem registo'))
+    assert.equal(issues.length,0,'A search area has no catalogue record to read: '+issues.join())
+    await shot('area')
+
+    // Two overlapping patches are drawn on the map; the owner's measure is shown as it answers.
+    await action(label('Mark searched ground','Marcar terreno percorrido')).click()
+    await page.locator('.rx-draw').waitFor();await page.waitForTimeout(500)
+    const m=await canvas.boundingBox(),sheet=await tool.boundingBox()
+    const wide=width>720,left=m.x+60,right=wide?Math.min(sheet.x,m.x+m.width)-80:m.x+m.width-70,top=m.y+110,bottom=(wide?m.y+m.height:Math.min(sheet.y,m.y+m.height))-120
+    const corners=shift=>[[left+shift,top],[right-40+shift,top],[right-40+shift,bottom],[left+shift,bottom]]
+    const tap=async(x,y)=>width<768?page.touchscreen.tap(x,y):page.mouse.click(x,y)
+    for(const [x,y] of corners(0))await tap(x,y)
+    await action(label('Save searched ground','Guardar terreno percorrido')).click()
+    await tool.getByText(label('Searched ground saved','Terreno percorrido guardado')).waitFor()
+    assert.match(await tool.locator('[data-searched]').innerText(),/^25 % · 12 ha/)
+    await action(label('Mark searched ground','Marcar terreno percorrido')).click()
+    await page.locator('.rx-draw').waitFor();await page.waitForTimeout(400)
+    for(const [x,y] of corners(30))await tap(x,y)
+    await action(label('Save searched ground','Guardar terreno percorrido')).click()
+    await tool.getByText(label('Searched ground saved','Terreno percorrido guardado')).waitFor()
+    assert.match(await tool.locator('[data-searched]').innerText(),/^50 %/)
+    const drawn=writes.filter(write=>write.body.action?.type==='SEARCHED')
+    assert.equal(drawn.length,2)
+    assert.notEqual(drawn[0].body.action.patchId,drawn[1].body.action.patchId,'Each patch has its own identity')
+    assert.notEqual(drawn[0].body.mutationId,drawn[1].body.mutationId)
+    assert.deepEqual(drawn.map(write=>write.body.expectedAggregateRevision),[5,6])
+    assert.equal(drawn[0].body.action.geometry.type,'Polygon');assert.equal(drawn[0].body.action.geometry.coordinates[0].length,5)
+    assert.match(drawn[0].body.action.searchedAt,/^\d{4}-\d{2}-\d{2}T12:00:00.000Z$/)
+    assert.equal(await tool.locator('[data-area-state=OPEN]').count(),1,'Searched ground does not close the area')
+    await shot('searched')
+
+    // One of my patches is withdrawn; the whole area is then marked searched.
+    await action(label('Withdraw','Retirar')).first().click()
+    await tool.getByText(label('Searched ground withdrawn','Terreno percorrido retirado')).waitFor()
+    assert.match(await tool.locator('[data-searched]').innerText(),/^25 %/)
+    await action(label('Mark searched ground','Marcar terreno percorrido')).click()
+    await action(label('I searched all of it','Percorri tudo')).click()
+    await tool.getByText(label('All of it is marked searched','Ficou tudo marcado como percorrido')).waitFor()
+    assert.match(await tool.locator('[data-searched]').innerText(),/^100 %/)
+    assert.equal(writes.at(-1).body.action.type,'SEARCHED_WHOLE')
+
+    // Completing is explicit and can be taken back: only the step that applies is offered.
+    assert.equal(await action(label('Open again','Reabrir')).count(),0)
+    await action(label('Complete','Concluir')).click()
+    await page.getByRole('alertdialog').waitFor()
+    await page.getByRole('alertdialog').getByRole('button',{name:label('Complete','Concluir'),exact:true}).click()
+    await tool.locator('[data-area-state=COMPLETED]').waitFor()
+    assert.equal(writes.at(-1).body.action.type,'COMPLETE')
+    assert.equal(await action(label('Complete','Concluir')).count(),0);assert.equal(await action(label('Bust','Sem interesse')).count(),0)
+    assert.equal(await action(label('Mark searched ground','Marcar terreno percorrido')).count(),0)
+    assert.equal(await tool.locator('[data-found]').innerText(),'3','Its finds stay')
+    await action(label('Open again','Reabrir')).click()
+    await page.getByRole('alertdialog').getByRole('button',{name:label('Open again','Reabrir'),exact:true}).click()
+    await tool.locator('[data-area-state=OPEN]').waitFor()
+    assert.equal(writes.at(-1).body.action.type,'REOPEN')
+
+    // Busting asks first, goes through the stage the owner always had, and leaves nothing more to do.
+    await action(label('Bust','Sem interesse')).click()
+    await page.getByRole('alertdialog').getByRole('button',{name:label('Cancel','Cancelar'),exact:true}).click()
+    await tool.locator('[data-area-state=OPEN]').waitFor()
+    await action(label('Bust','Sem interesse')).click()
+    await page.getByRole('alertdialog').getByRole('button',{name:label('Bust','Sem interesse'),exact:true}).click()
+    await tool.locator('[data-area-state=BUSTED]').waitFor()
+    assert.match(writes.at(-1).path,/\/v4\/rockdev\/places\/.+\/transitions$/);assert.equal(writes.at(-1).body.lifecycle,'BUSTED')
+    assert.equal(await tool.locator('[data-exploration-steps]').count(),0)
+    await shot('busted-area')
+    // It left the map, and comes back only through its own switch.
+    await action(label('Close tool','Fechar ferramenta')).click();await tool.waitFor({state:'detached'})
+    await shown(0)
+    await layers();await box(names.bustedAreas).check();await shown(2)
+    await box(names.bustedAreas).uncheck();await page.keyboard.press('Escape')
+
+    // An area lead: two finds, still open; data and detector coverage are not measured and say so.
+    await open('?page=lead&lead='+leadId)
+    await tool.locator('[data-lead-resolution=OPEN]').waitFor()
+    assert.equal(await tool.locator('[data-found]').innerText(),'2')
+    assert.equal(await tool.locator('[data-searched]').innerText(),label('Not recorded','Sem registo'))
+    for(const kind of ['data','processing'])assert.equal(await tool.locator(`[data-coverage=${kind}]`).innerText(),label('Not measured','Não medido'))
+    assert.equal(await tool.locator('[data-confidence]').innerText(),label('Unknown','Desconhecida'),'No confidence is invented')
+    await action(label('Mark searched ground','Marcar terreno percorrido')).click()
+    await action(label('I searched all of it','Percorri tudo')).click()
+    await tool.getByText(label('All of it is marked searched','Ficou tudo marcado como percorrido')).waitFor()
+    // The lead is read again after the step; its measure arrives with that answer.
+    await page.waitForFunction(()=>/^100 % · 27 ha/.test(document.querySelector('.rx-tool [data-searched]')?.textContent??''))
+    assert.equal(writes.at(-1).body.whole,true);assert.equal(writes.at(-1).body.expectedRevision,3)
+    await tool.locator('[data-lead-resolution=OPEN]').waitFor()
+    await shot('lead')
+    await action(label('Bust','Sem interesse')).click()
+    await page.getByRole('alertdialog').getByRole('button',{name:label('Bust','Sem interesse'),exact:true}).click()
+    await tool.locator('[data-lead-resolution=BUSTED]').waitFor()
+    assert.equal(writes.at(-1).body.resolution,'BUSTED')
+    // A single object has no ground to mark and cannot be completed; it can be busted.
+    await open('?page=lead&lead='+pointLead)
+    await tool.locator('[data-lead-resolution=OPEN]').waitFor()
+    assert.equal(await tool.locator('[data-found]').count(),0)
+    assert.equal(await action(label('Mark searched ground','Marcar terreno percorrido')).count(),0)
+    assert.equal(await action(label('Complete','Concluir')).count(),0)
+    await action(label('Bust','Sem interesse')).waitFor()
+
+    // Without the grants the same panels only inform.
+    access=viewer
+    await open('?page=area&selected='+doneId)
+    await tool.locator('[data-area-state=COMPLETED]').waitFor()
+    assert.equal(await tool.locator('[data-exploration-steps]').count(),0)
+    assert.deepEqual(issues,[])
+    console.log('Passed exploration',width,locale)
+  }catch(error){
+    console.error(page.url(),(await page.locator('body').innerText()).slice(0,600),issues.slice(0,5),writes.slice(-2))
+    if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'exploration-failure.png')})
+    throw error
+  }finally{await context.close()}
+}
+try{
+  for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
+}finally{await browser.close()}

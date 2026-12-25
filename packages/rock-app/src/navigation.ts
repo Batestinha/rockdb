@@ -37,7 +37,8 @@ export function allowed(page: Page, access: Access) {
   if (page === 'admin') return access.actions.includes('rockdev.admin')
   if (page === 'draw') return access.actions.includes('rockdev.topo.draw')
   if (page === 'edit') return access.actions.includes('rockdev.curate')
-  if (page === 'add' || page === 'area') return access.actions.includes('rockdev.location.create')
+  // A search area opens for everyone who works in RockDev, like a lead; its tool offers only the steps a grant allows.
+  if (page === 'add') return access.actions.includes('rockdev.location.create')
   if (page === 'position') return access.actions.some(a => a === 'rockdev.boulder.add' || a === 'rockdev.curate')
   if (page === 'photos') return access.actions.some(a => a === 'rockdev.photo.add' || a === 'rockdev.topo.draw' || a === 'rockdev.curate')
   return true

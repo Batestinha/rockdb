@@ -181,8 +181,9 @@ test('tool grants are checked one by one',()=>{
   const drawOnly={...developer,actions:['rockdev.topo.draw']}
   assert.equal(allowed('photos',drawOnly),true)
   assert.equal(allowed('photos',developer),false)
-  assert.equal(allowed('area',drawOnly),false)
-  assert.equal(allowed('area',{...developer,actions:['rockdev.location.create']}),true)
+  assert.equal(allowed('add',drawOnly),false)
+  assert.equal(allowed('area',drawOnly),true)
+  assert.equal(allowed('area',{...developer,development:false}),false)
   assert.equal(allowed('lead',developer),true)
   // Moving a boulder needs the boulder grant or curation, not the general editing grant.
   assert.equal(allowed('position',{...developer,actions:['rockdev.boulder.add']}),true)

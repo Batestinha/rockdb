@@ -244,8 +244,9 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   // A tool keeps Explore mounted and visible: the map camera, selection, filters, list and gallery stay where they were.
   const closeTool = useCallback(() => {
     if (history.state?.rockdb > 0) history.back()
-    else navigate('explore', {}, true)
-  }, [navigate])
+    // A search area is explored in its tool only: Explore has no record of its own to show for it.
+    else navigate('explore', tool === 'area' ? { selected: null, draw: null } : {}, true)
+  }, [navigate, tool])
   const exploreTool: ExploreTool | undefined = tool ? {
     page: tool, title: title(tool), close: closeTool,
     node: <Suspense fallback={<p role="status" aria-live="polite">{t('Loading…', 'A carregar…')}</p>}>
