@@ -85,6 +85,8 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   if (!isExploreTool(page)) for (const key of ['at', 'lead', 'draw']) params.delete(key)
   if (page !== 'review') params.delete('queue')
   if (page !== 'work') params.delete('section')
+  // Administration's own place (dataset registration) never outlives it.
+  if (page !== 'admin') for (const key of ['admin', 'region', 'registration', 'dataset']) params.delete(key)
   if (page !== 'surveys') params.delete('survey')
   if (page !== 'topos') for(const key of ['topo','sheet']) params.delete(key)
   return { page, params, development }

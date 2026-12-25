@@ -196,3 +196,18 @@ test('Activity stays open when development access is withdrawn, so refused work 
   assert.equal(resolveRoute('?page=activity', climber).page, 'activity')
   assert.equal(workspace('activity', climber), undefined)
 })
+
+test('Administration keeps its own place in the address and takes it along when left', () => {
+  const administrator: Access = { ...developer, actions: ['rockdev.view', 'rockdev.admin'] }
+  const start = resolveRoute('?view=map&q=Serra&lat=40&lon=-7&zoom=13', administrator)
+  const datasets = routeTo(start, administrator, 'admin', { admin: 'datasets', region: 'portugal', registration: 'new' })
+  assert.equal(datasets.page, 'admin')
+  assert.deepEqual(['admin', 'region', 'registration'].map(key => datasets.params.get(key)), ['datasets', 'portugal', 'new'])
+  // The registration takes its identifier without losing where Administration is.
+  const registered = routeTo(datasets, administrator, 'admin', { registration: '147134b4-9b46-4e94-9898-27d2a88b96bf' })
+  assert.equal(registered.params.get('region'), 'portugal')
+  const explore = routeTo(registered, administrator, 'explore')
+  assert.equal(explore.params.toString(), start.params.toString())
+  // Someone without the grant is not shown Administration, whatever the address says.
+  assert.equal(resolveRoute('?page=admin&admin=datasets&region=portugal', developer).page, 'explore')
+})
