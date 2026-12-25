@@ -14,6 +14,8 @@ import { Topos, originalPreview } from './Topos'
 import Community from './Community'
 import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
 import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
+import { addContribution, contributionsAccount, useContributions } from './contributions'
+import { Activity } from './Activity'
 import { allowed, isSpecialist, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
 import { isExploreTool, type Access, type Context, type ExploreTool, type Page } from './contract'
 import {Sections,Review,ProjectTools} from './Sections'
@@ -69,12 +71,7 @@ function preferredLanguage(): Language {
 
 function useLanguage() {
   const [lang, setLang] = useState(preferredLanguage)
-  const t = useCallback<Context['t']>((en, pt) => {
-    // RockDev's offline editor still names the former destination.
-    if(en==='Saved on this device. Sync from Offline when connected.')
-      return lang==='en'?'Saved on this device. Sync from Storage when connected.':'Guardado neste dispositivo. Sincronize em Armazenamento quando tiver ligação.'
-    return lang === 'en' ? en : pt
-  }, [lang])
+  const t = useCallback<Context['t']>((en, pt) => lang === 'en' ? en : pt, [lang])
   useLayoutEffect(() => { document.documentElement.lang = lang }, [lang])
   const picker = <ComboBox<Language> aria-label={t('Language', 'Idioma')} value={lang}
     options={[{ value: 'en', label: 'English' }, { value: 'pt-PT', label: 'Português (Portugal)' }]}
@@ -208,13 +205,17 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const mainLinks = primary.filter(id=>allowed(id,access)).map(destination)
   const [menuVersion,closeMenu] = useState(0)
   const settings = <div className="rock-actions">{picker}
-    {(['offline','admin'] as const).filter(id=>allowed(id,access)).map(id=>
+    {(['activity','offline','admin'] as const).filter(id=>allowed(id,access)).map(id=>
       <Button key={id} onClick={()=>{closeMenu(n=>n+1);navigate(id)}}>{title(id)}</Button>)}
   </div>
   const navLabel = t('Destinations', 'Destinos')
   const search = t('Search', 'Pesquisar')
   const showBack = page !== 'explore' || params.has('selected') || params.has('search') || history.state?.rockdb > 0
-  const context: Context = { ...route, lang, t, access, navigate, request, back }
+  const context: Context = { ...route, lang, t, access, navigate, request, back, contribute: addContribution }
+  // Saved work belongs to the signed-in account; it is sent only from a live session.
+  useEffect(() => { contributionsAccount(access.user.id, !disconnected) }, [access.user.id, disconnected])
+  useEffect(() => () => contributionsAccount(), [])
+  const saved = useContributions().counts
   const mode = workspaceRole(context)
   const roleTag = <AccountBadge access={access} t={t} />
   const [bookmark,saveBookmark]=useState<string>()
@@ -265,6 +266,14 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     <WorkspaceShell className={'rock-shell rock-role-' + mode} mobile={mobile}
       chromePanel={<>
         {disconnected && <AdwaitaBanner>{t('Offline · Showing saved data','Sem ligação · Dados guardados')}</AdwaitaBanner>}
+        {page !== 'activity' && (saved.attention > 0 || saved.waiting > 0) && <button type="button" className="rock-saved" data-attention={saved.attention > 0}
+          onClick={() => navigate('activity')}>
+          {saved.attention > 0
+            ? (saved.attention === 1 ? t('1 saved change needs your attention', '1 alteração guardada requer a sua atenção')
+              : saved.attention + ' ' + t('saved changes need your attention', 'alterações guardadas requerem a sua atenção'))
+            : (saved.waiting === 1 ? t('1 change saved on this device, waiting to be sent', '1 alteração guardada neste dispositivo, a aguardar envio')
+              : saved.waiting + ' ' + t('changes saved on this device, waiting to be sent', 'alterações guardadas neste dispositivo, a aguardar envio'))}
+        </button>}
         {!mobile && !root && <div className="rock-sections"><AdwaitaWindowTitle title={currentTitle}/></div>}
         <Sections {...context}/>
       </>}
@@ -300,7 +309,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
           <div className="rock-explore" hidden={!exploring}><Explorer {...context} page="explore" tool={exploreTool} originalPreview={disconnected?undefined:originalPreview} openOriginal={disconnected?undefined:(edition,sheet)=>navigate('topos',{topo:edition,sheet:String(sheet)})} navigate={exploreNavigate} params={explorerParams} /></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
           {page==='paths' && <ProjectTools {...context}/>}
-          {page==='review' ? <Review {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :
+          {page==='review' ? <Review {...context}/> : page==='activity' ? <Activity {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :
           <Suspense fallback={<div role="status" aria-live="polite">
             <AdwaitaStatusPage icon={<Mountain />} title={t('Loading…', 'A carregar…')} />
           </div>}>
@@ -400,7 +409,7 @@ function SessionGate() {
     function connection() { if (!navigator.onLine) refresh() }
     function fieldExpired() {
       const updated = offlineUser()
-      if (!updated || updated.development) return
+      if (!updated) return
       setSession(current => current && typeof current === 'object' && current.user.id === updated.user.id
         ? { ...updated } : current)
     }

@@ -89,6 +89,17 @@
 .rock-label { display: grid; gap: 6px; font-size: var(--ui-text-body); min-width: 0; }
 .rock-label > :first-child { color: var(--ui-dim-fg); font-weight: 550; }
 .rock-alert { color: var(--ui-error); font-size: var(--ui-text-body); }
+/* Saved work: one quiet line under the header that opens Activity. */
+.rock-saved {
+  display: block; inline-size: 100%; padding: 7px var(--workspace-gutter); border: 0; border-block-end: 1px solid var(--ui-border);
+  background: var(--ui-view-bg); color: var(--ui-dim-fg); font: var(--workspace-caption); text-align: start; cursor: pointer;
+}
+.rock-saved[data-attention=true] { color: var(--ui-error); font-weight: 600; }
+.rock-saved:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.rock-activity > div:first-child { flex: 1 1 260px; min-inline-size: 0; }
+.rock-activity strong { display: flex; align-items: center; gap: 6px; }
+.rock-activity p { margin: 3px 0 0; }
+.rock-activity[data-state=CONFLICT] strong, .rock-activity[data-state=REVOKED] strong, .rock-activity[data-state=REJECTED] strong { color: var(--ui-error); }
 .rock-actions :is(button,a) { max-inline-size: 100%; overflow-wrap: anywhere; }
 .rock-page .rock-notes { white-space: pre-wrap; color: var(--ui-window-fg); }
 .rock-page [type="file"] { width: 100%; }

@@ -18,6 +18,38 @@ export interface Context {
  navigate:(page:Page,changes?:Record<string,string|null>,replace?:boolean)=>void
  back:()=>void
  request:<T>(path:string,init?:RequestInit)=>Promise<T>
+ /** Save work on this device and let it be delivered by itself. Absent where nothing can be saved (no account). */
+ contribute?:(input:ContributionRequest)=>Promise<ContributionResult>
+}
+
+/**
+ * One saved piece of work for the contribution queue. A REQUEST replays a single idempotent write, whose body carries
+ * this id as its mutation identifier and the revisions it expects. A BATCH is a set of dependent offline operations
+ * (a new place with its photographs) delivered through RockDev's offline synchronisation.
+ */
+export interface ContributionRequest {
+  id: string
+  kind: 'REQUEST' | 'BATCH'
+  /** What the person did: "Edit details", "New boulder". */
+  title: string
+  target?: { id: string; name?: string }
+  request?: { method: string; path: string; body: Record<string, unknown> }
+  operations?: Record<string, unknown>[]
+  files?: { localPhotoId: string; operationId: string; fileName: string; byteSize: number; file?: Blob }[]
+  /** Local identities this creates, and local identities of earlier contributions it refers to. */
+  locals?: string[]
+  needs?: string[]
+  /** Where to read the record's current revisions, so a refused change can be reapplied on purpose. */
+  refresh?: { path: string; revisions: Record<string, string> }
+  /** Wait briefly for the first delivery when a connection is available. */
+  wait?: boolean
+}
+export interface ContributionResult {
+  id: string
+  state: 'WAITING' | 'DONE' | 'CONFLICT' | 'REVOKED' | 'REJECTED'
+  /** Local identity → the record created for it, once delivered. */
+  assigned?: Record<string, string>
+  error?: string
 }
 
 /** Editing and investigation surfaces that open inside Explore, over the mounted map and record. */

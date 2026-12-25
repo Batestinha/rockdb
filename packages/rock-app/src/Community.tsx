@@ -970,9 +970,11 @@ function CorrectionQueue({ owner, t, pinRequired, refreshDevice }: {
 
   const conflict = (error as { status?: number })?.status === 409
   const canSync = online && !offlineUser()
-  return <AdwaitaPreferencesGroup title={t('Development corrections', 'Correções de desenvolvimento')}
-    description={t('Corrections are encrypted on this device. Choose which ones to upload.',
-      'As correções estão cifradas neste dispositivo. Escolha as que pretende enviar.')}>
+  // New edits are sent by themselves and reported in Activity. Only corrections saved before that remain here.
+  if (rows && !rows.length && !error) return null
+  return <AdwaitaPreferencesGroup title={t('Earlier corrections', 'Correções anteriores')}
+    description={t('These corrections were saved on this device before changes were sent automatically. Each one is uploaded only when you choose it.',
+      'Estas correções foram guardadas neste dispositivo antes de as alterações serem enviadas automaticamente. Cada uma só é enviada quando a escolher.')}>
     {pinRequired && !rows ? <form className="rock-form" onSubmit={event => {
       event.preventDefault()
       if (busy) return

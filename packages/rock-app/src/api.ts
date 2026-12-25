@@ -2,6 +2,7 @@ import {deviceVault,readValue,writeValue} from './device'
 import {currentVault} from './vault'
 import {autoEnabled,listOfflineAccounts,openOffline,rememberLegend,rememberPlace} from './offline'
 import {liveField,fieldRequest} from './field'
+import {unsentPatch} from './contributions'
 import {z} from 'zod'
 import type {Access} from './contract'
 import {platformRequest,network,decode} from './transport'
@@ -115,7 +116,14 @@ export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
   const entry=/^\/v1\/logbook\/entries\/([0-9a-f-]{36})$/i.exec(path)
   if(offline&&entry&&user&&init.method==='PUT'&&typeof init.body==='string')return queued<T>(user,entry[1],init.body)
   if(offline){
-    if(path.startsWith('/development/'))return await fieldRequest(path,init) as T
+    if(path.startsWith('/development/')){
+      // Nothing is sent from a device-only session: a write fails like a lost connection, and its caller saves it
+      // in the contribution queue.
+      if(!reading)throw new TypeError('Offline')
+      const saved=await fieldRequest(path,init) as Record<string,unknown>
+      const unsent=unsentPatch(path)
+      return (unsent?{...saved,...unsent}:saved) as T
+    }
     if(init.method && init.method!=='GET') throw Error('Reconnect to make this change')
     if(history&&user)return (await journal(user,path)??{entries:[]}) as T
     return offlineRead(path) as T

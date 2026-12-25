@@ -29,7 +29,8 @@ export function accountRole(access: Access) {
 }
 
 export function allowed(page: Page, access: Access) {
-  if (!isSpecialist(page)) return true
+  // Activity reports a person's own saved work, also after their development access was withdrawn.
+  if (!isSpecialist(page) || page === 'activity') return true
   if (!access.development) return false
   if (page === 'review') return !!access.ingest?.view || canReviewMaps(access)
   if (page === 'ingest') return access.ingest?.view === true

@@ -41,7 +41,7 @@ test('switching workspaces preserves Explore state and clears private section st
 })
 
 test('specialist deep links and history re-check grants every time', () => {
-  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit','photos','position','lead','area','mywork','activity']
+  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit','photos','position','lead','area','mywork']
   for (const page of special) {
     const deepLink = resolveRoute('?page=' + page + '&selected=area&stage=history&item=12&draft=3', editor)
     assert.equal(deepLink.page, page)
@@ -189,4 +189,10 @@ test('tool grants are checked one by one',()=>{
   assert.equal(allowed('position',{...developer,actions:['rockdev.curate']}),true)
   assert.equal(allowed('position',drawOnly),false)
   assert.equal(allowed('mywork',climber),false)
+})
+
+test('Activity stays open when development access is withdrawn, so refused work can still be seen', () => {
+  assert.equal(allowed('activity', climber), true)
+  assert.equal(resolveRoute('?page=activity', climber).page, 'activity')
+  assert.equal(workspace('activity', climber), undefined)
 })
