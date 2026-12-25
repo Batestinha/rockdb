@@ -4,6 +4,9 @@ import {BookOpen,ChevronLeft,ChevronRight,GalleryHorizontal,ZoomIn,ZoomOut} from
 import type {Context} from './contract'
 import './topos.css'
 
+export const originalPreview=(raster:string)=>
+  '/api/v2/catalog/source-evidence/'+encodeURIComponent(raster)+'/raster?collection=original-topos'
+
 type Book={id:string;title:string;count:number;web:boolean}
 type Sheet={raster:string;title:string;part:string;number:number;terms:string[];caption:string}
 type Edition=Omit<Book,'count'>&{pages:Sheet[];tables?:{part:string;headers:string[];rows:string[][]}[]}
@@ -114,7 +117,7 @@ function Reader({ctx,id}:{ctx:Context;id:string}){
     }}>
       <div className="rt-pages" style={{width:zoom*100+'%',height:zoom*100+'%'}}>
         {pages.slice(pos-1,pos+(show?1:0)).map((p,i)=><ImagePage key={pos+i} ctx={ctx} label={book.title+' · '+heading(p)+' · '+(pos+i)}
-          src={'/api/v2/catalog/source-evidence/'+p.raster+'/raster?collection=original-topos'}/>)}
+          src={originalPreview(p.raster)}/>)}
       </div>
     </div>
     {page.caption&&<div className="rt-caption" tabIndex={0}>{page.caption}</div>}

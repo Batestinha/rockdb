@@ -10,7 +10,7 @@ import {
   Mountain, Route as RouteIcon, Search, ShieldCheck, Telescope, WifiOff, type LucideIcon
 } from 'lucide-react'
 import Explorer from '@rock/explorer'
-import { Topos } from './Topos'
+import { Topos, originalPreview } from './Topos'
 import Community from './Community'
 import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
 import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
@@ -276,7 +276,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     }}>
       <main className="rock-main" aria-label={currentTitle}>
         {(explored || page === 'explore') &&
-          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} openOriginal={disconnected?undefined:(edition,sheet)=>navigate('topos',{topo:edition,sheet:String(sheet)})} navigate={exploreNavigate} params={explorerParams} /></div>}
+          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} originalPreview={disconnected?undefined:originalPreview} openOriginal={disconnected?undefined:(edition,sheet)=>navigate('topos',{topo:edition,sheet:String(sheet)})} navigate={exploreNavigate} params={explorerParams} /></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
           {page==='paths' && <ProjectTools {...context}/>}
           {page==='review' ? <Review {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :

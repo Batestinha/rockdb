@@ -24,17 +24,33 @@ describe('authenticated originals',()=>{
         expect((await app.inject(path)).statusCode).toBe(403);
       expect(library.links(assetId,scope)).toBeUndefined();
       scope.catalogVisibilities.push('MEMBERS');
-      expect(library.links(assetId,scope)).toEqual([{book:'book',page:1,title:'Edition'}]);
+
       expect((await app.inject(url+'&book=unknown')).statusCode).toBe(404);
       expect((await app.inject(raster(assetId))).statusCode).toBe(404);
       expect(read).not.toHaveBeenCalled();
       const edition=await app.inject(url+'&book=book');
       expect(edition.body).not.toContain(assetId);
-      const response=await app.inject(raster(edition.json().pages[0].raster));
+      const preview=edition.json().pages[0].raster;
+      expect(library.links(assetId,scope)).toEqual([{book:'book',page:1,title:'Edition',raster:preview}]);
+      const web=topoLibrary({...input,books:[{...book,web:true}]},read);
+      expect(web.links(assetId,scope)?.[0]).toMatchObject({section:'North',raster:preview});
+      const response=await app.inject(raster(preview));
       expect(response.headers['cache-control']).toBe('private, no-store');
       expect(response.body).toBe('jpeg');
       expect(read).toHaveBeenCalledWith(assetId,sha256);
     }finally{await app.close()}
+  });
+  it('restricts full-frame replacements to the authorized gallery and exact source hash',()=>{
+    const frames={[sha256]:2};
+    const other={...page,number:2,sha256:'b'.repeat(64),title:'Uncropped'};
+    const links={[assetId]:[{book:'book',page:1,frames}]};
+    const gallery={...book,web:true,pages:[page,other]};
+    const library=topoLibrary({...input,books:[gallery],links},vi.fn());
+    expect(library.links(assetId,{catalogVisibilities:[]})).toBeUndefined();
+    const ref=library.links(assetId,{catalogVisibilities:['MEMBERS']})![0]!;
+    expect(ref.frames?.[sha256]?.title).toBe('Uncropped');
+    expect(ref.frames?.[sha256]?.raster).not.toEqual(ref.raster);
+    expect(()=>topoLibrary({...input,books:[{...gallery,pages:[page,{...other,part:'Elsewhere'}]}],links},vi.fn())).toThrow();
   });
   it('rejects duplicate editions and out-of-range references',()=>{
     expect(()=>topoLibrary({...input,books:[book,book]},vi.fn())).toThrow();

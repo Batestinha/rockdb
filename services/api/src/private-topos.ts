@@ -17,7 +17,11 @@ const edition=z.object({
     rows:z.array(z.array(z.string().max(3000)).max(32)).max(2000)}).strict()).max(100).optional(),
   pages:z.array(page).min(1).max(10000)
 }).strict();
-const binding=z.object({book:key,page:position}).strict();
+const binding=z.object({
+  book:key,page:position,exact:z.literal(true).optional(),
+  // Approved web gallery crops keyed by the exact visible source digest.
+  frames:z.record(z.string().regex(/^[a-f0-9]{64}$/u),position).optional(),
+}).strict();
 const publication=z.object({
   contract:z.literal('rockdb.private-topos.v1'),books:z.array(edition).max(250),
   links:z.record(z.string().uuid(),z.array(binding).min(1).max(100)),
@@ -41,7 +45,12 @@ export function topoLibrary(raw:unknown,read:Lookup) {
   const books=new Map(data.books.map(b=>[b.id,b]));
   if(books.size!==data.books.length)throw Error('Duplicate edition');
   for(const links of Object.values(data.links))for(const link of links){
-    if(!books.get(link.book)?.pages[link.page-1])throw Error('Unknown topo page');
+    const book=books.get(link.book);
+    const target=book?.pages[link.page-1];
+    if(!book||!target)throw Error('Unknown topo page');
+    for(const n of Object.values(link.frames??{})){
+      if(!book.web||book.pages[n-1]?.part!==target.part)throw Error('Unknown gallery frame');
+    }
   }
   // Stable presentation IDs are separate from internal RockDB asset IDs.
   const rasterId=(sha:string)=>[sha.slice(0,8),sha.slice(8,12),'5'+sha.slice(13,16),
@@ -58,7 +67,18 @@ export function topoLibrary(raw:unknown,read:Lookup) {
   return {
     // Called only on an authorized, current Explorer detail.
     links(id:string,scope:Scope) {
-      return visible(scope)?data.links[id]?.map(l=>({...l,title:books.get(l.book)!.title})):undefined;
+      if(!visible(scope))return;
+      return data.links[id]?.map(l=>{
+        const book=books.get(l.book)!;
+        const sheet=book.pages[l.page-1]!;
+        // A web reference can identify a sector instead of an individual route.
+        const frames=l.frames&&Object.fromEntries(Object.entries(l.frames).map(([hash,n])=>{
+          const frame=book.pages[n-1]!;
+          return [hash,{raster:rasterId(frame.sha256),title:frame.title}];
+        }));
+        return {book:l.book,page:l.page,title:book.title,raster:rasterId(sheet.sha256),
+          ...(book.web&&!l.exact?{section:sheet.part}:{}),...(frames?{frames}:{})};
+      });
     },
     index(query:unknown,scope:Scope,reply:FastifyReply) {
       reply.header('Cache-Control','private, no-store');

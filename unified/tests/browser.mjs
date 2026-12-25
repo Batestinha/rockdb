@@ -30,24 +30,45 @@ const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 async function originalTopoCheck(page,open,label){
   const root='/api/v2/catalog/source-evidence'
   const raster='8219b9c9-a516-5924-a3f6-a6b37713684d'
-  const original={book:'sample',title:'Granite',page:1}
+  const original={book:'sample',title:'Granite',page:1,raster}
   const detail='**/api/v1/explorer/detail?*'
   const evidence='**/api/v2/catalog/source-evidence**'
   const sheet={title:'North',number:1,terms:['Silver Fern'],caption:'',part:'Test',raster}
   const book={id:'sample',title:'Granite',web:false}
   const bytes=PNG.sync.write(new PNG({width:10,height:20}))
-  await page.route(detail,r=>r.fulfill({json:{...route,details:{...route.details,originals:[original]}}}))
+  const bare={kind:'PHOTO',id:'ref',sha256:'f'.repeat(64),status:'READY'}
+  const media='**/api/v1/explorer/media/'+bare.sha256
+  let record={...route,kind:'BOULDER',hasProblems:true,media:[bare],details:{originals:[original]}}
+  let failed=false
+  await page.route(media,r=>r.fulfill({body:bytes,contentType:'image/png'}))
+  await page.route(detail,r=>r.fulfill({json:record}))
   await page.route(evidence,r=>{
     const url=new URL(r.request().url())
     assert.equal(url.searchParams.get('collection'),'original-topos')
     if(url.pathname===root)return r.fulfill({json:url.searchParams.has('book')?
       {...book,pages:[sheet,{...sheet,number:2}]}:[{...book,count:2}]})
     assert.equal(url.pathname,root+'/'+raster+'/raster')
+    if(failed)return r.abort()
     return r.fulfill({body:bytes,contentType:'image/png'})
   })
   try{
     await open(selected)
-    await page.getByRole('button',{name:label('Original topo','Croqui original'),exact:true}).click()
+    const preview=async()=>page.waitForFunction(()=>document.querySelector('.rx-original img')?.naturalWidth===10)
+    await preview()
+    const gallery=page.locator('.rx-gallery:visible')
+    assert.ok(await gallery.evaluate(el=>el.scrollWidth<=el.clientWidth+2))
+    await page.getByText(label('Photos (1)','Fotos (1)'),{exact:true}).click()
+    await gallery.locator('img[src$="'+bare.sha256+'"]').waitFor()
+    await page.getByText(label('Guide','Guia'),{exact:true}).click()
+    await preview()
+    failed=true
+    await open(selected)
+    await gallery.locator('img[src$="'+bare.sha256+'"]').waitFor()
+    failed=false
+    record={...route,details:{...route.details,originals:[original]}}
+    await open(selected)
+    await preview()
+    await page.locator('.rx-original').click()
     await page.waitForFunction(()=>document.querySelector('.rt-pages img')?.naturalWidth===10)
     await page.getByRole('button',{name:label('Two pages','Duas páginas')}).click()
     await page.locator('.rt-pages img').nth(1).waitFor()
@@ -60,7 +81,7 @@ async function originalTopoCheck(page,open,label){
     await page.locator('.rt-pages img').waitFor()
     assert.ok(await page.locator('.rt-reader').evaluate(el=>el.scrollWidth<=el.clientWidth+2))
     console.log('Passed original topo, source raster, spread, index and shelf')
-  }finally{await page.unroute(detail);await page.unroute(evidence)}
+  }finally{await page.unroute(detail);await page.unroute(evidence);await page.unroute(media)}
 }
 
 async function galleryCheck(page,open,action){
@@ -74,7 +95,7 @@ async function galleryCheck(page,open,action){
   const bytes=PNG.sync.write(sheet)
   const raw='a'.repeat(64),output='b'.repeat(64),published='c'.repeat(64)
   const source={id:'raw',kind:'PHOTO',sha256:raw,status:'READY'}
-  const record={...route,media:[source,{...source,id:'clean',sha256:output,
+  const record={...route,details:{...route.details,originals:[{book:'sample',title:'Granite',page:1,raster:'unused'}]},media:[source,{...source,id:'clean',sha256:output,
     preparation:{originalSha256:raw,outputSha256:output,outcome:'CLEANED'}},
     {...source,id:'render',kind:'TOPO',sha256:published,revisionId:'r',publication:{
       imageSha256:published,revisionId:'r',originalSha256:raw,photoSha256:output,
