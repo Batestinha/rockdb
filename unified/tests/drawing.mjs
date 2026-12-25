@@ -28,37 +28,75 @@ const files=names.map((name,i)=>({name,byteSize:100+i,sha256:createHash('sha256'
 const applicationSha256=createHash('sha256').update(JSON.stringify(files)).digest('hex')
 const manifest={schemaVersion:1,contract:'topomare.rockdev.drawpile-workflow-assets.v1',applicationSha256,entryPath:`/drawpile/releases/${applicationSha256}/index.html`,files}
 // The stand-in editor: it answers the parent's commands the way the Drawpile shell does and keeps what it was told.
-const editor=`<!doctype html><title>Editor</title><body>editor<script>
-const workflowId=new URLSearchParams(location.search).get('workflow'),parentOrigin=${JSON.stringify(new URL(site).origin)};
+const editorPage='<!doctype html><title>Editor</title><body>editor<script src="init.js"></script>'
+const editorScript=`
+const workflowId=new URLSearchParams(location.search).get('workflow'),parentOrigin=location.ancestorOrigins[0];
 const say=(type,extra={})=>parent.postMessage({schemaVersion:1,contract:'topomare.rockdev.drawpile-bridge.v1',workflowId,type,...extra},parentOrigin);
-window.commands=[];window.isolated=crossOriginIsolated;
+window.commands=[];window.isolated=crossOriginIsolated;window.tokens=[];window.application=parentOrigin;
+// Sign in the way the Drawpile shell does: frame the opening application's handoff, ask it to sign, take one token.
+function signIn(launchId){return new Promise((resolve,reject)=>{
+  const frame=document.createElement('iframe');frame.allow='cross-origin-isolated';frame.referrerPolicy='no-referrer';
+  frame.src=parentOrigin+'/drawpile-auth/?launch='+launchId;
+  const timer=setTimeout(()=>reject(Error('The handoff did not answer')),4000);
+  addEventListener('message',function heard(event){
+    if(event.origin!==parentOrigin||event.source!==frame.contentWindow)return;
+    if(event.data.type==='auth-username-selected')frame.contentWindow.postMessage({type:'auth-authenticate',args:{group:'rockdev-drawers',nonce:'1a2b',s:'server'}},parentOrigin);
+    if(event.data.type==='auth-identified'){clearTimeout(timer);removeEventListener('message',heard);frame.remove();window.tokens.push(event.data.token);resolve()}
+  });
+  document.body.append(frame)})}
 addEventListener('message',event=>{
   if(event.origin!==parentOrigin||event.source!==parent)return;
-  const {type,launchId,problemId}=event.data;window.commands.push(event.data);
-  if(type==='OPEN')setTimeout(()=>{say('CANVAS_READY',{launchId,problemId});
-    say('ROUTE_NUMBERS',{launchId,problemId,routes:[{problemId:'${A}',number:1},{problemId:'${B}',number:2}]})},60);
+  const {type,launchId,problemId}=event.data;if(!type||type.startsWith('auth-'))return;window.commands.push(event.data);
+  if(type==='OPEN')signIn(launchId).then(()=>{say('CANVAS_READY',{launchId,problemId});
+    say('ROUTE_NUMBERS',{launchId,problemId,routes:[{problemId:'${A}',number:1},{problemId:'${B}',number:2}]})},
+    error=>say('ERROR',{launchId,problemId,message:error.message}));
   if(type==='DISCONNECT')setTimeout(()=>say('DISCONNECTED',{launchId,problemId}),40);
 });
 say('INITIALIZED');
-</script>`
+`
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==','base64')
+// Responses carry the headers of the two real server configurations (hosts mapped to the fixture domain), so the
+// frame, isolation and connection policies that ship are the ones this journey runs under.
+const local=text=>text.replaceAll('topomare.de','topomare.test')
+function policy(conf,location){
+  const start=conf.indexOf(location);assert.ok(start>=0,'Missing '+location)
+  const served=conf.indexOf('try_files',start),end=conf.indexOf('}\n',served);assert.ok(served>start&&end>served,'Unreadable '+location)
+  const block=conf.slice(start,end);assert.equal([...block.matchAll(/\n\s*location /g)].length,0,'One location only')
+  const headers={}
+  for(const [,name,double,single] of block.matchAll(/add_header ([A-Za-z-]+) (?:"([^"]*)"|'([^']*)'|\$\w+)(?: always)?;/g))
+    if(double!==undefined||single!==undefined)headers[name.toLowerCase()]=local(double??single)
+  return headers
+}
+const rockdbConf=await readFile(new URL('../../ops/images/nginx.conf',import.meta.url),'utf8')
+const editorConf=await readFile(new URL('../../../rockdev/vendor/drawpile/release/nginx.conf',import.meta.url),'utf8')
+const applicationHeaders=policy(rockdbConf,'location / {'),assetHeaders=policy(rockdbConf,'location ~* \\.(?:css|js'),
+  handoffHeaders=policy(rockdbConf,'location ^~ /drawpile-auth/'),editorHeaders=policy(editorConf,'location ~ "^/drawpile/releases/'),
+  manifestHeaders=policy(editorConf,'location /drawpile/ {')
+for(const headers of [applicationHeaders,assetHeaders,handoffHeaders,editorHeaders,manifestHeaders])assert.ok(headers['cross-origin-embedder-policy'],'Policies were read')
+const applications=['https://rockdev.topomare.test','https://rockdb.topomare.test']
+const grant=request=>applications.includes(request.headers().origin)?{'access-control-allow-origin':request.headers().origin,vary:'Origin'}:{}
+const unisolated=headers=>Object.fromEntries(Object.entries(headers).filter(([name])=>!name.startsWith('cross-origin-')))
+const username='tm_0000000000000000001'
 const issues=[],calls=[]
 let isolated=true,failDone=null,mediaReads=0,launches=0
 
 async function serve(r){
   const u=new URL(r.request().url()),path=u.pathname,method=r.request().method()
-  const isolation=isolated?{'cross-origin-opener-policy':'same-origin','cross-origin-embedder-policy':'require-corp'}:{}
+  const shape=headers=>isolated?headers:unisolated(headers)
   if(u.origin===editorOrigin){
-    if(path==='/drawpile/workflow-assets.json')return r.fulfill({json:manifest,headers:{'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin'}})
-    if(path===manifest.entryPath)return r.fulfill({contentType:'text/html',body:editor,
-      headers:{'cross-origin-embedder-policy':'require-corp','cross-origin-resource-policy':'cross-origin'}})
+    if(path==='/drawpile/workflow-assets.json')return r.fulfill({json:manifest,headers:{...manifestHeaders,...grant(r.request())}})
+    if(path===manifest.entryPath)return r.fulfill({contentType:'text/html',body:editorPage,headers:editorHeaders})
+    if(path===manifest.entryPath.replace('index.html','init.js'))return r.fulfill({contentType:'application/javascript',body:editorScript,headers:editorHeaders})
     issues.push('Editor asset '+path);return r.abort()
   }
   if(u.origin===photos)return r.fulfill({contentType:'image/png',body:png,headers:{'cross-origin-resource-policy':'cross-origin'}})
   if(u.origin+'/'!==site){issues.push('External '+u.origin);return r.abort()}
+  if(path.startsWith('/drawpile-auth/'))return r.fulfill({
+    contentType:path.endsWith('.js')?'application/javascript':path.endsWith('.css')?'text/css':'text/html',headers:handoffHeaders,
+    body:await readFile(join('dist',path.endsWith('/')?path+'index.html':path))})
   if(path==='/'||path.startsWith('/assets/')||path.startsWith('/map-assets/'))return r.fulfill({
     contentType:path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream',
-    headers:isolation,body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
+    headers:shape(path==='/'?applicationHeaders:assetHeaders),body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
   const api='/development/api'
   if(path===api+'/v1/rockdev/climbing/records/'+rockId)return r.fulfill({json:record})
@@ -77,6 +115,16 @@ async function serve(r){
     calls.push(['done',done[1],r.request().postDataJSON().launchId])
     return failDone===done[1]?r.fulfill({status:503,json:{error:'drawing_verification_pending'}}):r.fulfill({json:{verified:true}})
   }
+  // The sign-in handoff reaches the service through this origin's Development prefix, with this origin's session.
+  if(path===api+'/v1/rockdev/drawpile/identity'){calls.push(['identity']);return r.fulfill({json:{username}})}
+  if(path===api+'/v1/rockdev/drawpile/auth'&&method==='POST'){
+    const body=r.request().postDataJSON()
+    calls.push(['auth',body.launchId,r.request().headers()['x-topomare-csrf']])
+    return r.fulfill({json:{status:'auth',token:'signed-'+body.launchId}})
+  }
+  const layers=/^\/development\/api\/v6\/rockdev\/editor-launches\/([0-9a-f-]+)\/presentation$/.exec(path)
+  if(layers)return r.fulfill({json:{schemaVersion:1,contract:'topomare.rockdev.editor-presentation.v1',launchId:layers[1],targetProblemId:A,
+    layers:[{problemId:A,layerId:257,stableCode:'R001',presentationName:'Fern'}]}})
   const shown=/^\/development\/api\/v7\/rockdev\/editor-launches\/([0-9a-f-]+)\/presentation$/.exec(path)
   if(shown)return r.fulfill({json:{schemaVersion:1,contract:'topomare.rockdev.editor-presentation.v1',launchId:shown[1],targetProblemId:A,layers:[]}})
   const fixtures={
@@ -97,12 +145,14 @@ async function journey(width,locale){
   const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block',ignoreHTTPSErrors:true})
   await context.addCookies([{name:'topomare_csrf',value:'fixture',url:site}])
   const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>issues.push(e.message))
+  const log=[];page.on('console',m=>{if((m.type()==='error'||m.type()==='warning')&&!m.text().includes('WebGL'))log.push(m.text().slice(0,300))});page.on('response',q=>{if(q.status()>=400&&!q.url().includes('/enroll'))log.push(q.status()+' '+q.url().slice(0,140))});page.on('requestfailed',q=>log.push('failed '+q.url().slice(0,120)+' '+q.failure()?.errorText))
   await page.route('**/*',serve)
   const en=locale==='en',label=(a,b)=>en?a:b
   const tool=page.locator('.rx-tool'),canvas=page.locator('.rd-canvas'),param=key=>new URL(page.url()).searchParams.get(key)
   const start=id=>tool.locator(`[data-draw="${id}"]`),status=canvas.locator('header [role=status]')
   const frame=()=>page.frames().find(f=>f.url().startsWith(editorOrigin))
   const commands=()=>frame().evaluate(()=>window.commands.map(c=>[c.type,c.problemId]))
+  const steps=()=>calls.filter(c=>c[0]==='launch'||c[0]==='done').map(c=>c.slice(0,2))
   const shot=name=>process.env.SHOTS&&page.screenshot({path:join(process.env.SHOTS,`drawing-${name}-${width}-${locale}.png`)})
   try{
     isolated=true;failDone=null;calls.length=0;launches=0
@@ -122,7 +172,7 @@ async function journey(width,locale){
     assert.equal(param('canvas'),A);assert.equal(param('page'),'draw')
     assert.equal(await frame().evaluate(()=>window.isolated),true,'The editor frame is cross-origin isolated')
     const opened=await frame().evaluate(()=>window.commands[0])
-    assert.equal(opened.type,'OPEN');assert.equal(opened.problemId,A);assert.equal(opened.launchId,calls[0][1]===A?'c0000001-3333-4333-8333-333333333333':'')
+    assert.equal(opened.type,'OPEN');assert.equal(opened.problemId,A);assert.equal(opened.launchId,'c0000001-3333-4333-8333-333333333333')
     assert.match(opened.editorUrl,new RegExp('^'+editorOrigin+'/drawpile/\\?session='))
     const box=await canvas.boundingBox()
     assert.ok(box.x===0&&box.y===0&&box.width===width&&box.height===820,'The photo canvas takes the whole viewport')
@@ -137,8 +187,12 @@ async function journey(width,locale){
     await row(B).click()
     await page.waitForFunction(id=>document.querySelector(`.rd-canvas [data-problem="${id}"]`)?.getAttribute('aria-current')==='true'&&
       document.querySelector('.rd-canvas').dataset.ready==='true',B)
-    assert.deepEqual(calls.map(c=>c.slice(0,2)),[['launch',A],['done',A],['launch',B]])
-    assert.equal(calls[1][2],'c0000001-3333-4333-8333-333333333333')
+    assert.deepEqual(steps(),[['launch',A],['done',A],['launch',B]])
+    assert.equal(calls.find(c=>c[0]==='done')[2],'c0000001-3333-4333-8333-333333333333')
+    // Each drawing was signed in through this origin's handoff, with this origin's session and CSRF token.
+    assert.deepEqual(calls.filter(c=>c[0]==='auth'),[['auth','c0000001-3333-4333-8333-333333333333','fixture'],['auth','c0000002-3333-4333-8333-333333333333','fixture']])
+    assert.deepEqual(await frame().evaluate(()=>[window.application,window.tokens]),
+      [new URL(site).origin,['signed-c0000001-3333-4333-8333-333333333333','signed-c0000002-3333-4333-8333-333333333333']])
     assert.deepEqual(await commands(),[['OPEN',A],['DISCONNECT',A],['OPEN',B]])
     assert.equal(param('canvas'),B)
     assert.equal(await page.frames().filter(f=>f.url().startsWith(editorOrigin)).length,1,'One editor frame serves the whole session')
@@ -148,7 +202,7 @@ async function journey(width,locale){
     await row(A).click()
     await canvas.waitFor({state:'hidden'})
     await tool.getByText(label('The drawing is still being verified.','O desenho ainda está a ser verificado.')).first().waitFor()
-    assert.deepEqual(calls.slice(3).map(c=>c.slice(0,2)),[['done',B]])
+    assert.deepEqual(steps().slice(3),[['done',B]])
     assert.equal(param('canvas'),null);assert.equal(param('page'),'draw')
     failDone=null
 
@@ -160,7 +214,7 @@ async function journey(width,locale){
     await page.goBack()
     await canvas.waitFor({state:'hidden'})
     await page.waitForFunction(()=>true)
-    assert.deepEqual(calls.map(c=>c.slice(0,2)),[['launch',A],['done',A]])
+    assert.deepEqual(steps(),[['launch',A],['done',A]])
     assert.equal(param('page'),'draw');assert.equal(param('selected'),rockId);assert.equal(param('canvas'),null)
     assert.equal(await page.evaluate(()=>window.map===document.querySelector('canvas.maplibregl-canvas')),true,'The map was not recreated')
     await start(A).waitFor()
@@ -188,10 +242,12 @@ async function journey(width,locale){
     const link=tool.getByRole('link',{name:label('Open Drawpile','Abrir Drawpile')})
     await link.waitFor()
     assert.match(await link.getAttribute('href'),new RegExp('^'+editorOrigin+'/drawpile/\\?session='))
+    // The tab is told which application opened it, and nothing more than its origin.
+    assert.equal(await link.getAttribute('rel'),'noopener');assert.equal(await link.getAttribute('referrerpolicy'),'strict-origin')
     assert.deepEqual(issues,[])
     console.log('Passed photo canvas',width,locale)
   }catch(error){
-    console.error(page.url(),(await page.locator('body').innerText()).slice(0,400),issues.slice(0,5),calls)
+    console.error(page.url(),(await page.locator('body').innerText()).slice(0,400),issues.slice(0,5),calls,log.filter(l=>!l.includes('enroll')&&!l.includes('Failed to load')).slice(0,14))
     if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'drawing-failure.png')})
     throw error
   }finally{await context.close()}
