@@ -41,7 +41,7 @@ test('switching workspaces preserves Explore state and clears private section st
 })
 
 test('specialist deep links and history re-check grants every time', () => {
-  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit','photos','position','lead','area','mywork']
+  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit','photos','position','lead','area','ground','mywork']
   for (const page of special) {
     const deepLink = resolveRoute('?page=' + page + '&selected=area&stage=history&item=12&draft=3', editor)
     assert.equal(deepLink.page, page)
@@ -148,7 +148,7 @@ test('original topo navigation is independent from queued collection editions',(
 
 test('editing tools open inside Explore and keep its geographical context',()=>{
   const start=resolveRoute('?view=map&q=Serra&selected=boulder&grade=6a&bounds=1,2,3,4',editor)
-  for(const tool of ['edit','add','draw','photos','position','paths','lead','area','mywork'] as Page[]){
+  for(const tool of ['edit','add','draw','photos','position','paths','lead','area','ground','mywork'] as Page[]){
     const open=routeTo(start,editor,tool)
     assert.equal(open.page,tool)
     assert.equal(workspace(open.page,editor),'explore')
