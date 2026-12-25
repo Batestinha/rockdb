@@ -75,7 +75,9 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({toolbarExtension,layerExtension,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+export function ExplorerMap({contextActions,toolbarExtension,layerExtension,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+  /** Contextual actions the host offers on a map location, listed before the map's own. */
+  contextActions?:((coordinate:[number,number])=>readonly {label:string;run:()=>void}[])|undefined;
   toolbarExtension?:React.ReactNode;layerExtension?:React.ReactNode;
   augmentStyle?:(style:StyleSpecification)=>StyleSpecification;relief?:boolean;
   onReady?:(map:import('maplibre-gl').Map)=>void;
@@ -189,6 +191,7 @@ export function ExplorerMap({toolbarExtension,layerExtension,augmentStyle,relief
     tools={tools}/>
     {(namedCliff||assessments.length)?<div className="map-distance-panel" role="status">{namedCliff?<>{t('Physical cliff placement')} · {namedCliff.name} <UnverifiedTag entry={fieldVerification({verification:cliffNameVerification},'name')} subject={t('Name')}/><UnverifiedTag entry={placement}/></>:null}<SourceAssessmentStatus items={assessments}/></div>:null}
     {context?<MapContextMenu point={context} onClose={()=>setContext(undefined)} actions={[
+      ...(contextActions?.(context.coordinate)??[]),
       ...route.contextActions(context.coordinate),
       {label:t('Open details'),run:()=>{setObject(undefined);setMapHits(undefined);setCoordinate(context.coordinate);}},
       {label:t('Measure distance'),run:()=>{setPoints([context.coordinate]);setMeasuring(true);setInspecting(false);route.giveWay();}},

@@ -1,7 +1,9 @@
-import type { Access, Context, Page } from './contract'
+import { exploreTools, isExploreTool, type Access, type Context, type Page } from './contract.ts'
 
-export const primary: readonly Page[] = ['explore', 'logbook', 'library', 'work', 'review']
-const specialist: readonly Page[] = ['work','discovery','surveys','paths','osm','review','ingest','admin','edit','add','draw']
+/** Fieldwork, Discovery and Surveys stay reachable until their Explore replacements pass acceptance (plan phase 10). */
+export const legacyFieldwork = true
+export const primary: readonly Page[] = legacyFieldwork ? ['explore', 'logbook', 'library', 'work', 'review'] : ['explore', 'logbook', 'library', 'review']
+const specialist: readonly Page[] = ['work','discovery','surveys','osm','review','ingest','admin','activity',...exploreTools]
 const pages: readonly Page[] = [...primary, ...specialist, 'preferences','offline','collections','guidebooks','topos','log','projects','statistics']
 const readerParams = ['stage', 'item', 'filter', 'offset']
 const legacy = new Map<string, Page>([
@@ -34,7 +36,8 @@ export function allowed(page: Page, access: Access) {
   if (page === 'admin') return access.actions.includes('rockdev.admin')
   if (page === 'draw') return access.actions.includes('rockdev.topo.draw')
   if (page === 'edit') return access.actions.includes('rockdev.curate')
-  if (page === 'add') return access.actions.includes('rockdev.location.create')
+  if (page === 'add' || page === 'area') return access.actions.includes('rockdev.location.create')
+  if (page === 'photos') return access.actions.some(a => a === 'rockdev.photo.add' || a === 'rockdev.topo.draw' || a === 'rockdev.curate')
   return true
 }
 
@@ -76,6 +79,8 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   else params.set('page', page)
   params.delete('development')
   params.delete('hideEmptyBoulders')
+  // A tool's map location and lead never outlive the tool.
+  if (!isExploreTool(page)) for (const key of ['at', 'lead', 'draw']) params.delete(key)
   if (page !== 'review') params.delete('queue')
   if (page !== 'work') params.delete('section')
   if (page !== 'surveys') params.delete('survey')
@@ -106,6 +111,8 @@ export function workspace(page: Page, access: Access): Page | undefined {
   if (['log','projects','statistics'].includes(page)) return 'logbook'
   if (page === 'collections' || page === 'guidebooks' || page === 'topos') return 'library'
   if (page === 'ingest' || (page === 'osm' && allowed('review', access))) return 'review'
-  if (['admin','offline','preferences'].includes(page)) return
+  if (['admin','offline','preferences','activity'].includes(page)) return
+  // Tools open over Explore; their geographical context is the workspace.
+  if (isExploreTool(page)) return 'explore'
   return isSpecialist(page) && page !== 'review' ? 'work' : page
 }

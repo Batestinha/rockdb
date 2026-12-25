@@ -15,7 +15,7 @@ import Community from './Community'
 import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
 import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
 import { allowed, isSpecialist, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
-import type { Access, Context, Page } from './contract'
+import { isExploreTool, type Access, type Context, type ExploreTool, type Page } from './contract'
 import {Sections,Review,ProjectTools} from './Sections'
 import {Surveys} from './Surveys'
 import './shell.css'
@@ -49,6 +49,11 @@ const destinations: Record<Page, [string, string, LucideIcon?]> = {
   edit: ['Edit', 'Editar'],
   add: ['Add', 'Adicionar'],
   draw: ['Draw topo', 'Desenhar croqui'],
+  photos: ['Photos', 'Fotografias'],
+  mywork: ['My work', 'O meu trabalho'],
+  lead: ['Lead', 'Pista'],
+  area: ['Search area', 'Área de pesquisa'],
+  activity: ['Activity', 'Atividade'],
   preferences: ['Preferences', 'Preferências']
 }
 
@@ -109,8 +114,9 @@ function useRoute(access: Access, t: Context['t']) {
     const identifiers = ['selected', 'item', 'candidate', 'stage', 'photo', 'problem', 'entry', 'survey', 'queue', 'section']
     if (from.page === to.page && identifiers.every(key => from.params.get(key) === to.params.get(key))) return true
     // Confirm before replacing an editor, including browser history transitions.
+    // One editing interaction at a time: a tool inside Explore counts exactly like a specialist page.
     const unsaved = document.querySelector(isSpecialist(to.page)
-      ? '.rock-scroll [data-unsaved=true]' : '.rock-scroll:not([hidden]) [data-unsaved=true]')
+      ? ':is(.rock-scroll,.rx-tool) [data-unsaved=true]' : ':is(.rock-scroll:not([hidden]),.rx-tool) [data-unsaved=true]')
     return !unsaved || window.confirm(t('Discard unsaved changes?', 'Descartar alterações por guardar?'))
   }, [t])
   useLayoutEffect(() => {
@@ -133,7 +139,7 @@ function useRoute(access: Access, t: Context['t']) {
       setSearch(location.search)
     }
     function warn(event: BeforeUnloadEvent) {
-      if (document.querySelector('.rock-scroll [data-unsaved=true]')) {
+      if (document.querySelector(':is(.rock-scroll,.rx-tool) [data-unsaved=true]')) {
         event.preventDefault()
         event.returnValue = true
       }
@@ -171,16 +177,18 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const { route, navigate, back } = useRoute(access, t)
   const { page, params, development } = route
   const mobile = useMediaQuery('(max-width: 899px)')
-  const [explored, setExplored] = useState(page === 'explore')
+  const tool = isExploreTool(page) ? page : null
+  const exploring = page === 'explore' || !!tool
+  const [explored, setExplored] = useState(exploring)
 
-  const specialist = isSpecialist(page)
+  const specialist = isSpecialist(page) && !tool
   const title = (id: Page) => t(destinations[id][0], destinations[id][1])
   const root = workspace(page,access)
   const currentTitle = title(root ?? page)
   useLayoutEffect(() => { document.title = currentTitle + ' · RockDB' }, [currentTitle])
   useEffect(() => {
-    if (page === 'explore') setExplored(true)
-  }, [page])
+    if (exploring) setExplored(true)
+  }, [exploring])
 
   const destination = (id: Page): WorkspaceDestination => {
     const Icon = destinations[id][2]!
@@ -216,7 +224,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     }
     else navigate(next,changes,replace)
   },[navigate])
-  const visit=page==='explore'&&!disconnected?params.get('selected'):null
+  const visit=exploring&&!disconnected?params.get('selected'):null
   useEffect(()=>{
     if(!visit)return
     const handle=setTimeout(()=>void prepareVisit(access.user.id,visit).catch(()=>{}),2500)
@@ -231,6 +239,17 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     return list
   }, [page, route, access, params, disconnected])
   const activeTool = specialist ? route : null
+  // A tool keeps Explore mounted and visible: the map camera, selection, filters, list and gallery stay where they were.
+  const closeTool = useCallback(() => {
+    if (history.state?.rockdb > 0) history.back()
+    else navigate('explore', {}, true)
+  }, [navigate])
+  const exploreTool: ExploreTool | undefined = tool ? {
+    page: tool, title: title(tool), close: closeTool,
+    node: <Suspense fallback={<p role="status" aria-live="polite">{t('Loading…', 'A carregar…')}</p>}>
+      <Development key={JSON.stringify([access.actions, access.ingest])} {...context} development />
+    </Suspense>
+  } : undefined
   const Tool = page==='work'?Projects:page==='ingest'?Reader:Development
   const toolScroll = useRef<HTMLDivElement>(null)
   // Reset scroll when opening another record or stage.
@@ -276,8 +295,8 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
       bottom: <AdwaitaNavigation variant="bottom" label={navLabel} destinations={mainLinks}/>
     }}>
       <main className="rock-main" aria-label={currentTitle}>
-        {(explored || page === 'explore') &&
-          <div className="rock-explore" hidden={page !== 'explore'}><Explorer {...context} originalPreview={disconnected?undefined:originalPreview} openOriginal={disconnected?undefined:(edition,sheet)=>navigate('topos',{topo:edition,sheet:String(sheet)})} navigate={exploreNavigate} params={explorerParams} /></div>}
+        {(explored || exploring) &&
+          <div className="rock-explore" hidden={!exploring}><Explorer {...context} page="explore" tool={exploreTool} originalPreview={disconnected?undefined:originalPreview} openOriginal={disconnected?undefined:(edition,sheet)=>navigate('topos',{topo:edition,sheet:String(sheet)})} navigate={exploreNavigate} params={explorerParams} /></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
           {page==='paths' && <ProjectTools {...context}/>}
           {page==='review' ? <Review {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :
@@ -288,7 +307,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
             <Tool key={JSON.stringify([access.actions, access.ingest])} {...context} {...activeTool} development={specialist} />
           </Suspense>}
         </div>}
-        {!specialist && page !== 'explore' && <div className="rock-scroll" key={page}>
+        {!specialist && !exploring && <div className="rock-scroll" key={page}>
           {page === 'topos' ? <Topos {...context}/> : page === 'preferences' ? <Preferences {...language} /> : <Community {...context} bookmark={bookmark} onSaved={()=>saveBookmark(undefined)} />}
         </div>}
       </main>

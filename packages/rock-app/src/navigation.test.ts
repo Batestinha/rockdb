@@ -41,7 +41,7 @@ test('switching workspaces preserves Explore state and clears private section st
 })
 
 test('specialist deep links and history re-check grants every time', () => {
-  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit']
+  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit','photos','lead','area','mywork','activity']
   for (const page of special) {
     const deepLink = resolveRoute('?page=' + page + '&selected=area&stage=history&item=12&draft=3', editor)
     assert.equal(deepLink.page, page)
@@ -144,4 +144,45 @@ test('original topo navigation is independent from queued collection editions',(
   assert.equal(back.params.get('edition'),'e')
   assert.equal(back.params.has('topo'),false)
   assert.equal(back.params.has('sheet'),false)
+})
+
+test('editing tools open inside Explore and keep its geographical context',()=>{
+  const start=resolveRoute('?view=map&q=Serra&selected=boulder&grade=6a&bounds=1,2,3,4',editor)
+  for(const tool of ['edit','add','draw','photos','paths','lead','area','mywork'] as Page[]){
+    const open=routeTo(start,editor,tool)
+    assert.equal(open.page,tool)
+    assert.equal(workspace(open.page,editor),'explore')
+    for(const [key,value] of start.params)assert.equal(open.params.get(key),value)
+    const closed=routeTo(open,editor,'explore')
+    assert.equal(closed.params.toString(),start.params.toString())
+  }
+})
+
+test('a tool location, lead and drawing mode never outlive the tool',()=>{
+  const start=resolveRoute('?selected=sector',editor)
+  const add=routeTo(start,editor,'add',{at:'-8.5,39.25',selected:null})
+  assert.equal(add.params.get('at'),'-8.5,39.25')
+  const boundary=routeTo(start,editor,'edit',{draw:'boundary'})
+  assert.equal(boundary.params.get('draw'),'boundary')
+  const lead=routeTo(start,editor,'lead',{lead:'L1'})
+  for(const route of [add,boundary,lead]){
+    const closed=routeTo(route,editor,'explore')
+    for(const key of ['at','draw','lead'])assert.equal(closed.params.has(key),false)
+    const library=routeTo(route,editor,'library')
+    for(const key of ['at','draw','lead'])assert.equal(library.params.has(key),false)
+  }
+  // A climber following a shared tool link lands on the record, without the tool's private state.
+  const shared=resolveRoute('?page=lead&lead=L1&at=1,2&selected=sector',climber)
+  assert.equal(shared.page,'explore')
+  assert.equal(shared.params.toString(),'selected=sector')
+})
+
+test('tool grants are checked one by one',()=>{
+  const drawOnly={...developer,actions:['rockdev.topo.draw']}
+  assert.equal(allowed('photos',drawOnly),true)
+  assert.equal(allowed('photos',developer),false)
+  assert.equal(allowed('area',drawOnly),false)
+  assert.equal(allowed('area',{...developer,actions:['rockdev.location.create']}),true)
+  assert.equal(allowed('lead',developer),true)
+  assert.equal(allowed('mywork',climber),false)
 })
