@@ -17,14 +17,21 @@ const edition=z.object({
     rows:z.array(z.array(z.string().max(3000)).max(32)).max(2000)}).strict()).max(100).optional(),
   pages:z.array(page).min(1).max(10000)
 }).strict();
+const hashes=z.array(z.string().regex(/^[a-f0-9]{64}$/u)).min(1).max(64);
+const count=z.number().int().nonnegative();
+const coverage=z.object({asOf:z.string().datetime({offset:true}),books:z.array(z.object({
+  id:key,listings:count,linked:count,visible:count,unmatched:count,unnamed:count,placement:count,
+  photo:count,topo:count,maps:count,checks:z.record(z.string(),count),
+}).strict()).max(250)}).strict();
 const binding=z.object({
+  panels:hashes.optional(),duplicates:hashes.optional(),
   book:key,page:position,exact:z.literal(true).optional(),
   // Approved web gallery crops keyed by the exact visible source digest.
   frames:z.record(z.string().regex(/^[a-f0-9]{64}$/u),position).optional(),
 }).strict();
 const publication=z.object({
   contract:z.literal('rockdb.private-topos.v1'),books:z.array(edition).max(250),
-  links:z.record(z.string().uuid(),z.array(binding).min(1).max(100)),
+  coverage:coverage.optional(),links:z.record(z.string().uuid(),z.array(binding).min(1).max(100)),
 }).strict();
 type Scope={catalogVisibilities:readonly string[]};
 type Lookup=(id:string,sha:string)=>ReturnType<ClimbAssets['read']>;
@@ -47,6 +54,7 @@ export function topoLibrary(raw:unknown,read:Lookup) {
   for(const links of Object.values(data.links))for(const link of links){
     const book=books.get(link.book);
     const target=book?.pages[link.page-1];
+    if(link.duplicates&&!link.panels)throw Error('Missing replacement panels');
     if(!book||!target)throw Error('Unknown topo page');
     for(const n of Object.values(link.frames??{})){
       if(!book.web||book.pages[n-1]?.part!==target.part)throw Error('Unknown gallery frame');
@@ -77,12 +85,18 @@ export function topoLibrary(raw:unknown,read:Lookup) {
           return [hash,{raster:rasterId(frame.sha256),title:frame.title}];
         }));
         return {book:l.book,page:l.page,title:book.title,raster:rasterId(sheet.sha256),
+          ...(l.panels?{panels:l.panels,duplicates:l.duplicates}:{}),
           ...(book.web&&!l.exact?{section:sheet.part}:{}),...(frames?{frames}:{})};
       });
     },
     index(query:unknown,scope:Scope,reply:FastifyReply) {
       reply.header('Cache-Control','private, no-store');
       if(!visible(scope))return reply.code(403).send();
+      if((query as {coverage?:unknown})?.coverage==='1'){
+        z.object({collection:z.literal('original-topos'),coverage:z.literal('1')}).strict().parse(query);
+        if(!data.coverage)return reply.code(404).send();
+        return {asOf:data.coverage.asOf,books:data.coverage.books.map(row=>({...row,title:books.get(row.id)?.title}))};
+      }
       const {book:id}=z.object({collection:z.literal('original-topos'),book:key.optional()}).strict().parse(query);
       if(!id)return list;
       const book=books.get(id);

@@ -24,6 +24,7 @@ import { workspaceRole, AccountBadge } from './WorkspaceRole'
 // Only fetch the specialist bundles after the route has passed its grant checks.
 const Development = lazy(() => import('@rock/development'))
 const Projects = lazy(() => import('./Projects'))
+const GuideCoverage = lazy(() => import('./GuideCoverage'))
 const Reader = lazy(() => import('@rock/reader'))
 
 const destinations: Record<Page, [string, string, LucideIcon?]> = {
@@ -283,6 +284,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
           <Suspense fallback={<div role="status" aria-live="polite">
             <AdwaitaStatusPage icon={<Mountain />} title={t('Loading…', 'A carregar…')} />
           </div>}>
+            {page==='ingest' && access.ingest?.view && <GuideCoverage {...context} />}
             <Tool key={JSON.stringify([access.actions, access.ingest])} {...context} {...activeTool} development={specialist} />
           </Suspense>}
         </div>}
