@@ -39,6 +39,28 @@ function reset(actions){
   state.cells=Array.from({length:12},(_,i)=>({regionId:'fixture-region',key:(i%4)+'_'+Math.floor(i/4),state:i<4?'COMPLETED':i===4?'RUNNING':i===5?'FAILED':'WAITING',detectors:2,completed:i<4?2:0,failed:i===5?1:0,
     prioritised:false,geometry:square(-9.012+0.008*(i%4),38.002+0.008*Math.floor(i/4),0.004)}))
   state.mutations=new Map();state.writes=[];state.reads=[];state.areas=[]
+  resetLearning()
+}
+// Learning: one detector with a learned model in use and a passed evaluation, one still on its own rules with too little to train on.
+const measured=(tp,fp,fn)=>({truePositives:tp,falsePositives:fp,falseNegatives:fn,precision:tp/(tp+fp),recall:tp/(tp+fn),f2:5*tp/(5*tp+4*fn+fp)})
+const side=(tp,fp,fn,negatives)=>({overall:measured(tp,fp,fn),byClass:{BOULDER:{...measured(tp,fp,fn),positiveObjects:tp+fn,negativeObjects:negatives,negativeSpecificity:1-fp/negatives,falsePositiveRate:fp/negatives,areas:5,missed:5,
+  byCategory:{CONFIRMED:110,FALSE_POSITIVE:70,WRONG_CLASS:1,UNSUITABLE:1,MISSED:5}}},byGroup:[0,1,2,3,4].map(i=>({group:'EPSG:25830:2km:22'+i+':219'+i,truePositives:22,falsePositives:i<2?fp/2:0,falseNegatives:1}))})
+const modelA='3f2a9c1e'+'a'.repeat(56),modelB='77b0d4e2'+'b'.repeat(56)
+const evaluationOf=(n,model,baseline,passed,reasons,current,before)=>({id:uuid(900+n),modelSha256:model,baselineModelSha256:baseline,at:'2026-12-2'+n+'T09:30:00.000Z',gatePassed:passed,reasonCodes:reasons,
+  metrics:{current,baseline:before,exampleCount:188,classes:['BOULDER']}})
+function resetLearning(){
+  state.learning={contract:'topomare.rockdev.regional-learning.v1',generatedAt:'2026-12-25T10:00:00.000Z',enabled:true,
+    needs:{training:{positives:50,negatives:50,areas:3},heldOut:{positives:100,areas:5,negatives:50,negativeSpecificity:.8,recall:.85,precision:.6}},
+    scopes:[
+      {regionId:'fixture-region',regionTitle:'Fixture coast',detector:'terrain-morphology@1',detectorKey:'terrain-morphology',detectorVersion:'1',paused:false,
+        active:{modelSha256:modelA,since:'2026-12-21T09:30:00.000Z',reason:'AUTOMATIC_QUALITY_GATE_PASSED',thresholds:{BOULDER:.41},datasetSources:['DATASET:fixture-region:coast-elevation']},rulesSince:null,
+        classes:[{class:'BOULDER',partitions:{TRAIN:{positives:88,negatives:56,areas:4},VALIDATION:{positives:44,negatives:28,areas:2},TEST:{positives:115,negatives:73,areas:5}},
+          categories:{CONFIRMED:242,FALSE_POSITIVE:155,WRONG_CLASS:1,UNSUITABLE:1,MISSED:5},ready:true,missing:[]}],undecided:1,buffered:3,
+        evaluations:[evaluationOf(1,modelA,null,true,[],side(110,10,5,73),side(110,73,5,73))],
+        activations:[{id:uuid(950),at:'2026-12-21T09:30:00.000Z',modelSha256:modelA,reason:'AUTOMATIC_QUALITY_GATE_PASSED',actor:null}]},
+      {regionId:'fixture-region',regionTitle:'Fixture coast',detector:'elevation-escarpments@1',detectorKey:'elevation-escarpments',detectorVersion:'1',paused:false,active:null,rulesSince:null,
+        classes:[{class:'CLIFF',partitions:{TRAIN:{positives:22,negatives:14,areas:1},VALIDATION:{positives:0,negatives:0,areas:0},TEST:{positives:3,negatives:1,areas:1}},
+          categories:{CONFIRMED:25,FALSE_POSITIVE:15,WRONG_CLASS:0,UNSUITABLE:0,MISSED:0},ready:false,missing:['POSITIVES','NEGATIVES','AREAS']}],undecided:0,buffered:0,evaluations:[],activations:[]}]}
 }
 const plansAnswer=()=>({contract:'topomare.rockdev.detection.v1',controls:state.controls,runners:[{key:'elevation-escarpments',version:'1.0'}],plans:state.plans,legacyScanner:{COMPLETED:1200,WAITING:40}})
 const inside=(cell,geometry)=>{const xs=geometry.coordinates[0].map(p=>p[0]),ys=geometry.coordinates[0].map(p=>p[1]),[x,y]=[cell.geometry.coordinates[0][0][0]+0.004,cell.geometry.coordinates[0][0][1]+0.004]
@@ -74,6 +96,32 @@ const server=createServer(async(req,res)=>{
   function reply(body,type='application/json',status=200){res.statusCode=status;res.setHeader('content-type',type);res.end(type==='application/json'?JSON.stringify(body):body)}
   if(path==='/platform-api/v1/rockdb/capabilities')return reply(state.access)
   const dev='/development/api/v1/rockdev/',admin=state.access.actions.includes('rockdev.admin')
+  if(path==='/development/api/v5/rockdev/detector/learning/history')return admin?reply({evaluations:[],activations:[],
+    pointEvaluations:[{sha256:'c0ffee11'+'c'.repeat(56),kind:'BOULDER',createdAt:'2026-12-20T08:00:00.000Z',accepted:true,active:true}]}):reply({error:'forbidden'},'application/json',403)
+  if(path.startsWith(dev+'learning/regional')){
+    const what=path.slice((dev+'learning/regional').length),body=req.method==='GET'?null:JSON.parse(await text(req)||'{}')
+    if(body)state.writes.push({path,method:req.method,body});else state.reads.push(req.url)
+    if(!admin)return reply({error:'forbidden'},'application/json',403)
+    const scope=body?.detector?state.learning.scopes.find(item=>item.detector===body.detector&&item.regionId===body.regionId):null
+    if(what==='')return reply(state.learning)
+    if(what==='/rounds'){
+      if(!state.learning.enabled)return reply({error:'learning_disabled',message:'Regional learning is not switched on for this installation.'},'application/json',409)
+      // New findings gave a model that proposes too much of what people rejected: it is refused and nothing changes.
+      const first=state.learning.scopes[0]
+      first.evaluations.unshift(evaluationOf(5,modelB,first.active?.modelSha256??null,false,['BOULDER_NEGATIVE_SPECIFICITY_BELOW_80_PERCENT','F2_NOT_IMPROVED'],side(110,50,5,113),side(110,50,5,113)))
+      return reply({round:[{regionId:first.regionId,detector:first.detector,outcome:'REFUSED'}],assessed:0,...state.learning})
+    }
+    if(what==='/rollbacks'){
+      if(!/^[0-9a-f-]{36}$/.test(body.mutationId??'')||!scope)return reply({error:'invalid_request'},'application/json',400)
+      if(state.mutations.has(body.mutationId))return reply({...state.mutations.get(body.mutationId),replayed:true})
+      if(!scope.active)return reply({error:'learning_nothing_to_roll_back',message:'No learned model is in use here: the detector already runs on its own rules.'},'application/json',409)
+      scope.active=null;scope.rulesSince='2026-12-25T10:05:00.000Z';scope.paused=true
+      scope.activations.unshift({id:uuid(951),at:'2026-12-25T10:05:00.000Z',modelSha256:null,reason:'HUMAN_ROLLBACK',actor:user.id})
+      const answer={regionId:scope.regionId,detector:scope.detector,activeModel:null,paused:true,replayed:false};state.mutations.set(body.mutationId,answer);return reply(answer)
+    }
+    if(what==='/controls'&&scope){scope.paused=body.paused;return reply(body)}
+    return reply({error:'not_found'},'application/json',404)
+  }
   if(path.startsWith(dev+'detection/')){
     const what=path.slice((dev+'detection/').length),body=req.method==='GET'?null:JSON.parse(await text(req)||'{}')
     if(body)state.writes.push({path,method:req.method,body});else state.reads.push(req.url)
@@ -304,6 +352,69 @@ async function journey(width,locale){
     await board.getByText(label('The record changed. Review the current version before saving.','O registo mudou. Reveja a versão atual antes de guardar.')).waitFor()
     assert.equal(state.controls.paused,true)
     await shot('administration-after')
+
+    // Learning: what is in use for each region's detector, how the last model did, and going back.
+    await open('?page=admin')
+    await page.getByRole('button',{name:new RegExp('^'+label('Learning','Aprendizagem'))}).click()
+    const learning=page.locator('[data-learning]');await learning.waitFor()
+    assert.equal(param('admin'),'learning')
+    const scope=key=>learning.locator(`[data-scope="${key}"]`),morphology=scope('terrain-morphology@1'),cliffs=scope('elevation-escarpments@1')
+    assert.equal(await morphology.getAttribute('data-active'),modelA)
+    assert.match(await morphology.innerText(),label(/In use: learned model 3f2a9c1e/,/Em uso: modelo aprendido 3f2a9c1e/))
+    assert.match(await morphology.locator('[data-qualified]').innerText(),/coast-elevation/)
+    // What people found, by kind, and the ground it is split over.
+    assert.match(await morphology.locator('[data-found]').innerText(),label(/242 confirmed · 155 nothing there · 1 something else · 1 rock without climbing · 5 known places it missed/,
+      /242 confirmadas · 155 nada no local · 1 outra coisa · 1 rocha sem escalada · 5 locais conhecidos que falhou/))
+    assert.match(await morphology.locator('[data-ground]').innerText(),label(/Test ground: 115 real, 73 not, 5 areas/,/Terreno de teste: 115 reais, 73 não, 5 áreas/))
+    assert.equal(await morphology.locator('[data-undecided]').getAttribute('data-undecided'),'1')
+    // The evaluation that let the model in, beside what was in use then.
+    const measure=name=>morphology.locator(`[data-measure=${name}]`).innerText()
+    assert.equal(await morphology.locator('[data-evaluation]').getAttribute('data-passed'),'true')
+    assert.match(await measure('recall'),/96\s?%/);assert.match(await measure('precision'),/92\s?%/);assert.match(await measure('false-positive-rate'),/14\s?%/);assert.equal(await measure('missed'),'5')
+    assert.match(await morphology.locator('[data-measures]').innerText(),label(/Compared with: 100\s?%/,/Comparado com: 100\s?%/))
+    await morphology.locator('[data-by-ground] summary').click()
+    assert.equal(await morphology.locator('[data-by-ground] .rd-row').count(),5)
+    // A detector with too little to learn from stays on its rules and says what is missing; there is nothing to roll back.
+    assert.equal(await cliffs.getAttribute('data-active'),'rules')
+    assert.match(await cliffs.locator('[data-readiness]').innerText(),label(/Needs 50 confirmed detections \(has 22\) · 50 rejected detections \(has 14\) · 3 separate areas \(has 1\)/,
+      /Precisa de 50 deteções confirmadas \(tem 22\) · 50 deteções rejeitadas \(tem 14\) · 3 áreas distintas \(tem 1\)/))
+    assert.equal(await cliffs.getByRole('button',{name:label('Roll back','Reverter')}).count(),0)
+    assert.equal(await cliffs.locator('[data-evaluation]').count(),0)
+    // The national scanner's own learning is listed apart.
+    assert.match(await learning.innerText(),label(/Ranking model c0ffee11/,/Modelo de ordenação c0ffee11/))
+    await shot('learning')
+    // A round that produces a worse model changes nothing, and says why in words.
+    await action(label('Run a round now','Correr uma ronda agora')).click()
+    await morphology.locator('[data-evaluation][data-passed=false]').waitFor()
+    assert.match(await morphology.locator('[data-reasons]').innerText(),label(/it still proposes more than a fifth of what people rejected/,/continua a propor mais de um quinto do que as pessoas rejeitaram/))
+    assert.equal(await morphology.getAttribute('data-active'),modelA)
+    await morphology.locator('[data-earlier] summary').click()
+    assert.match(await morphology.locator('[data-earlier]').innerText(),label(/Passed every gate/,/Passou todos os critérios/))
+    // Going back asks first. Declined, nothing is sent; accepted, the detector is on its own rules and learning is held.
+    const rollbacks=()=>written('/learning/regional/rollbacks').length
+    answer=false
+    await morphology.getByRole('button',{name:label('Roll back','Reverter')}).click()
+    await page.waitForTimeout(250);assert.equal(rollbacks(),0)
+    answer=true
+    await morphology.getByRole('button',{name:label('Roll back','Reverter')}).click()
+    await learning.locator('[data-scope="terrain-morphology@1"][data-active=rules][data-paused=true]').waitFor()
+    assert.equal(rollbacks(),1);assert.match(written('/learning/regional/rollbacks')[0].body.mutationId,/^[0-9a-f-]{36}$/)
+    assert.deepEqual({...written('/learning/regional/rollbacks')[0].body,mutationId:undefined},{regionId:'fixture-region',detector:'terrain-morphology@1',mutationId:undefined})
+    assert.match(await morphology.innerText(),label(/the detector’s own rules, since the rollback/,/as regras do próprio detetor, desde a reversão/))
+    assert.equal(await morphology.getByRole('button',{name:label('Roll back','Reverter')}).count(),0)
+    // Only the step that applies: held learning offers Resume, running learning offers Hold.
+    assert.equal(await morphology.getByRole('button',{name:label('Hold learning','Suspender aprendizagem')}).count(),0)
+    await morphology.getByRole('button',{name:label('Resume learning','Retomar aprendizagem')}).click()
+    await learning.locator('[data-scope="terrain-morphology@1"][data-paused=false]').waitFor()
+    assert.deepEqual(written('/learning/regional/controls')[0].body,{regionId:'fixture-region',detector:'terrain-morphology@1',paused:false})
+    await morphology.locator('[data-history] summary').click()
+    assert.match(await morphology.locator('[data-history]').innerText(),label(/Rolled back to the detector’s own rules/,/Revertido para as regras do próprio detetor/))
+    await shot('learning-after')
+    // Where learning is not switched on, the page says so and offers no round.
+    state.learning.enabled=false
+    await action(label('Refresh','Atualizar')).click()
+    await learning.locator('xpath=self::*[@data-enabled="false"]').waitFor()
+    assert.equal(await action(label('Run a round now','Correr uma ronda agora')).count(),0)
     assert.deepEqual(issues,[])
     console.log('Passed detection',width,locale)
   }catch(error){
