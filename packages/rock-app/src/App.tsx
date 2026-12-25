@@ -16,7 +16,7 @@ import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
 import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
 import { addContribution, contributionsAccount, useContributions } from './contributions'
 import { Activity } from './Activity'
-import { allowed, isSpecialist, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
+import { allowed, canReviewMaps, isSpecialist, legacyFieldwork, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
 import { isExploreTool, type Access, type Context, type ExploreTool, type Library, type Page } from './contract'
 import { findLibraryItem, removeLibraryItem, saveLibraryItem } from './library'
 import {Sections,Review,ProjectTools} from './Sections'
@@ -177,7 +177,8 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const { route, navigate, back } = useRoute(access, t)
   const { page, params, development } = route
   const mobile = useMediaQuery('(max-width: 899px)')
-  const tool = isExploreTool(page) ? page : null
+  // Map contributions open over the map for the people who propose them, and in Review for the people who approve them.
+  const tool = isExploreTool(page) && !(page === 'osm' && (legacyFieldwork || canReviewMaps(access))) ? page : null
   const exploring = page === 'explore' || !!tool
   const [explored, setExplored] = useState(exploring)
 

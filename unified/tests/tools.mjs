@@ -205,7 +205,41 @@ async function journey(width,locale){
       await tool.getByText(label('Saved','Guardado'),{exact:true}).waitFor()
       assert.equal(boundaries.at(-1).footprint.coordinates[0].length,4)
     }
+    // Links into the retired workspaces land where that work happens now.
+    for(const [old,now] of [['?page=work',{page:'mywork'}],['?page=work&section=places',{page:null,view:'list'}],['?page=work&selected='+rockId,{page:null,selected:rockId}],
+      ['?page=discovery',{page:null,view:'list',list:'leads'}],['?page=discovery&candidate=7c0f3a52-0000-4000-8000-000000000001',{page:'lead',lead:'7c0f3a52-0000-4000-8000-000000000001',candidate:null}],
+      ['?page=surveys',{page:'offline'}]]){
+      await open(old)
+      await page.waitForFunction(page=>new URL(location.href).searchParams.get('page')===page,now.page)
+      for(const [key,value] of Object.entries(now))assert.equal(param(key),value,old+' '+key)
+    }
+    assert.equal(await page.getByRole('link',{name:label('Fieldwork','Campo')}).count(),0)
     if(width>=1000){
+      // Marking a location keeps a pin and its coordinates in the address: it survives a reload, offers what an empty
+      // location offers, and goes away only when asked.
+      await open('')
+      await canvas.waitFor()
+      await page.waitForTimeout(400)
+      await canvas.click({button:'right',position:{x:320,y:280}})
+      await page.getByRole('menuitem',{name:'Mark location'}).click()
+      const mark=page.locator('.rx-mark')
+      await mark.waitFor()
+      await page.locator('.rx-mark-pin').waitFor()
+      const marked=param('mark')
+      assert.ok(Math.abs(marked.split(',')[0]/1+9)<2&&Math.abs(marked.split(',')[1]-38)<2,'The mark is where the map was pressed')
+      assert.match(await mark.locator('output').textContent(),/^3\d\.\d{5}, -\d+\.\d{5}$/)
+      await noOverflow();await shot('mark')
+      await page.reload()
+      await mark.waitFor()
+      await page.locator('.rx-mark-pin').waitFor()
+      await mark.getByRole('button',{name:'Add place'}).click()
+      await tool.waitFor()
+      assert.equal(param('page'),'add');assert.equal(param('at'),marked);assert.equal(param('mark'),marked)
+      await page.goBack()
+      await mark.waitFor()
+      await mark.getByRole('button',{name:'Remove the mark'}).click()
+      await mark.waitFor({state:'hidden'})
+      assert.equal(param('mark'),null);assert.equal(await page.locator('.rx-mark-pin').count(),0)
       // An empty map location is a selection: its actions open a tool at that point.
       await open('')
       await canvas.waitFor()

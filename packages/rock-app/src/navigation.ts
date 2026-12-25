@@ -1,13 +1,18 @@
 import { exploreTools, isExploreTool, type Access, type Context, type Page } from './contract.ts'
 
-/** Fieldwork, Discovery and Surveys stay reachable until their Explore replacements pass acceptance (plan phase 10). */
-export const legacyFieldwork = true
+/**
+ * Fieldwork, Discovery and Surveys are retired: their work happens in Explore, and earlier surveys are kept in
+ * Storage. A build made with VITE_ROCKDB_LEGACY_FIELDWORK=true brings the previous navigation back unchanged, as
+ * the way back while a release is being judged.
+ */
+export const legacyFieldwork = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ROCKDB_LEGACY_FIELDWORK === 'true'
 export const primary: readonly Page[] = legacyFieldwork ? ['explore', 'logbook', 'library', 'work', 'review'] : ['explore', 'logbook', 'library', 'review']
+const retired: readonly Page[] = legacyFieldwork ? [] : ['work', 'discovery', 'surveys']
 const specialist: readonly Page[] = ['work','discovery','surveys','osm','review','ingest','admin','activity',...exploreTools]
 const pages: readonly Page[] = [...primary, ...specialist, 'preferences','offline','collections','guidebooks','topos','log','projects','statistics']
 const readerParams = ['stage', 'item', 'filter', 'offset']
 const legacy = new Map<string, Page>([
-  ['fieldwork','work'], ['saved','library'], ['guides','guidebooks'], ['storage','offline'], ['map', 'explore'], ['browse', 'explore'], ['places', 'explore'], ['my-work', 'work'],
+  ['fieldwork','work'], ['saved','library'], ['guides','guidebooks'], ['storage','offline'], ['map', 'explore'], ['browse', 'explore'], ['places', 'explore'], ['my-work', legacyFieldwork ? 'work' : 'mywork'],
   ['discover', 'discovery'], ['openstreetmap', 'osm'], ['rockingest', 'ingest'],
   ['imports', 'ingest'], ['administration', 'admin'],
   ['drawing', 'draw'], ['settings', 'preferences']
@@ -56,7 +61,8 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   const params = new URLSearchParams(search)
   const panel = params.get('panel')
   const name = params.get('page') ?? panel ?? 'explore'
-  const requested = pages.find(id => id === name) ?? legacy.get(name) ?? 'explore'
+  const named = pages.find(id => id === name) ?? legacy.get(name) ?? 'explore'
+  const requested = retired.includes(named) ? rehome(named, params, access) : named
   const page = allowed(requested, access) ? requested : 'explore'
   const development = access.development
   const selected = params.get('selected') ?? params.get('problem') ?? params.get('place')
@@ -88,9 +94,29 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   if (page !== 'work') params.delete('section')
   // Administration's own place (dataset registration) never outlives it.
   if (page !== 'admin') for (const key of ['admin', 'region', 'registration', 'dataset']) params.delete(key)
-  if (page !== 'surveys') params.delete('survey')
+  // An earlier survey is opened from Storage, where they are kept.
+  if (page !== 'surveys' && page !== 'offline') params.delete('survey')
   if (page !== 'topos') for(const key of ['topo','sheet']) params.delete(key)
   return { page, params, development }
+}
+
+/**
+ * Where a link to a retired page leads now. A record's fieldwork is its place in Explore (its photographs open the
+ * photo tool); recent work is My work; a candidate is its lead; Discovery is the list of leads; Surveys are in Storage.
+ */
+function rehome(page: Page, params: URLSearchParams, access: Access): Page {
+  if (page === 'surveys') return 'offline'
+  if (page === 'discovery') {
+    const candidate = params.get('candidate')
+    params.delete('candidate')
+    if (candidate && access.development) { params.set('lead', candidate); params.delete('selected'); return 'lead' }
+    if (access.development) { params.set('view', 'list'); params.set('list', 'leads') }
+    return 'explore'
+  }
+  const section = params.get('section'), selected = params.get('selected') ?? params.get('problem') ?? params.get('place')
+  if (selected) return section === 'photos' && allowed('photos', access) ? 'photos' : 'explore'
+  if (section === 'places') { params.set('view', 'list'); return 'explore' }
+  return access.development ? 'mywork' : 'explore'
 }
 
 export function routeTo(current: Route, access: Access, page: Page, changes: Record<string, string | null> = {}): Route {
@@ -115,9 +141,10 @@ export function routeTo(current: Route, access: Access, page: Page, changes: Rec
 export function workspace(page: Page, access: Access): Page | undefined {
   if (['log','projects','statistics'].includes(page)) return 'logbook'
   if (page === 'collections' || page === 'guidebooks' || page === 'topos') return 'library'
-  if (page === 'ingest' || (page === 'osm' && allowed('review', access))) return 'review'
+  // Approving map contributions is review work; proposing them is a tool over the map.
+  if (page === 'ingest' || (page === 'osm' && canReviewMaps(access))) return 'review'
   if (['admin','offline','preferences','activity'].includes(page)) return
   // Tools open over Explore; their geographical context is the workspace.
   if (isExploreTool(page)) return 'explore'
-  return isSpecialist(page) && page !== 'review' ? 'work' : page
+  return isSpecialist(page) && page !== 'review' ? (legacyFieldwork ? 'work' : 'explore') : page
 }

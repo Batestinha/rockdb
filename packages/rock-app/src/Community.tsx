@@ -9,7 +9,8 @@ import {
 } from '@topomare/ui'
 import { BookOpen, Download, FolderHeart, Plus, RefreshCw, Trash2, WifiOff } from 'lucide-react'
 import type { Context } from './contract'
-import { canEditOffline } from './navigation'
+import { canEditOffline, legacyFieldwork} from './navigation'
+import {EarlierSurveys} from './EarlierSurveys'
 import {
   discardFieldDraft, fieldDrafts, listPacks, needsPin, offlineUser, removePack, savePack, syncFieldDraft
 } from './offline'
@@ -354,7 +355,7 @@ function Saved(ctx:CommunityProps){
             }}>{pinned?t('Kept offline','Disponível sem ligação'):t('Keep offline','Manter sem ligação')}</Button>
             {places.includes(item.kind)&&<Button onClick={()=>navigate('collections',{selected:item.id})}>
               {t('Collections','Coleções')}</Button>}
-            {access.development&&<Button onClick={()=>navigate('work',{selected:item.id,section:'overview'})}>{t('Fieldwork','Campo')}</Button>}
+            {access.development&&legacyFieldwork&&<Button onClick={()=>navigate('work',{selected:item.id,section:'overview'})}>{t('Fieldwork','Campo')}</Button>}
           </div>
         </article>
       })}
@@ -1100,6 +1101,7 @@ function Offline(ctx: Context) {
         {action.feedback}
       </div>
     </AdwaitaPreferencesGroup>
+    {!legacyFieldwork && <EarlierSurveys {...ctx} />}
     {canEdit && pinRequired !== undefined && <CorrectionQueue key={owner + ':' + pinRequired}
       owner={owner} t={t} pinRequired={pinRequired} refreshDevice={refresh} />}
     <div className="rock-actions">

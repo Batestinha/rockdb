@@ -76,9 +76,15 @@ async function device(userId:string,pin?:string) {
     throw Error('Access denied')
   let v=currentVault()
   if(!v||v.device.userId!==userId){
-    const device=(await records<Device>('device:')).find(d=>!d.revoked&&d.userId===userId)
-    if(!device)return
-    v=await unlockVault(device,pin)
+    // One opener at a time, the same lock as deviceVault: two unlocks side by side would each hold a different vault,
+    // and whoever came first would find theirs no longer current.
+    v=await navigator.locks.request('rockdb-open:'+userId,async()=>{
+      const existing=currentVault()
+      if(existing?.device.userId===userId)return existing
+      const device=(await records<Device>('device:')).find(d=>!d.revoked&&d.userId===userId)
+      return device?unlockVault(device,pin):null
+    })
+    if(!v)return
   }
   verify(v)
   return v

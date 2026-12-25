@@ -64,7 +64,7 @@ export interface ContributionResult {
 }
 
 /** Editing and investigation surfaces that open inside Explore, over the mounted map and record. */
-export const exploreTools = ['edit','add','draw','photos','position','paths','lead','area','ground','mywork'] as const satisfies readonly Page[]
+export const exploreTools = ['edit','add','draw','photos','position','paths','lead','area','ground','mywork','osm'] as const satisfies readonly Page[]
 export type ExploreToolPage = typeof exploreTools[number]
 export function isExploreTool(page: Page): page is ExploreToolPage {
   return (exploreTools as readonly Page[]).includes(page)

@@ -3,7 +3,7 @@ import type {Page as EvidencePage,Stage} from '../reader/contracts'
 import {AdwaitaNavigation, AdwaitaPreferencesGroup, Button, type WorkspaceDestination} from '@topomare/ui'
 import {Map, NotebookPen, ShieldCheck, FolderSearch, Files, Layers, History} from 'lucide-react'
 import type {Context,Page} from './contract'
-import {canReviewMaps,routeTo,workspace} from './navigation'
+import {canReviewMaps,routeTo,workspace, legacyFieldwork} from './navigation'
 
 type Link = [Page,string,string,Record<string,string|null>?]
 export function Sections(ctx:Context){
@@ -73,7 +73,7 @@ export function Review(ctx:Context){
 
 export function ProjectTools({navigate,t}:Context){
   return <div className="rock-actions rock-project-tools">
-    <Button onClick={()=>navigate('work',{section:'overview'})}>{t('Projects','Projetos')}</Button>
+    {legacyFieldwork&&<Button onClick={()=>navigate('work',{section:'overview'})}>{t('Projects','Projetos')}</Button>}
     <Button icon={<Map/>} onClick={()=>navigate('osm')}>OpenStreetMap</Button>
   </div>
 }

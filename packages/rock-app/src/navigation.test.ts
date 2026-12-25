@@ -16,13 +16,14 @@ const editor: Access = {
 test('navigation follows independent grants and legacy links never opt into elevated features', () => {
   const links=(access:Access)=>primary.filter(id=>allowed(id,access))
   assert.deepEqual(links(climber),['explore','logbook','library'])
-  assert.deepEqual(links(developer),[...links(climber),'work'])
+  // Fieldwork is retired: developing happens in Explore, so a developer's destinations are a climber's.
+  assert.deepEqual(links(developer),links(climber))
   assert.deepEqual(links(editor),[...links(developer),'review'])
   const maps={...developer,actions:['rockdev.osm.review']}
   assert.equal(allowed('review',maps),true)
   assert.equal(allowed('ingest',maps),false)
   assert.equal(workspace('osm',maps),'review')
-  assert.equal(workspace('osm',developer),'work')
+  assert.equal(workspace('osm',developer),'explore')
   assert.equal(workspace('guidebooks',editor),'library')
   assert.equal(workspace('statistics',editor),'logbook')
   for(const access of [climber,developer,editor]) {
@@ -35,13 +36,15 @@ test('navigation follows independent grants and legacy links never opt into elev
 test('switching workspaces preserves Explore state and clears private section state',()=>{
   const start=resolveRoute('?view=map&q=Serra&selected=ROUTE%3A1&grade=6a&lat=40&lon=-7&zoom=13',editor)
   const survey=routeTo(start,editor,'surveys',{survey:'draft'})
+  // Earlier surveys are kept in Storage; the one asked for is still named there.
+  assert.equal(survey.page,'offline');assert.equal(survey.params.get('survey'),'draft')
   const queue=routeTo(survey,editor,'review',{queue:'active'})
   assert.equal(queue.params.has('survey'),false)
   assert.equal(routeTo(queue,editor,'explore').params.toString(),start.params.toString())
 })
 
 test('specialist deep links and history re-check grants every time', () => {
-  const special: Page[] = ['work','surveys','paths','discovery','admin','osm','ingest','review','add', 'draw', 'edit','photos','position','lead','area','ground','mywork']
+  const special: Page[] = ['paths','admin','osm','ingest','review','add', 'draw', 'edit','photos','position','lead','area','ground','mywork']
   for (const page of special) {
     const deepLink = resolveRoute('?page=' + page + '&selected=area&stage=history&item=12&draft=3', editor)
     assert.equal(deepLink.page, page)
@@ -211,4 +214,25 @@ test('Administration keeps its own place in the address and takes it along when 
   assert.equal(explore.params.toString(), start.params.toString())
   // Someone without the grant is not shown Administration, whatever the address says.
   assert.equal(resolveRoute('?page=admin&admin=datasets&region=portugal', developer).page, 'explore')
+})
+
+test('links to retired Fieldwork, Discovery and Surveys land where that work happens now', () => {
+  const photographer: Access = { ...developer, actions: ['rockdev.photo.add'] }
+  const land = (search: string, access: Access) => { const route = resolveRoute(search, access); return route.page + '?' + route.params.toString() }
+  // Recent work is My work, a tool over Explore. A climber never had it.
+  for (const name of ['work', 'fieldwork', 'my-work']) assert.equal(land('?page=' + name, developer), 'mywork?page=mywork')
+  assert.equal(land('?page=work', climber), 'explore?')
+  // A record's fieldwork is its place in Explore; its photographs open the photo tool for those who may use it.
+  assert.equal(land('?page=work&selected=BOULDER%3A7&section=overview', developer), 'explore?selected=BOULDER%3A7')
+  assert.equal(land('?page=work&selected=BOULDER%3A7&section=photos', photographer), 'photos?page=photos&selected=BOULDER%3A7')
+  assert.equal(land('?page=work&selected=BOULDER%3A7&section=photos', developer), 'explore?selected=BOULDER%3A7')
+  assert.equal(land('?page=work&section=places', developer), 'explore?view=list')
+  // A candidate link opens its lead; Discovery itself is the list of leads. Neither exists for a climber.
+  assert.equal(land('?page=discovery&candidate=0b0f', developer), 'lead?page=lead&lead=0b0f')
+  assert.equal(land('?page=discover', developer), 'explore?view=list&list=leads')
+  assert.equal(land('?page=discovery&candidate=0b0f', climber), 'explore?')
+  // Surveys are kept in Storage, for whoever recorded them.
+  assert.equal(land('?page=surveys&survey=5d1c', climber), 'offline?page=offline&survey=5d1c')
+  assert.equal(routeTo(resolveRoute('?view=map', developer), developer, 'work').page, 'mywork')
+  assert.equal(primary.includes('work'), false)
 })

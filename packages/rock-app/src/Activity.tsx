@@ -12,7 +12,37 @@ type Stored = Contribution & { refresh?: unknown }
  * Activity: what this device has saved and what became of it. Saved work is sent by itself; this page is where a
  * person sees it waiting, and where a conflict, a withdrawn permission or a refusal is put in front of them.
  */
-export function Activity({t, lang, navigate}: Context) {
+/** How far analysis has come, for the people who work with it: one line per region, and what failed said first. */
+interface Plans { plans: { regionId:string; regionTitle:string; runner:string; state:string; cells:{waiting:number; running:number; completed:number; failed:number} }[] }
+function Analysis({t, lang, navigate, request, access}: Context) {
+  const [plans, setPlans] = useState<Plans['plans']>()
+  useEffect(() => {
+    let live = true
+    request<Plans>('/development/v1/rockdev/detection/plans').then(value => { if (live) setPlans(value.plans) }, () => undefined)
+    return () => { live = false }
+  }, [request])
+  const working = plans?.filter(plan => plan.runner === 'BUILT_IN' && plan.state !== 'CANCELLED' && plan.state !== 'SUPERSEDED') ?? []
+  if (!working.length) return null
+  const count = (value:number) => value.toLocaleString(lang)
+  return <Group title={t('Analysis', 'Análise')} description={t('Ground being analysed for leads, in the background.', 'Terreno a ser analisado em busca de pistas, em segundo plano.')}>
+    {[...new Set(working.map(plan => plan.regionId))].map(region => {
+      const own = working.filter(plan => plan.regionId === region), sum = (key:'waiting'|'running'|'completed'|'failed') => own.reduce((total, plan) => total + plan.cells[key], 0)
+      const paused = own.every(plan => plan.state === 'PAUSED')
+      return <article key={region} className="rock-row rock-activity" data-analysis={region} data-state={sum('failed') ? 'FAILED' : sum('running') ? 'RUNNING' : sum('waiting') ? 'WAITING' : 'COMPLETED'}>
+        <div>
+          <strong>{own[0]!.regionTitle}</strong>
+          <p role="status">{[sum('failed') ? count(sum('failed')) + ' ' + t('failed', 'falharam') : null, sum('running') ? count(sum('running')) + ' ' + t('running', 'em curso') : null,
+            sum('waiting') ? count(sum('waiting')) + ' ' + (paused ? t('waiting, paused', 'em espera, suspensa') : t('waiting', 'em espera')) : null,
+            count(sum('completed')) + ' ' + t('cells analysed', 'células analisadas')].filter(Boolean).join(' · ')}</p>
+        </div>
+        {access.actions.includes('rockdev.admin') && <div className="rock-actions"><Button variant="text" onClick={() => navigate('admin', {admin:'detection'})}>{t('Open analysis', 'Abrir análise')}</Button></div>}
+      </article>
+    })}
+  </Group>
+}
+
+export function Activity(ctx: Context) {
+  const {t, lang, navigate} = ctx
   const {items, loaded, locked, sending, counts} = useContributions()
   const [online, setOnline] = useState(navigator.onLine && !offlineUser())
   const [busy, setBusy] = useState<string>()
@@ -78,9 +108,12 @@ export function Activity({t, lang, navigate}: Context) {
       {failed && <div role="alert" className="rock-alert">{failed}</div>}
       <Button type="submit" busy={busy === 'pin'}>{t('Unlock', 'Desbloquear')}</Button>
     </form></Group></section>
-  if (loaded && !items.length) return <AdwaitaStatusPage icon={<CircleCheck/>} title={t('Nothing waiting', 'Nada pendente')}
-    description={t('Work you save is sent by itself. Anything that cannot be sent appears here.',
-      'O trabalho que guarda é enviado automaticamente. O que não puder ser enviado aparece aqui.')}/>
+  if (loaded && !items.length) return <>
+    <AdwaitaStatusPage icon={<CircleCheck/>} title={t('Nothing waiting', 'Nada pendente')}
+      description={t('Work you save is sent by itself. Anything that cannot be sent appears here.',
+        'O trabalho que guarda é enviado automaticamente. O que não puder ser enviado aparece aqui.')}/>
+    {online && ctx.access.development && <section className="rock-page"><Analysis {...ctx}/></section>}
+  </>
   return <section className="rock-page" aria-busy={!loaded}>
     {failed && <div role="alert" className="rock-alert">{failed}</div>}
     {!!attention.length && <Group title={t('Needs your attention', 'Requer a sua atenção')}>
@@ -131,6 +164,7 @@ export function Activity({t, lang, navigate}: Context) {
           {selected: item.assigned?.[item.target!.id] ?? item.target!.id})}>{t('Open record', 'Abrir registo')}</Button>}</div>
       </article>)}
     </Group>}
+    {online && ctx.access.development && <Analysis {...ctx}/>}
     {online && counts.waiting > 0 && <div className="rock-actions"><Button icon={<RefreshCw size={16}/>} onClick={() => void flushContributions()}>
       {t('Send everything now', 'Enviar tudo agora')}</Button></div>}
   </section>
