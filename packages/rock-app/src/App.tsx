@@ -58,6 +58,7 @@ const destinations: Record<Page, [string, string, LucideIcon?]> = {
   lead: ['Lead', 'Pista'],
   area: ['Search area', 'Área de pesquisa'],
   ground: ['Area', 'Área'],
+  terrain: ['Terrain', 'Terreno'],
   activity: ['Activity', 'Atividade'],
   preferences: ['Preferences', 'Preferências']
 }

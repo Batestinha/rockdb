@@ -278,6 +278,13 @@ async function journey(width,locale){
     // Where, and how exactly.
     assert.match(await part('location').innerText(),/38\.000000, -9\.000000/);assert.match(await part('location').innerText(),/± 4 m/)
     assert.equal(await part('location').locator('[data-footprint]').innerText(),label('A point only','Só um ponto'))
+    // The dossier hands its position and its uncertainty to the terrain canvas, and Back returns to the dossier.
+    await tool.locator('[data-open-terrain]').click()
+    await page.waitForFunction(()=>new URL(location.href).searchParams.get('page')==='terrain')
+    assert.equal(param('at'),'-9.0000000,38.0000000');assert.equal(param('u'),'4');assert.ok(param('lead'))
+    await page.goBack()
+    await part('location').waitFor()
+    assert.equal(param('page'),'lead');assert.equal(param('u'),null)
     // Imagery and terrain from the layers this installation has, centred on the lead.
     await part('previews').locator('[data-preview=IMAGERY_BASEMAP] img').first().waitFor()
     assert.equal(await part('previews').locator('[data-preview]').count(),2)

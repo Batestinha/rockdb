@@ -4,6 +4,18 @@ import {chromium} from 'playwright-core'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
+import {PNG} from 'pngjs'
+// Stand-in elevation: ground that falls one metre for every two metres eastwards from the test boulder, as Terrarium tiles.
+let relief=false
+const reliefZoom=14,reliefPixel=40075016.686*Math.cos(38*Math.PI/180)/(2**reliefZoom*256),reliefOrigin=(-9+180)/360*2**reliefZoom*256
+function reliefTile(z,x){
+  const png=new PNG({width:256,height:256})
+  for(let column=0;column<256;column++){
+    const metresEast=(x*256*2**(reliefZoom-z)+(column+.5)*2**(reliefZoom-z)-reliefOrigin)*reliefPixel,v=300-metresEast/2+32768
+    for(let row=0;row<256;row++)png.data.set([Math.floor(v/256),Math.floor(v)%256,Math.floor((v%1)*256),255],(row*256+column)*4)
+  }
+  return PNG.sync.write(png)
+}
 
 const site='https://rockdb.invalid/'
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
@@ -32,6 +44,7 @@ async function serve(r){
   if(path==='/'||path.startsWith('/assets/')||path.startsWith('/map-assets/'))return r.fulfill({
     contentType:path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream',
     body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
+  if(path.startsWith('/api/v1/explorer/tiles/relief/')){const [z,x]=path.split('/').slice(7).map(Number);return r.fulfill({contentType:'image/png',body:reliefTile(z,x)})}
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
   if(path==='/development/api/v1/rockdev/climbing/records/'+rockId){
     if(r.request().method()==='GET')return r.fulfill({json:record})
@@ -63,7 +76,8 @@ async function serve(r){
     '/api/v2/explorer/tools':{schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:true,inspect:true},
     '/api/v1/explorer/trails':{schemaVersion:1,contract:'topomare.explorer-trails.v1',records:[],nextCursor:null},
     '/api/v1/explorer/map-appearance':{schemaVersion:1,revision:1,containerColors:{REGION:'#004444',AREA:'#227755',SECTOR:'#447755'},updatedAt:'2026-03-01T10:00:00Z',updatedBy:null},
-    '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],
+    '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'},
+      ...(relief?[{id:'relief',role:'TERRAIN',title:'Test relief',revision:'1',kind:'dem',minzoom:8,maxzoom:reliefZoom,tileSize:256,attribution:'Relief test data',encoding:'terrarium',terrainPurpose:'BOTH',rights:{viewAllowed:true}}]:[])],
       geography:{initialCamera:{center:[-9,38],zoom:10}}},
     '/development/api/v1/rockdev/work-feed':{items:[{id:'w1',title:'Stone',detail:'Photo waiting for a topo',status:'RUNNING',updatedAt:'2026-03-01T10:00:00Z',
       resume:{place:rockId,photo:null,problem:null,candidate:null,panel:null}}],limited:false},
@@ -358,6 +372,50 @@ async function journey(width,locale){
       assert.deepEqual(trail.geometry.coordinates[0],[-9,38]);assert.equal(trail.name,'Ridge walk');assert.equal(trail.sections,undefined)
       assert.deepEqual(leadWrites,[],'A track never creates leads, searched ground or findings')
     }
+
+    // Terrain: opened from the boulder, cut down the slope by itself, measured with two points, and honest about what
+    // the data cannot say. The stand-in ground falls 1 m in 2 m eastwards: 26.6 degrees.
+    await open('?selected='+rockId)
+    await page.locator('.rx-detail h2').waitFor()
+    if(await page.locator('[data-tool-action=terrain]').count())await page.locator('[data-tool-action=terrain]').click()
+    else{await action(label('More actions','Mais ações')).click();await page.getByRole('menuitem',{name:label('Terrain','Terreno')}).click()}
+    await tool.waitFor()
+    assert.equal(param('page'),'terrain');assert.equal(param('selected'),rockId)
+    await tool.getByText(label('No elevation data here','Sem dados de elevação aqui')).waitFor()
+    relief=true
+    await page.reload()
+    const terrain=tool.locator('[data-terrain]'),measure=name=>terrain.locator('[data-measure='+name+']').innerText(),digits=text=>Number(text.replace(/[^0-9.,+-]/g,'').replace(',','.'))
+    await tool.locator('[data-terrain=ready]').waitFor()
+    await page.waitForFunction(()=>{const text=document.querySelector('.rx-tool [data-measure=steepest]')?.textContent??'';const value=parseInt(text);return value>=24&&value<=29})
+    assert.equal(await terrain.getAttribute('data-zoom'),String(reliefZoom),await terrain.evaluate(node=>node.outerHTML.slice(0,300)));assert.equal(await terrain.getAttribute('data-known'),'100')
+    assert.ok(Math.abs(digits(await measure('length'))-120)<=1)
+    assert.ok(Math.abs(digits(await measure('resolution'))-reliefPixel)<.2,'The resolution is the layer’s own')
+    const [low,high]=(await measure('range')).split('–').map(digits)
+    assert.ok(Math.abs(low-270)<=4&&Math.abs(high-330)<=4,'The profile reads the ground: '+low+' to '+high)
+    assert.ok(Math.abs(digits(await measure('step'))-5)<=4.5)
+    const profile=terrain.locator('svg[role=slider]')
+    await profile.focus()
+    await page.keyboard.press('Home');await page.keyboard.press('Enter')
+    await terrain.getByText(label('Press a second point on the profile','Marque um segundo ponto no perfil')).waitFor()
+    await page.keyboard.press('End');await page.keyboard.press('Enter')
+    assert.ok(Math.abs(digits(await measure('distance'))-120)<=1)
+    assert.ok(Math.abs(Math.abs(digits(await measure('height')))-60)<=3)
+    assert.ok(Math.abs(digits(await measure('angle'))-26.6)<=1.5)
+    assert.equal(await terrain.locator('[data-cursor]').count(),2)
+    await terrain.getByText(label('Vertical accuracy','Exatidão vertical')).waitFor()
+    await terrain.getByText(label('Not available','Indisponível')).waitFor()
+    await noOverflow();await shot('terrain')
+    // Across the fall line the same ground is level.
+    await terrain.getByRole('button',{name:label('Along the slope','Ao longo da encosta')}).click()
+    await page.waitForFunction(()=>parseInt(document.querySelector('.rx-tool [data-measure=steepest]')?.textContent??'99')<=3)
+    assert.equal(await terrain.locator('[data-cursor]').count(),0)
+    await terrain.getByRole('button',{name:'250 m',exact:true}).click()
+    await page.waitForFunction(()=>Math.abs(parseInt((document.querySelector('.rx-tool [data-measure=length]')?.textContent??'').replace(/\D/g,''))-250)<=2)
+    // Closing returns to the boulder, with the map where it was.
+    await action(label('Close tool','Fechar ferramenta')).click()
+    await page.locator('.rx-detail h2').waitFor()
+    assert.equal(param('page'),null);assert.equal(param('selected'),rockId)
+    relief=false
 
     // A climber sees no tools, and a shared tool link opens the record instead.
     access=climber

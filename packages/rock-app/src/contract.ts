@@ -1,5 +1,5 @@
 import {createContext, type ReactNode} from 'react'
-export type Page = 'library'|'projects'|'statistics'|'surveys'|'review'|'explore'|'logbook'|'collections'|'guidebooks'|'topos'|'offline'|'work'|'discovery'|'paths'|'osm'|'admin'|'edit'|'add'|'draw'|'ingest'|'log'|'preferences'|'photos'|'position'|'mywork'|'lead'|'ground'|'area'|'activity'
+export type Page = 'library'|'projects'|'statistics'|'surveys'|'review'|'explore'|'logbook'|'collections'|'guidebooks'|'topos'|'offline'|'work'|'discovery'|'paths'|'osm'|'admin'|'edit'|'add'|'draw'|'ingest'|'log'|'preferences'|'photos'|'position'|'mywork'|'lead'|'ground'|'area'|'activity'|'terrain'
 export interface Access {
  user: {id:string;displayName:string}
  development: boolean
@@ -64,7 +64,7 @@ export interface ContributionResult {
 }
 
 /** Editing and investigation surfaces that open inside Explore, over the mounted map and record. */
-export const exploreTools = ['edit','add','draw','photos','position','paths','lead','area','ground','mywork','osm'] as const satisfies readonly Page[]
+export const exploreTools = ['edit','add','draw','photos','position','paths','lead','area','ground','mywork','osm','terrain'] as const satisfies readonly Page[]
 export type ExploreToolPage = typeof exploreTools[number]
 export function isExploreTool(page: Page): page is ExploreToolPage {
   return (exploreTools as readonly Page[]).includes(page)

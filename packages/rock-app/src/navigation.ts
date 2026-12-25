@@ -89,7 +89,7 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   params.delete('development')
   params.delete('hideEmptyBoulders')
   // A tool's map location and lead never outlive the tool.
-  if (!isExploreTool(page)) for (const key of ['at', 'lead', 'draw']) params.delete(key)
+  if (!isExploreTool(page)) for (const key of ['at', 'lead', 'draw', 'u']) params.delete(key)
   if (page !== 'review') params.delete('queue')
   if (page !== 'work') params.delete('section')
   // Administration's own place (dataset registration) never outlives it.
