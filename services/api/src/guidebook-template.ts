@@ -89,7 +89,7 @@ export function guideMapPlans(manifest:CollectionEditionManifest,items:ExplorerI
   let west=Infinity,south=Infinity,east=-Infinity,north=-Infinity;const add=([x,y]:[number,number])=>{west=Math.min(west,x);east=Math.max(east,x);south=Math.min(south,y);north=Math.max(north,y);};
   const siblings=focus?items.filter(i=>i.kind==='SECTOR'&&i.id!==focus.id&&i.parentId===focus.parentId&&extentOf(i)):[];
   const lines=approaches.flatMap(a=>approachLines(a).map((coordinates,n)=>({id:a.id+':'+n,name:a.name,coordinates,connectorRanges:a.details.connectorRanges,
-    unverifiedRanges:a.details.unverifiedRanges,preferred:a.details.preferred===true})));
+    reconstructedRanges:a.details.reconstructedRanges,unverifiedRanges:a.details.unverifiedRanges,preferred:a.details.preferred===true})));
   const stops=parkings.flatMap(p=>{const at=pointOf(p);return at?[{name:p.name,coordinate:at}]:[];});
   let number=0;const markers=shown.flatMap(i=>{const at=pointOf(i);return at?[unnamedPlace(i.name)?{coordinate:at}:{label:String(++number),coordinate:at}]:[];});
   for(const m of markers)add(m.coordinate);for(const p of stops)add(p.coordinate);for(const l of lines)l.coordinates.forEach(add);

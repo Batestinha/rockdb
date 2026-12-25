@@ -143,6 +143,7 @@ export class ExplorerService {
       return ExplorerItemV1Schema.parse({...item,geometry:{type:'LineString',coordinates:clipped.coordinates},
         details:{...item.details,arrival:arrival.coordinate,distanceMetres:lineMetres(clipped.coordinates),
           ...(Array.isArray(item.details.connectorRanges)?{connectorRanges:clip(item.details.connectorRanges)}:{}),
+          ...(Array.isArray(item.details.reconstructedRanges)?{reconstructedRanges:clip(item.details.reconstructedRanges)}:{}),
           ...(Array.isArray(item.details.unverifiedRanges)?{unverifiedRanges:clip(item.details.unverifiedRanges)}:{})}});
     });
   }

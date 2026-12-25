@@ -13,6 +13,7 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
     id:item.id,name:item.name,coordinates:item.geometry.coordinates as [number,number][],
     connectorRanges:readConnectorRanges(item.details.connectorRanges,item.geometry.coordinates.length),
     // Connectors Valhalla definitely could not route: dashed and labelled "Unverified" by the shared map.
+    reconstructedRanges:readConnectorRanges(item.details.reconstructedRanges,item.geometry.coordinates.length),
     unverifiedRanges:readConnectorRanges(item.details.unverifiedRanges,item.geometry.coordinates.length),
     // The owner's terminal stops short of the sector (core 2.5.1): the shared map labels it "Termina a N m do setor".
     ...(typeof item.details.endsShortMetres==='number'&&Number.isFinite(item.details.endsShortMetres)?{endsShortMetres:item.details.endsShortMetres}:{}),

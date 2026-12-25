@@ -7,6 +7,13 @@ const item=(id:string,kind:string,details:Record<string,unknown>)=>({id:key(id),
 describe('catalog access ownership adapter',()=>{
  const parking=item('parking','PARKING',{places:[]}),direct=item('direct','PARKING',{places:['s2']}),unrelated=item('unrelated','PARKING',{places:['s3']}),
  path=item('path','APPROACH',{sectors:['s1','s2'],parkingId:'parking',preferred:true}),records=[parking,direct,unrelated,path];
+ it('preserves bounded reconstruction ranges, dropping a stale range',()=>{
+  const trail=item('trail','APPROACH',{sectors:['s1'],parkingId:'parking',connectorRanges:[[0,1]],reconstructedRanges:[[0,1]]});
+  const read=()=>catalogAccess([parking,trail],{id:key('s1'),kind:'SECTOR'}).lines[0]?.reconstructedRanges;
+  expect(read()).toEqual([[0,1]]);
+  trail.details.reconstructedRanges=[[0,2]];
+  expect(read()).toEqual([]);
+ });
  it('uses approach endpoints and direct sector links, never shared publication roots',()=>{
   expect(catalogAccess(records,{id:key('s1'),kind:'SECTOR'}).parkings.map(p=>p.id)).toEqual([key('parking')]);
   expect(catalogAccess(records,{id:key('s2'),kind:'SECTOR'}).parkings.map(p=>p.id)).toEqual([key('parking'),key('direct')]);
