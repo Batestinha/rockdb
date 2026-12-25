@@ -7,6 +7,7 @@ import {z} from 'zod'
 import type {Access} from './contract'
 import {platformRequest,network,decode} from './transport'
 import {getQueue,queueAccount} from './queue'
+import {keepsReads,keptRead} from './library'
 import {offlineRead,offlineUser,resetOffline,setAccount} from './offline'
 
 const projection=z.object({
@@ -120,6 +121,11 @@ export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
       // Nothing is sent from a device-only session: a write fails like a lost connection, and its caller saves it
       // in the contribution queue.
       if(!reading)throw new TypeError('Offline')
+      // What Library kept with a saved lead answers for it while there is no connection.
+      if(user&&keepsReads(path)){
+        const kept=await keptRead(user,path).catch(()=>undefined)
+        if(kept!==undefined)return kept as T
+      }
       const saved=await fieldRequest(path,init) as Record<string,unknown>
       const unsent=unsentPatch(path)
       return (unsent?{...saved,...unsent}:saved) as T
@@ -142,6 +148,10 @@ export async function request<T>(path:string,init:RequestInit={}):Promise<T>{
       if(history&&reading){
         const cached=await journal(user,path).catch(()=>undefined)
         if(cached)return cached as T
+      }
+      if(reading&&keepsReads(path)){
+        const kept=await keptRead(user,path).catch(()=>undefined)
+        if(kept!==undefined)return kept as T
       }
       if(reading&&path.startsWith('/v1/explorer/detail?')){
         const key=new URLSearchParams(path.split('?')[1]).get('id')

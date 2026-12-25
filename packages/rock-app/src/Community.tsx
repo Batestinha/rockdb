@@ -14,6 +14,7 @@ import {
   discardFieldDraft, fieldDrafts, listPacks, needsPin, offlineUser, removePack, savePack, syncFieldDraft
 } from './offline'
 import { getQueue } from './queue'
+import { removeLibraryItem } from './library'
 
 type Translate = Context['t']
 const encode = encodeURIComponent
@@ -277,7 +278,7 @@ function Videos({ ctx, entry, refresh }: { ctx: Context; entry: Entry; refresh: 
   </details>
 }
 
-type Bookmark = {id:string;name:string;kind:string}
+type Bookmark = {id:string;name:string;kind:string;savedAt?:string;offline?:boolean;reads?:string[]}
 type CommunityProps=Context & {bookmark?:string;onSaved:()=>void}
 function Saved(ctx:CommunityProps){
   const {t,access,navigate,params}=ctx
@@ -300,6 +301,11 @@ function Saved(ctx:CommunityProps){
       [{id:item.id,name:item.name,kind:item.kind},...list])
     if(ok&&!offlineUser())void prepareVisit(owner,item.id).catch(()=>{})
   },[update,owner])
+  // A lead saved from Explore arrives here through the same list.
+  useEffect(()=>{
+    window.addEventListener('rockdb:library',retry)
+    return ()=>window.removeEventListener('rockdb:library',retry)
+  },[retry])
   const handled=useRef(false)
   useEffect(()=>{
     if(!handled.current&&ctx.bookmark&&current.data?.id===ctx.bookmark){
@@ -325,6 +331,16 @@ function Saved(ctx:CommunityProps){
     {items&&items.length>0&&<AdwaitaPreferencesGroup title={t('Saved on this device','Guardados neste dispositivo')}>
       {items.map(item=>{
         const pinned=packs.some(pack=>pack.place===item.id&&!pack.automatic)
+        // A lead is not a catalogue record: it opens in its own tool, and what was kept with it was kept when it was saved.
+        if(item.kind==='LEAD')return <article className="rock-form" key={item.id} data-saved-lead={item.id}>
+          <div className="rock-actions">
+            <Button variant="text" onClick={()=>navigate('lead',{lead:item.id,selected:null})}>{item.name}</Button>
+            <Button variant="text" icon={<Trash2/>} aria-label={t('Unsave','Deixar de guardar')+' '+item.name}
+              onClick={()=>void removeLibraryItem(owner,item.id).catch(()=>{})}/>
+          </div>
+          <small>{t('Lead','Pista')}{item.offline?' · '+t('Evidence kept on this device','Indícios guardados neste dispositivo'):''}
+            {item.savedAt?' · '+new Date(item.savedAt).toLocaleDateString(ctx.lang):''}</small>
+        </article>
         return <article className="rock-form" key={item.id}>
           <div className="rock-actions">
             <Button variant="text" onClick={()=>navigate('explore',{selected:item.id})}>{item.name}</Button>

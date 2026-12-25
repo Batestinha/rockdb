@@ -20,6 +20,17 @@ export interface Context {
  request:<T>(path:string,init?:RequestInit)=>Promise<T>
  /** Save work on this device and let it be delivered by itself. Absent where nothing can be saved (no account). */
  contribute?:(input:ContributionRequest)=>Promise<ContributionResult>
+ /** Library on this device. Absent where nothing can be saved (no account). */
+ library?:Library
+}
+/** Something saved in Library on this device. `offline` says answers were kept with it. */
+export interface LibraryItem {id:string; name:string; kind:string; savedAt?:string; offline?:boolean}
+export interface Library {
+ find(id:string):Promise<LibraryItem|undefined>
+ /** Save an item. `reads` are answers of the service, by request path, kept on this device and given back for the
+  * same reads when there is no connection. Saving again replaces them. */
+ save(item:{id:string;name:string;kind:string}, reads?:Record<string,unknown>):Promise<LibraryItem>
+ remove(id:string):Promise<void>
 }
 
 /**

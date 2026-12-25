@@ -89,7 +89,9 @@ async function serve(r){
   }
   if(path===dev+'leads'&&method==='GET'){
     reads.push(path+u.search)
-    return r.fulfill({json:{contract:'topomare.rockdev.leads.v1',nextCursor:null,leads:leads.filter(l=>l.resolution==='OPEN'||l.resolution==='BUSTED'&&u.searchParams.get('busted')==='true')}})
+    const q=u.searchParams
+    return r.fulfill({json:{contract:'topomare.rockdev.leads.v1',nextCursor:null,leads:leads.filter(l=>(l.resolution==='OPEN'||l.resolution==='BUSTED'&&q.get('busted')==='true')&&
+      (!q.get('scope')||l.scope===q.get('scope'))&&(!q.get('target')||l.target===q.get('target')))}})
   }
   const one=path.match(/^\/development\/api\/v1\/rockdev\/leads\/([0-9a-f-]+)(\/searched|\/resolution)?$/)
   if(one&&method==='GET'&&!one[2])return r.fulfill({json:dossier(one[1])})
@@ -128,7 +130,8 @@ async function journey(width,locale){
   const shown=async(count,what='data-search-areas')=>page.waitForFunction(([attribute,n])=>
     document.querySelector('['+attribute+']')?.getAttribute(attribute)===String(n),[what,count])
   const box=name=>page.getByRole('switch',{name,exact:true})
-  const names={areas:label('Search areas','Áreas de procura'),leads:label('Leads','Pistas'),
+  const names={areas:label('Search areas','Áreas de procura'),boulders:label('Boulder leads','Pistas de bloco'),cliffs:label('Cliff leads','Pistas de falésia'),
+    terrain:label('Search terrain','Terreno a explorar'),searched:label('Searched ground','Terreno percorrido'),datasets:label('Dataset coverage','Cobertura de dados'),
     bustedAreas:label('Show busted search areas','Mostrar áreas de procura sem interesse'),bustedLeads:label('Show busted leads','Mostrar pistas sem interesse')}
   const layersButton=page.locator('button.rockdev-map-legend')
   const layers=async()=>{if(!await box(names.areas).isVisible())await layersButton.click();await box(names.areas).waitFor()}
@@ -150,7 +153,7 @@ async function journey(width,locale){
     assert.equal(reads.some(path=>path.includes('/leads')),false,'Leads are read only when their layer is on')
     await layers()
     assert.equal(await box(names.areas).isChecked(),true)
-    for(const off of [names.leads,names.bustedAreas,names.bustedLeads])assert.equal(await box(off).isChecked(),false,off+' starts off')
+    for(const off of [names.boulders,names.cliffs,names.terrain,names.searched,names.datasets,names.bustedAreas,names.bustedLeads])assert.equal(await box(off).isChecked(),false,off+' starts off')
     await shot('layers')
 
     // The two busted switches are independent.
@@ -161,8 +164,13 @@ async function journey(width,locale){
     await box(names.bustedLeads).check()
     await shown(1,'data-leads-shown');await shown(1,'data-leads-busted');await shown(1)
     assert.match(reads.findLast(path=>path.includes('/leads')),/busted=true/)
-    await box(names.leads).check()
-    await shown(3,'data-leads-shown');await shown(1,'data-leads-busted')
+    // Each kind of lead is its own layer: terrain alone, then single boulders with it. Busted ones follow the kinds shown.
+    await box(names.terrain).check()
+    await shown(2,'data-leads-shown');await shown(2,'data-search-terrain');await shown(0,'data-boulder-leads')
+    assert.match(reads.findLast(path=>path.includes('/leads')),/scope=AREA/)
+    await box(names.boulders).check()
+    await shown(3,'data-leads-shown');await shown(1,'data-leads-busted');await shown(1,'data-boulder-leads');await shown(0,'data-cliff-leads')
+    assert.match(reads.findLast(path=>path.includes('/leads')),/target=BOULDER|^(?!.*scope=)/)
     await box(names.bustedLeads).uncheck()
     await shown(2,'data-leads-shown');await shown(0,'data-leads-busted')
     // The busted area alone, with open areas hidden: each switch decides only its own kind.
@@ -278,6 +286,7 @@ async function journey(width,locale){
     assert.equal(await tool.locator('[data-searched]').innerText(),label('Not recorded','Sem registo'))
     for(const kind of ['data','processing'])assert.equal(await tool.locator(`[data-coverage=${kind}]`).innerText(),label('Not measured','Não medido'))
     assert.equal(await tool.locator('[data-confidence]').innerText(),label('Unknown','Desconhecida'),'No confidence is invented')
+    assert.equal(await tool.locator('[data-dossier]').count(),9,'Every part of the dossier is there, also when little is known')
     await action(label('Mark searched ground','Marcar terreno percorrido')).click()
     await action(label('I searched all of it','Percorri tudo')).click()
     await tool.getByText(label('All of it is marked searched','Ficou tudo marcado como percorrido')).waitFor()

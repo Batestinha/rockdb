@@ -17,7 +17,8 @@ import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVi
 import { addContribution, contributionsAccount, useContributions } from './contributions'
 import { Activity } from './Activity'
 import { allowed, isSpecialist, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
-import { isExploreTool, type Access, type Context, type ExploreTool, type Page } from './contract'
+import { isExploreTool, type Access, type Context, type ExploreTool, type Library, type Page } from './contract'
+import { findLibraryItem, removeLibraryItem, saveLibraryItem } from './library'
 import {Sections,Review,ProjectTools} from './Sections'
 import {Surveys} from './Surveys'
 import './shell.css'
@@ -211,7 +212,11 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const navLabel = t('Destinations', 'Destinos')
   const search = t('Search', 'Pesquisar')
   const showBack = page !== 'explore' || params.has('selected') || params.has('search') || history.state?.rockdb > 0
-  const context: Context = { ...route, lang, t, access, navigate, request, back, contribute: addContribution }
+  const owner = access.user.id
+  const library = useMemo<Library>(() => ({
+    find: id => findLibraryItem(owner, id), save: (item, reads) => saveLibraryItem(owner, item, reads), remove: id => removeLibraryItem(owner, id)
+  }), [owner])
+  const context: Context = { ...route, lang, t, access, navigate, request, back, contribute: addContribution, library }
   // Saved work belongs to the signed-in account; it is sent only from a live session.
   useEffect(() => { contributionsAccount(access.user.id, !disconnected) }, [access.user.id, disconnected])
   useEffect(() => () => contributionsAccount(), [])
