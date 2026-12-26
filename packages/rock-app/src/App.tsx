@@ -14,7 +14,7 @@ import { Topos, originalPreview } from './Topos'
 import Community from './Community'
 import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
 import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
-import { addContribution, contributionsAccount, useContributions } from './contributions'
+import { addContribution, contributionsAccount, useContributions, waitingContributions } from './contributions'
 import { Activity } from './Activity'
 import { allowed, canReviewMaps, isSpecialist, legacyFieldwork, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
 import { isExploreTool, type Access, type Context, type ExploreTool, type Library, type Page } from './contract'
@@ -219,7 +219,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const library = useMemo<Library>(() => ({
     find: id => findLibraryItem(owner, id), save: (item, reads) => saveLibraryItem(owner, item, reads), remove: id => removeLibraryItem(owner, id)
   }), [owner])
-  const context: Context = { ...route, lang, t, access, navigate, request, back, contribute: addContribution, library }
+  const context: Context = { ...route, lang, t, access, navigate, request, back, contribute: addContribution, library, waiting: waitingContributions }
   // Saved work belongs to the signed-in account; it is sent only from a live session.
   useEffect(() => { contributionsAccount(access.user.id, !disconnected) }, [access.user.id, disconnected])
   useEffect(() => () => contributionsAccount(), [])

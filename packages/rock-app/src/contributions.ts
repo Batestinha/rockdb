@@ -8,7 +8,7 @@ import {network} from './transport'
 import {CatalogRequestError} from './catalog-request'
 import type {ContributionRequest, ContributionResult} from './contract'
 import {afterInterruption, afterReceipt, afterRequest, assignments, blocker, deliverable, discard, enqueue, nextRetry, prune, rebase, resolve,
-  summary, type Contribution, type NewContribution, type Receipt, type RequestOutcome} from './contribution-queue'
+  summary, type Contribution, type NewContribution, type Receipt, type RequestOutcome, waitingPlaces } from './contribution-queue'
 
 const KEY = 'contributions:v1'
 const BATCHES = '/development/v11/rockdev/offline/batches'
@@ -269,6 +269,12 @@ export function unsentPatch(path: string) {
   const patches = list.filter(item => item.kind === 'REQUEST' && item.state === 'WAITING' && item.request!.method === 'PATCH' && item.request!.path === path)
     .map(item => item.request!.body.patch).filter(patch => patch && typeof patch === 'object')
   return patches.length ? Object.assign({}, ...patches) as Record<string, unknown> : undefined
+}
+
+/** New places this device still holds, for the map, and a way to hear when they change. */
+export const waitingContributions = {
+  list: () => waitingPlaces(list),
+  subscribe(update: () => void) { window.addEventListener(CHANGED, update); return () => window.removeEventListener(CHANGED, update) },
 }
 
 export function useContributions() {

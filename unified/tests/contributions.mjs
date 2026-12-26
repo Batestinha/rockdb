@@ -269,7 +269,19 @@ try{
   await tool.getByText('Saved on this device',{exact:true}).waitFor()
   await context.setOffline(false)
   await saved.getByText('1 saved change needs your attention').waitFor({timeout:60000})
-  await saved.click()
+  // The place exists only on this device, and the map says so where it was put: the boulder's own marker in a ring,
+  // marked as needing attention. It is no record: a tap leads to Activity.
+  await page.goto(origin+'/?page=explore&view=map')
+  await page.locator('canvas.maplibregl-canvas').waitFor({state:'attached'})
+  const waitingPlace=page.locator('.rx-waiting-place')
+  await waitingPlace.waitFor()
+  assert.deepEqual(await waitingPlace.evaluateAll(nodes=>nodes.map(node=>[node.dataset.kind,node.dataset.state,node.dataset.marker,node.getAttribute('aria-label')])),
+    [['BOULDER','ATTENTION','rockdev-marker-BOULDER-DEVELOPMENT_STARTED','Third block · not accepted, see Activity']])
+  assert.match(await waitingPlace.evaluate(node=>node.style.backgroundImage),/^url\("data:image\/png/)
+  await page.locator('.rx-waiting-key[data-state=ATTENTION]').getByText('Red ring · saved on this device, not accepted: see Activity').waitFor()
+  if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'map-waiting-place.png')})
+  await waitingPlace.click()
+  await activity.getByText('Needs your attention',{exact:true}).waitFor()
   await activity.locator('.rock-activity[data-state=REVOKED]').getByRole('button',{name:'Discard'}).click()
   await page.waitForFunction(()=>!document.querySelector('.rock-activity[data-state=REVOKED]'))
   assert.equal(service.places.size,2)

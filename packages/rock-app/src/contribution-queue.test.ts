@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {afterInterruption, afterReceipt, afterRequest, assignments, backoff, blocker, deliverable, discard, enqueue, nextRetry,
-  pendingPatch, prune, rebase, resolve, summary, validate, type Contribution, type NewContribution} from './contribution-queue.ts'
+  pendingPatch, prune, rebase, resolve, summary, validate, waitingPlaces, type Contribution, type NewContribution} from './contribution-queue.ts'
 
 let counter = 0
 const uuid = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`
@@ -180,4 +180,61 @@ test('history is bounded, open work never is, and a person offline sees their ow
   assert.ok(list.includes(waiting)); assert.ok(list.includes(conflict))
   assert.deepEqual(pendingPatch(list, '/development/v1/rockdev/climbing/records/' + rock), {name: 'Renamed'})
   assert.equal(pendingPatch(list, '/development/v1/rockdev/climbing/records/' + other), undefined)
+})
+
+test('new places this device still holds are known with their position, kind and photographs until they are delivered', () => {
+  const local = uuid(), create = uuid(), photo = uuid(), later = uuid()
+  const point = {type: 'Point', coordinates: [-9.1, 38.7]}
+  const discovery: NewContribution = {id: uuid(), kind: 'BATCH', title: 'New · Boulder', target: {id: local, name: 'Hidden block'}, locals: [local],
+    operations: [{operationId: create, kind: 'BOULDER_CREATE', localPlaceId: local, name: 'Hidden block', featureKind: 'BOULDER', location: point},
+      {operationId: photo, kind: 'PHOTO_ADD', dependsOn: [create], boulder: {referenceKind: 'LOCAL_PLACE', localPlaceId: local}}]}
+  const more: NewContribution = {id: uuid(), kind: 'BATCH', title: 'Photograph', target: {id: local}, needs: [local],
+    operations: [{operationId: later, kind: 'PHOTO_ADD', boulder: {referenceKind: 'LOCAL_PLACE', localPlaceId: local}}]}
+  const area = uuid(), cliff = uuid(), cliffId = uuid()
+  const proposal: NewContribution = {id: area, kind: 'REQUEST', title: 'New · Search area', request: {method: 'POST', path: '/development/v4/rockdev/places/point-proposals',
+    body: {mutationId: area, kind: 'SEARCH_AREA', name: 'North slope', location: {type: 'Point', coordinates: [-8, 40]}, radiusMetres: 80}}}
+  const record: NewContribution = {id: cliff, kind: 'REQUEST', title: 'New · Cliff', request: {method: 'POST', path: '/development/v1/rockdev/climbing/records',
+    body: {mutationId: cliff, record: {id: cliffId, kind: 'CLIFF', name: 'Wall', spatial: {point: {type: 'Point', coordinates: [-8.5, 39]}}}}}}
+  // No position, a position that is none, an edit, and a place the service already holds: none of them is a waiting place.
+  const unplaced = uuid(), broken = uuid()
+  const sector: NewContribution = {id: unplaced, kind: 'REQUEST', title: 'New · Sector', request: {method: 'POST', path: '/development/v1/rockdev/climbing/records',
+    body: {mutationId: unplaced, record: {id: uuid(), kind: 'SECTOR', name: 'Upper', spatial: {point: null}}}}}
+  const nowhere: NewContribution = {id: broken, kind: 'REQUEST', title: 'New · Boulder', request: {method: 'POST', path: '/development/v4/rockdev/places/point-proposals',
+    body: {mutationId: broken, kind: 'BOULDER', name: 'X', location: {type: 'Point', coordinates: [200, 95]}}}}
+  let list: Contribution[] = []
+  for (const item of [discovery, more, proposal, record, sector, nowhere, patch()]) list = enqueue(list, item, at)
+  // Two new places saved to the same address stay two contributions: neither replaces the other.
+  assert.equal(list.length, 7)
+  assert.deepEqual(waitingPlaces(list), [
+    {contribution: discovery.id, id: local, kind: 'BOULDER', point: [-9.1, 38.7], state: 'WAITING', name: 'Hidden block', photographs: 2},
+    {contribution: area, id: area, kind: 'SEARCH_AREA', point: [-8, 40], state: 'WAITING', name: 'North slope', photographs: 0},
+    {contribution: cliff, id: cliff, kind: 'CLIFF', point: [-8.5, 39], state: 'WAITING', name: 'Wall', photographs: 0}])
+  // A refused place is still only here; a delivered one is the service's to show.
+  const refused = list.map(item => item.id === area ? {...item, state: 'REJECTED' as const} : item.id === discovery.id ? {...item, state: 'DONE' as const} : item)
+  assert.deepEqual(waitingPlaces(refused).map(place => [place.name, place.state]), [['North slope', 'REJECTED'], ['Wall', 'WAITING']])
+})
+
+test('only edits of one record are merged: what adds something new each time is kept one by one', () => {
+  const post = (path: string, body: Record<string, unknown>): NewContribution => {
+    const id = uuid()
+    return {id, kind: 'REQUEST', title: 'New', request: {method: 'POST', path, body: {...body, mutationId: id}}}
+  }
+  const lead = '/development/v1/rockdev/leads/' + uuid() + '/findings'
+  const first = post(lead, {outcome: 'INCONCLUSIVE', note: 'fog'}), second = post(lead, {outcome: 'NOT_FOUND', note: 'looked again'})
+  const one = post('/development/v4/rockdev/places/point-proposals', {kind: 'BOULDER', name: 'One'})
+  const two = post('/development/v4/rockdev/places/point-proposals', {kind: 'BOULDER', name: 'Two'})
+  let list: Contribution[] = []
+  for (const item of [first, second, one, two]) list = enqueue(list, item, at)
+  assert.deepEqual(list.map(item => [item.id, item.request!.body.note ?? item.request!.body.name]),
+    [[first.id, 'fog'], [second.id, 'looked again'], [one.id, 'One'], [two.id, 'Two']])
+  // A replacement of one thing (PUT) is an edit like a PATCH: the later one stands, against the revision first seen.
+  const put = (expectedRevision: number, ring: number): NewContribution => {
+    const id = uuid()
+    return {id, kind: 'REQUEST', title: 'Draw boundary', target: {id: rock}, request: {method: 'PUT', path: '/development/v1/rockdev/places/' + rock + '/boundary',
+      body: {mutationId: id, expectedRevision, ring}}}
+  }
+  const drawn = put(4, 1), redrawn = put(4, 2)
+  const edits = enqueue(enqueue([], drawn, at), redrawn, at)
+  assert.equal(edits.length, 1)
+  assert.deepEqual([edits[0]!.id, edits[0]!.request!.body.ring, edits[0]!.request!.body.expectedRevision], [redrawn.id, 2, 4])
 })

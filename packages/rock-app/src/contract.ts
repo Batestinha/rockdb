@@ -22,6 +22,20 @@ export interface Context {
  contribute?:(input:ContributionRequest)=>Promise<ContributionResult>
  /** Library on this device. Absent where nothing can be saved (no account). */
  library?:Library
+ /** New places saved on this device and not delivered yet, for the map. Absent where nothing can be saved. */
+ waiting?:{list():WaitingPlace[]; subscribe(changed:()=>void):()=>void}
+}
+/** A place a person created that still waits on this device, or that the service refused: it exists nowhere else. */
+export interface WaitingPlace {
+ /** The contribution that holds it (Activity lists it under this). */
+ contribution:string
+ /** Its local identity when it has one (a discovery made offline), else the contribution's. */
+ id:string
+ name:string
+ kind:string
+ point:[number,number]
+ state:'WAITING'|'CONFLICT'|'REVOKED'|'REJECTED'
+ photographs:number
 }
 /** Something saved in Library on this device. `offline` says answers were kept with it. */
 export interface LibraryItem {id:string; name:string; kind:string; savedAt?:string; offline?:boolean}

@@ -5,6 +5,8 @@
 // photographs and drawings) for RockDev's offline synchronisation. It is stored on the device first, sent when the
 // connection and permissions allow, and never sent twice as a different mutation.
 
+import type {WaitingPlace} from './contract'
+
 export type ContributionState = 'WAITING' | 'DONE' | 'CONFLICT' | 'REVOKED' | 'REJECTED'
 export interface ContributionFile { localPhotoId: string; operationId: string; fileName: string; byteSize: number }
 export interface OperationResult {
@@ -52,6 +54,11 @@ const HISTORY = 40
 const open = (item: Contribution) => item.state !== 'DONE'
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
+/** POST addresses that set one value of one record anew, so that an unsent earlier one is simply superseded. */
+const REPLACING_POST = /\/places\/[^/]+\/position$/
+const replaces = (request: { method: string; path: string }) => request.method === 'PATCH' || request.method === 'PUT' ||
+  (request.method === 'POST' && REPLACING_POST.test(request.path))
+
 /** A contribution must name its mutation and be something the service can deduplicate. */
 export function validate(input: NewContribution): string | null {
   if (!UUID.test(input.id) || !input.title.trim()) return 'A contribution needs an identity and a title'
@@ -85,7 +92,11 @@ export function enqueue(list: readonly Contribution[], input: NewContribution, n
   if (problem) throw Error(problem)
   if (list.some(item => item.id === input.id)) return [...list]
   const item: Contribution = { ...input, createdAt: now, state: 'WAITING', attempted: false, attempts: 0 }
-  if (input.kind === 'REQUEST') {
+  // Two unsent edits of one record become one mutation. Only an edit names its record by its address: a POST adds
+  // something new each time (a place, a finding, a searched patch), so two of them stay two, except the few POSTs
+  // that replace one value of one record (REPLACING_POST). An unknown POST is never merged: at worst the second one
+  // is shown as a conflict, never dropped.
+  if (input.kind === 'REQUEST' && replaces(input.request!)) {
     const earlier = list.findIndex(other => other.kind === 'REQUEST' && other.state === 'WAITING' && !other.attempted &&
       other.request!.method === input.request!.method && other.request!.path === input.request!.path)
     if (earlier >= 0) {
@@ -233,4 +244,39 @@ export function pendingPatch(list: readonly Contribution[], path: string): Recor
   const patches = list.filter(item => item.kind === 'REQUEST' && item.state === 'WAITING' && item.request!.method === 'PATCH' &&
     item.request!.path === path && isObject(item.request!.body.patch)).map(item => item.request!.body.patch as Record<string, unknown>)
   return patches.length ? Object.assign({}, ...patches) : undefined
+}
+
+const lngLat = (value: unknown): [number, number] | undefined => {
+  const point = isObject(value) && value.type === 'Point' && Array.isArray(value.coordinates) ? value.coordinates as unknown[] : undefined
+  const [lng, lat] = point ?? []
+  return typeof lng === 'number' && typeof lat === 'number' && Math.abs(lng) <= 180 && Math.abs(lat) <= 90 ? [lng, lat] : undefined
+}
+/**
+ * New places with a position that this device still holds: a discovery made offline (the batch's create operation),
+ * or a new place whose request lost its connection. What was delivered is no longer here: the map shows the record.
+ */
+export function waitingPlaces(list: readonly Contribution[]): WaitingPlace[] {
+  const places: WaitingPlace[] = []
+  for (const item of list) {
+    if (item.state === 'DONE') continue
+    const add = (id: string, kind: unknown, name: unknown, at: unknown, photographs = 0) => {
+      const point = lngLat(at)
+      if (point && typeof kind === 'string' && kind) places.push({ contribution: item.id, id, kind, point, state: item.state as WaitingPlace['state'],
+        name: typeof name === 'string' ? name : item.target?.name ?? '', photographs })
+    }
+    if (item.kind === 'BATCH') for (const operation of item.operations ?? []) {
+      if (operation.kind !== 'BOULDER_CREATE' || typeof operation.localPlaceId !== 'string') continue
+      const local = operation.localPlaceId
+      // Photographs of the same batch, and of later batches saved for this place while it waits.
+      const photographs = list.filter(other => other.state !== 'DONE').flatMap(other => other.operations ?? []).filter(other =>
+        other.kind === 'PHOTO_ADD' && isObject(other.boulder) && other.boulder.localPlaceId === local).length
+      add(local, operation.featureKind ?? 'BOULDER', operation.name, operation.location, photographs)
+    }
+    else if (item.request?.method === 'POST') {
+      const body = item.request.body, record = isObject(body.record) ? body.record : undefined
+      if (record) add(item.id, record.kind, record.name, isObject(record.spatial) ? record.spatial.point : undefined)
+      else if (item.request.path.endsWith('/places/point-proposals')) add(item.id, body.kind, body.name, body.location)
+    }
+  }
+  return places
 }
