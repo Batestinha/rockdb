@@ -107,8 +107,10 @@ async function serve(r){
   if(path==='/api/v1/explorer/items'&&unlocated&&u.searchParams.get('mode')==='FLAT'&&u.searchParams.get('limit')==='500'){
     const kind=u.searchParams.get('kind'),place=(id,extra)=>({id,kind,name:'Place '+id,parentId:null,lifecycle:'DEVELOPMENT_STARTED',details:{},media:[],...extra})
     const mix={BOULDERING:4,SPORT:8,TRAD:0,UNKNOWN:0}
-    const items=kind==='AREA'?[place('serra',{geometry:{type:'Point',coordinates:[-9,38.02]},...(unlocated==='anchor'?{details:{approximate:true}}:{})})]:
-      kind==='SECTOR'&&unlocated==='anchor'?['s1','s2'].map(id=>place(id,{parentId:'serra'})):
+    const items=kind==='AREA'?[place('serra',{geometry:{type:'Point',coordinates:[-9,38.02]},...(unlocated==='anchor'?{details:{approximate:true}}:{})}),
+        // A second area a few hundred metres away, also placed only roughly by its guide.
+        ...(unlocated==='anchor'?[place('vale',{geometry:{type:'Point',coordinates:[-8.996,38.02]},details:{approximate:true}})]:[])]:
+      kind==='SECTOR'&&unlocated==='anchor'?[...['s1','s2'].map(id=>place(id,{parentId:'serra',details:{disciplineMix:mix}})),place('s3',{parentId:'vale',details:{disciplineMix:mix}})]:
       kind==='SECTOR'&&unlocated==='sectors'?['s1','s2','s3'].map(id=>place(id,{parentId:'serra',details:{disciplineMix:mix}})):
       kind==='CLIFF'&&unlocated==='rocks'?[place('wall',{parentId:'serra',lifecycle:'DEVELOPMENT_ADVANCED',details:{protectionStyle:'SPORT'}})]:
       kind==='BOULDER'&&unlocated==='rocks'?[place('stone',{parentId:'serra'})]:[]
@@ -189,20 +191,35 @@ async function journey(width,locale){
     assert.deepEqual((await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.kind+' '+node.dataset.marker))).sort(),
       ['BOULDER rockdev-marker-BOULDER-DEVELOPMENT_STARTED','CLIFF rockdev-marker-SPORT_ROUTE-DEVELOPMENT_ADVANCED'])
     await shot('unknown-rocks')
-    // Under an area whose own point is only approximate, the places without a position are one count at that point:
-    // text in a pill, not scattered pins and not a marker picture.
+    // Under an area whose own point is only approximate, the places without a position stand together at that point,
+    // never scattered. They are drawn like every marker: counted and ringed by the climbing they hold, and two such
+    // points that would overlap are one marker until the map is close enough.
     unlocated='anchor'
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
     await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(500);await page.keyboard.press('Equal')
-    const tally=page.locator('.rx-unknown-position.rx-count')
-    await tally.waitFor()
-    assert.equal(await pins.count(),1);assert.equal(await tally.textContent(),'2 ?')
-    assert.match(await tally.getAttribute('aria-label'),en?/^Place serra · 2 unlocated places$/:/^Place serra · 2 locais por localizar$/)
-    const pill=await tally.evaluate(node=>{const style=getComputedStyle(node),box=node.getBoundingClientRect()
-      return {image:style.backgroundImage,colour:style.backgroundColor,width:box.width,height:box.height,opacity:style.opacity}})
-    assert.equal(pill.image,'none');assert.notEqual(pill.colour,'rgba(0, 0, 0, 0)');assert.equal(pill.opacity,'1')
-    assert.ok(pill.height<=32&&pill.width>pill.height,JSON.stringify(pill))
+    const merged=page.locator('.rx-unknown-group[data-count="3"]')
+    await merged.waitFor()
+    assert.equal(await pins.count(),1,'Two approximate anchors that would overlap show their places as one counted marker')
+    assert.match(await merged.getAttribute('aria-label'),en?/^3 places · Position unknown$/:/^3 locais · Posição desconhecida$/)
+    assert.match(await merged.getAttribute('data-marker'),/^rx-unknown-group:3:b8s16t0u0$/)
+    assert.equal(await merged.getAttribute('data-anchor'),null)
+    await shot('unknown-anchors-merged')
+    for(let step=0;step<8&&await merged.count();step++){await merged.first().click();await page.waitForTimeout(900)}
+    await page.waitForFunction(()=>document.querySelectorAll('.rx-unknown-position[data-anchor]').length===2)
+    assert.equal(await pins.count(),2);assert.equal(await page.locator('.rx-count').count(),0)
+    const atSerra=page.locator('.rx-unknown-position[data-anchor="serra"]'),atVale=page.locator('.rx-unknown-position[data-anchor="vale"]')
+    // Two sectors of one anchor: a counted marker ringed by what they hold. One sector alone: its own disc.
+    assert.equal(await atSerra.getAttribute('data-kind'),'GROUP');assert.equal(await atSerra.getAttribute('data-count'),'2')
+    assert.match(await atSerra.getAttribute('data-marker'),/^rx-unknown-group:2:b8s16t0u0$/)
+    assert.match(await atSerra.getAttribute('aria-label'),en?/^Place serra · 2 places · Position unknown$/:/^Place serra · 2 locais · Posição desconhecida$/)
+    assert.equal(await atVale.getAttribute('data-kind'),'SECTOR')
+    assert.match(await atVale.getAttribute('data-marker'),/^rockexplorer-container:SECTOR:DEVELOPMENT_STARTED:b\d+s\d+t0u0$/)
+    assert.match(await atVale.getAttribute('aria-label'),en?/^Place s3 · Position unknown$/:/^Place s3 · Posição desconhecida$/)
+    for(const marker of [atSerra,atVale]){
+      const look=await marker.evaluate(node=>{const style=getComputedStyle(node),box=node.getBoundingClientRect();return {image:node.style.backgroundImage,outline:style.outlineStyle,width:box.width,height:box.height}})
+      assert.match(look.image,/^url\("data:image\/png/);assert.equal(look.outline,'dashed');assert.ok(Math.abs(look.width-44)<1&&Math.abs(look.height-44)<1,JSON.stringify(look))
+    }
     await shot('unknown-anchor')
     unlocated=false
 
