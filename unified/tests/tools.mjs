@@ -419,6 +419,10 @@ async function journey(width,locale){
     assert.ok(Math.abs(Math.abs(digits(await measure('height')))-60)<=3)
     assert.ok(Math.abs(digits(await measure('angle'))-26.6)<=1.5)
     assert.equal(await terrain.locator('[data-cursor]').count(),2)
+    // The two points stay: nothing that arrives later (the section being cut again, a late relief tile) takes them away.
+    await page.waitForTimeout(1800)
+    assert.equal(await terrain.locator('[data-cursor]').count(),2,'Marked points were lost while nothing changed the section')
+    assert.ok(Math.abs(digits(await measure('angle'))-26.6)<=1.5)
     await terrain.getByText(label('Vertical accuracy','Exatidão vertical')).waitFor()
     await terrain.getByText(label('Not available','Indisponível')).waitFor()
     await noOverflow();await shot('terrain')
