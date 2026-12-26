@@ -5,7 +5,7 @@ import type {Item} from '../explorer/records'
 import {legendPath,type Note} from '../explorer/legend'
 import {deviceAccount,deviceVault,readValue,writeValue} from './device'
 type SavedPack=BasePack & {place?:string;automatic?:boolean;editing?:boolean;galleryVersion?:number}
-import {closeField,openField,saveField} from './field'
+import {closeField,devicePermit,openField,saveField} from './field'
 export {fieldDrafts,syncFieldDraft,discardFieldDraft} from './field'
 import {activateOffline,checkDevice,currentVault,deletePrefix,deviceNeedsPin,lockVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type SavedPack as BasePack} from './vault'
 import {queueAccount} from './queue'
@@ -19,6 +19,7 @@ type Snapshot={items:Row[];revision:string;maps:unknown}
 let local:Access|undefined
 let user:Access['user']|undefined
 let snapshot:Snapshot|undefined
+let permitTimer:number|undefined
 // Reuse the current gallery's public descriptions when preparing an automatic
 // visit. Never turn partial list rows into complete saved or editable records.
 let legend: {parent:string; notes:Note[]} | undefined
@@ -34,7 +35,7 @@ export function setAccount(next?:Access['user']){
   if(next?.id!==user?.id)legend=undefined
   user=next;deviceAccount(next)
 }
-export function resetOffline(){closeField();lockVault();local=undefined;snapshot=undefined;setAccount()}
+export function resetOffline(){window.clearTimeout(permitTimer);closeField();lockVault();local=undefined;snapshot=undefined;setAccount()}
 export async function listOfflineAccounts(){
   return (await records<Device>('device:')).filter(d=>!d.revoked)
     .map(d=>({id:d.id,userId:d.userId,displayName:d.displayName,pin:deviceNeedsPin(d)}))
@@ -70,10 +71,24 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
   if(!user||user.id!==device.userId||currentVault()!==vault)throw Error('Device locked')
   queueAccount(user.id)
   let development=false
+  // What may be done offline comes from the device's verified permit. Editing a record also needs that record
+  // saved for fieldwork, so the curation permission follows the saved records.
+  const permit=await devicePermit(vault)
+  const contributing=(permit?.permissions??[]).filter(action=>action!=='rockdev.curate'&&action!=='rockdev.view')
   const expire=()=>{
     if(local?.user.id!==device.userId)return
-    local={...local,development:false,actions:[],ingest:null}
+    const actions=local.actions.filter(action=>action!=='rockdev.curate')
+    local={...local,development:actions.length>0,actions,ingest:null}
     window.dispatchEvent(new Event('rockdb:field-expired'))
+  }
+  if(permit&&contributing.length){
+    window.clearTimeout(permitTimer)
+    permitTimer=window.setTimeout(()=>{
+      if(local?.user.id!==device.userId)return
+      const actions=local.actions.filter(action=>action==='rockdev.curate')
+      local={...local,development:actions.length>0,actions,ingest:null}
+      window.dispatchEvent(new Event('rockdb:field-expired'))
+    },Math.min(permit.expiry-Date.now(),2_000_000_000))
   }
   for(const pack of valid){
     // Older packs predate the editing flag.
@@ -82,7 +97,7 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
     if(currentVault()!==vault)throw Error('Device locked')
   }
   if(currentVault()!==vault)throw Error('Device locked')
-  return local={user,development,actions:development?['rockdev.curate']:[],ingest:null}
+  return local={user,development:development||contributing.length>0,actions:[...(development?['rockdev.curate']:[]),...contributing],ingest:null}
 }
 function checkUser(id:string){
   if(!user||user.id!==id)throw Error('Account changed')

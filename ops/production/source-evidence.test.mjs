@@ -10,9 +10,19 @@ const flags = ["ROCKDB_ENABLE_ROCKINGEST_TOPO", "ROCKDB_ENABLE_ACCESS_FEATURE", 
 test("member pages keep workers local and limit external image and upload access to Fieldwork photos", async () => {
   const nginx = await readFile(new URL("../images/nginx.conf", import.meta.url), "utf8");
   const policies = [...nginx.matchAll(/add_header Content-Security-Policy "([^"]+)" always;/g)];
-  assert.equal(policies.length, 3);
-  const documents=policies.filter(([,policy])=>policy.includes("img-src")),workers=policies.filter(([,policy])=>!policy.includes("img-src"));
-  assert.equal(documents.length,2);assert.equal(workers.length,1);
+  assert.equal(policies.length, 4);
+  const handoffs=policies.filter(([,policy])=>policy.startsWith("default-src 'none'"));
+  const documents=policies.filter(([,policy])=>policy.includes("img-src")),workers=policies.filter(([,policy])=>!policy.includes("img-src")&&!handoffs.some(entry=>entry[1]===policy));
+  assert.equal(documents.length,2);assert.equal(workers.length,1);assert.equal(handoffs.length,1);
+  // The Drawpile editor is the only frame, and only the application document may open it or read its manifest.
+  const editor = "https://rockdevdraw.topomare.de";
+  assert.equal(handoffs[0][1], "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors "+editor+" https://rockdb.topomare.de; base-uri 'none'; form-action 'none'");
+  assert.equal(documents.filter(([,policy])=>policy.includes("frame-src "+editor+";")).length,1);
+  assert.equal([...nginx.matchAll(/frame-ancestors 'none'/g)].length,3);
+  // Threaded WASM in the editor needs an isolated application: documents, scripts and workers share the policy.
+  assert.equal([...nginx.matchAll(/add_header Cross-Origin-Embedder-Policy "require-corp" always;/g)].length,6);
+  assert.equal([...nginx.matchAll(/add_header Cross-Origin-Opener-Policy "same-origin" always;/g)].length,3);
+  assert.equal([...nginx.matchAll(/cross-origin-isolated=\(self "https:\/\/rockdevdraw\.topomare\.de"\)/g)].length,3);
   assert.ok(workers[0][1].includes("script-src 'self' 'unsafe-eval'"));
   assert.match(nginx,/location ~ \^\/assets\/navigation-worker-/);
   // Fieldwork uses signed photo URLs for both image display and direct PUTs.
@@ -21,9 +31,12 @@ test("member pages keep workers local and limit external image and upload access
     const directives = new Map(policy.split(";").map(value => value.trim().split(/\s+/)).filter(parts => parts[0]).map(([name, ...sources]) => [name, sources]));
     assert.deepEqual(directives.get("img-src"), ["'self'", "data:", "blob:", photos]);
     assert.deepEqual(directives.get("default-src"), ["'self'"]);
-    assert.deepEqual(directives.get("connect-src"), ["'self'", "blob:", photos]);
+    const application = directives.has("frame-src");
+    assert.deepEqual(directives.get("connect-src"), application ? ["'self'", "blob:", photos, editor] : ["'self'", "blob:", photos]);
+    if (application) assert.deepEqual(directives.get("frame-src"), [editor]);
     for (const [directive, sources] of directives) {
       if (!["img-src", "connect-src"].includes(directive)) assert.ok(!sources.includes(photos));
+      if (!["frame-src", "connect-src"].includes(directive)) assert.ok(!sources.includes(editor));
     }
     assert.deepEqual(directives.get("worker-src"), ["'self'", "blob:"]);
     if(directives.has("media-src")) assert.deepEqual(directives.get("media-src"), ["'self'", "blob:"]);

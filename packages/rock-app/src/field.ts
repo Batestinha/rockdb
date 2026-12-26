@@ -1,20 +1,15 @@
-import {z} from 'zod'
-import {checkRockdevOfflineDevice,enrollRockdevOfflineDevice,readVerifiedRockdevOfflinePermit} from './offline-permit'
+import {checkRockdevOfflineDevice,enrollRockdevOfflineDevice,offlinePermitRenewalDue,readVerifiedRockdevOfflinePermit} from './offline-permit'
 import {checkDevice,currentVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type Vault} from './vault'
 import {network} from './transport'
 import type {Access} from './contract'
-import {CatalogRequestError} from './catalog-request'
 
 const root='/development/v1/rockdev/climbing/records/'
 const permission='rockdev.curate'
 const key='field-drafts:v1'
 const bytes=(value:unknown)=>new TextEncoder().encode(JSON.stringify(value))
 const data=(value:Uint8Array)=>JSON.parse(new TextDecoder().decode(value))
-const change=z.object({expectedRevision:z.number().int().positive(),mutationId:z.string().uuid(),reset:z.array(z.never()).max(0),
-  patch:z.object({name:z.string().max(240).optional(),description:z.string().max(100000).optional(),
-    grade:z.object({system:z.string(),value:z.string()}).strict().nullable().optional()}).strict()}).strict()
 type Entry={id:string;name:string;revision:number;[key:string]:unknown}
-type Draft={original:Entry;update:z.infer<typeof change>}
+type Draft={original:Entry;update:{expectedRevision:number;mutationId:string;reset:never[];patch:{name?:string;description?:string;grade?:{system:string;value:string}|null}}}
 type Field={record:Entry;permit:Awaited<ReturnType<typeof enrollRockdevOfflineDevice>>}
 let live:Access|undefined
 const opened=new Map<string,{record:Entry;expiry:number}>()
@@ -27,8 +22,40 @@ export function closeField(){
   window.clearTimeout(expiryTimer)
   opened.clear();live=undefined;expires=0
 }
+// The device's own permit: what this account may contribute while offline, wherever it is. Record editing still
+// needs the record saved for fieldwork; adding a place or a photograph needs only the permit.
+const permitKey='rockdev-permit:v1'
+const permitFence=(userId:string)=>'permit-revoked:'+userId
+type Permit=Awaited<ReturnType<typeof enrollRockdevOfflineDevice>>
+const granted=(access:Access)=>access.actions.filter(action=>action.startsWith('rockdev.')).sort().join()
+/** Enrol or renew while online: when missing, close to expiry, or no longer matching the account's permissions. */
+export async function renewPermit(v:Vault){
+  const access=live
+  if(!access?.development||access.user.id!==v.device.userId||!navigator.onLine||v!==currentVault())return
+  const saved=await vaultGet(v,permitKey).then(value=>value?data(value) as {permit:Permit;granted:string}:undefined).catch(()=>undefined)
+  if(saved&&saved.granted===granted(access)&&!offlinePermitRenewalDue(saved.permit))return
+  const permit=await enrollRockdevOfflineDevice(v.device.id)
+  await readVerifiedRockdevOfflinePermit(permit,v.device.userId,v.device.id)
+  if(live!==access||v!==currentVault())return
+  await saveRecord('field-enrolled:'+v.device.userId,Date.now())
+  await vaultPut(v,permitKey,bytes({permit,granted:granted(access)}))
+}
+/** The verified offline permissions of this device, or nothing when there is no valid permit. */
+export async function devicePermit(v:Vault){
+  try{
+    const saved=await vaultGet(v,permitKey)
+    if(!saved)return
+    const claims=await readVerifiedRockdevOfflinePermit((data(saved) as {permit:Permit}).permit,v.device.userId,v.device.id)
+    const blocked=await record<number>(permitFence(v.device.userId))
+    if(!claims.permissions.includes('rockdev.view')||blocked&&claims.iat*1000<=blocked)return
+    return {permissions:claims.permissions as string[],expiry:Math.min(claims.exp*1000,v.expiry)}
+  }catch{return}
+}
 export async function liveField(access?:Access){
   live=access
+  // Losing development access altogether ends every permit this device was given before now.
+  if(access&&!access.development&&await record<number>('field-enrolled:'+access.user.id).catch(()=>undefined))
+    await saveRecord(permitFence(access.user.id),Date.now())
   if(access&&!permitted(access)){
     const last=await record<number>('field-enrolled:'+access.user.id)
     if(last && last>(await record<number>(fence(access.user.id))??0))await saveRecord(fence(access.user.id),Date.now())
@@ -49,9 +76,15 @@ async function device(userId:string,pin?:string) {
     throw Error('Access denied')
   let v=currentVault()
   if(!v||v.device.userId!==userId){
-    const device=(await records<Device>('device:')).find(d=>!d.revoked&&d.userId===userId)
-    if(!device)return
-    v=await unlockVault(device,pin)
+    // One opener at a time, the same lock as deviceVault: two unlocks side by side would each hold a different vault,
+    // and whoever came first would find theirs no longer current.
+    v=await navigator.locks.request('rockdb-open:'+userId,async()=>{
+      const existing=currentVault()
+      if(existing?.device.userId===userId)return existing
+      const device=(await records<Device>('device:')).find(d=>!d.revoked&&d.userId===userId)
+      return device?unlockVault(device,pin):null
+    })
+    if(!v)return
   }
   verify(v)
   return v
@@ -113,17 +146,14 @@ export async function fieldRequest(path:string,init:RequestInit){
     const draft=(await readDrafts(v)).find(d=>d.original.id===item.id)
     return draft?{...draft.original,...draft.update.patch}:item
   }
-  if(init.method!=='PATCH'||typeof init.body!=='string')throw Error('Reconnect to make this change')
-  const update=change.parse(JSON.parse(init.body))
-  return exclusive(v,async drafts=>{
-    const draft=drafts.find(d=>d.original.id===item.id)
-    const original=draft?.original??item
-    if(update.expectedRevision!==original.revision)throw new CatalogRequestError('Conflict',409)
-    update.patch={...draft?.update.patch,...update.patch}
-    if(draft)draft.update=update
-    else drafts.push({original,update})
-    return {record:{...original,...update.patch},queued:true}
-  })
+  // New edits are saved in the contribution queue and sent by themselves. Drafts made before that stay here,
+  // with their own explicit upload, until their owner sends or discards them.
+  throw new TypeError('Offline')
+}
+/** Whether a write may be attempted for this path while offline (it will be queued, not sent). */
+export function fieldWritable(path:string){
+  const row=opened.get(path)
+  return !!row&&row.expiry>Date.now()
 }
 export async function fieldDrafts(userId:string,pin?:string){
   const v=await device(userId,pin)

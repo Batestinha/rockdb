@@ -1,5 +1,5 @@
 import {checkDevice,createVault,currentVault,deviceNeedsPin,records,unlockVault,vaultGet,vaultPut,type Device,type Vault} from './vault'
-import {useEffect,useState} from 'react'
+import {useCallback,useEffect,useState} from 'react'
 import type {Access} from './contract'
 
 // The same account/device vault protects both library and field notes.
@@ -60,5 +60,6 @@ export function useDeviceList<T>(owner:string,key:string){
       return true
     }catch{failed(true);return false}
   }
-  return {items,error,update,retry:()=>load(n=>n+1)}
+  const retry=useCallback(()=>load(n=>n+1),[])
+  return {items,error,update,retry}
 }

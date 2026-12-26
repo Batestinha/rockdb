@@ -66,12 +66,13 @@ const server=createServer(async(req,res)=>{
   if(path==='/api/v1/explorer/detail'&&req.url.includes('route-two'))return reply(second)
   if(path==='/development/api/v1/rockdev/climbing/records/route-two')return reply({...second,grade:null,spatial:{point:null}})
   if(path==='/development/api/v1/rockdev/climbing/records/route-one'){
-    if(req.method==='GET')return reply({...item,grade:null,spatial:{point:null}})
+    // Someone else saves the route while this device is away: the record is at revision 3 by the time it reconnects.
+    if(req.method==='GET')return reply({...item,revision:updates.length?3:1,grade:null,spatial:{point:null}})
     let body=''
     for await(const chunk of req)body+=chunk
     updates.push(JSON.parse(body))
-    if(updates.length===1){res.statusCode=409;return reply({error:'conflict'})}
-    return reply({record:{...item,revision:2}})
+    if(updates.at(-1).expectedRevision!==3){res.statusCode=409;return reply({error:'stale_revision',message:'The record is at revision 3'})}
+    return reply({record:{...item,revision:4}})
   }
   if(path==='/api/v1/explorer/offline-manifest')manifests++
   if(path==='/api/v1/explorer/detail'&&req.url.includes('id=child'))return reply(child)
@@ -134,24 +135,55 @@ try{
   await page.goto(origin+'/?page=library&view=list')
   await button('Unsave Silver Fern').waitFor()
   await context.setOffline(false)
-  await page.getByRole('link',{name:'Fieldwork'}).waitFor()
+  await page.locator('[data-account-role=developer]').waitFor()
+  // Fieldwork is retired for everyone: no such destination, online or offline.
+  assert.equal(await page.getByRole('link',{name:'Fieldwork'}).count(),0)
   assert.equal(manifests,0,'A recent visit does not request a full area export')
   console.log('Passed automatic retention and offline library without manual download')
   if(field){
+    // Surveys are retired. A link to them lands in Storage, where earlier surveys are kept, exported and recovered.
     await page.goto(origin+'/?page=surveys')
-    await page.getByLabel('Survey name').fill('Trailhead')
-    await button('Start survey').click()
-    await page.getByLabel('Notes').fill('Stay left')
-    await button('Save observation').click()
-    await page.getByText('Stay left',{exact:true}).waitFor()
+    await page.waitForFunction(()=>new URL(location.href).searchParams.get('page')==='offline')
+    const earlier=page.locator('[data-earlier-surveys]')
+    await earlier.getByText('No surveys on this device.').waitFor()
+    assert.equal(await button('Start survey').count(),0)
+    const uuid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),photo='data:image/png;base64,'+image.toString('base64')
+    const exported={contract:'rockdb.surveys-export.v1',exportedAt:'2026-12-01T10:00:00.000Z',photos:{[uuid(11)]:photo},surveys:[{id:uuid(1),name:'Trailhead',started:1764583200000,finished:1764586800000,
+      points:[{longitude:-8.9,latitude:38.5,accuracy:5,at:1764583200000},{longitude:-8.8995,latitude:38.5004,accuracy:6,at:1764583260000}],
+      observations:[{id:uuid(11),kind:'boulder',note:'Stay left',point:{longitude:-8.8996,latitude:38.5003,accuracy:4,at:1764583250000},photo:true}]}]}
+    const posts=[];page.on('request',request=>{if(request.method()!=='GET')posts.push(request.url())})
+    const chooser=earlier.getByLabel('Survey export file')
+    // Something that is not an export is refused whole.
+    await chooser.setInputFiles({name:'notes.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({surveys:[{name:'x'}]}))})
+    await earlier.getByText('That file is not a survey export.').waitFor()
+    await chooser.setInputFiles({name:'surveys.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(exported))})
+    await earlier.getByText('1 recovered onto this device. 0 were already here and were left as they are.').waitFor()
+    await earlier.getByRole('button',{name:'Trailhead'}).click()
+    await earlier.getByText('Stay left',{exact:true}).waitFor()
+    await earlier.locator('[data-observation] img').waitFor()
+    // It is in the device's encrypted storage: still there after a reload, opened straight from its link.
     await page.reload()
-    await page.getByText('Stay left',{exact:true}).waitFor()
+    await earlier.getByText('Stay left',{exact:true}).waitFor()
     const download=page.waitForEvent('download')
     await button('GeoJSON').click()
     const file=await download
     const data=JSON.parse(await readFile(await file.path(),'utf8'))
-    assert.equal(data.features[0].properties.note,'Stay left')
-    console.log('Passed local survey, reload and GeoJSON export')
+    assert.equal(data.features[1].properties.note,'Stay left')
+    const track=page.waitForEvent('download')
+    await button('Track as GPX').click()
+    assert.match(await readFile(await (await track).path(),'utf8'),/<trkpt lat="38.5" lon="-8.9">/)
+    await button('All surveys').click()
+    const whole=page.waitForEvent('download')
+    await button('Export all with photographs').click()
+    const again=JSON.parse(await readFile(await (await whole).path(),'utf8'))
+    assert.deepEqual(again.surveys,exported.surveys);assert.deepEqual(again.photos,exported.photos)
+    // Recovering the same file twice changes nothing.
+    await chooser.setInputFiles({name:'surveys.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(again))})
+    await earlier.getByText('0 recovered onto this device. 1 were already here and were left as they are.').waitFor()
+    assert.equal(await earlier.getByRole('button',{name:'Trailhead'}).count(),1)
+    // None of it left the device.
+    assert.deepEqual(posts.filter(url=>!/\/platform-api\//.test(url)),[])
+    console.log('Passed earlier surveys: recovery, reload, GeoJSON, GPX, full export, nothing sent')
   }
   for(const id of field?['route-one','route-two']:['route-one']){
     await page.goto(origin+'/?page=offline&view=list&selected='+id)
@@ -165,7 +197,6 @@ try{
   await context.setOffline(true)
   await page.reload()
   await button('Remove').first().waitFor()
-  assert.equal(await page.getByRole('link',{name:'Fieldwork'}).count(),field?1:0)
   assert.equal(await page.locator('[data-account-role]').getAttribute('data-account-role'),field?'developer':'climber')
   const statuses=await page.evaluate(async paths=>Promise.all(paths.map(async path=>{
     const result=await fetch(path)
@@ -179,13 +210,17 @@ try{
   assert.equal(await list.getByText('Empty rock',{exact:true}).count(),Number(field))
   console.log('Passed offline boulder visibility with field access',field)
   if(field){
-    await page.goto(origin+'/?page=work')
-    await page.getByText('Granite Corner',{exact:true}).waitFor()
-    await page.getByText('Silver Fern',{exact:true}).click()
-    await button('Edit').click()
+    // Offline corrections start where the record is: its place in Explore, then Edit.
+    await page.goto(origin+'/?view=list')
+    await page.locator('.rx-results').getByText('Silver Fern',{exact:true}).first().click()
+    await button('Edit').first().click()
     await page.getByRole('textbox',{name:'Name',exact:true}).fill('Fern East')
     await button('Save').click()
-    await page.getByText('Saved on this device. Sync from Storage when connected.').waitFor()
+    await page.getByText('Saved on this device. It will be sent when you are back online.').first().waitFor()
+    await page.locator('.rock-saved').getByText('1 change saved on this device, waiting to be sent').waitFor()
+    // The person sees their own unsent edit while still offline.
+    await page.reload()
+    assert.equal(await page.getByRole('textbox',{name:'Name',exact:true}).inputValue(),'Fern East')
     await page.goto(origin+'/?page=offline&view=list&development=1&selected=route-one')
   }
   await page.goto(origin+'/?page=log&selected=route-one')
@@ -195,26 +230,33 @@ try{
   assert.equal(saves,0)
   await page.goto(origin+'/?page=offline&view=list&selected=route-one')
   await button('Remove').first().waitFor()
-  if(field){
-    await button('Sync').waitFor()
-    assert.equal(await button('Sync').isEnabled(),false)
-  }
+  // New edits are sent by themselves: Storage no longer asks for each one, and shows nothing when no earlier drafts exist.
+  if(field)assert.equal(await page.getByText('Earlier corrections').count(),0)
   await context.setOffline(false)
-  await page.getByRole('link',{name:'Fieldwork'}).waitFor()
   await page.waitForFunction(id=>!JSON.parse(localStorage.getItem('rockdb-logbook-queue-v1:'+id)||'[]').length,user.id)
   assert.equal(saves,1)
   if(field){
-    assert.equal(updates.length,0)
+    // Sent without being asked, and refused: the route changed meanwhile. Nothing is overwritten, nothing is retried.
+    const saved=page.locator('.rock-saved')
+    await saved.getByText('1 saved change needs your attention').waitFor({timeout:60000})
+    assert.equal(updates.length,1)
+    assert.equal(updates[0].expectedRevision,1)
+    await saved.click()
+    const conflict=page.locator('.rock-activity[data-state=CONFLICT]')
+    await conflict.getByText('This record changed after you saw it. Your change was not applied, and nothing was overwritten.').waitFor()
+    await conflict.getByText(/The record is at revision 3/).waitFor()
+    await page.waitForTimeout(6000)
+    assert.equal(updates.length,1,'A conflict waits for its owner')
+    // The owner applies the same change to the record as it is now: a new mutation against the current revision.
     page.on('dialog',dialog=>dialog.accept())
-    await button('Sync').click()
-    await page.getByText(/Revision conflict/).waitFor()
-    await button('Sync').click()
-    await page.getByText('No pending corrections').waitFor()
+    await conflict.getByRole('button',{name:'Apply my change to the current version'}).click()
+    await page.waitForFunction(()=>document.querySelector('.rock-activity[data-state=DONE]')&&!document.querySelector('.rock-activity:not([data-state=DONE])'))
     assert.equal(updates.length,2)
-    assert.deepEqual(updates[0],updates[1])
-    assert.equal(updates[1].expectedRevision,1)
+    assert.notEqual(updates[1].mutationId,updates[0].mutationId)
+    assert.equal(updates[1].expectedRevision,3)
+    assert.deepEqual(updates[1].patch,updates[0].patch)
     assert.equal(updates[1].patch.name,'Fern East')
-    console.log('Passed field enrollment, encrypted edit, conflict retention and manual replay')
+    console.log('Passed field enrollment, encrypted edit, automatic sending, conflict without overwrite and deliberate reapply')
   }
   if(!field){
     await page.goto(origin+'/?view=list&selected=stone')

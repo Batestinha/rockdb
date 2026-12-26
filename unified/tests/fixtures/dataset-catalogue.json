@@ -1,0 +1,4698 @@
+{
+ "recorded": "services/geography-api/test/dataset-catalogue-capture.integration.test.ts",
+ "fileName": "Geologia-del-valle.geojson",
+ "catalogue": {
+  "schemaVersion": 1,
+  "contract": "topomare.geography.dataset-catalogue.v1",
+  "detectors": [
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "lidar-objects",
+    "version": "1",
+    "title": "LiDAR object detection",
+    "requires": [
+     [
+      "POINT_CLOUD",
+      "GROUND_CLASSIFICATION"
+     ]
+    ],
+    "maximumResolutionMetres": 1,
+    "extent": "CELL",
+    "outputs": [
+     "BOULDER_CANDIDATES"
+    ],
+    "resources": {
+     "typicalCellSeconds": 45,
+     "memoryMegabytes": 2048,
+     "scratchMegabytesPerCell": 64
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "elevation-escarpments",
+    "version": "1",
+    "title": "Elevation analysis",
+    "requires": [
+     [
+      "ELEVATION"
+     ],
+     [
+      "POINT_CLOUD",
+      "GROUND_CLASSIFICATION"
+     ]
+    ],
+    "maximumResolutionMetres": 10,
+    "extent": "CELL",
+    "outputs": [
+     "CLIFF_CANDIDATES"
+    ],
+    "resources": {
+     "typicalCellSeconds": 6,
+     "memoryMegabytes": 512,
+     "scratchMegabytesPerCell": 8
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "terrain-morphology",
+    "version": "1",
+    "title": "Terrain morphology",
+    "requires": [
+     [
+      "ELEVATION"
+     ],
+     [
+      "POINT_CLOUD",
+      "GROUND_CLASSIFICATION"
+     ]
+    ],
+    "maximumResolutionMetres": 2,
+    "extent": "CELL",
+    "outputs": [
+     "ROCKFALL_AREAS",
+     "BOULDER_CANDIDATES"
+    ],
+    "resources": {
+     "typicalCellSeconds": 12,
+     "memoryMegabytes": 1024,
+     "scratchMegabytesPerCell": 16
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "exposed-rock",
+    "version": "1",
+    "title": "Exposed-rock analysis",
+    "requires": [
+     [
+      "ELEVATION"
+     ],
+     [
+      "POINT_CLOUD"
+     ]
+    ],
+    "maximumResolutionMetres": 5,
+    "extent": "CELL",
+    "outputs": [
+     "SEARCH_AREAS"
+    ],
+    "resources": {
+     "typicalCellSeconds": 8,
+     "memoryMegabytes": 512,
+     "scratchMegabytesPerCell": 8
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "geology-interpretation",
+    "version": "1",
+    "title": "Geology interpretation",
+    "requires": [
+     [
+      "GEOLOGY_UNITS"
+     ]
+    ],
+    "maximumResolutionMetres": null,
+    "extent": "EDITION",
+    "outputs": [
+     "CONTEXT_ASSESSMENT"
+    ],
+    "resources": {
+     "typicalCellSeconds": 1,
+     "memoryMegabytes": 256,
+     "scratchMegabytesPerCell": 0
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "feature-import",
+    "version": "1",
+    "title": "Geographic feature import",
+    "requires": [
+     [
+      "POINT_FEATURES"
+     ],
+     [
+      "LINE_FEATURES"
+     ],
+     [
+      "AREA_FEATURES"
+     ],
+     [
+      "LEAD_IMPORT"
+     ]
+    ],
+    "maximumResolutionMetres": null,
+    "extent": "EDITION",
+    "outputs": [
+     "IMPORTED_EVIDENCE"
+    ],
+    "resources": {
+     "typicalCellSeconds": 1,
+     "memoryMegabytes": 256,
+     "scratchMegabytesPerCell": 0
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "manual-reports",
+    "version": "1",
+    "title": "Manual reporting",
+    "requires": [],
+    "maximumResolutionMetres": null,
+    "extent": "NONE",
+    "outputs": [
+     "HUMAN_EVIDENCE"
+    ],
+    "resources": {
+     "typicalCellSeconds": 1,
+     "memoryMegabytes": 64,
+     "scratchMegabytesPerCell": 0
+    },
+    "model": null
+   }
+  ],
+  "mounts": [
+   "fixtures"
+  ],
+  "limits": {
+   "uploadBytes": 67108864,
+   "features": 50000
+  },
+  "regions": [
+   {
+    "id": "fixture-spain",
+    "revision": "fixture-spain-2026-12",
+    "state": "ACTIVE",
+    "title": "Spain fixture",
+    "countryCodes": [
+     "ES"
+    ],
+    "coverage": {
+     "type": "MultiPolygon",
+     "coordinates": [
+      [
+       [
+        [
+         -4,
+         39
+        ],
+        [
+         -3,
+         39
+        ],
+        [
+         -3,
+         40
+        ],
+        [
+         -4,
+         40
+        ],
+        [
+         -4,
+         39
+        ]
+       ]
+      ]
+     ]
+    },
+    "bounds": [
+     -4,
+     39,
+     -3,
+     40
+    ],
+    "grid": {
+     "crs": "EPSG:25830",
+     "cellSizeMetres": 500,
+     "originX": 0,
+     "originY": 0,
+     "overlapMetres": 25
+    },
+    "coordinateSystems": [],
+    "vertical": {
+     "datum": "Fixture mean sea level",
+     "unit": "metre"
+    },
+    "detectors": [
+     {
+      "key": "lidar-objects",
+      "enabled": true
+     },
+     {
+      "key": "elevation-escarpments",
+      "enabled": true
+     },
+     {
+      "key": "terrain-morphology",
+      "enabled": true
+     },
+     {
+      "key": "exposed-rock",
+      "enabled": true
+     },
+     {
+      "key": "geology-interpretation",
+      "enabled": true
+     },
+     {
+      "key": "feature-import",
+      "enabled": true
+     },
+     {
+      "key": "manual-reports",
+      "enabled": true
+     }
+    ],
+    "providers": [],
+    "attribution": [
+     {
+      "title": "RockSuite Spain fixture",
+      "licence": "Fixture data, generated for qualification",
+      "url": null
+     }
+    ],
+    "datasets": 5,
+    "editions": 5,
+    "activatedAt": "2026-12-25T15:06:22.709Z"
+   }
+  ]
+ },
+ "datasetsBefore": {
+  "regionId": "fixture-spain",
+  "datasets": [
+   {
+    "id": "d6c85a8a-a469-4b6a-8634-9c5336d11848",
+    "key": "spain-elevation",
+    "kind": "ELEVATION",
+    "title": "Fixture elevation model",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "elevation-escarpments"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.753Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "a611b8ee-3ca7-4379-a899-a76a9ab8fd6c",
+     "sequence": 1,
+     "format": "GEOTIFF",
+     "crs": "EPSG:25830",
+     "vertical": {
+      "unit": "metre",
+      "datum": "Fixture mean sea level",
+      "system": null
+     },
+     "resolutionMetres": 2,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "ELEVATION"
+     ],
+     "features": null,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 160395,
+     "source": "mount:fixtures/fixture-spain/elevation.tif",
+     "createdAt": "2026-12-25T15:06:22.751Z"
+    }
+   },
+   {
+    "id": "bd40c11b-f0e1-4c23-8f9f-173b3bf7e772",
+    "key": "spain-features",
+    "kind": "FEATURES",
+    "title": "Fixture mapped rock",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "feature-import"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.785Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "3a4fc6da-e50a-406d-a557-e6254281f3b0",
+     "sequence": 1,
+     "format": "KML",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "POINT_FEATURES",
+      "LINE_FEATURES",
+      "AREA_FEATURES"
+     ],
+     "features": 3,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 701,
+     "source": "mount:fixtures/fixture-spain/features.kml",
+     "createdAt": "2026-12-25T15:06:22.783Z"
+    }
+   },
+   {
+    "id": "7c7177e5-7d3c-4fbd-af18-5d2dfb510ae6",
+    "key": "spain-geology",
+    "kind": "GEOLOGY",
+    "title": "Fixture geology",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "geology-interpretation"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.769Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "7ce31d24-3f37-4c5d-a75e-071b37a2cc6c",
+     "sequence": 1,
+     "format": "GEOJSON",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "GEOLOGY_UNITS",
+      "AREA_FEATURES"
+     ],
+     "features": 3,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 978,
+     "source": "mount:fixtures/fixture-spain/geology.geojson",
+     "createdAt": "2026-12-25T15:06:22.767Z"
+    }
+   },
+   {
+    "id": "b07cfbb2-766c-4bc7-a6a3-f5339a938708",
+    "key": "spain-leads",
+    "kind": "LEADS",
+    "title": "Fixture reported leads",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "feature-import"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.801Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "404cca10-7247-4b66-b720-c9626d900a7e",
+     "sequence": 1,
+     "format": "CSV",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "LEAD_IMPORT",
+      "POINT_FEATURES"
+     ],
+     "features": 2,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 162,
+     "source": "mount:fixtures/fixture-spain/leads.csv",
+     "createdAt": "2026-12-25T15:06:22.799Z"
+    }
+   },
+   {
+    "id": "3af1be62-26ca-40c1-9972-f1db790dad1a",
+    "key": "spain-points",
+    "kind": "POINT_CLOUD",
+    "title": "Fixture LiDAR tile",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "lidar-objects",
+     "terrain-morphology"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.739Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "0a4d6f9b-312b-4e8f-8667-4e50d50d7b53",
+     "sequence": 1,
+     "format": "LAS",
+     "crs": "EPSG:25830",
+     "vertical": {
+      "unit": "metre",
+      "datum": "Fixture mean sea level",
+      "system": null
+     },
+     "resolutionMetres": 0.5,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "POINT_CLOUD",
+      "GROUND_CLASSIFICATION"
+     ],
+     "features": null,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 432461,
+     "source": "mount:fixtures/fixture-spain/tile.las",
+     "createdAt": "2026-12-25T15:06:22.735Z"
+    }
+   }
+  ]
+ },
+ "registrations": {
+  "registrations": [
+   {
+    "id": "32816660-6771-440e-bd0d-03aafb23f953",
+    "kind": "ELEVATION",
+    "format": "ASCII_GRID",
+    "title": "Relieve",
+    "revision": 2,
+    "updatedAt": "2026-12-25T15:06:22.830Z"
+   }
+  ]
+ },
+ "wizard": [
+  {
+   "request": {
+    "operation": "registration.start",
+    "registration": {
+     "requestId": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+     "regionId": "fixture-spain",
+     "kind": "GEOLOGY",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+     }
+    }
+   },
+   "response": {
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "regionId": "fixture-spain",
+    "state": "INSPECTED",
+    "kind": "GEOLOGY",
+    "format": "GEOJSON",
+    "access": {
+     "type": "UPLOAD",
+     "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+    },
+    "inspection": {
+     "crs": {
+      "origin": "FORMAT_STANDARD",
+      "declared": "EPSG:4326",
+      "resolved": true,
+      "description": null
+     },
+     "files": [
+      {
+       "name": "Geologia-del-valle.geojson",
+       "byteSize": 978
+      }
+     ],
+     "extent": {
+      "native": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ],
+      "geographic": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ]
+     },
+     "format": "GEOJSON",
+     "byteSize": 978,
+     "contract": "topomare.geography.dataset-catalogue.v1",
+     "metadata": {},
+     "vertical": null,
+     "warnings": [
+      {
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      }
+     ],
+     "structure": {
+      "tiles": null,
+      "layers": [
+       {
+        "name": "geology",
+        "fields": [
+         {
+          "name": "unit_id",
+          "type": "TEXT",
+          "samples": [
+           "G1",
+           "G2",
+           "G3"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "unit",
+          "type": "TEXT",
+          "samples": [
+           "Granito de la sierra",
+           "Arcillas del valle",
+           "Cuarcitas"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "lithology",
+          "type": "TEXT",
+          "samples": [
+           "granite",
+           "clay",
+           "quartzite"
+          ],
+          "distinct": 3
+         }
+        ],
+        "features": 3,
+        "geometry": [
+         "AREA"
+        ]
+       }
+      ],
+      "points": null,
+      "raster": null
+     },
+     "schemaVersion": 1
+    },
+    "declaration": null,
+    "editionId": null,
+    "revision": 1,
+    "updatedAt": "2026-12-25T15:06:22.845Z",
+    "suggestion": {
+     "key": "geologia-del-valle",
+     "title": "Geologia del valle",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "raster": {
+       "noData": null
+      }
+     }
+    },
+    "validation": null
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.declare",
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "expectedRevision": 1,
+    "declaration": {
+     "key": "geologia-del-valle",
+     "title": "Geología del valle",
+     "crs": "EPSG:4326",
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "resolutionMetres": null,
+     "acquired": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null
+      },
+      "rules": []
+     },
+     "rights": {
+      "licence": "CC BY 4.0",
+      "attribution": "Instituto Geológico (fixture)",
+      "sourceUrl": null,
+      "processingAllowed": false,
+      "offlineAllowed": false,
+      "redistributionAllowed": false
+     },
+     "detectors": []
+    }
+   },
+   "response": {
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "regionId": "fixture-spain",
+    "state": "INSPECTED",
+    "kind": "GEOLOGY",
+    "format": "GEOJSON",
+    "access": {
+     "type": "UPLOAD",
+     "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+    },
+    "inspection": {
+     "crs": {
+      "origin": "FORMAT_STANDARD",
+      "declared": "EPSG:4326",
+      "resolved": true,
+      "description": null
+     },
+     "files": [
+      {
+       "name": "Geologia-del-valle.geojson",
+       "byteSize": 978
+      }
+     ],
+     "extent": {
+      "native": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ],
+      "geographic": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ]
+     },
+     "format": "GEOJSON",
+     "byteSize": 978,
+     "contract": "topomare.geography.dataset-catalogue.v1",
+     "metadata": {},
+     "vertical": null,
+     "warnings": [
+      {
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      }
+     ],
+     "structure": {
+      "tiles": null,
+      "layers": [
+       {
+        "name": "geology",
+        "fields": [
+         {
+          "name": "unit_id",
+          "type": "TEXT",
+          "samples": [
+           "G1",
+           "G2",
+           "G3"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "unit",
+          "type": "TEXT",
+          "samples": [
+           "Granito de la sierra",
+           "Arcillas del valle",
+           "Cuarcitas"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "lithology",
+          "type": "TEXT",
+          "samples": [
+           "granite",
+           "clay",
+           "quartzite"
+          ],
+          "distinct": 3
+         }
+        ],
+        "features": 3,
+        "geometry": [
+         "AREA"
+        ]
+       }
+      ],
+      "points": null,
+      "raster": null
+     },
+     "schemaVersion": 1
+    },
+    "declaration": {
+     "crs": "EPSG:4326",
+     "key": "geologia-del-valle",
+     "kind": "GEOLOGY",
+     "title": "Geología del valle",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+     },
+     "extent": null,
+     "format": "GEOJSON",
+     "rights": {
+      "licence": "CC BY 4.0",
+      "sourceUrl": null,
+      "attribution": "Instituto Geológico (fixture)",
+      "offlineAllowed": false,
+      "processingAllowed": false,
+      "redistributionAllowed": false
+     },
+     "mapping": {
+      "layer": null,
+      "rules": [],
+      "fields": {
+       "id": null,
+       "name": null,
+       "latitude": null,
+       "elevation": null,
+       "longitude": null,
+       "observedAt": null
+      },
+      "points": {
+       "ground": [
+        2
+       ],
+       "ignore": [
+        7,
+        18
+       ]
+      },
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "noData": null,
+       "offset": 0
+      },
+      "defaultClass": "CONTEXT"
+     },
+     "acquired": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "detectors": [],
+     "resolutionMetres": null
+    },
+    "editionId": null,
+    "revision": 2,
+    "updatedAt": "2026-12-25T15:06:22.850Z",
+    "suggestion": {
+     "key": "geologia-del-valle",
+     "title": "Geologia del valle",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "raster": {
+       "noData": null
+      }
+     }
+    },
+    "validation": {
+     "issues": [
+      {
+       "severity": "WARNING",
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      },
+      {
+       "severity": "WARNING",
+       "code": "PROCESSING_NOT_LICENSED",
+       "detail": "The stated rights do not allow processing. The dataset is listed for reference only."
+      }
+     ],
+     "capabilities": [
+      "GEOLOGY_UNITS",
+      "AREA_FEATURES"
+     ],
+     "processing": {
+      "eligible": false,
+      "reasons": [
+       "PROCESSING_NOT_LICENSED"
+      ]
+     },
+     "detectors": [
+      {
+       "key": "lidar-objects",
+       "title": "LiDAR object detection",
+       "outputs": [
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 1,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "elevation-escarpments",
+       "title": "Elevation analysis",
+       "outputs": [
+        "CLIFF_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 10,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "terrain-morphology",
+       "title": "Terrain morphology",
+       "outputs": [
+        "ROCKFALL_AREAS",
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 2,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "exposed-rock",
+       "title": "Exposed-rock analysis",
+       "outputs": [
+        "SEARCH_AREAS"
+       ],
+       "maximumResolutionMetres": 5,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "geology-interpretation",
+       "title": "Geology interpretation",
+       "outputs": [
+        "CONTEXT_ASSESSMENT"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "feature-import",
+       "title": "Geographic feature import",
+       "outputs": [
+        "IMPORTED_EVIDENCE"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      }
+     ],
+     "canActivate": true
+    }
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.declare",
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "expectedRevision": 2,
+    "declaration": {
+     "key": "geologia-del-valle",
+     "title": "Geología del valle",
+     "crs": "EPSG:4326",
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "resolutionMetres": null,
+     "acquired": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null
+      },
+      "rules": [
+       {
+        "field": "lithology",
+        "equals": [
+         "granite",
+         "quartzite"
+        ],
+        "class": "GEOLOGY_UNIT",
+        "suitability": "FAVOURABLE"
+       }
+      ]
+     },
+     "rights": {
+      "licence": "CC BY 4.0",
+      "attribution": "Instituto Geológico (fixture)",
+      "sourceUrl": null,
+      "processingAllowed": false,
+      "offlineAllowed": false,
+      "redistributionAllowed": false
+     },
+     "detectors": []
+    }
+   },
+   "response": {
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "regionId": "fixture-spain",
+    "state": "INSPECTED",
+    "kind": "GEOLOGY",
+    "format": "GEOJSON",
+    "access": {
+     "type": "UPLOAD",
+     "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+    },
+    "inspection": {
+     "crs": {
+      "origin": "FORMAT_STANDARD",
+      "declared": "EPSG:4326",
+      "resolved": true,
+      "description": null
+     },
+     "files": [
+      {
+       "name": "Geologia-del-valle.geojson",
+       "byteSize": 978
+      }
+     ],
+     "extent": {
+      "native": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ],
+      "geographic": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ]
+     },
+     "format": "GEOJSON",
+     "byteSize": 978,
+     "contract": "topomare.geography.dataset-catalogue.v1",
+     "metadata": {},
+     "vertical": null,
+     "warnings": [
+      {
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      }
+     ],
+     "structure": {
+      "tiles": null,
+      "layers": [
+       {
+        "name": "geology",
+        "fields": [
+         {
+          "name": "unit_id",
+          "type": "TEXT",
+          "samples": [
+           "G1",
+           "G2",
+           "G3"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "unit",
+          "type": "TEXT",
+          "samples": [
+           "Granito de la sierra",
+           "Arcillas del valle",
+           "Cuarcitas"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "lithology",
+          "type": "TEXT",
+          "samples": [
+           "granite",
+           "clay",
+           "quartzite"
+          ],
+          "distinct": 3
+         }
+        ],
+        "features": 3,
+        "geometry": [
+         "AREA"
+        ]
+       }
+      ],
+      "points": null,
+      "raster": null
+     },
+     "schemaVersion": 1
+    },
+    "declaration": {
+     "crs": "EPSG:4326",
+     "key": "geologia-del-valle",
+     "kind": "GEOLOGY",
+     "title": "Geología del valle",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+     },
+     "extent": null,
+     "format": "GEOJSON",
+     "rights": {
+      "licence": "CC BY 4.0",
+      "sourceUrl": null,
+      "attribution": "Instituto Geológico (fixture)",
+      "offlineAllowed": false,
+      "processingAllowed": false,
+      "redistributionAllowed": false
+     },
+     "mapping": {
+      "layer": null,
+      "rules": [
+       {
+        "class": "GEOLOGY_UNIT",
+        "field": "lithology",
+        "equals": [
+         "granite",
+         "quartzite"
+        ],
+        "suitability": "FAVOURABLE"
+       }
+      ],
+      "fields": {
+       "id": null,
+       "name": null,
+       "latitude": null,
+       "elevation": null,
+       "longitude": null,
+       "observedAt": null
+      },
+      "points": {
+       "ground": [
+        2
+       ],
+       "ignore": [
+        7,
+        18
+       ]
+      },
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "noData": null,
+       "offset": 0
+      },
+      "defaultClass": "CONTEXT"
+     },
+     "acquired": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "detectors": [],
+     "resolutionMetres": null
+    },
+    "editionId": null,
+    "revision": 3,
+    "updatedAt": "2026-12-25T15:06:22.856Z",
+    "suggestion": {
+     "key": "geologia-del-valle",
+     "title": "Geologia del valle",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "raster": {
+       "noData": null
+      }
+     }
+    },
+    "validation": {
+     "issues": [
+      {
+       "severity": "WARNING",
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      },
+      {
+       "severity": "WARNING",
+       "code": "PROCESSING_NOT_LICENSED",
+       "detail": "The stated rights do not allow processing. The dataset is listed for reference only."
+      }
+     ],
+     "capabilities": [
+      "GEOLOGY_UNITS",
+      "AREA_FEATURES"
+     ],
+     "processing": {
+      "eligible": false,
+      "reasons": [
+       "PROCESSING_NOT_LICENSED"
+      ]
+     },
+     "detectors": [
+      {
+       "key": "lidar-objects",
+       "title": "LiDAR object detection",
+       "outputs": [
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 1,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "elevation-escarpments",
+       "title": "Elevation analysis",
+       "outputs": [
+        "CLIFF_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 10,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "terrain-morphology",
+       "title": "Terrain morphology",
+       "outputs": [
+        "ROCKFALL_AREAS",
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 2,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "exposed-rock",
+       "title": "Exposed-rock analysis",
+       "outputs": [
+        "SEARCH_AREAS"
+       ],
+       "maximumResolutionMetres": 5,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "geology-interpretation",
+       "title": "Geology interpretation",
+       "outputs": [
+        "CONTEXT_ASSESSMENT"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "feature-import",
+       "title": "Geographic feature import",
+       "outputs": [
+        "IMPORTED_EVIDENCE"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      }
+     ],
+     "canActivate": true
+    }
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.preview",
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+   },
+   "response": {
+    "regionId": "fixture-spain",
+    "extent": [
+     -3.5000303,
+     39.5000016,
+     -3.4930263,
+     39.5036256
+    ],
+    "footprints": [],
+    "features": [
+     {
+      "sourceKey": "sha256:2a3c1da80d3ca5ce6a931f6150ec6ce8ff33f2e8",
+      "class": "GEOLOGY_UNIT",
+      "suitability": "FAVOURABLE",
+      "name": null,
+      "properties": {
+       "unit_id": "G1",
+       "unit": "Granito de la sierra",
+       "lithology": "granite"
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -3.5000045,
+          39.5000016
+         ],
+         [
+          -3.4953524,
+          39.5000215
+         ],
+         [
+          -3.4953665,
+          39.5020037
+         ],
+         [
+          -3.5000187,
+          39.5019838
+         ],
+         [
+          -3.5000045,
+          39.5000016
+         ]
+        ]
+       ]
+      }
+     },
+     {
+      "sourceKey": "sha256:e2aebdff54b357d5fe0e13868e7cf92054ddf478",
+      "class": "CONTEXT",
+      "suitability": null,
+      "name": null,
+      "properties": {
+       "unit_id": "G2",
+       "unit": "Arcillas del valle",
+       "lithology": "clay"
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -3.5000187,
+          39.5019838
+         ],
+         [
+          -3.4953665,
+          39.5020037
+         ],
+         [
+          -3.495378,
+          39.5036256
+         ],
+         [
+          -3.5000303,
+          39.5036057
+         ],
+         [
+          -3.5000187,
+          39.5019838
+         ]
+        ]
+       ]
+      }
+     },
+     {
+      "sourceKey": "sha256:eef317b4cdc6d53f454ce4f46c07dd2f75dbecce",
+      "class": "GEOLOGY_UNIT",
+      "suitability": "FAVOURABLE",
+      "name": null,
+      "properties": {
+       "unit_id": "G3",
+       "unit": "Cuarcitas",
+       "lithology": "quartzite"
+      },
+      "geometry": {
+       "type": "MultiPolygon",
+       "coordinates": [
+        [
+         [
+          [
+           -3.4953524,
+           39.5000215
+          ],
+          [
+           -3.4939568,
+           39.5000274
+          ],
+          [
+           -3.4939644,
+           39.5011087
+          ],
+          [
+           -3.4953601,
+           39.5011027
+          ],
+          [
+           -3.4953524,
+           39.5000215
+          ]
+         ]
+        ],
+        [
+         [
+          [
+           -3.4937242,
+           39.5000284
+          ],
+          [
+           -3.4930263,
+           39.5000314
+          ],
+          [
+           -3.4930302,
+           39.500572
+          ],
+          [
+           -3.493728,
+           39.500569
+          ],
+          [
+           -3.4937242,
+           39.5000284
+          ]
+         ]
+        ]
+       ]
+      }
+     }
+    ],
+    "summary": {
+     "read": 3,
+     "kept": 3,
+     "unusable": 0,
+     "outside": 0,
+     "duplicates": 0,
+     "classes": {
+      "GEOLOGY_UNIT": 2,
+      "CONTEXT": 1
+     },
+     "bounds": [
+      -3.5000303,
+      39.5000016,
+      -3.4930263,
+      39.5036256
+     ],
+     "sampled": false
+    }
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.declare",
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "expectedRevision": 3,
+    "declaration": {
+     "key": "geologia-del-valle",
+     "title": "Geología del valle",
+     "crs": "EPSG:4326",
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "resolutionMetres": null,
+     "acquired": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null
+      },
+      "rules": [
+       {
+        "field": "lithology",
+        "equals": [
+         "granite",
+         "quartzite"
+        ],
+        "class": "GEOLOGY_UNIT",
+        "suitability": "FAVOURABLE"
+       }
+      ]
+     },
+     "rights": {
+      "licence": "CC BY 4.0",
+      "attribution": "Instituto Geológico (fixture)",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": false,
+      "redistributionAllowed": false
+     },
+     "detectors": []
+    }
+   },
+   "response": {
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "regionId": "fixture-spain",
+    "state": "INSPECTED",
+    "kind": "GEOLOGY",
+    "format": "GEOJSON",
+    "access": {
+     "type": "UPLOAD",
+     "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+    },
+    "inspection": {
+     "crs": {
+      "origin": "FORMAT_STANDARD",
+      "declared": "EPSG:4326",
+      "resolved": true,
+      "description": null
+     },
+     "files": [
+      {
+       "name": "Geologia-del-valle.geojson",
+       "byteSize": 978
+      }
+     ],
+     "extent": {
+      "native": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ],
+      "geographic": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ]
+     },
+     "format": "GEOJSON",
+     "byteSize": 978,
+     "contract": "topomare.geography.dataset-catalogue.v1",
+     "metadata": {},
+     "vertical": null,
+     "warnings": [
+      {
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      }
+     ],
+     "structure": {
+      "tiles": null,
+      "layers": [
+       {
+        "name": "geology",
+        "fields": [
+         {
+          "name": "unit_id",
+          "type": "TEXT",
+          "samples": [
+           "G1",
+           "G2",
+           "G3"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "unit",
+          "type": "TEXT",
+          "samples": [
+           "Granito de la sierra",
+           "Arcillas del valle",
+           "Cuarcitas"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "lithology",
+          "type": "TEXT",
+          "samples": [
+           "granite",
+           "clay",
+           "quartzite"
+          ],
+          "distinct": 3
+         }
+        ],
+        "features": 3,
+        "geometry": [
+         "AREA"
+        ]
+       }
+      ],
+      "points": null,
+      "raster": null
+     },
+     "schemaVersion": 1
+    },
+    "declaration": {
+     "crs": "EPSG:4326",
+     "key": "geologia-del-valle",
+     "kind": "GEOLOGY",
+     "title": "Geología del valle",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+     },
+     "extent": null,
+     "format": "GEOJSON",
+     "rights": {
+      "licence": "CC BY 4.0",
+      "sourceUrl": null,
+      "attribution": "Instituto Geológico (fixture)",
+      "offlineAllowed": false,
+      "processingAllowed": true,
+      "redistributionAllowed": false
+     },
+     "mapping": {
+      "layer": null,
+      "rules": [
+       {
+        "class": "GEOLOGY_UNIT",
+        "field": "lithology",
+        "equals": [
+         "granite",
+         "quartzite"
+        ],
+        "suitability": "FAVOURABLE"
+       }
+      ],
+      "fields": {
+       "id": null,
+       "name": null,
+       "latitude": null,
+       "elevation": null,
+       "longitude": null,
+       "observedAt": null
+      },
+      "points": {
+       "ground": [
+        2
+       ],
+       "ignore": [
+        7,
+        18
+       ]
+      },
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "noData": null,
+       "offset": 0
+      },
+      "defaultClass": "CONTEXT"
+     },
+     "acquired": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "detectors": [],
+     "resolutionMetres": null
+    },
+    "editionId": null,
+    "revision": 4,
+    "updatedAt": "2026-12-25T15:06:22.866Z",
+    "suggestion": {
+     "key": "geologia-del-valle",
+     "title": "Geologia del valle",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "raster": {
+       "noData": null
+      }
+     }
+    },
+    "validation": {
+     "issues": [
+      {
+       "severity": "WARNING",
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      }
+     ],
+     "capabilities": [
+      "GEOLOGY_UNITS",
+      "AREA_FEATURES"
+     ],
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "detectors": [
+      {
+       "key": "lidar-objects",
+       "title": "LiDAR object detection",
+       "outputs": [
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 1,
+       "eligible": false,
+       "reason": "MISSING_CAPABILITY",
+       "selected": false
+      },
+      {
+       "key": "elevation-escarpments",
+       "title": "Elevation analysis",
+       "outputs": [
+        "CLIFF_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 10,
+       "eligible": false,
+       "reason": "MISSING_CAPABILITY",
+       "selected": false
+      },
+      {
+       "key": "terrain-morphology",
+       "title": "Terrain morphology",
+       "outputs": [
+        "ROCKFALL_AREAS",
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 2,
+       "eligible": false,
+       "reason": "MISSING_CAPABILITY",
+       "selected": false
+      },
+      {
+       "key": "exposed-rock",
+       "title": "Exposed-rock analysis",
+       "outputs": [
+        "SEARCH_AREAS"
+       ],
+       "maximumResolutionMetres": 5,
+       "eligible": false,
+       "reason": "MISSING_CAPABILITY",
+       "selected": false
+      },
+      {
+       "key": "geology-interpretation",
+       "title": "Geology interpretation",
+       "outputs": [
+        "CONTEXT_ASSESSMENT"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": true,
+       "reason": null,
+       "selected": false
+      },
+      {
+       "key": "feature-import",
+       "title": "Geographic feature import",
+       "outputs": [
+        "IMPORTED_EVIDENCE"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": true,
+       "reason": null,
+       "selected": false
+      }
+     ],
+     "canActivate": true
+    }
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.estimate",
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+   },
+   "response": {
+    "regionId": "fixture-spain",
+    "grid": {
+     "crs": "EPSG:25830",
+     "cellSizeMetres": 500
+    },
+    "cells": 4,
+    "approximate": false,
+    "sourceBytes": 978,
+    "storageBytes": 3678,
+    "detectors": [
+     {
+      "key": "lidar-objects",
+      "title": "LiDAR object detection",
+      "eligible": false,
+      "reason": "MISSING_CAPABILITY",
+      "selected": false,
+      "units": 0,
+      "seconds": 0,
+      "memoryMegabytes": 2048,
+      "scratchBytes": 0,
+      "days": 0
+     },
+     {
+      "key": "elevation-escarpments",
+      "title": "Elevation analysis",
+      "eligible": false,
+      "reason": "MISSING_CAPABILITY",
+      "selected": false,
+      "units": 0,
+      "seconds": 0,
+      "memoryMegabytes": 512,
+      "scratchBytes": 0,
+      "days": 0
+     },
+     {
+      "key": "terrain-morphology",
+      "title": "Terrain morphology",
+      "eligible": false,
+      "reason": "MISSING_CAPABILITY",
+      "selected": false,
+      "units": 0,
+      "seconds": 0,
+      "memoryMegabytes": 1024,
+      "scratchBytes": 0,
+      "days": 0
+     },
+     {
+      "key": "exposed-rock",
+      "title": "Exposed-rock analysis",
+      "eligible": false,
+      "reason": "MISSING_CAPABILITY",
+      "selected": false,
+      "units": 0,
+      "seconds": 0,
+      "memoryMegabytes": 512,
+      "scratchBytes": 0,
+      "days": 0
+     },
+     {
+      "key": "geology-interpretation",
+      "title": "Geology interpretation",
+      "eligible": true,
+      "reason": null,
+      "selected": false,
+      "units": 1,
+      "seconds": 1,
+      "memoryMegabytes": 256,
+      "scratchBytes": 0,
+      "days": 0
+     },
+     {
+      "key": "feature-import",
+      "title": "Geographic feature import",
+      "eligible": true,
+      "reason": null,
+      "selected": false,
+      "units": 1,
+      "seconds": 1,
+      "memoryMegabytes": 256,
+      "scratchBytes": 0,
+      "days": 0
+     }
+    ]
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.declare",
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "expectedRevision": 4,
+    "declaration": {
+     "key": "geologia-del-valle",
+     "title": "Geología del valle",
+     "crs": "EPSG:4326",
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "resolutionMetres": null,
+     "acquired": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null
+      },
+      "rules": [
+       {
+        "field": "lithology",
+        "equals": [
+         "granite",
+         "quartzite"
+        ],
+        "class": "GEOLOGY_UNIT",
+        "suitability": "FAVOURABLE"
+       }
+      ]
+     },
+     "rights": {
+      "licence": "CC BY 4.0",
+      "attribution": "Instituto Geológico (fixture)",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": false,
+      "redistributionAllowed": false
+     },
+     "detectors": [
+      "geology-interpretation"
+     ]
+    }
+   },
+   "response": {
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "regionId": "fixture-spain",
+    "state": "INSPECTED",
+    "kind": "GEOLOGY",
+    "format": "GEOJSON",
+    "access": {
+     "type": "UPLOAD",
+     "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+    },
+    "inspection": {
+     "crs": {
+      "origin": "FORMAT_STANDARD",
+      "declared": "EPSG:4326",
+      "resolved": true,
+      "description": null
+     },
+     "files": [
+      {
+       "name": "Geologia-del-valle.geojson",
+       "byteSize": 978
+      }
+     ],
+     "extent": {
+      "native": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ],
+      "geographic": [
+       -3.5000303,
+       39.5000016,
+       -3.4930263,
+       39.5036256
+      ]
+     },
+     "format": "GEOJSON",
+     "byteSize": 978,
+     "contract": "topomare.geography.dataset-catalogue.v1",
+     "metadata": {},
+     "vertical": null,
+     "warnings": [
+      {
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      }
+     ],
+     "structure": {
+      "tiles": null,
+      "layers": [
+       {
+        "name": "geology",
+        "fields": [
+         {
+          "name": "unit_id",
+          "type": "TEXT",
+          "samples": [
+           "G1",
+           "G2",
+           "G3"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "unit",
+          "type": "TEXT",
+          "samples": [
+           "Granito de la sierra",
+           "Arcillas del valle",
+           "Cuarcitas"
+          ],
+          "distinct": 3
+         },
+         {
+          "name": "lithology",
+          "type": "TEXT",
+          "samples": [
+           "granite",
+           "clay",
+           "quartzite"
+          ],
+          "distinct": 3
+         }
+        ],
+        "features": 3,
+        "geometry": [
+         "AREA"
+        ]
+       }
+      ],
+      "points": null,
+      "raster": null
+     },
+     "schemaVersion": 1
+    },
+    "declaration": {
+     "crs": "EPSG:4326",
+     "key": "geologia-del-valle",
+     "kind": "GEOLOGY",
+     "title": "Geología del valle",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+     },
+     "extent": null,
+     "format": "GEOJSON",
+     "rights": {
+      "licence": "CC BY 4.0",
+      "sourceUrl": null,
+      "attribution": "Instituto Geológico (fixture)",
+      "offlineAllowed": false,
+      "processingAllowed": true,
+      "redistributionAllowed": false
+     },
+     "mapping": {
+      "layer": null,
+      "rules": [
+       {
+        "class": "GEOLOGY_UNIT",
+        "field": "lithology",
+        "equals": [
+         "granite",
+         "quartzite"
+        ],
+        "suitability": "FAVOURABLE"
+       }
+      ],
+      "fields": {
+       "id": null,
+       "name": null,
+       "latitude": null,
+       "elevation": null,
+       "longitude": null,
+       "observedAt": null
+      },
+      "points": {
+       "ground": [
+        2
+       ],
+       "ignore": [
+        7,
+        18
+       ]
+      },
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "noData": null,
+       "offset": 0
+      },
+      "defaultClass": "CONTEXT"
+     },
+     "acquired": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "detectors": [
+      "geology-interpretation"
+     ],
+     "resolutionMetres": null
+    },
+    "editionId": null,
+    "revision": 5,
+    "updatedAt": "2026-12-25T15:06:22.877Z",
+    "suggestion": {
+     "key": "geologia-del-valle",
+     "title": "Geologia del valle",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "raster": {
+       "noData": null
+      }
+     }
+    },
+    "validation": {
+     "issues": [
+      {
+       "severity": "WARNING",
+       "code": "MULTIPART_GEOMETRY",
+       "detail": "Some features have several parts. Each part is kept with its feature."
+      }
+     ],
+     "capabilities": [
+      "GEOLOGY_UNITS",
+      "AREA_FEATURES"
+     ],
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "detectors": [
+      {
+       "key": "lidar-objects",
+       "title": "LiDAR object detection",
+       "outputs": [
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 1,
+       "eligible": false,
+       "reason": "MISSING_CAPABILITY",
+       "selected": false
+      },
+      {
+       "key": "elevation-escarpments",
+       "title": "Elevation analysis",
+       "outputs": [
+        "CLIFF_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 10,
+       "eligible": false,
+       "reason": "MISSING_CAPABILITY",
+       "selected": false
+      },
+      {
+       "key": "terrain-morphology",
+       "title": "Terrain morphology",
+       "outputs": [
+        "ROCKFALL_AREAS",
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 2,
+       "eligible": false,
+       "reason": "MISSING_CAPABILITY",
+       "selected": false
+      },
+      {
+       "key": "exposed-rock",
+       "title": "Exposed-rock analysis",
+       "outputs": [
+        "SEARCH_AREAS"
+       ],
+       "maximumResolutionMetres": 5,
+       "eligible": false,
+       "reason": "MISSING_CAPABILITY",
+       "selected": false
+      },
+      {
+       "key": "geology-interpretation",
+       "title": "Geology interpretation",
+       "outputs": [
+        "CONTEXT_ASSESSMENT"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": true,
+       "reason": null,
+       "selected": true
+      },
+      {
+       "key": "feature-import",
+       "title": "Geographic feature import",
+       "outputs": [
+        "IMPORTED_EVIDENCE"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": true,
+       "reason": null,
+       "selected": false
+      }
+     ],
+     "canActivate": true
+    }
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.activate",
+    "id": "8ddc4523-1301-4c60-a17a-06274e88a5e0",
+    "expectedRevision": 5,
+    "mutationId": "4eb5bac2-1a3c-46b2-a2f6-adea921d5644",
+    "detectors": [
+     "geology-interpretation"
+    ]
+   },
+   "response": {
+    "created": true,
+    "edition": {
+     "schemaVersion": 1,
+     "contract": "topomare.geography.dataset-catalogue.v1",
+     "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+     "datasetId": "627daa29-d615-40f6-b3b0-de61a46034c0",
+     "regionId": "fixture-spain",
+     "regionRevision": "fixture-spain-2026-12",
+     "sequence": 1,
+     "declaration": {
+      "key": "geologia-del-valle",
+      "title": "Geología del valle",
+      "kind": "GEOLOGY",
+      "format": "GEOJSON",
+      "access": {
+       "type": "UPLOAD",
+       "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+      },
+      "crs": "EPSG:4326",
+      "vertical": {
+       "unit": "UNKNOWN",
+       "datum": null,
+       "system": null
+      },
+      "extent": null,
+      "resolutionMetres": null,
+      "acquired": null,
+      "mapping": {
+       "layer": null,
+       "fields": {
+        "id": null,
+        "name": null,
+        "longitude": null,
+        "latitude": null,
+        "elevation": null,
+        "observedAt": null
+       },
+       "rules": [
+        {
+         "field": "lithology",
+         "equals": [
+          "granite",
+          "quartzite"
+         ],
+         "class": "GEOLOGY_UNIT",
+         "suitability": "FAVOURABLE"
+        }
+       ],
+       "defaultClass": "CONTEXT",
+       "points": {
+        "ground": [
+         2
+        ],
+        "ignore": [
+         7,
+         18
+        ]
+       },
+       "raster": {
+        "band": 1,
+        "scale": 1,
+        "offset": 0,
+        "noData": null
+       }
+      },
+      "rights": {
+       "licence": "CC BY 4.0",
+       "attribution": "Instituto Geológico (fixture)",
+       "sourceUrl": null,
+       "processingAllowed": true,
+       "offlineAllowed": false,
+       "redistributionAllowed": false
+      },
+      "detectors": [
+       "geology-interpretation"
+      ]
+     },
+     "source": {
+      "identity": "upload:8ddc4523-1301-4c60-a17a-06274e88a5e0",
+      "version": null,
+      "files": [
+       {
+        "name": "Geologia-del-valle.geojson",
+        "byteSize": 978,
+        "sha256": "da9ecf5603d3e5661b0bad04fbb0c6a15f867a78dcab7601e833d211c376f409"
+       }
+      ]
+     },
+     "contentSha256": "bb0da5504649e2117cd5316302f01953f7f0a7074dfd3b46345f80b7555d91b7",
+     "transformations": [
+      {
+       "step": "INSPECTED",
+       "detail": "GEOJSON; coordinate system EPSG:4326",
+       "at": "2026-12-25T15:06:22.887Z"
+      },
+      {
+       "step": "FIELDS_MAPPED",
+       "detail": "identifier from content; name name",
+       "at": "2026-12-25T15:06:22.891Z"
+      },
+      {
+       "step": "CLASSIFIED",
+       "detail": "1 rule; GEOLOGY_UNIT 2, CONTEXT 1",
+       "at": "2026-12-25T15:06:22.891Z"
+      },
+      {
+       "step": "IMPORTED",
+       "detail": "3 of 3 records; 0 unusable, 0 repeated",
+       "at": "2026-12-25T15:06:22.891Z"
+      },
+      {
+       "step": "VALIDATED",
+       "detail": "eligible for processing",
+       "at": "2026-12-25T15:06:22.891Z"
+      }
+     ],
+     "coverage": {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          -3.5000303,
+          39.5036256
+         ],
+         [
+          -3.4930263,
+          39.5036256
+         ],
+         [
+          -3.4930263,
+          39.5000016
+         ],
+         [
+          -3.5000303,
+          39.5000016
+         ],
+         [
+          -3.5000303,
+          39.5036256
+         ]
+        ]
+       ]
+      ]
+     },
+     "capabilities": [
+      "GEOLOGY_UNITS",
+      "AREA_FEATURES"
+     ],
+     "features": 3,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "createdAt": "2026-12-25T15:06:22.892Z",
+     "createdBy": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+     "supersedes": null
+    },
+    "dataset": {
+     "id": "627daa29-d615-40f6-b3b0-de61a46034c0",
+     "revision": 2,
+     "state": "ACTIVE"
+    },
+    "warnings": [
+     {
+      "severity": "WARNING",
+      "code": "MULTIPART_GEOMETRY",
+      "detail": "Some features have several parts. Each part is kept with its feature."
+     }
+    ]
+   }
+  },
+  {
+   "request": {
+    "operation": "dataset.change",
+    "id": "627daa29-d615-40f6-b3b0-de61a46034c0",
+    "expectedRevision": 2,
+    "mutationId": "3b5dda35-f6eb-432a-a834-0db728976eff",
+    "change": {
+     "action": "PAUSE"
+    }
+   },
+   "response": {
+    "id": "627daa29-d615-40f6-b3b0-de61a46034c0",
+    "regionId": "fixture-spain",
+    "key": "geologia-del-valle",
+    "kind": "GEOLOGY",
+    "title": "Geología del valle",
+    "state": "PAUSED",
+    "revision": 3,
+    "detectors": [
+     "geology-interpretation"
+    ],
+    "activeEditionId": "d0f31801-245e-476c-983e-32a60bde315a",
+    "eligibility": [
+     {
+      "key": "lidar-objects",
+      "title": "LiDAR object detection",
+      "outputs": [
+       "BOULDER_CANDIDATES"
+      ],
+      "maximumResolutionMetres": 1,
+      "eligible": false,
+      "reason": "MISSING_CAPABILITY",
+      "selected": false
+     },
+     {
+      "key": "elevation-escarpments",
+      "title": "Elevation analysis",
+      "outputs": [
+       "CLIFF_CANDIDATES"
+      ],
+      "maximumResolutionMetres": 10,
+      "eligible": false,
+      "reason": "MISSING_CAPABILITY",
+      "selected": false
+     },
+     {
+      "key": "terrain-morphology",
+      "title": "Terrain morphology",
+      "outputs": [
+       "ROCKFALL_AREAS",
+       "BOULDER_CANDIDATES"
+      ],
+      "maximumResolutionMetres": 2,
+      "eligible": false,
+      "reason": "MISSING_CAPABILITY",
+      "selected": false
+     },
+     {
+      "key": "exposed-rock",
+      "title": "Exposed-rock analysis",
+      "outputs": [
+       "SEARCH_AREAS"
+      ],
+      "maximumResolutionMetres": 5,
+      "eligible": false,
+      "reason": "MISSING_CAPABILITY",
+      "selected": false
+     },
+     {
+      "key": "geology-interpretation",
+      "title": "Geology interpretation",
+      "outputs": [
+       "CONTEXT_ASSESSMENT"
+      ],
+      "maximumResolutionMetres": null,
+      "eligible": true,
+      "reason": null,
+      "selected": true
+     },
+     {
+      "key": "feature-import",
+      "title": "Geographic feature import",
+      "outputs": [
+       "IMPORTED_EVIDENCE"
+      ],
+      "maximumResolutionMetres": null,
+      "eligible": true,
+      "reason": null,
+      "selected": false
+     }
+    ],
+    "editions": [
+     {
+      "schemaVersion": 1,
+      "contract": "topomare.geography.dataset-catalogue.v1",
+      "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+      "datasetId": "627daa29-d615-40f6-b3b0-de61a46034c0",
+      "regionId": "fixture-spain",
+      "regionRevision": "fixture-spain-2026-12",
+      "sequence": 1,
+      "declaration": {
+       "key": "geologia-del-valle",
+       "title": "Geología del valle",
+       "kind": "GEOLOGY",
+       "format": "GEOJSON",
+       "access": {
+        "type": "UPLOAD",
+        "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+       },
+       "crs": "EPSG:4326",
+       "vertical": {
+        "unit": "UNKNOWN",
+        "datum": null,
+        "system": null
+       },
+       "extent": null,
+       "resolutionMetres": null,
+       "acquired": null,
+       "mapping": {
+        "layer": null,
+        "fields": {
+         "id": null,
+         "name": null,
+         "longitude": null,
+         "latitude": null,
+         "elevation": null,
+         "observedAt": null
+        },
+        "rules": [
+         {
+          "field": "lithology",
+          "equals": [
+           "granite",
+           "quartzite"
+          ],
+          "class": "GEOLOGY_UNIT",
+          "suitability": "FAVOURABLE"
+         }
+        ],
+        "defaultClass": "CONTEXT",
+        "points": {
+         "ground": [
+          2
+         ],
+         "ignore": [
+          7,
+          18
+         ]
+        },
+        "raster": {
+         "band": 1,
+         "scale": 1,
+         "offset": 0,
+         "noData": null
+        }
+       },
+       "rights": {
+        "licence": "CC BY 4.0",
+        "attribution": "Instituto Geológico (fixture)",
+        "sourceUrl": null,
+        "processingAllowed": true,
+        "offlineAllowed": false,
+        "redistributionAllowed": false
+       },
+       "detectors": [
+        "geology-interpretation"
+       ]
+      },
+      "source": {
+       "identity": "upload:8ddc4523-1301-4c60-a17a-06274e88a5e0",
+       "version": null,
+       "files": [
+        {
+         "name": "Geologia-del-valle.geojson",
+         "byteSize": 978,
+         "sha256": "da9ecf5603d3e5661b0bad04fbb0c6a15f867a78dcab7601e833d211c376f409"
+        }
+       ]
+      },
+      "contentSha256": "bb0da5504649e2117cd5316302f01953f7f0a7074dfd3b46345f80b7555d91b7",
+      "transformations": [
+       {
+        "step": "INSPECTED",
+        "detail": "GEOJSON; coordinate system EPSG:4326",
+        "at": "2026-12-25T15:06:22.887Z"
+       },
+       {
+        "step": "FIELDS_MAPPED",
+        "detail": "identifier from content; name name",
+        "at": "2026-12-25T15:06:22.891Z"
+       },
+       {
+        "step": "CLASSIFIED",
+        "detail": "1 rule; GEOLOGY_UNIT 2, CONTEXT 1",
+        "at": "2026-12-25T15:06:22.891Z"
+       },
+       {
+        "step": "IMPORTED",
+        "detail": "3 of 3 records; 0 unusable, 0 repeated",
+        "at": "2026-12-25T15:06:22.891Z"
+       },
+       {
+        "step": "VALIDATED",
+        "detail": "eligible for processing",
+        "at": "2026-12-25T15:06:22.891Z"
+       }
+      ],
+      "coverage": {
+       "type": "MultiPolygon",
+       "coordinates": [
+        [
+         [
+          [
+           -3.5000303,
+           39.5036256
+          ],
+          [
+           -3.4930263,
+           39.5036256
+          ],
+          [
+           -3.4930263,
+           39.5000016
+          ],
+          [
+           -3.5000303,
+           39.5000016
+          ],
+          [
+           -3.5000303,
+           39.5036256
+          ]
+         ]
+        ]
+       ]
+      },
+      "capabilities": [
+       "GEOLOGY_UNITS",
+       "AREA_FEATURES"
+      ],
+      "features": 3,
+      "processing": {
+       "eligible": true,
+       "reasons": []
+      },
+      "createdAt": "2026-12-25T15:06:22.892Z",
+      "createdBy": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+      "supersedes": null
+     }
+    ],
+    "events": [
+     {
+      "action": "PAUSED",
+      "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+      "detectors": [],
+      "actor": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+      "at": "2026-12-25T15:06:22.908Z"
+     },
+     {
+      "action": "EDITION_ACTIVATED",
+      "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+      "detectors": [
+       "geology-interpretation"
+      ],
+      "actor": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+      "at": "2026-12-25T15:06:22.895Z"
+     }
+    ]
+   }
+  }
+ ],
+ "datasetsAfter": {
+  "regionId": "fixture-spain",
+  "datasets": [
+   {
+    "id": "d6c85a8a-a469-4b6a-8634-9c5336d11848",
+    "key": "spain-elevation",
+    "kind": "ELEVATION",
+    "title": "Fixture elevation model",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "elevation-escarpments"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.753Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "a611b8ee-3ca7-4379-a899-a76a9ab8fd6c",
+     "sequence": 1,
+     "format": "GEOTIFF",
+     "crs": "EPSG:25830",
+     "vertical": {
+      "unit": "metre",
+      "datum": "Fixture mean sea level",
+      "system": null
+     },
+     "resolutionMetres": 2,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "ELEVATION"
+     ],
+     "features": null,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 160395,
+     "source": "mount:fixtures/fixture-spain/elevation.tif",
+     "createdAt": "2026-12-25T15:06:22.751Z"
+    }
+   },
+   {
+    "id": "bd40c11b-f0e1-4c23-8f9f-173b3bf7e772",
+    "key": "spain-features",
+    "kind": "FEATURES",
+    "title": "Fixture mapped rock",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "feature-import"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.785Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "3a4fc6da-e50a-406d-a557-e6254281f3b0",
+     "sequence": 1,
+     "format": "KML",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "POINT_FEATURES",
+      "LINE_FEATURES",
+      "AREA_FEATURES"
+     ],
+     "features": 3,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 701,
+     "source": "mount:fixtures/fixture-spain/features.kml",
+     "createdAt": "2026-12-25T15:06:22.783Z"
+    }
+   },
+   {
+    "id": "7c7177e5-7d3c-4fbd-af18-5d2dfb510ae6",
+    "key": "spain-geology",
+    "kind": "GEOLOGY",
+    "title": "Fixture geology",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "geology-interpretation"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.769Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "7ce31d24-3f37-4c5d-a75e-071b37a2cc6c",
+     "sequence": 1,
+     "format": "GEOJSON",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "GEOLOGY_UNITS",
+      "AREA_FEATURES"
+     ],
+     "features": 3,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 978,
+     "source": "mount:fixtures/fixture-spain/geology.geojson",
+     "createdAt": "2026-12-25T15:06:22.767Z"
+    }
+   },
+   {
+    "id": "627daa29-d615-40f6-b3b0-de61a46034c0",
+    "key": "geologia-del-valle",
+    "kind": "GEOLOGY",
+    "title": "Geología del valle",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "geology-interpretation"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.894Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+     "sequence": 1,
+     "format": "GEOJSON",
+     "crs": "EPSG:4326",
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "resolutionMetres": null,
+     "acquired": null,
+     "rights": {
+      "licence": "CC BY 4.0",
+      "attribution": "Instituto Geológico (fixture)",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": false,
+      "redistributionAllowed": false
+     },
+     "capabilities": [
+      "GEOLOGY_UNITS",
+      "AREA_FEATURES"
+     ],
+     "features": 3,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 978,
+     "source": "upload:8ddc4523-1301-4c60-a17a-06274e88a5e0",
+     "createdAt": "2026-12-25T15:06:22.892Z"
+    }
+   },
+   {
+    "id": "b07cfbb2-766c-4bc7-a6a3-f5339a938708",
+    "key": "spain-leads",
+    "kind": "LEADS",
+    "title": "Fixture reported leads",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "feature-import"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.801Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "404cca10-7247-4b66-b720-c9626d900a7e",
+     "sequence": 1,
+     "format": "CSV",
+     "crs": "EPSG:4326",
+     "vertical": null,
+     "resolutionMetres": null,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "LEAD_IMPORT",
+      "POINT_FEATURES"
+     ],
+     "features": 2,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 162,
+     "source": "mount:fixtures/fixture-spain/leads.csv",
+     "createdAt": "2026-12-25T15:06:22.799Z"
+    }
+   },
+   {
+    "id": "3af1be62-26ca-40c1-9972-f1db790dad1a",
+    "key": "spain-points",
+    "kind": "POINT_CLOUD",
+    "title": "Fixture LiDAR tile",
+    "state": "ACTIVE",
+    "revision": 2,
+    "detectors": [
+     "lidar-objects",
+     "terrain-morphology"
+    ],
+    "updatedAt": "2026-12-25T15:06:22.739Z",
+    "editions": 1,
+    "edition": {
+     "editionId": "0a4d6f9b-312b-4e8f-8667-4e50d50d7b53",
+     "sequence": 1,
+     "format": "LAS",
+     "crs": "EPSG:25830",
+     "vertical": {
+      "unit": "metre",
+      "datum": "Fixture mean sea level",
+      "system": null
+     },
+     "resolutionMetres": 0.5,
+     "acquired": null,
+     "rights": {
+      "licence": "Fixture data, generated for qualification",
+      "attribution": "RockSuite Spain fixture",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": true,
+      "redistributionAllowed": true
+     },
+     "capabilities": [
+      "POINT_CLOUD",
+      "GROUND_CLASSIFICATION"
+     ],
+     "features": null,
+     "processing": {
+      "eligible": true,
+      "reasons": []
+     },
+     "files": 1,
+     "byteSize": 432461,
+     "source": "mount:fixtures/fixture-spain/tile.las",
+     "createdAt": "2026-12-25T15:06:22.735Z"
+    }
+   }
+  ]
+ },
+ "dataset": {
+  "id": "627daa29-d615-40f6-b3b0-de61a46034c0",
+  "regionId": "fixture-spain",
+  "key": "geologia-del-valle",
+  "kind": "GEOLOGY",
+  "title": "Geología del valle",
+  "state": "ACTIVE",
+  "revision": 2,
+  "detectors": [
+   "geology-interpretation"
+  ],
+  "activeEditionId": "d0f31801-245e-476c-983e-32a60bde315a",
+  "eligibility": [
+   {
+    "key": "lidar-objects",
+    "title": "LiDAR object detection",
+    "outputs": [
+     "BOULDER_CANDIDATES"
+    ],
+    "maximumResolutionMetres": 1,
+    "eligible": false,
+    "reason": "MISSING_CAPABILITY",
+    "selected": false
+   },
+   {
+    "key": "elevation-escarpments",
+    "title": "Elevation analysis",
+    "outputs": [
+     "CLIFF_CANDIDATES"
+    ],
+    "maximumResolutionMetres": 10,
+    "eligible": false,
+    "reason": "MISSING_CAPABILITY",
+    "selected": false
+   },
+   {
+    "key": "terrain-morphology",
+    "title": "Terrain morphology",
+    "outputs": [
+     "ROCKFALL_AREAS",
+     "BOULDER_CANDIDATES"
+    ],
+    "maximumResolutionMetres": 2,
+    "eligible": false,
+    "reason": "MISSING_CAPABILITY",
+    "selected": false
+   },
+   {
+    "key": "exposed-rock",
+    "title": "Exposed-rock analysis",
+    "outputs": [
+     "SEARCH_AREAS"
+    ],
+    "maximumResolutionMetres": 5,
+    "eligible": false,
+    "reason": "MISSING_CAPABILITY",
+    "selected": false
+   },
+   {
+    "key": "geology-interpretation",
+    "title": "Geology interpretation",
+    "outputs": [
+     "CONTEXT_ASSESSMENT"
+    ],
+    "maximumResolutionMetres": null,
+    "eligible": true,
+    "reason": null,
+    "selected": true
+   },
+   {
+    "key": "feature-import",
+    "title": "Geographic feature import",
+    "outputs": [
+     "IMPORTED_EVIDENCE"
+    ],
+    "maximumResolutionMetres": null,
+    "eligible": true,
+    "reason": null,
+    "selected": false
+   }
+  ],
+  "editions": [
+   {
+    "schemaVersion": 1,
+    "contract": "topomare.geography.dataset-catalogue.v1",
+    "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+    "datasetId": "627daa29-d615-40f6-b3b0-de61a46034c0",
+    "regionId": "fixture-spain",
+    "regionRevision": "fixture-spain-2026-12",
+    "sequence": 1,
+    "declaration": {
+     "key": "geologia-del-valle",
+     "title": "Geología del valle",
+     "kind": "GEOLOGY",
+     "format": "GEOJSON",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+     },
+     "crs": "EPSG:4326",
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "extent": null,
+     "resolutionMetres": null,
+     "acquired": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "rules": [
+       {
+        "field": "lithology",
+        "equals": [
+         "granite",
+         "quartzite"
+        ],
+        "class": "GEOLOGY_UNIT",
+        "suitability": "FAVOURABLE"
+       }
+      ],
+      "defaultClass": "CONTEXT",
+      "points": {
+       "ground": [
+        2
+       ],
+       "ignore": [
+        7,
+        18
+       ]
+      },
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "offset": 0,
+       "noData": null
+      }
+     },
+     "rights": {
+      "licence": "CC BY 4.0",
+      "attribution": "Instituto Geológico (fixture)",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": false,
+      "redistributionAllowed": false
+     },
+     "detectors": [
+      "geology-interpretation"
+     ]
+    },
+    "source": {
+     "identity": "upload:8ddc4523-1301-4c60-a17a-06274e88a5e0",
+     "version": null,
+     "files": [
+      {
+       "name": "Geologia-del-valle.geojson",
+       "byteSize": 978,
+       "sha256": "da9ecf5603d3e5661b0bad04fbb0c6a15f867a78dcab7601e833d211c376f409"
+      }
+     ]
+    },
+    "contentSha256": "bb0da5504649e2117cd5316302f01953f7f0a7074dfd3b46345f80b7555d91b7",
+    "transformations": [
+     {
+      "step": "INSPECTED",
+      "detail": "GEOJSON; coordinate system EPSG:4326",
+      "at": "2026-12-25T15:06:22.887Z"
+     },
+     {
+      "step": "FIELDS_MAPPED",
+      "detail": "identifier from content; name name",
+      "at": "2026-12-25T15:06:22.891Z"
+     },
+     {
+      "step": "CLASSIFIED",
+      "detail": "1 rule; GEOLOGY_UNIT 2, CONTEXT 1",
+      "at": "2026-12-25T15:06:22.891Z"
+     },
+     {
+      "step": "IMPORTED",
+      "detail": "3 of 3 records; 0 unusable, 0 repeated",
+      "at": "2026-12-25T15:06:22.891Z"
+     },
+     {
+      "step": "VALIDATED",
+      "detail": "eligible for processing",
+      "at": "2026-12-25T15:06:22.891Z"
+     }
+    ],
+    "coverage": {
+     "type": "MultiPolygon",
+     "coordinates": [
+      [
+       [
+        [
+         -3.5000303,
+         39.5036256
+        ],
+        [
+         -3.4930263,
+         39.5036256
+        ],
+        [
+         -3.4930263,
+         39.5000016
+        ],
+        [
+         -3.5000303,
+         39.5000016
+        ],
+        [
+         -3.5000303,
+         39.5036256
+        ]
+       ]
+      ]
+     ]
+    },
+    "capabilities": [
+     "GEOLOGY_UNITS",
+     "AREA_FEATURES"
+    ],
+    "features": 3,
+    "processing": {
+     "eligible": true,
+     "reasons": []
+    },
+    "createdAt": "2026-12-25T15:06:22.892Z",
+    "createdBy": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+    "supersedes": null
+   }
+  ],
+  "events": [
+   {
+    "action": "EDITION_ACTIVATED",
+    "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+    "detectors": [
+     "geology-interpretation"
+    ],
+    "actor": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+    "at": "2026-12-25T15:06:22.895Z"
+   }
+  ]
+ },
+ "datasetPaused": {
+  "id": "627daa29-d615-40f6-b3b0-de61a46034c0",
+  "regionId": "fixture-spain",
+  "key": "geologia-del-valle",
+  "kind": "GEOLOGY",
+  "title": "Geología del valle",
+  "state": "PAUSED",
+  "revision": 3,
+  "detectors": [
+   "geology-interpretation"
+  ],
+  "activeEditionId": "d0f31801-245e-476c-983e-32a60bde315a",
+  "eligibility": [
+   {
+    "key": "lidar-objects",
+    "title": "LiDAR object detection",
+    "outputs": [
+     "BOULDER_CANDIDATES"
+    ],
+    "maximumResolutionMetres": 1,
+    "eligible": false,
+    "reason": "MISSING_CAPABILITY",
+    "selected": false
+   },
+   {
+    "key": "elevation-escarpments",
+    "title": "Elevation analysis",
+    "outputs": [
+     "CLIFF_CANDIDATES"
+    ],
+    "maximumResolutionMetres": 10,
+    "eligible": false,
+    "reason": "MISSING_CAPABILITY",
+    "selected": false
+   },
+   {
+    "key": "terrain-morphology",
+    "title": "Terrain morphology",
+    "outputs": [
+     "ROCKFALL_AREAS",
+     "BOULDER_CANDIDATES"
+    ],
+    "maximumResolutionMetres": 2,
+    "eligible": false,
+    "reason": "MISSING_CAPABILITY",
+    "selected": false
+   },
+   {
+    "key": "exposed-rock",
+    "title": "Exposed-rock analysis",
+    "outputs": [
+     "SEARCH_AREAS"
+    ],
+    "maximumResolutionMetres": 5,
+    "eligible": false,
+    "reason": "MISSING_CAPABILITY",
+    "selected": false
+   },
+   {
+    "key": "geology-interpretation",
+    "title": "Geology interpretation",
+    "outputs": [
+     "CONTEXT_ASSESSMENT"
+    ],
+    "maximumResolutionMetres": null,
+    "eligible": true,
+    "reason": null,
+    "selected": true
+   },
+   {
+    "key": "feature-import",
+    "title": "Geographic feature import",
+    "outputs": [
+     "IMPORTED_EVIDENCE"
+    ],
+    "maximumResolutionMetres": null,
+    "eligible": true,
+    "reason": null,
+    "selected": false
+   }
+  ],
+  "editions": [
+   {
+    "schemaVersion": 1,
+    "contract": "topomare.geography.dataset-catalogue.v1",
+    "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+    "datasetId": "627daa29-d615-40f6-b3b0-de61a46034c0",
+    "regionId": "fixture-spain",
+    "regionRevision": "fixture-spain-2026-12",
+    "sequence": 1,
+    "declaration": {
+     "key": "geologia-del-valle",
+     "title": "Geología del valle",
+     "kind": "GEOLOGY",
+     "format": "GEOJSON",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "8ddc4523-1301-4c60-a17a-06274e88a5e0"
+     },
+     "crs": "EPSG:4326",
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "extent": null,
+     "resolutionMetres": null,
+     "acquired": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "rules": [
+       {
+        "field": "lithology",
+        "equals": [
+         "granite",
+         "quartzite"
+        ],
+        "class": "GEOLOGY_UNIT",
+        "suitability": "FAVOURABLE"
+       }
+      ],
+      "defaultClass": "CONTEXT",
+      "points": {
+       "ground": [
+        2
+       ],
+       "ignore": [
+        7,
+        18
+       ]
+      },
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "offset": 0,
+       "noData": null
+      }
+     },
+     "rights": {
+      "licence": "CC BY 4.0",
+      "attribution": "Instituto Geológico (fixture)",
+      "sourceUrl": null,
+      "processingAllowed": true,
+      "offlineAllowed": false,
+      "redistributionAllowed": false
+     },
+     "detectors": [
+      "geology-interpretation"
+     ]
+    },
+    "source": {
+     "identity": "upload:8ddc4523-1301-4c60-a17a-06274e88a5e0",
+     "version": null,
+     "files": [
+      {
+       "name": "Geologia-del-valle.geojson",
+       "byteSize": 978,
+       "sha256": "da9ecf5603d3e5661b0bad04fbb0c6a15f867a78dcab7601e833d211c376f409"
+      }
+     ]
+    },
+    "contentSha256": "bb0da5504649e2117cd5316302f01953f7f0a7074dfd3b46345f80b7555d91b7",
+    "transformations": [
+     {
+      "step": "INSPECTED",
+      "detail": "GEOJSON; coordinate system EPSG:4326",
+      "at": "2026-12-25T15:06:22.887Z"
+     },
+     {
+      "step": "FIELDS_MAPPED",
+      "detail": "identifier from content; name name",
+      "at": "2026-12-25T15:06:22.891Z"
+     },
+     {
+      "step": "CLASSIFIED",
+      "detail": "1 rule; GEOLOGY_UNIT 2, CONTEXT 1",
+      "at": "2026-12-25T15:06:22.891Z"
+     },
+     {
+      "step": "IMPORTED",
+      "detail": "3 of 3 records; 0 unusable, 0 repeated",
+      "at": "2026-12-25T15:06:22.891Z"
+     },
+     {
+      "step": "VALIDATED",
+      "detail": "eligible for processing",
+      "at": "2026-12-25T15:06:22.891Z"
+     }
+    ],
+    "coverage": {
+     "type": "MultiPolygon",
+     "coordinates": [
+      [
+       [
+        [
+         -3.5000303,
+         39.5036256
+        ],
+        [
+         -3.4930263,
+         39.5036256
+        ],
+        [
+         -3.4930263,
+         39.5000016
+        ],
+        [
+         -3.5000303,
+         39.5000016
+        ],
+        [
+         -3.5000303,
+         39.5036256
+        ]
+       ]
+      ]
+     ]
+    },
+    "capabilities": [
+     "GEOLOGY_UNITS",
+     "AREA_FEATURES"
+    ],
+    "features": 3,
+    "processing": {
+     "eligible": true,
+     "reasons": []
+    },
+    "createdAt": "2026-12-25T15:06:22.892Z",
+    "createdBy": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+    "supersedes": null
+   }
+  ],
+  "events": [
+   {
+    "action": "PAUSED",
+    "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+    "detectors": [],
+    "actor": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+    "at": "2026-12-25T15:06:22.908Z"
+   },
+   {
+    "action": "EDITION_ACTIVATED",
+    "editionId": "d0f31801-245e-476c-983e-32a60bde315a",
+    "detectors": [
+     "geology-interpretation"
+    ],
+    "actor": "7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10",
+    "at": "2026-12-25T15:06:22.895Z"
+   }
+  ]
+ },
+ "resume": [
+  {
+   "request": {
+    "operation": "registration.read",
+    "id": "32816660-6771-440e-bd0d-03aafb23f953"
+   },
+   "response": {
+    "id": "32816660-6771-440e-bd0d-03aafb23f953",
+    "regionId": "fixture-spain",
+    "state": "INSPECTED",
+    "kind": "ELEVATION",
+    "format": "ASCII_GRID",
+    "access": {
+     "type": "UPLOAD",
+     "uploadId": "32816660-6771-440e-bd0d-03aafb23f953"
+    },
+    "inspection": {
+     "crs": {
+      "origin": "NONE",
+      "declared": null,
+      "resolved": false,
+      "description": null
+     },
+     "files": [
+      {
+       "name": "relieve.asc",
+       "byteSize": 6483
+      }
+     ],
+     "extent": {
+      "native": [
+       457010,
+       4372384,
+       457210,
+       4372584
+      ],
+      "geographic": null
+     },
+     "format": "ASCII_GRID",
+     "byteSize": 6483,
+     "contract": "topomare.geography.dataset-catalogue.v1",
+     "metadata": {},
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "warnings": [
+      {
+       "code": "UNKNOWN_CRS",
+       "detail": "The source does not say which coordinate system it uses. It cannot be processed until that is confirmed."
+      },
+      {
+       "code": "NO_VERTICAL_UNIT",
+       "detail": "The source does not say what unit its values are in. Confirm it before using this as elevation."
+      }
+     ],
+     "structure": {
+      "tiles": null,
+      "layers": [],
+      "points": null,
+      "raster": {
+       "bands": 1,
+       "tiled": false,
+       "width": 40,
+       "height": 40,
+       "noData": -9999,
+       "overviews": 0,
+       "pixelSize": [
+        5,
+        5
+       ],
+       "sampleType": "text"
+      }
+     },
+     "schemaVersion": 1
+    },
+    "declaration": {
+     "crs": null,
+     "key": "relieve",
+     "kind": "ELEVATION",
+     "title": "Relieve",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "32816660-6771-440e-bd0d-03aafb23f953"
+     },
+     "extent": null,
+     "format": "ASCII_GRID",
+     "rights": {
+      "licence": "Fixture licence",
+      "sourceUrl": null,
+      "attribution": "Fixture",
+      "offlineAllowed": false,
+      "processingAllowed": false,
+      "redistributionAllowed": false
+     },
+     "mapping": {
+      "layer": null,
+      "rules": [],
+      "fields": {
+       "id": null,
+       "name": null,
+       "latitude": null,
+       "elevation": null,
+       "longitude": null,
+       "observedAt": null
+      },
+      "points": {
+       "ground": [
+        2
+       ],
+       "ignore": [
+        7,
+        18
+       ]
+      },
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "noData": null,
+       "offset": 0
+      },
+      "defaultClass": "CONTEXT"
+     },
+     "acquired": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "detectors": [],
+     "resolutionMetres": null
+    },
+    "editionId": null,
+    "revision": 2,
+    "updatedAt": "2026-12-25T15:06:22.830Z",
+    "suggestion": {
+     "key": "relieve",
+     "title": "relieve",
+     "crs": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "resolutionMetres": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "raster": {
+       "noData": -9999
+      }
+     }
+    },
+    "validation": {
+     "issues": [
+      {
+       "severity": "WARNING",
+       "code": "UNKNOWN_CRS",
+       "detail": "Confirm which coordinate system this source uses. It is not guessed. Until then the dataset is listed but not processed."
+      },
+      {
+       "severity": "WARNING",
+       "code": "UNKNOWN_VERTICAL_UNIT",
+       "detail": "Confirm the unit of the heights. Until then the dataset is listed but not processed."
+      },
+      {
+       "severity": "WARNING",
+       "code": "NO_RESOLUTION",
+       "detail": "State the ground resolution. Detectors need it to decide whether the data is fine enough."
+      },
+      {
+       "severity": "WARNING",
+       "code": "PROCESSING_NOT_LICENSED",
+       "detail": "The stated rights do not allow processing. The dataset is listed for reference only."
+      }
+     ],
+     "capabilities": [
+      "ELEVATION"
+     ],
+     "processing": {
+      "eligible": false,
+      "reasons": [
+       "UNRESOLVED_CRS",
+       "UNKNOWN_VERTICAL_UNIT",
+       "NO_RESOLUTION",
+       "PROCESSING_NOT_LICENSED"
+      ]
+     },
+     "detectors": [
+      {
+       "key": "lidar-objects",
+       "title": "LiDAR object detection",
+       "outputs": [
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 1,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "elevation-escarpments",
+       "title": "Elevation analysis",
+       "outputs": [
+        "CLIFF_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 10,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "terrain-morphology",
+       "title": "Terrain morphology",
+       "outputs": [
+        "ROCKFALL_AREAS",
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 2,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "exposed-rock",
+       "title": "Exposed-rock analysis",
+       "outputs": [
+        "SEARCH_AREAS"
+       ],
+       "maximumResolutionMetres": 5,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "geology-interpretation",
+       "title": "Geology interpretation",
+       "outputs": [
+        "CONTEXT_ASSESSMENT"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "feature-import",
+       "title": "Geographic feature import",
+       "outputs": [
+        "IMPORTED_EVIDENCE"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      }
+     ],
+     "canActivate": true
+    }
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.declare",
+    "id": "32816660-6771-440e-bd0d-03aafb23f953",
+    "expectedRevision": 2,
+    "declaration": {
+     "key": "relieve",
+     "title": "Relieve",
+     "crs": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "resolutionMetres": null,
+     "acquired": null,
+     "mapping": {
+      "layer": null,
+      "fields": {},
+      "rules": [],
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "offset": 0,
+       "noData": -9999
+      }
+     },
+     "rights": {
+      "licence": "Fixture licence",
+      "attribution": "Fixture",
+      "sourceUrl": null,
+      "processingAllowed": false,
+      "offlineAllowed": false,
+      "redistributionAllowed": false
+     },
+     "detectors": []
+    }
+   },
+   "response": {
+    "id": "32816660-6771-440e-bd0d-03aafb23f953",
+    "regionId": "fixture-spain",
+    "state": "INSPECTED",
+    "kind": "ELEVATION",
+    "format": "ASCII_GRID",
+    "access": {
+     "type": "UPLOAD",
+     "uploadId": "32816660-6771-440e-bd0d-03aafb23f953"
+    },
+    "inspection": {
+     "crs": {
+      "origin": "NONE",
+      "declared": null,
+      "resolved": false,
+      "description": null
+     },
+     "files": [
+      {
+       "name": "relieve.asc",
+       "byteSize": 6483
+      }
+     ],
+     "extent": {
+      "native": [
+       457010,
+       4372384,
+       457210,
+       4372584
+      ],
+      "geographic": null
+     },
+     "format": "ASCII_GRID",
+     "byteSize": 6483,
+     "contract": "topomare.geography.dataset-catalogue.v1",
+     "metadata": {},
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "warnings": [
+      {
+       "code": "UNKNOWN_CRS",
+       "detail": "The source does not say which coordinate system it uses. It cannot be processed until that is confirmed."
+      },
+      {
+       "code": "NO_VERTICAL_UNIT",
+       "detail": "The source does not say what unit its values are in. Confirm it before using this as elevation."
+      }
+     ],
+     "structure": {
+      "tiles": null,
+      "layers": [],
+      "points": null,
+      "raster": {
+       "bands": 1,
+       "tiled": false,
+       "width": 40,
+       "height": 40,
+       "noData": -9999,
+       "overviews": 0,
+       "pixelSize": [
+        5,
+        5
+       ],
+       "sampleType": "text"
+      }
+     },
+     "schemaVersion": 1
+    },
+    "declaration": {
+     "crs": null,
+     "key": "relieve",
+     "kind": "ELEVATION",
+     "title": "Relieve",
+     "access": {
+      "type": "UPLOAD",
+      "uploadId": "32816660-6771-440e-bd0d-03aafb23f953"
+     },
+     "extent": null,
+     "format": "ASCII_GRID",
+     "rights": {
+      "licence": "Fixture licence",
+      "sourceUrl": null,
+      "attribution": "Fixture",
+      "offlineAllowed": false,
+      "processingAllowed": false,
+      "redistributionAllowed": false
+     },
+     "mapping": {
+      "layer": null,
+      "rules": [],
+      "fields": {
+       "id": null,
+       "name": null,
+       "latitude": null,
+       "elevation": null,
+       "longitude": null,
+       "observedAt": null
+      },
+      "points": {
+       "ground": [
+        2
+       ],
+       "ignore": [
+        7,
+        18
+       ]
+      },
+      "raster": {
+       "band": 1,
+       "scale": 1,
+       "noData": -9999,
+       "offset": 0
+      },
+      "defaultClass": "CONTEXT"
+     },
+     "acquired": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "detectors": [],
+     "resolutionMetres": null
+    },
+    "editionId": null,
+    "revision": 3,
+    "updatedAt": "2026-12-25T15:06:22.924Z",
+    "suggestion": {
+     "key": "relieve",
+     "title": "relieve",
+     "crs": null,
+     "vertical": {
+      "unit": "UNKNOWN",
+      "datum": null,
+      "system": null
+     },
+     "resolutionMetres": null,
+     "mapping": {
+      "layer": null,
+      "fields": {
+       "id": null,
+       "name": null,
+       "longitude": null,
+       "latitude": null,
+       "elevation": null,
+       "observedAt": null
+      },
+      "raster": {
+       "noData": -9999
+      }
+     }
+    },
+    "validation": {
+     "issues": [
+      {
+       "severity": "WARNING",
+       "code": "UNKNOWN_CRS",
+       "detail": "Confirm which coordinate system this source uses. It is not guessed. Until then the dataset is listed but not processed."
+      },
+      {
+       "severity": "WARNING",
+       "code": "UNKNOWN_VERTICAL_UNIT",
+       "detail": "Confirm the unit of the heights. Until then the dataset is listed but not processed."
+      },
+      {
+       "severity": "WARNING",
+       "code": "NO_RESOLUTION",
+       "detail": "State the ground resolution. Detectors need it to decide whether the data is fine enough."
+      },
+      {
+       "severity": "WARNING",
+       "code": "PROCESSING_NOT_LICENSED",
+       "detail": "The stated rights do not allow processing. The dataset is listed for reference only."
+      }
+     ],
+     "capabilities": [
+      "ELEVATION"
+     ],
+     "processing": {
+      "eligible": false,
+      "reasons": [
+       "UNRESOLVED_CRS",
+       "UNKNOWN_VERTICAL_UNIT",
+       "NO_RESOLUTION",
+       "PROCESSING_NOT_LICENSED"
+      ]
+     },
+     "detectors": [
+      {
+       "key": "lidar-objects",
+       "title": "LiDAR object detection",
+       "outputs": [
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 1,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "elevation-escarpments",
+       "title": "Elevation analysis",
+       "outputs": [
+        "CLIFF_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 10,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "terrain-morphology",
+       "title": "Terrain morphology",
+       "outputs": [
+        "ROCKFALL_AREAS",
+        "BOULDER_CANDIDATES"
+       ],
+       "maximumResolutionMetres": 2,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "exposed-rock",
+       "title": "Exposed-rock analysis",
+       "outputs": [
+        "SEARCH_AREAS"
+       ],
+       "maximumResolutionMetres": 5,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "geology-interpretation",
+       "title": "Geology interpretation",
+       "outputs": [
+        "CONTEXT_ASSESSMENT"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      },
+      {
+       "key": "feature-import",
+       "title": "Geographic feature import",
+       "outputs": [
+        "IMPORTED_EVIDENCE"
+       ],
+       "maximumResolutionMetres": null,
+       "eligible": false,
+       "reason": "NOT_PROCESSABLE",
+       "selected": false
+      }
+     ],
+     "canActivate": true
+    }
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.preview",
+    "id": "32816660-6771-440e-bd0d-03aafb23f953"
+   },
+   "response": {
+    "regionId": "fixture-spain",
+    "extent": null,
+    "footprints": [],
+    "features": [],
+    "summary": null
+   }
+  },
+  {
+   "request": {
+    "operation": "registration.abandon",
+    "id": "32816660-6771-440e-bd0d-03aafb23f953",
+    "expectedRevision": 3
+   },
+   "response": {
+    "id": "32816660-6771-440e-bd0d-03aafb23f953",
+    "abandoned": true,
+    "filesRemoved": 1
+   }
+  }
+ ],
+ "install": {
+  "request": {
+   "operation": "region.install",
+   "configuration": {
+    "schemaVersion": 1,
+    "contract": "topomare.geography.dataset-catalogue.v1",
+    "id": "fixture-austral",
+    "revision": "fixture-austral-2026-12",
+    "title": "Southern fixture (synthetic)",
+    "countryCodes": [
+     "AU"
+    ],
+    "coverage": {
+     "type": "MultiPolygon",
+     "coordinates": [
+      [
+       [
+        [
+         146,
+         -42.5
+        ],
+        [
+         147,
+         -42.5
+        ],
+        [
+         147,
+         -41.5
+        ],
+        [
+         146,
+         -41.5
+        ],
+        [
+         146,
+         -42.5
+        ]
+       ]
+      ]
+     ]
+    },
+    "coordinateSystems": [
+     {
+      "id": "REGION:fixture-zone-55",
+      "name": "Fixture grid, zone 55 south",
+      "method": "TRANSVERSE_MERCATOR",
+      "ellipsoid": "GRS80",
+      "datum": {
+       "name": "GDA94",
+       "toWgs84": "EQUIVALENT"
+      },
+      "latitudeOfOrigin": 0,
+      "centralMeridian": 147,
+      "scaleFactor": 0.9996,
+      "falseEasting": 500000,
+      "falseNorthing": 10000000,
+      "unit": "metre"
+     }
+    ],
+    "grid": {
+     "crs": "EPSG:3112",
+     "cellSizeMetres": 400,
+     "overlapMetres": 20
+    },
+    "transformation": {
+     "vertical": {
+      "datum": "Fixture height datum",
+      "unit": "metre"
+     }
+    },
+    "datasets": [
+     {
+      "key": "austral-elevation",
+      "title": "Synthetic elevation model in feet",
+      "kind": "ELEVATION",
+      "format": "ASCII_GRID",
+      "crs": "REGION:fixture-zone-55",
+      "vertical": {
+       "unit": "foot",
+       "datum": "Fixture height datum",
+       "system": null
+      },
+      "resolutionMetres": 5,
+      "access": {
+       "type": "MOUNT",
+       "mountId": "fixtures",
+       "path": "fixture-austral/elevation.asc"
+      },
+      "rights": {
+       "licence": "Fixture data, generated for qualification",
+       "attribution": "RockSuite synthetic fixture",
+       "sourceUrl": null,
+       "processingAllowed": true,
+       "offlineAllowed": true,
+       "redistributionAllowed": true
+      },
+      "detectors": [
+       "elevation-escarpments"
+      ]
+     },
+     {
+      "key": "austral-coarse-elevation",
+      "title": "Synthetic coarse elevation model (context only)",
+      "kind": "ELEVATION",
+      "format": "GEOTIFF",
+      "crs": "EPSG:4326",
+      "vertical": {
+       "unit": "metre",
+       "datum": "Fixture height datum",
+       "system": null
+      },
+      "resolutionMetres": 30,
+      "access": {
+       "type": "MOUNT",
+       "mountId": "fixtures",
+       "path": "fixture-austral/coarse.tif"
+      },
+      "rights": {
+       "licence": "Fixture data, generated for qualification",
+       "attribution": "RockSuite synthetic fixture",
+       "sourceUrl": null,
+       "processingAllowed": true,
+       "offlineAllowed": true,
+       "redistributionAllowed": true
+      },
+      "detectors": []
+     },
+     {
+      "key": "austral-features",
+      "title": "Synthetic mapped rock",
+      "kind": "FEATURES",
+      "format": "GEOJSON",
+      "crs": "EPSG:3112",
+      "access": {
+       "type": "MOUNT",
+       "mountId": "fixtures",
+       "path": "fixture-austral/features.geojson"
+      },
+      "mapping": {
+       "fields": {
+        "id": "fid",
+        "name": "label"
+       },
+       "rules": [
+        {
+         "field": "type",
+         "equals": [
+          "tor",
+          "boulder_field"
+         ],
+         "class": "ROCK_OUTCROP"
+        },
+        {
+         "field": "type",
+         "equals": [
+          "escarpment"
+         ],
+         "class": "CLIFF"
+        }
+       ]
+      },
+      "rights": {
+       "licence": "Fixture data, generated for qualification",
+       "attribution": "RockSuite synthetic fixture",
+       "sourceUrl": null,
+       "processingAllowed": true,
+       "offlineAllowed": true,
+       "redistributionAllowed": true
+      },
+      "detectors": [
+       "feature-import"
+      ]
+     },
+     {
+      "key": "austral-tracks",
+      "title": "Synthetic reported leads",
+      "kind": "LEADS",
+      "format": "GPX",
+      "crs": "EPSG:4326",
+      "access": {
+       "type": "MOUNT",
+       "mountId": "fixtures",
+       "path": "fixture-austral/leads.gpx"
+      },
+      "mapping": {
+       "defaultClass": "BOULDER"
+      },
+      "rights": {
+       "licence": "Fixture data, generated for qualification",
+       "attribution": "RockSuite synthetic fixture",
+       "sourceUrl": null,
+       "processingAllowed": true,
+       "offlineAllowed": true,
+       "redistributionAllowed": true
+      },
+      "detectors": [
+       "feature-import"
+      ]
+     }
+    ],
+    "detectors": [
+     {
+      "key": "elevation-escarpments"
+     },
+     {
+      "key": "terrain-morphology"
+     },
+     {
+      "key": "exposed-rock"
+     },
+     {
+      "key": "geology-interpretation"
+     },
+     {
+      "key": "feature-import"
+     },
+     {
+      "key": "manual-reports"
+     }
+    ],
+    "attribution": [
+     {
+      "title": "RockSuite synthetic fixture",
+      "licence": "Fixture data, generated for qualification",
+      "url": null
+     }
+    ]
+   },
+   "mutationId": "af71abf2-1802-4cf2-b73a-31d66b90aff0"
+  },
+  "response": {
+   "regionId": "fixture-austral",
+   "revision": "fixture-austral-2026-12",
+   "sha256": "f66b3951c76f603128def177db2c5c27ec09bf69c18626fd02fd0f0d819514f8",
+   "activated": true,
+   "datasets": [
+    {
+     "key": "austral-elevation",
+     "status": "CREATED",
+     "editionId": "21ef8eef-b103-44b6-80b5-215694e59734"
+    },
+    {
+     "key": "austral-coarse-elevation",
+     "status": "CREATED",
+     "editionId": "53ba9e00-61c0-419a-8690-c0795f21b1f3"
+    },
+    {
+     "key": "austral-features",
+     "status": "CREATED",
+     "editionId": "4ad5faf9-b743-4425-b0ed-445808c5a24f"
+    },
+    {
+     "key": "austral-tracks",
+     "status": "CREATED",
+     "editionId": "ec3f7df3-8aa4-44dc-bf65-d2dfd11766c8"
+    }
+   ]
+  }
+ },
+ "catalogueAfter": {
+  "schemaVersion": 1,
+  "contract": "topomare.geography.dataset-catalogue.v1",
+  "detectors": [
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "lidar-objects",
+    "version": "1",
+    "title": "LiDAR object detection",
+    "requires": [
+     [
+      "POINT_CLOUD",
+      "GROUND_CLASSIFICATION"
+     ]
+    ],
+    "maximumResolutionMetres": 1,
+    "extent": "CELL",
+    "outputs": [
+     "BOULDER_CANDIDATES"
+    ],
+    "resources": {
+     "typicalCellSeconds": 45,
+     "memoryMegabytes": 2048,
+     "scratchMegabytesPerCell": 64
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "elevation-escarpments",
+    "version": "1",
+    "title": "Elevation analysis",
+    "requires": [
+     [
+      "ELEVATION"
+     ],
+     [
+      "POINT_CLOUD",
+      "GROUND_CLASSIFICATION"
+     ]
+    ],
+    "maximumResolutionMetres": 10,
+    "extent": "CELL",
+    "outputs": [
+     "CLIFF_CANDIDATES"
+    ],
+    "resources": {
+     "typicalCellSeconds": 6,
+     "memoryMegabytes": 512,
+     "scratchMegabytesPerCell": 8
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "terrain-morphology",
+    "version": "1",
+    "title": "Terrain morphology",
+    "requires": [
+     [
+      "ELEVATION"
+     ],
+     [
+      "POINT_CLOUD",
+      "GROUND_CLASSIFICATION"
+     ]
+    ],
+    "maximumResolutionMetres": 2,
+    "extent": "CELL",
+    "outputs": [
+     "ROCKFALL_AREAS",
+     "BOULDER_CANDIDATES"
+    ],
+    "resources": {
+     "typicalCellSeconds": 12,
+     "memoryMegabytes": 1024,
+     "scratchMegabytesPerCell": 16
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "exposed-rock",
+    "version": "1",
+    "title": "Exposed-rock analysis",
+    "requires": [
+     [
+      "ELEVATION"
+     ],
+     [
+      "POINT_CLOUD"
+     ]
+    ],
+    "maximumResolutionMetres": 5,
+    "extent": "CELL",
+    "outputs": [
+     "SEARCH_AREAS"
+    ],
+    "resources": {
+     "typicalCellSeconds": 8,
+     "memoryMegabytes": 512,
+     "scratchMegabytesPerCell": 8
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "geology-interpretation",
+    "version": "1",
+    "title": "Geology interpretation",
+    "requires": [
+     [
+      "GEOLOGY_UNITS"
+     ]
+    ],
+    "maximumResolutionMetres": null,
+    "extent": "EDITION",
+    "outputs": [
+     "CONTEXT_ASSESSMENT"
+    ],
+    "resources": {
+     "typicalCellSeconds": 1,
+     "memoryMegabytes": 256,
+     "scratchMegabytesPerCell": 0
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "feature-import",
+    "version": "1",
+    "title": "Geographic feature import",
+    "requires": [
+     [
+      "POINT_FEATURES"
+     ],
+     [
+      "LINE_FEATURES"
+     ],
+     [
+      "AREA_FEATURES"
+     ],
+     [
+      "LEAD_IMPORT"
+     ]
+    ],
+    "maximumResolutionMetres": null,
+    "extent": "EDITION",
+    "outputs": [
+     "IMPORTED_EVIDENCE"
+    ],
+    "resources": {
+     "typicalCellSeconds": 1,
+     "memoryMegabytes": 256,
+     "scratchMegabytesPerCell": 0
+    },
+    "model": null
+   },
+   {
+    "contract": "topomare.geography.detectors.v1",
+    "key": "manual-reports",
+    "version": "1",
+    "title": "Manual reporting",
+    "requires": [],
+    "maximumResolutionMetres": null,
+    "extent": "NONE",
+    "outputs": [
+     "HUMAN_EVIDENCE"
+    ],
+    "resources": {
+     "typicalCellSeconds": 1,
+     "memoryMegabytes": 64,
+     "scratchMegabytesPerCell": 0
+    },
+    "model": null
+   }
+  ],
+  "mounts": [
+   "fixtures"
+  ],
+  "limits": {
+   "uploadBytes": 67108864,
+   "features": 50000
+  },
+  "regions": [
+   {
+    "id": "fixture-austral",
+    "revision": "fixture-austral-2026-12",
+    "state": "ACTIVE",
+    "title": "Southern fixture (synthetic)",
+    "countryCodes": [
+     "AU"
+    ],
+    "coverage": {
+     "type": "MultiPolygon",
+     "coordinates": [
+      [
+       [
+        [
+         146,
+         -42.5
+        ],
+        [
+         147,
+         -42.5
+        ],
+        [
+         147,
+         -41.5
+        ],
+        [
+         146,
+         -41.5
+        ],
+        [
+         146,
+         -42.5
+        ]
+       ]
+      ]
+     ]
+    },
+    "bounds": [
+     146,
+     -42.5,
+     147,
+     -41.5
+    ],
+    "grid": {
+     "crs": "EPSG:3112",
+     "cellSizeMetres": 400,
+     "originX": 0,
+     "originY": 0,
+     "overlapMetres": 20
+    },
+    "coordinateSystems": [
+     {
+      "id": "REGION:fixture-zone-55",
+      "name": "Fixture grid, zone 55 south"
+     }
+    ],
+    "vertical": {
+     "datum": "Fixture height datum",
+     "unit": "metre"
+    },
+    "detectors": [
+     {
+      "key": "elevation-escarpments",
+      "enabled": true
+     },
+     {
+      "key": "terrain-morphology",
+      "enabled": true
+     },
+     {
+      "key": "exposed-rock",
+      "enabled": true
+     },
+     {
+      "key": "geology-interpretation",
+      "enabled": true
+     },
+     {
+      "key": "feature-import",
+      "enabled": true
+     },
+     {
+      "key": "manual-reports",
+      "enabled": true
+     }
+    ],
+    "providers": [],
+    "attribution": [
+     {
+      "title": "RockSuite synthetic fixture",
+      "licence": "Fixture data, generated for qualification",
+      "url": null
+     }
+    ],
+    "datasets": 4,
+    "editions": 4,
+    "activatedAt": "2026-12-25T15:06:22.947Z"
+   },
+   {
+    "id": "fixture-spain",
+    "revision": "fixture-spain-2026-12",
+    "state": "ACTIVE",
+    "title": "Spain fixture",
+    "countryCodes": [
+     "ES"
+    ],
+    "coverage": {
+     "type": "MultiPolygon",
+     "coordinates": [
+      [
+       [
+        [
+         -4,
+         39
+        ],
+        [
+         -3,
+         39
+        ],
+        [
+         -3,
+         40
+        ],
+        [
+         -4,
+         40
+        ],
+        [
+         -4,
+         39
+        ]
+       ]
+      ]
+     ]
+    },
+    "bounds": [
+     -4,
+     39,
+     -3,
+     40
+    ],
+    "grid": {
+     "crs": "EPSG:25830",
+     "cellSizeMetres": 500,
+     "originX": 0,
+     "originY": 0,
+     "overlapMetres": 25
+    },
+    "coordinateSystems": [],
+    "vertical": {
+     "datum": "Fixture mean sea level",
+     "unit": "metre"
+    },
+    "detectors": [
+     {
+      "key": "lidar-objects",
+      "enabled": true
+     },
+     {
+      "key": "elevation-escarpments",
+      "enabled": true
+     },
+     {
+      "key": "terrain-morphology",
+      "enabled": true
+     },
+     {
+      "key": "exposed-rock",
+      "enabled": true
+     },
+     {
+      "key": "geology-interpretation",
+      "enabled": true
+     },
+     {
+      "key": "feature-import",
+      "enabled": true
+     },
+     {
+      "key": "manual-reports",
+      "enabled": true
+     }
+    ],
+    "providers": [],
+    "attribution": [
+     {
+      "title": "RockSuite Spain fixture",
+      "licence": "Fixture data, generated for qualification",
+      "url": null
+     }
+    ],
+    "datasets": 6,
+    "editions": 6,
+    "activatedAt": "2026-12-25T15:06:22.709Z"
+   }
+  ]
+ }
+}
