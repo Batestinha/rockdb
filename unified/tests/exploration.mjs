@@ -105,9 +105,12 @@ async function serve(r){
   }
   // Places nobody has located yet: three sectors of one located area, read by the map's unknown-position pins.
   if(path==='/api/v1/explorer/items'&&unlocated&&u.searchParams.get('mode')==='FLAT'&&u.searchParams.get('limit')==='500'){
-    const kind=u.searchParams.get('kind'),place=(id,extra)=>({id,kind,name:'Place '+id,parentId:null,lifecycle:'DEVELOPMENT_STARTED',...extra})
+    const kind=u.searchParams.get('kind'),place=(id,extra)=>({id,kind,name:'Place '+id,parentId:null,lifecycle:'DEVELOPMENT_STARTED',details:{},media:[],...extra})
+    const mix={BOULDERING:4,SPORT:8,TRAD:0,UNKNOWN:0}
     const items=kind==='AREA'?[place('serra',{geometry:{type:'Point',coordinates:[-9,38.02]}})]:
-      kind==='SECTOR'?['s1','s2','s3'].map(id=>place(id,{parentId:'serra'})):[]
+      kind==='SECTOR'&&unlocated==='sectors'?['s1','s2','s3'].map(id=>place(id,{parentId:'serra',details:{disciplineMix:mix}})):
+      kind==='CLIFF'&&unlocated==='rocks'?[place('wall',{parentId:'serra',lifecycle:'DEVELOPMENT_ADVANCED',details:{protectionStyle:'SPORT'}})]:
+      kind==='BOULDER'&&unlocated==='rocks'?[place('stone',{parentId:'serra'})]:[]
     return r.fulfill({json:{...empty,items,total:items.length}})
   }
   const fixtures={
@@ -155,7 +158,7 @@ async function journey(width,locale){
 
     // Places whose position nobody knows are dotted pins inside what holds them. Pins that would overlap stand as one
     // counted pin, like every marker on the map, and a tap brings the map closer until they part.
-    unlocated=true
+    unlocated='sectors'
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
     const pins=page.locator('.rx-unknown-position'),pinGroup=page.locator('.rx-unknown-group')
@@ -168,7 +171,23 @@ async function journey(width,locale){
     for(let step=0;step<8&&await pinGroup.count();step++){await pinGroup.first().click();await page.waitForTimeout(900)}
     assert.equal(await pinGroup.count(),0,'The group parts when the map is close enough')
     assert.equal(await pins.count(),3)
+    // Each pin is the marker its place has everywhere else: a sector's disc, ringed by the climbing it holds.
+    for(const marker of await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.marker)))
+      assert.match(marker,/^rockexplorer-container:SECTOR:DEVELOPMENT_STARTED:b\d+s\d+t0u0$/)
+    assert.match(await pins.first().evaluate(node=>node.style.backgroundImage),/^url\("data:image\/png/)
     await shot('unknown-parted')
+    // A cliff and a boulder nobody has located are drawn with the established cliff and boulder artwork.
+    unlocated='rocks'
+    await open('')
+    await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
+    await canvas.focus();for(let step=0;step<5;step++){await page.keyboard.press('Equal');await page.waitForTimeout(450)}
+    // The cliff shows one zoom before the boulder: wait until both are on the map, alone or as one counted pin.
+    await page.waitForFunction(()=>document.querySelector('.rx-unknown-group[data-count="2"]')||document.querySelectorAll('.rx-unknown-position').length===2)
+    for(let step=0;step<8&&await pinGroup.count();step++){await pinGroup.first().click();await page.waitForTimeout(900)}
+    await page.waitForFunction(()=>!document.querySelector('.rx-unknown-group')&&document.querySelectorAll('.rx-unknown-position').length===2)
+    assert.deepEqual((await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.kind+' '+node.dataset.marker))).sort(),
+      ['BOULDER rockdev-marker-BOULDER-DEVELOPMENT_STARTED','CLIFF rockdev-marker-SPORT_ROUTE-DEVELOPMENT_ADVANCED'])
+    await shot('unknown-rocks')
     unlocated=false
 
     // Someone who works in RockDev sees open search areas. Busted ones and leads wait for their own switches.

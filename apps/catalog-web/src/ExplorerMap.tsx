@@ -39,7 +39,7 @@ import '@topomare/rockexplorer/styles.css';
 
 import {t} from './i18n.js';
 export {t as mapText};
-export {missingAncestorIds,withMatchedAncestors} from './explorer-hierarchy.js';
+export {missingAncestorIds,withMatchedAncestors,hierarchyPlaces} from './explorer-hierarchy.js';
 export type {ExplorerItemV1};
 import {createExplorerNavigationProvider,inspectionProvider,loadToolCapabilities} from './explorer-tools.js';
 import {loadFerrostar} from './ferrostar-loader.js';
