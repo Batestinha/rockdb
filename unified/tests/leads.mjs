@@ -100,6 +100,11 @@ const api={
   '/development/api/v1/rockdev/search-areas':{contract:'topomare.rockdev.search-areas.v1',unreadable:0,areas:[]},
   '/development/api/v1/rockdev/discovery/sources':{sources:[{key:'LIDAR_SCANNER',label:'LiDAR scanner',attribution:null,enabled:true,revision:1,activeSnapshot:null},
     {key:'OSM_FEATURES',label:'OpenStreetMap features',attribution:null,enabled:true,revision:1,activeSnapshot:null}]},
+  // Two detectors run on one registered dataset; a third plan comes from an API that does not name its source yet.
+  '/development/api/v1/rockdev/detection/plans':{contract:'topomare.rockdev.detection.v1',controls:{paused:false},runners:[],plans:[
+    {id:'p1',regionId:'fixture-region',regionTitle:'Fixture coast',datasetId:'d1',datasetTitle:'Coast elevation',datasetKind:'ELEVATION',source:'DATASET:fixture-region:coast-dem'},
+    {id:'p2',regionId:'fixture-region',regionTitle:'Fixture coast',datasetId:'d1',datasetTitle:'Coast elevation',datasetKind:'ELEVATION',source:'DATASET:fixture-region:coast-dem'},
+    {id:'p3',regionId:'fixture-region',regionTitle:'Fixture coast',datasetId:'d2',datasetTitle:'Old cloud',datasetKind:'POINT_CLOUD'}]},
   '/development/api/v1/rockdev/geography/catalogue':{regions:[{id:'fixture-region',revision:'1',state:'ACTIVE',title:'Fixture coast',countryCodes:['PT'],bounds:[-9.5,37.5,-8.5,38.5],
     coverage:square(-9,38,0.5),grid:{crs:'EPSG:3763',cellSizeMetres:1000},coordinateSystems:[],detectors:[],datasets:1}],detectors:[],mounts:[],limits:{uploadBytes:1}},
   '/development/api/v1/rockdev/geography/catalogue/regions/fixture-region/coverage':{type:'FeatureCollection',features:[{type:'Feature',id:'d1',
@@ -258,6 +263,12 @@ async function journey(width,locale){
     await filters.getByLabel(label('Cliffs','Falésias')).check()
     await readWith(q=>q.get('target')==='CLIFF'&&q.get('scope')==='OBJECT','cliffs only');await count(1)
     await filters.getByLabel(label('Cliffs','Falésias')).uncheck()
+    // A registered dataset that detectors run on is a source too, listed once by its title and region.
+    assert.deepEqual(await filters.locator('select[name=source] option').evaluateAll(options=>options.map(option=>[option.value,option.textContent])),
+      [['',label('Any','Qualquer')],['LIDAR_SCANNER','LiDAR scanner'],['OSM_FEATURES','OpenStreetMap features'],
+        ['DATASET:fixture-region:coast-dem','Coast elevation · Fixture coast'],['HUMAN_REPORT',label('Reported by a person','Comunicada por uma pessoa')]])
+    await filters.locator('select[name=source]').selectOption('DATASET:fixture-region:coast-dem')
+    await readWith(q=>q.get('sources')==='DATASET:fixture-region:coast-dem','a dataset as the source')
     await filters.locator('select[name=source]').selectOption('')
     await filters.locator('select[name=minimumConfidence]').selectOption('0')
     await readWith(q=>!q.get('minimumConfidence')&&!q.get('sources')&&!q.get('target'),'no filter');await count(3)
