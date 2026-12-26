@@ -107,7 +107,8 @@ async function serve(r){
   if(path==='/api/v1/explorer/items'&&unlocated&&u.searchParams.get('mode')==='FLAT'&&u.searchParams.get('limit')==='500'){
     const kind=u.searchParams.get('kind'),place=(id,extra)=>({id,kind,name:'Place '+id,parentId:null,lifecycle:'DEVELOPMENT_STARTED',details:{},media:[],...extra})
     const mix={BOULDERING:4,SPORT:8,TRAD:0,UNKNOWN:0}
-    const items=kind==='AREA'?[place('serra',{geometry:{type:'Point',coordinates:[-9,38.02]}})]:
+    const items=kind==='AREA'?[place('serra',{geometry:{type:'Point',coordinates:[-9,38.02]},...(unlocated==='anchor'?{details:{approximate:true}}:{})})]:
+      kind==='SECTOR'&&unlocated==='anchor'?['s1','s2'].map(id=>place(id,{parentId:'serra'})):
       kind==='SECTOR'&&unlocated==='sectors'?['s1','s2','s3'].map(id=>place(id,{parentId:'serra',details:{disciplineMix:mix}})):
       kind==='CLIFF'&&unlocated==='rocks'?[place('wall',{parentId:'serra',lifecycle:'DEVELOPMENT_ADVANCED',details:{protectionStyle:'SPORT'}})]:
       kind==='BOULDER'&&unlocated==='rocks'?[place('stone',{parentId:'serra'})]:[]
@@ -188,6 +189,21 @@ async function journey(width,locale){
     assert.deepEqual((await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.kind+' '+node.dataset.marker))).sort(),
       ['BOULDER rockdev-marker-BOULDER-DEVELOPMENT_STARTED','CLIFF rockdev-marker-SPORT_ROUTE-DEVELOPMENT_ADVANCED'])
     await shot('unknown-rocks')
+    // Under an area whose own point is only approximate, the places without a position are one count at that point:
+    // text in a pill, not scattered pins and not a marker picture.
+    unlocated='anchor'
+    await open('')
+    await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
+    await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(500);await page.keyboard.press('Equal')
+    const tally=page.locator('.rx-unknown-position.rx-count')
+    await tally.waitFor()
+    assert.equal(await pins.count(),1);assert.equal(await tally.textContent(),'2 ?')
+    assert.match(await tally.getAttribute('aria-label'),en?/^Place serra · 2 unlocated places$/:/^Place serra · 2 locais por localizar$/)
+    const pill=await tally.evaluate(node=>{const style=getComputedStyle(node),box=node.getBoundingClientRect()
+      return {image:style.backgroundImage,colour:style.backgroundColor,width:box.width,height:box.height,opacity:style.opacity}})
+    assert.equal(pill.image,'none');assert.notEqual(pill.colour,'rgba(0, 0, 0, 0)');assert.equal(pill.opacity,'1')
+    assert.ok(pill.height<=32&&pill.width>pill.height,JSON.stringify(pill))
+    await shot('unknown-anchor')
     unlocated=false
 
     // Someone who works in RockDev sees open search areas. Busted ones and leads wait for their own switches.
