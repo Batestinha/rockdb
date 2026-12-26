@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {browsePath} from '../explorer/visibility'
 import {isMachinePlace} from '@topomare/rockexplorer/climbing/explorer-browse'
 import {autoEnabled,prepareVisit} from './offline'
@@ -99,7 +100,7 @@ interface RecordItem {
   name: string
   kind: string
   path?: { id: string; name: string; kind: string }[]
-  details?: { grade?: string; gradeValue?: string; route?: { pitchIds?: string[] } }
+  details?: { disciplineMix?: unknown; grade?: string; gradeValue?: string; route?: { pitchIds?: string[] } }
 }
 
 function RecordName({ ctx, id, remove }: { ctx: Context; id: string; remove?: () => void }) {
@@ -108,7 +109,7 @@ function RecordName({ ctx, id, remove }: { ctx: Context; id: string; remove?: ()
   return <div className="rock-actions">
     {status}
     {data && <div>
-      <strong>{data.name}</strong>
+      <strong><ObjectIcon kind={data.kind} mix={data.details?.disciplineMix} lang={ctx.lang}/> {data.name}</strong>
       {data.path?.length ? <p>{data.path.map(parent => parent.name).join(' › ')}</p> : null}
     </div>}
     {remove && <Button destructive variant="text" aria-label={t('Remove', 'Remover') + ' ' + (data?.name ?? '')}
@@ -138,7 +139,7 @@ function RecordPicker({ ctx, kinds, choose }: { ctx: Context; kinds: string[]; c
       {status}
       {matches?.length === 0 && <p role="status">{t('No matching results.', 'Sem resultados.')}</p>}
       {matches?.map(item => <Button key={item.id} onClick={() => { choose(item.id); setQuery('') }}>
-        {[...(item.path ?? []).filter(parent => parent.id !== item.id && !isMachinePlace(parent)).map(parent => parent.name), item.name].join(' › ')}
+        <ObjectIcon kind={item.kind} mix={item.details?.disciplineMix} lang={ctx.lang}/> {[...(item.path ?? []).filter(parent => parent.id !== item.id && !isMachinePlace(parent)).map(parent => parent.name), item.name].join(' › ')}
       </Button>)}
     </>}
   </div>
@@ -188,7 +189,7 @@ function QueuePanel({ ctx, refresh }: { ctx: Context; refresh: () => void }) {
   return <AdwaitaPreferencesGroup title={t('Waiting to sync', 'Por sincronizar')}>
     {pending.map(item => <div key={item.id} className="rock-row">
       <div>
-        <strong>{item.climbName}</strong> · {item.op === 'DELETE' ? t('Delete', 'Eliminar') : t('Save', 'Guardar')}
+        <strong><ObjectIcon kind="CLIMB" context="type"/> {item.climbName}</strong> · {item.op === 'DELETE' ? t('Delete', 'Eliminar') : t('Save', 'Guardar')}
         {item.error && <p>{item.error}</p>}
       </div>
       <div className="rock-actions">
@@ -279,7 +280,7 @@ function Videos({ ctx, entry, refresh }: { ctx: Context; entry: Entry; refresh: 
   </details>
 }
 
-type Bookmark = {id:string;name:string;kind:string;savedAt?:string;offline?:boolean;reads?:string[]}
+type Bookmark = import('./contract').LibraryItem & {reads?:string[]}
 type CommunityProps=Context & {bookmark?:string;onSaved:()=>void}
 function Saved(ctx:CommunityProps){
   const {t,access,navigate,params}=ctx
@@ -299,7 +300,7 @@ function Saved(ctx:CommunityProps){
   },[owner])
   const add=useCallback(async(item:RecordItem)=>{
     const ok=await update(list=>list.some(row=>row.id===item.id)?list:
-      [{id:item.id,name:item.name,kind:item.kind},...list])
+      [{id:item.id,name:item.name,kind:item.kind,disciplineMix:item.details?.disciplineMix},...list])
     if(ok&&!offlineUser())void prepareVisit(owner,item.id).catch(()=>{})
   },[update,owner])
   // A lead saved from Explore arrives here through the same list.
@@ -335,7 +336,7 @@ function Saved(ctx:CommunityProps){
         // A lead is not a catalogue record: it opens in its own tool, and what was kept with it was kept when it was saved.
         if(item.kind==='LEAD')return <article className="rock-form" key={item.id} data-saved-lead={item.id}>
           <div className="rock-actions">
-            <Button variant="text" onClick={()=>navigate('lead',{lead:item.id,selected:null})}>{item.name}</Button>
+            <Button variant="text" onClick={()=>navigate('lead',{lead:item.id,selected:null})}><ObjectIcon kind={item.kind} target={item.target} areaType={item.areaType} mix={item.disciplineMix} lang={ctx.lang}/> {item.name}</Button>
             <Button variant="text" icon={<Trash2/>} aria-label={t('Unsave','Deixar de guardar')+' '+item.name}
               onClick={()=>void removeLibraryItem(owner,item.id).catch(()=>{})}/>
           </div>
@@ -344,7 +345,7 @@ function Saved(ctx:CommunityProps){
         </article>
         return <article className="rock-form" key={item.id}>
           <div className="rock-actions">
-            <Button variant="text" onClick={()=>navigate('explore',{selected:item.id})}>{item.name}</Button>
+            <Button variant="text" onClick={()=>navigate('explore',{selected:item.id})}><ObjectIcon kind={item.kind} target={item.target} areaType={item.areaType} mix={item.disciplineMix} lang={ctx.lang}/> {item.name}</Button>
             <Button variant="text" icon={<Trash2/>} aria-label={t('Unsave','Deixar de guardar')+' '+item.name}
               onClick={()=>void update(list=>list.filter(row=>row.id!==item.id))}/>
           </div>
@@ -402,7 +403,7 @@ function Summary(ctx:Context){
   return <>
     {(state==='partial'||offlineUser())&&<small>{t('Based on available entries only.','Só com os registos disponíveis.')}</small>}
     {page==='projects'?projects.size?<AdwaitaPreferencesGroup title={t('Climbing projects','Projetos de escalada')}>
-      {[...projects.values()].map(e=><div key={e.id} className="rock-row"><div><strong>{e.climbName} {e.climbGrade}</strong>
+      {[...projects.values()].map(e=><div key={e.id} className="rock-row"><div><strong><ObjectIcon kind="CLIMB" context="type"/> {e.climbName} {e.climbGrade}</strong>
         <small> · {localDate(ctx.lang,e.climbedOn)}</small></div>
         {e.climbListed&&<Button onClick={()=>navigate('explore',{selected:e.climbId})}>{t('Open climb','Abrir escalada')}</Button>}</div>)}
     </AdwaitaPreferencesGroup>:<AdwaitaStatusPage icon={<BookOpen/>} title={t('No open projects','Sem projetos em curso')}
@@ -440,7 +441,7 @@ function Logbook(ctx: Context) {
           {data.entries.map((entry,index) => <article key={entry.id} className="rock-form">
             {data.entries[index-1]?.climbedOn!==entry.climbedOn&&<h3>{localDate(lang,entry.climbedOn)}</h3>}
             <div className="rock-actions">
-              <strong>{entry.climbName} {entry.climbGrade}</strong>
+              <strong><ObjectIcon kind="CLIMB" context="type"/> {entry.climbName} {entry.climbGrade}</strong>
 
             </div>
             {entry.climbPath.length > 0 && <p>{entry.climbPath.join(' › ')}</p>}
@@ -1085,7 +1086,7 @@ function Offline(ctx: Context) {
           })
         }}>
           {status}
-          {data && <strong>{data.name}</strong>}
+          {data && <strong><ObjectIcon kind={data.kind} mix={data.details?.disciplineMix} lang={ctx.lang}/> {data.name}</strong>}
           {data && pinRequired && <Field label={t('Device PIN', 'PIN do dispositivo')}>
             <Input required type="password" autoComplete="off" disabled={action.busy} inputMode="numeric" name="pin" />
           </Field>}

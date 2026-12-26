@@ -176,7 +176,7 @@ async function journey(width,locale){
     assert.equal(await pins.count(),3)
     // Each pin is the marker its place has everywhere else: a sector's disc, ringed by the climbing it holds.
     for(const marker of await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.marker)))
-      assert.match(marker,/^rockexplorer-container:SECTOR:DEVELOPMENT_STARTED:b\d+s\d+t0u0$/)
+      assert.match(marker,/^rock-art:SECTOR:DEVELOPMENT_STARTED:(stage|full):b\d+s\d+t0u0$/)
     assert.match(await pins.first().evaluate(node=>node.style.backgroundImage),/^url\("data:image\/png/)
     await shot('unknown-parted')
     // A cliff and a boulder nobody has located are drawn with the established cliff and boulder artwork.
@@ -189,7 +189,7 @@ async function journey(width,locale){
     for(let step=0;step<8&&await pinGroup.count();step++){await pinGroup.first().click();await page.waitForTimeout(900)}
     await page.waitForFunction(()=>!document.querySelector('.rx-unknown-group')&&document.querySelectorAll('.rx-unknown-position').length===2)
     assert.deepEqual((await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.kind+' '+node.dataset.marker))).sort(),
-      ['BOULDER rockdev-marker-BOULDER-DEVELOPMENT_STARTED','CLIFF rockdev-marker-SPORT_ROUTE-DEVELOPMENT_ADVANCED'])
+      ['BOULDER rock-art:BOULDER:DEVELOPMENT_STARTED:full:none','CLIFF rock-art:SPORT_ROUTE:DEVELOPMENT_ADVANCED:full:none'])
     await shot('unknown-rocks')
     // Under an area whose own point is only approximate, the places without a position stand together at that point,
     // never scattered. They are drawn like every marker: counted and ringed by the climbing they hold, and two such
@@ -214,7 +214,7 @@ async function journey(width,locale){
     assert.match(await atSerra.getAttribute('data-marker'),/^rx-unknown-group:2:b8s16t0u0$/)
     assert.match(await atSerra.getAttribute('aria-label'),en?/^Place serra · 2 places · Position unknown$/:/^Place serra · 2 locais · Posição desconhecida$/)
     assert.equal(await atVale.getAttribute('data-kind'),'SECTOR')
-    assert.match(await atVale.getAttribute('data-marker'),/^rockexplorer-container:SECTOR:DEVELOPMENT_STARTED:b\d+s\d+t0u0$/)
+    assert.match(await atVale.getAttribute('data-marker'),/^rock-art:SECTOR:DEVELOPMENT_STARTED:(stage|full):b\d+s\d+t0u0$/)
     assert.match(await atVale.getAttribute('aria-label'),en?/^Place s3 · Position unknown$/:/^Place s3 · Posição desconhecida$/)
     for(const marker of [atSerra,atVale]){
       const look=await marker.evaluate(node=>{const style=getComputedStyle(node),box=node.getBoundingClientRect();return {image:node.style.backgroundImage,outline:style.outlineStyle,width:box.width,height:box.height}})

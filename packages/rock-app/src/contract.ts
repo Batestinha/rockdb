@@ -38,12 +38,12 @@ export interface WaitingPlace {
  photographs:number
 }
 /** Something saved in Library on this device. `offline` says answers were kept with it. */
-export interface LibraryItem {id:string; name:string; kind:string; savedAt?:string; offline?:boolean}
+export interface LibraryItem {id:string; name:string; kind:string; target?:string; areaType?:string|null; disciplineMix?:unknown; savedAt?:string; offline?:boolean}
 export interface Library {
  find(id:string):Promise<LibraryItem|undefined>
  /** Save an item. `reads` are answers of the service, by request path, kept on this device and given back for the
   * same reads when there is no connection. Saving again replaces them. */
- save(item:{id:string;name:string;kind:string}, reads?:Record<string,unknown>):Promise<LibraryItem>
+ save(item:Omit<LibraryItem,'savedAt'|'offline'>, reads?:Record<string,unknown>):Promise<LibraryItem>
  remove(id:string):Promise<void>
 }
 

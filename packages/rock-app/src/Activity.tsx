@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {useEffect, useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, AdwaitaStatusPage, Button, Input} from '@topomare/ui'
 import {CircleCheck, CloudUpload, RefreshCw, Trash2, TriangleAlert} from 'lucide-react'
@@ -73,6 +74,8 @@ export function Activity(ctx: Context) {
     if (window.confirm(question + ' “' + item.title + (item.target?.name ? ' · ' + item.target.name : '') + '”')) run(item.id, () => discardContribution(item.id))
   }}>{t('Discard', 'Descartar')}</Button>
 
+  const places = new Map(ctx.waiting?.list().map(place => [place.contribution,place.kind]))
+  const activityIcon = (id:string) => places.has(id) && <ObjectIcon kind={places.get(id)!} context="type"/>
   const waiting = items.filter(item => item.state === 'WAITING')
   const attention = items.filter(item => item.state === 'CONFLICT' || item.state === 'REVOKED' || item.state === 'REJECTED')
   const sent = items.filter(item => item.state === 'DONE').slice(-15).reverse()
@@ -119,7 +122,7 @@ export function Activity(ctx: Context) {
     {!!attention.length && <Group title={t('Needs your attention', 'Requer a sua atenção')}>
       {attention.map(item => <article key={item.id} className="rock-row rock-activity" data-state={item.state}>
         <div>
-          <strong><TriangleAlert size={16} aria-hidden/> {item.title}</strong>
+          <strong><TriangleAlert size={16} aria-hidden/> {activityIcon(item.id)} {item.title}</strong>
           <p>{describe(item)}</p>
           <p>{explain(item)}</p>
           {item.error && <p><small>{t('Service message', 'Mensagem do serviço')}: {item.error}</small></p>}
@@ -143,7 +146,7 @@ export function Activity(ctx: Context) {
         'Cifrado neste dispositivo e enviado automaticamente. Não precisa de manter esta página aberta.')}>
       {waiting.map(item => <article key={item.id} className="rock-row rock-activity" data-state="WAITING">
         <div>
-          <strong><CloudUpload size={16} aria-hidden/> {item.title}</strong>
+          <strong><CloudUpload size={16} aria-hidden/> {activityIcon(item.id)} {item.title}</strong>
           <p>{describe(item)}</p>
           <p role="status">{status(item)}{item.error && item.attempts > 0 && online ? ' · ' + item.error : ''}</p>
         </div>
@@ -157,7 +160,7 @@ export function Activity(ctx: Context) {
     {!!sent.length && <Group title={t('Sent', 'Enviado')}>
       {sent.map(item => <article key={item.id} className="rock-row rock-activity" data-state="DONE">
         <div>
-          <strong><CircleCheck size={16} aria-hidden/> {item.title}</strong>
+          <strong><CircleCheck size={16} aria-hidden/> {activityIcon(item.id)} {item.title}</strong>
           <p>{[item.target?.name, item.finishedAt && t('Sent', 'Enviado') + ' ' + time(item.finishedAt)].filter(Boolean).join(' · ')}</p>
         </div>
         <div className="rock-actions">{item.target && <Button variant="text" onClick={() => navigate('explore',

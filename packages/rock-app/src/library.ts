@@ -15,7 +15,7 @@ export async function findLibraryItem(owner: string, id: string): Promise<Librar
   return (await readValue<Saved[]>(vault, LIST))?.find(item => item.id === id)
 }
 /** Save or refresh an item. Its kept answers replace the ones saved before. */
-export function saveLibraryItem(owner: string, item: {id: string; name: string; kind: string}, reads: Record<string, unknown> = {}) {
+export function saveLibraryItem(owner: string, item: Omit<LibraryItem,'savedAt'|'offline'>, reads: Record<string, unknown> = {}) {
   return locked(owner, async () => {
     const vault = await deviceVault(owner)
     const list = await readValue<Saved[]>(vault, LIST) ?? []

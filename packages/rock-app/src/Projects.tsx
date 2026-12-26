@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, Button, AdwaitaStatusPage} from '@topomare/ui'
 import {ArrowLeft, Plus, Search, Pencil, Camera, Footprints, Map, Mountain, BookOpen, Check} from 'lucide-react'
@@ -32,7 +33,7 @@ function Activity({ctx}:{ctx:Context}){
       {['NEEDS_ATTENTION','RUNNING','RECENT'].map(status=>{
         const rows=items.filter(item=>item.status===status)
         return rows.length?<Group key={status} title={kindName(status,t)}>{rows.map(item=>
-          <Row key={item.id} title={item.title} subtitle={item.detail}
+          <Row key={item.id} icon={<ObjectIcon kind={item.resume.problem?'PROBLEM':item.resume.candidate?'LEAD':item.resume.panel==='paths'?'PATH':'PLACE'}/>} title={item.title} subtitle={item.detail}
             end={<small>{new Date(item.updatedAt).toLocaleDateString(lang)}</small>} open={()=>open(item.resume)}/>
         )}</Group>:null
       })}
@@ -85,7 +86,7 @@ export default function Projects(ctx:Context){
         pick={node=>navigate('work',{selected:node.problemId??node.placeId,section:'overview'})}/>
     </>:id?section==='photos'&&!offline?<Fieldwork key={id} {...ctx}/>:<RecordLoader id={id} ctx={ctx}>{record=>
       <Group title={record.name}>
-        <Row title={kindName(record.kind,t)} subtitle={record.stage&&kindName(record.stage,t)}/>
+        <Row icon={<ObjectIcon kind={record.kind}/>} title={kindName(record.kind,t)} subtitle={record.stage&&kindName(record.stage,t)}/>
         {record.description&&<p className="rd-pad">{record.description}</p>}
         <div className="rd-actions rd-pad">
           <Button onClick={()=>navigate('explore',{view:'map'})}>{t('Show on map','Mostrar no mapa')}</Button>
