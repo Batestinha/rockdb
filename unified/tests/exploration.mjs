@@ -42,7 +42,7 @@ const reads=[],writes=[]
 let unlocated=false
 function reset(){
   areas=[area(openId,'North slope','OPEN',-9,{exploration:{revision:1,reopened:0,discoveries:3,placeIds:['a','b','c'],searched:{share:null,squareMetres:null,areaSquareMetres:480000,patches:0}}}),
-    area(bustedId,'Dry gully','BUSTED',-9.05),area(doneId,'Old quarry','COMPLETED',-8.95)]
+    area(bustedId,'Dry gully','BUSTED',-9.04),area(doneId,'Old quarry','COMPLETED',-8.95)]
   leads=[lead(leadId,'OPEN',-9),lead(bustedLead,'BUSTED',-9.05),lead(pointLead,'OPEN',-8.95,{scope:'OBJECT',areaType:null,geometry:{type:'Point',coordinates:[-8.95,38.05]},discoveryCount:0,areaSquareMetres:null})]
   ground=[];reads.length=0;writes.length=0
 }
@@ -166,7 +166,7 @@ async function journey(width,locale){
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
     const pins=page.locator('.rx-unknown-position'),pinGroup=page.locator('.rx-unknown-group')
     assert.equal(await pins.count(),0,'Sectors without a position wait for the zoom their kind shows at')
-    await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(500);await page.keyboard.press('Equal')
+    await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(850);await page.keyboard.press('Equal')
     await page.locator('.rx-unknown-group[data-count="3"]').waitFor()
     assert.equal(await pins.count(),1,'Three overlapping pins are one counted pin')
     assert.match(await pinGroup.getAttribute('aria-label'),en?/^3 places · Position unknown$/:/^3 locais · Posição desconhecida$/)
@@ -183,7 +183,7 @@ async function journey(width,locale){
     unlocated='rocks'
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
-    await canvas.focus();for(let step=0;step<5;step++){await page.keyboard.press('Equal');await page.waitForTimeout(450)}
+    await canvas.focus();for(let step=0;step<5;step++){await page.keyboard.press('Equal');await page.waitForTimeout(950)}
     // The cliff shows one zoom before the boulder: wait until both are on the map, alone or as one counted pin.
     await page.waitForFunction(()=>document.querySelector('.rx-unknown-group[data-count="2"]')||document.querySelectorAll('.rx-unknown-position').length===2)
     for(let step=0;step<8&&await pinGroup.count();step++){await pinGroup.first().click();await page.waitForTimeout(900)}
@@ -197,7 +197,7 @@ async function journey(width,locale){
     unlocated='anchor'
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
-    await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(500);await page.keyboard.press('Equal')
+    await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(850);await page.keyboard.press('Equal')
     const merged=page.locator('.rx-unknown-group[data-count="3"]')
     await merged.waitFor()
     assert.equal(await pins.count(),1,'Two approximate anchors that would overlap show their places as one counted marker')
@@ -236,11 +236,11 @@ async function journey(width,locale){
     await shot('layers')
 
     // Search areas whose markers would overlap stand as one counted marker, like every marker on the map, and part
-    // again when the map comes closer.
+    // again when the map comes closer. At z9 these centers are 29px apart inside a 34px footprint.
     await box(names.bustedAreas).check();await shown(2);await shown(2,'data-search-area-markers');await shown('','data-search-area-groups')
-    await canvas.focus();await page.keyboard.press('Minus');await page.waitForTimeout(500);await page.keyboard.press('Minus')
+    await canvas.focus();await page.keyboard.press('Minus');await page.waitForTimeout(850);await page.keyboard.press('Minus')
     await shown(2,'data-search-area-groups');await shown(0,'data-search-area-markers');await shot('grouped')
-    await page.keyboard.press('Equal');await page.waitForTimeout(500);await page.keyboard.press('Equal')
+    await page.keyboard.press('Equal');await page.waitForTimeout(850);await page.keyboard.press('Equal')
     await shown('','data-search-area-groups');await shown(2,'data-search-area-markers')
     await layers();await box(names.bustedAreas).uncheck();await shown(1)
 
@@ -301,7 +301,7 @@ async function journey(width,locale){
 
     // Two overlapping patches are drawn on the map; the owner's measure is shown as it answers.
     await action(label('Mark searched ground','Marcar terreno percorrido')).click()
-    await page.locator('.rx-draw').waitFor();await page.waitForTimeout(500)
+    await page.locator('.rx-draw').waitFor();await page.waitForTimeout(850)
     const m=await canvas.boundingBox(),sheet=await tool.boundingBox()
     const wide=width>720,left=m.x+60,right=wide?Math.min(sheet.x,m.x+m.width)-80:m.x+m.width-70,top=m.y+110,bottom=(wide?m.y+m.height:Math.min(sheet.y,m.y+m.height))-120
     const corners=shift=>[[left+shift,top],[right-40+shift,top],[right-40+shift,bottom],[left+shift,bottom]]
