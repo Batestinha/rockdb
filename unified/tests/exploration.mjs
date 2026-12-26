@@ -39,6 +39,7 @@ const dossier=id=>{
     searchedGround:ground,identity:[],matches:[],nearby:{leads:[],places:[]}}
 }
 const reads=[],writes=[]
+let unlocated=false
 function reset(){
   areas=[area(openId,'North slope','OPEN',-9,{exploration:{revision:1,reopened:0,discoveries:3,placeIds:['a','b','c'],searched:{share:null,squareMetres:null,areaSquareMetres:480000,patches:0}}}),
     area(bustedId,'Dry gully','BUSTED',-9.05),area(doneId,'Old quarry','COMPLETED',-8.95)]
@@ -102,6 +103,13 @@ async function serve(r){
     else leads=leads.map(l=>l.id===one[1]?{...l,resolution:body.resolution,revision:l.revision+1,explorationRevision:l.explorationRevision+(body.resolution==='OPEN'?1:0)}:l)
     return r.fulfill({status:201,json:{contract:'topomare.rockdev.leads.v1',leadId:one[1],replayed:false}})
   }
+  // Places nobody has located yet: three sectors of one located area, read by the map's unknown-position pins.
+  if(path==='/api/v1/explorer/items'&&unlocated&&u.searchParams.get('mode')==='FLAT'&&u.searchParams.get('limit')==='500'){
+    const kind=u.searchParams.get('kind'),place=(id,extra)=>({id,kind,name:'Place '+id,parentId:null,lifecycle:'DEVELOPMENT_STARTED',...extra})
+    const items=kind==='AREA'?[place('serra',{geometry:{type:'Point',coordinates:[-9,38.02]}})]:
+      kind==='SECTOR'?['s1','s2','s3'].map(id=>place(id,{parentId:'serra'})):[]
+    return r.fulfill({json:{...empty,items,total:items.length}})
+  }
   const fixtures={
     '/platform-api/v1/rockdb/capabilities':access,
     '/api/v1/explorer/items':empty,'/api/v1/explorer/map':empty,
@@ -143,6 +151,25 @@ async function journey(width,locale){
     assert.deepEqual(reads,[]);assert.equal(await page.locator('[data-search-areas]').getAttribute('data-search-areas'),'0')
     await layersButton.click();await page.locator('.map-options').waitFor()
     assert.equal(await page.locator('[data-exploration-controls]').count(),0)
+    await page.keyboard.press('Escape')
+
+    // Places whose position nobody knows are dotted pins inside what holds them. Pins that would overlap stand as one
+    // counted pin, like every marker on the map, and a tap brings the map closer until they part.
+    unlocated=true
+    await open('')
+    await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
+    const pins=page.locator('.rx-unknown-position'),pinGroup=page.locator('.rx-unknown-group')
+    assert.equal(await pins.count(),0,'Sectors without a position wait for the zoom their kind shows at')
+    await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(500);await page.keyboard.press('Equal')
+    await page.locator('.rx-unknown-group[data-count="3"]').waitFor()
+    assert.equal(await pins.count(),1,'Three overlapping pins are one counted pin')
+    assert.match(await pinGroup.getAttribute('aria-label'),en?/^3 places · Position unknown$/:/^3 locais · Posição desconhecida$/)
+    await shot('unknown-group')
+    for(let step=0;step<8&&await pinGroup.count();step++){await pinGroup.first().click();await page.waitForTimeout(900)}
+    assert.equal(await pinGroup.count(),0,'The group parts when the map is close enough')
+    assert.equal(await pins.count(),3)
+    await shot('unknown-parted')
+    unlocated=false
 
     // Someone who works in RockDev sees open search areas. Busted ones and leads wait for their own switches.
     access=developer
@@ -155,6 +182,15 @@ async function journey(width,locale){
     assert.equal(await box(names.areas).isChecked(),true)
     for(const off of [names.boulders,names.cliffs,names.terrain,names.searched,names.datasets,names.bustedAreas,names.bustedLeads])assert.equal(await box(off).isChecked(),false,off+' starts off')
     await shot('layers')
+
+    // Search areas whose markers would overlap stand as one counted marker, like every marker on the map, and part
+    // again when the map comes closer.
+    await box(names.bustedAreas).check();await shown(2);await shown(2,'data-search-area-markers');await shown('','data-search-area-groups')
+    await canvas.focus();await page.keyboard.press('Minus');await page.waitForTimeout(500);await page.keyboard.press('Minus')
+    await shown(2,'data-search-area-groups');await shown(0,'data-search-area-markers');await shot('grouped')
+    await page.keyboard.press('Equal');await page.waitForTimeout(500);await page.keyboard.press('Equal')
+    await shown('','data-search-area-groups');await shown(2,'data-search-area-markers')
+    await layers();await box(names.bustedAreas).uncheck();await shown(1)
 
     // The two busted switches are independent.
     await box(names.bustedAreas).check()
