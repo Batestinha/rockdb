@@ -100,6 +100,10 @@ async function journey(width,locale){
   const tool=page.locator('.rx-tool'),pane=page.locator('.rx-pane'),canvas=page.locator('canvas.maplibregl-canvas')
   const draw=page.locator('.rx-draw'),bar=page.locator('.rx-draw-bar')
   const param=key=>new URL(page.url()).searchParams.get(key)
+  // Unsaved work kept in the tab: what is stored, the notice that offers it, and a reload that passes the browser's own question.
+  const drafts=()=>page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('rock-draft:')))
+  const offer=page.locator('.rx-tool [data-draft-offer]')
+  const reload=async()=>{const leave=dialog=>dialog.accept();page.on('dialog',leave);try{await page.reload()}finally{page.off('dialog',leave)}}
   const shot=name=>process.env.SHOTS&&page.screenshot({path:join(process.env.SHOTS,`tools-${name}-${width}-${locale}.png`)})
   const noOverflow=async()=>assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('body,.rock-main,.rx,.rx-tool,.rx-tool-body')]
     .filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>n.className)),[])
@@ -325,12 +329,25 @@ async function journey(width,locale){
       await page.waitForFunction(first=>document.querySelector('.rx-tool .rd-row strong')?.textContent===first,before)
       await page.keyboard.press('Control+Shift+z')
       await page.waitForFunction(first=>document.querySelector('.rx-tool .rd-row strong')?.textContent===first,dragged)
+      // A reload with an unsaved drawing: the shape is offered back and returns as it was drawn.
+      await page.waitForTimeout(700)
+      assert.equal((await drafts()).length,1)
+      await reload()
+      await draw.waitFor()
+      await tool.getByText('Mark at least three corners on the map.').waitFor()
+      await offer.getByText(/^Unsaved work from .+ was kept in this tab\.$/).waitFor()
+      await offer.getByRole('button',{name:'Restore'}).click()
+      await tool.getByText('4 corners').waitFor()
+      await page.waitForFunction(first=>document.querySelector('.rx-tool .rd-row strong')?.textContent===first,dragged)
+      await tool.locator('[data-draft-restored]').waitFor();assert.equal(await offer.count(),0)
       // Leaving unsaved drawing asks first.
       page.once('dialog',d=>d.dismiss())
       await action('Close tool').click();await page.waitForTimeout(150)
       assert.equal(param('page'),'area')
       await action('Save boundary').click()
       await tool.getByText('Saved',{exact:true}).waitFor()
+      // Saved work leaves nothing to recover.
+      await page.waitForFunction(()=>!Object.keys(sessionStorage).some(key=>key.startsWith('rock-draft:')))
       const outline=boundaries.at(-1)
       assert.equal(outline.footprint.type,'Polygon');assert.equal(outline.footprint.coordinates[0].length,5)
       assert.deepEqual(outline.footprint.coordinates[0][0],outline.footprint.coordinates[0][4])
@@ -416,6 +433,45 @@ async function journey(width,locale){
     await page.locator('.rx-detail h2').waitFor()
     assert.equal(param('page'),null);assert.equal(param('selected'),rockId)
     relief=false
+
+    // Unsaved entries survive a reload: the tool offers them back, and puts them back when asked.
+    await open('?page=edit&selected='+rockId)
+    await name.waitFor()
+    const kept=await name.inputValue()
+    await name.fill('Stone North')
+    await page.waitForTimeout(700)
+    assert.equal((await drafts()).length,1);assert.match((await drafts())[0],new RegExp('^rock-draft:'+user.id+':edit\\?'))
+    await reload()
+    await name.waitFor();await offer.waitFor()
+    assert.equal(await name.inputValue(),kept,'Nothing is put back before the person asks')
+    await noOverflow();await shot('draft-offer')
+    await offer.getByRole('button',{name:label('Restore','Recuperar')}).click()
+    await page.waitForFunction(()=>[...document.querySelectorAll('.rx-tool input')].some(input=>input.value==='Stone North'))
+    assert.equal(await name.inputValue(),'Stone North')
+    await tool.locator('[data-draft-restored]').waitFor();assert.equal(await offer.count(),0)
+    // Restored entries are unsaved work again: they survive a second reload, and Discard ends them.
+    await page.waitForTimeout(700)
+    await reload()
+    await name.waitFor();await offer.waitFor()
+    await offer.getByRole('button',{name:label('Discard','Descartar')}).click()
+    assert.equal(await offer.count(),0);assert.deepEqual(await drafts(),[]);assert.equal(await name.inputValue(),kept)
+    // Typing over an offer replaces it; agreeing to discard when the tool closes leaves nothing behind.
+    await name.fill('Stone West')
+    await page.waitForTimeout(700)
+    assert.equal((await drafts()).length,1)
+    page.once('dialog',d=>d.accept())
+    await action(label('Close tool','Fechar ferramenta')).click()
+    await tool.waitFor({state:'detached'})
+    assert.deepEqual(await drafts(),[])
+    // Saving ends the draft as well.
+    await open('?page=edit&selected='+rockId)
+    await name.waitFor();assert.equal(await offer.count(),0)
+    await name.fill('Stone South')
+    await page.waitForTimeout(700)
+    assert.equal((await drafts()).length,1)
+    await action(label('Save','Guardar')).click()
+    await tool.getByText(label('Saved','Guardado'),{exact:true}).waitFor()
+    await page.waitForFunction(()=>!Object.keys(sessionStorage).some(key=>key.startsWith('rock-draft:')))
 
     // A climber sees no tools, and a shared tool link opens the record instead.
     access=climber

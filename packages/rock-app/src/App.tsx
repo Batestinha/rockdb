@@ -445,6 +445,8 @@ function SessionGate() {
   function exit() {
     if (document.querySelector('[data-unsaved=true]') &&
         !window.confirm(t('Discard unsaved changes?', 'Descartar alterações por guardar?'))) return
+    // Unsaved work a tool kept in this tab for a reload belongs to the account that is leaving.
+    try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('rock-draft:')) sessionStorage.removeItem(key) } catch { /* Nothing was kept. */ }
     const ticket = ++generation.current
     setSession('loading')
     history.replaceState({ rockdb: 0 }, '', location.pathname)
