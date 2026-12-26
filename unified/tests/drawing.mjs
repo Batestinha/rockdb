@@ -225,7 +225,8 @@ async function journey(width,locale){
     await page.waitForFunction(()=>document.querySelector('.rd-canvas')?.dataset.ready==='true'&&!document.querySelector('.rd-canvas').hidden)
     await canvas.getByRole('button',{name:label('Finish drawing','Concluir desenho')}).click()
     await canvas.waitFor({state:'hidden'})
-    assert.equal(param('canvas'),null)
+    // The canvas leaves the address through the history, a moment after it leaves the screen.
+    await page.waitForFunction(()=>!new URLSearchParams(location.search).has('canvas'))
     const before=calls.length
     await page.goto(site+'?page=draw&selected='+rockId+'&canvas='+A)
     await start(A).waitFor()
