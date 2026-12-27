@@ -78,3 +78,11 @@ map filters. A climb can be listed under a located boulder without a point
 of its own. The reader shows the owner receipt for a delivered index and
 keeps held entries available for review. Old guides query parameters no
 longer enable a separate layer.
+
+## Exploring nested places
+
+Explore opens the list as a hierarchy. Use the arrow beside a place to reveal its children, select its name to open details, or choose the map button for a located place. Each branch loads its own pages. Flat list keeps the full path with each result. A text search starts ranked by relevance. Climb filters also offer Sectors and Climbs views. A hierarchy with up to three matching climbs opens automatically.
+
+Select Bouldering or Roped to set a grade range. The lower end of a recorded grade range determines its rank. Quality thresholds use RockExplorer's three-star scale. An explicit zero counts as rated. A source score without a known scale appears under Rated and keeps its printed star count. The nearest stated rock type on the climb's path supplies geology. Wall angle, movement, holds, landing and required characteristics apply to the climb itself. Alternatives within angle, movement or holds match any selected value. A climb must meet all required characteristics and each selected filter group.
+
+The owner handles `outline=true` before pagination and returns only the requested level. The saved-area reader uses the same branch and characteristic functions. Deploy the compatible climbing owner and RockDB API before enabling the updated web client. Earlier strict query readers reject the additional fields.

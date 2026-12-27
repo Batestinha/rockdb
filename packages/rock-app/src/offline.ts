@@ -276,7 +276,7 @@ export function offlineRead(path:string){
   const rows=snapshot.items.filter(item=>
     (!hideEmpty||matchesProblemFilter(item))&&
     (!p.get('kind')||item.kind===p.get('kind'))&&
-    (!p.get('parent')||item.parentId===p.get('parent'))&&
+    (p.get('outline')==='true'||!p.get('parent')||item.parentId===p.get('parent'))&&
     (!p.get('related')||item.parentId===p.get('related'))&&
     (!p.get('within')||item.path?.some(n=>n.id===p.get('within'))))
   const offset=Number(p.get('offset'))||0,limit=Number(p.get('limit'))||100

@@ -1,3 +1,4 @@
+import {facets} from '@topomare/rockexplorer/climbing/explorer-filters';
 import {VerificationSchema,fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
@@ -86,7 +87,7 @@ export class ClimbingExplorer{
   });}
   async map(query:unknown){
     const q=ExplorerQueryV1Schema.parse(query);
-    if(!q.discipline&&!q.protectionStyle&&!q.minimumGrade&&!q.maximumGrade&&!q.minimumPitches&&!q.maximumPitches&&!['ROUTE','PITCH'].includes(q.kind??''))return this.page(q);
+    if(!facets.some(key=>q[key])&&!q.discipline&&!q.protectionStyle&&!q.minimumGrade&&!q.maximumGrade&&!q.minimumPitches&&!q.maximumPitches&&!['ROUTE','PITCH'].includes(q.kind??''))return this.page(q);
     const snapshot=await this.snapshot(q);
     return ExplorerPageV1Schema.parse({schemaVersion:1,contract:'rockdb.explorer-page.v1',items:snapshot.items,total:snapshot.items.length,limit:10000,offset:0,revision:snapshot.revision,unlocated:0});
   }

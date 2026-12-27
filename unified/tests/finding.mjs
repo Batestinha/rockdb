@@ -12,7 +12,7 @@ const row=(id,kind,name,path=[],details={},extra={})=>({id,kind,name,parentId:pa
 const roca=row('roca','REGION','Cabo da Roca'),region={id:'roca',kind:'REGION',name:'Cabo da Roca'},ridge={id:'ridge',kind:'SECTOR',name:'Vale de Poios'}
 const made=[{id:'r1',kind:'REGION',name:'Arca de Noé · sector · area · region'},{id:'a1',kind:'AREA',name:'Arca de Noé · sector · area'},{id:'s1',kind:'SECTOR',name:'Arca de Noé · sector'}]
 const arca=row('arca','PROBLEM','Arca de Noé',made,{gradeValue:'6B'}),mar=row('mar','ROUTE','Mar',[region,ridge],{gradeValue:'6a'})
-const opening=[roca,row('gym','CLIMBING_FACILITY','Altissimo'),row('hunt','SEARCH_AREA','Alto da Pena')]
+const opening=[{...roca,hasChildren:true,details:{matches:1}},row('gym','CLIMBING_FACILITY','Altissimo'),row('hunt','SEARCH_AREA','Alto da Pena')]
 const matched=n=>row('ridge','SECTOR','Vale de Poios',[region],{matches:n})
 const child=(id,kind,name,grade=null)=>({id,kind,name,grade})
 const detail={
@@ -40,6 +40,11 @@ async function journey(width,locale){
     const reply=(items,more={})=>r.fulfill({json:{items,offset:0,limit:Number(q.get('limit')),total:items.length,unlocated:0,revision:'1',...more}})
     if(q.get('group')==='SECTOR')return q.get('protectionStyle')==='UNKNOWN'?reply([matched(9)],{matches:1577,unplaced:0}):reply([matched(12)],{matches:14,unplaced:2})
     if(q.get('placeUnknown'))return reply([arca],{total:67})
+    if(q.get('outline')==='true'){
+      if(q.get('parent')==='roca')return reply([{...matched(1),hasChildren:true}],{matches:1})
+      if(q.get('parent')==='ridge')return reply([{...mar,details:{gradeValue:'6a',characteristics:[{key:'QUALITY',value:{stars:3,outOf:3}}]}}],{matches:1})
+      if(q.get('quality'))return reply([opening[0]],{matches:1,unplaced:0})
+    }
     if(q.get('mode')==='TREE')return reply(opening)
     return reply([mar])
   })
@@ -52,12 +57,37 @@ async function journey(width,locale){
     await open('?view=list');await list.getByText(unknown).waitFor();await shot('opening');await fits('opening')
     order(await list.innerText(),en?'Places to climb':'Locais para escalar','Cabo da Roca',unknown,'67',en?'Climbing gyms':'Ginásios de escalada','Altissimo',en?'Search areas':'Zonas de pesquisa','Alto da Pena')
     assert.ok(asked.every(q=>q.browse==='true'));assert.equal(asked[0].mode,'TREE')
+    assert.equal(asked[0].outline,'true')
+    await list.locator('button[aria-expanded=false]').first().click()
+    await list.getByText('Vale de Poios').waitFor()
+    await list.locator('button[aria-expanded=false]').first().click()
+    await list.getByText('Mar',{exact:true}).waitFor();await fits('expanded')
+    assert.ok(asked.some(q=>q.parent==='ridge'&&q.mode==='TREE'))
+    await list.getByRole('button',{name:en?'Collapse all':'Recolher tudo'}).click()
+    assert.equal(await list.locator('.rx-branch').count(),0)
     await list.getByRole('button',{name:new RegExp(unknown)}).click();await list.getByText('Arca de Noé').waitFor()
     let text=await list.innerText();assert.ok(text.includes(unknown));assert.equal(/· (sector|area|region)/.test(text),false)
     await list.getByRole('button',{name:/Arca de Noé/}).click();await page.locator('.rx-detail h2').waitFor()
     assert.equal(/· (sector|area|region)/.test(await page.locator('.rx-detail').innerText()),false)
 
-    await open('?view=list&discipline=ROPED&protectionStyle=TRAD&minimumGrade=6a&maximumGrade=6c&sort=GRADE')
+    await open('?view=list')
+    await page.getByRole('button',{name:en?'Filters':'Filtros',exact:true}).click()
+    const form=page.locator('#rx-filters')
+    await form.getByLabel(en?'Discipline':'Modalidade').selectOption('ROPED')
+    await form.getByLabel(en?'Min grade':'Grau mínimo').selectOption('6a')
+    await shot('filters')
+    await form.getByRole('combobox',{name:en?'Quality':'Qualidade',exact:true}).selectOption('2')
+    await form.getByRole('button',{name:en?'Roof':'Teto',exact:true}).click()
+    await form.getByRole('button',{name:en?'Dynamic':'Dinâmico',exact:true}).click()
+    await page.getByRole('button',{name:en?'Apply':'Aplicar',exact:true}).click()
+    await list.getByText('Mar',{exact:true}).waitFor();await fits('matching tree');await shot('filtered-tree')
+    assert.ok(asked.some(q=>q.parent==='ridge'&&q.quality==='2'&&q.angle==='ROOF'&&q.movement==='DYNAMIC'&&q.minimumGrade==='6a'))
+    assert.ok((await list.innerText()).includes('3/3'))
+    await list.getByRole('radio',{name:en?'Climbs':'Escaladas'}).click()
+    await list.getByText('Mar',{exact:true}).waitFor()
+    assert.ok(asked.some(q=>q.mode==='FLAT'&&q.quality==='2'&&!q.group&&q.movement==='DYNAMIC'))
+
+    await open('?view=list&show=sectors&discipline=ROPED&protectionStyle=TRAD&minimumGrade=6a&maximumGrade=6c&sort=GRADE')
     await list.getByText(en?/1,577/:/1[\s.]?577/).waitFor();await shot('sectors');await fits('sectors');text=await list.innerText()
     order(text,en?'Sectors':'Setores',en?'14 matching climbs':'14 escaladas correspondem',en?'no protection recorded':'não têm proteção registada','Vale de Poios',en?'12 matching climbs':'12 escaladas correspondem',unknown,'2')
     assert.ok(asked.some(q=>q.group==='SECTOR'&&q.protectionStyle==='TRAD'&&!q.sort))

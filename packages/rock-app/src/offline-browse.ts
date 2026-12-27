@@ -1,9 +1,11 @@
-import {byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,placeNotKnown,statedQuality} from '@topomare/rockexplorer/climbing/explorer-browse'
+import {facetMatcher,facets,qualityOrder} from '@topomare/rockexplorer/climbing/explorer-filters'
+import {treeLevel} from '@topomare/rockexplorer/climbing/explorer-tree'
+import {byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,placeNotKnown} from '@topomare/rockexplorer/climbing/explorer-browse'
 import {gradeRank} from '@topomare/rockexplorer/climbing/grade-normalize'
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades'
 
 export interface SavedRow {
-  id:string; kind:string; name:string; parentId?:string|null; description?:string
+  id:string; kind:string; name:string; parentId?:string|null; description?:string; source?:string; hasProblems?:boolean
   path?:{id:string;name:string;kind:string}[]; details?:Record<string,unknown>
 }
 const roped=(kind:string)=>['ROUTE','PITCH'].includes(kind)
@@ -24,13 +26,19 @@ function filtered(row:SavedRow,p:URLSearchParams){
 /** A saved area answers with the owner's own search, filters, order and counts by sector. */
 export function browseList<T extends SavedRow>(rows:T[],all:T[],p:URLSearchParams):{items:T[];matches?:number;unplaced?:number}{
   const search=explorerSearch(p.get('q')??''),sort=p.get('sort')??'NAME'
+  const known=new Map(all.map(row=>[row.id,row]))
+  const accepts=facetMatcher(Object.fromEntries(p),id=>known.get(id))
   const found=rows.flatMap(row=>{
-    if(p.get('browse')==='true'&&isMachinePlace(row)||p.get('placeUnknown')==='true'&&!placeNotKnown(row)||!filtered(row,p))return []
+    if(p.get('browse')==='true'&&isMachinePlace(row)||p.get('placeUnknown')==='true'&&!placeNotKnown(row)||!filtered(row,p)||!accepts(row)||p.has('source')&&row.source!==p.get('source'))return []
     const place=search?search(row,row.description??''):0
     return place===null?[]:[{row,rank:place}]
   })
+  if(p.get('outline')==='true'){
+    const filtered=['q','source','kind','discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches','bounds','facilityClimbing','facilityBoard',...facets].some(key=>p.has(key))
+    return treeLevel(found.map(f=>f.row),id=>known.get(id),{kind:p.get('kind')??undefined,parent:p.get('parent'),within:p.get('within'),filtered,hideEmpty:p.get('hideEmptyBoulders')==='true'})
+  }
   if(p.get('group')==='SECTOR'){
-    const {groups,matches,unplaced}=matchesBySector(found.map(f=>f.row),p.get('kind')??undefined),known=new Map(all.map(row=>[row.id,row]))
+    const {groups,matches,unplaced}=matchesBySector(found.map(f=>f.row),p.get('kind')??undefined)
     // A saved place may leave out the sector above it. Its climbs are then counted without one.
     const saved=groups.flatMap(g=>{const row=known.get(g.id);return row?[{...g,name:row.name,row}]:[]}).sort(byMatches)
     return {items:saved.map(g=>({...g.row,details:{...g.row.details,matches:g.matches}})),matches,
@@ -39,6 +47,6 @@ export function browseList<T extends SavedRow>(rows:T[],all:T[],p:URLSearchParam
   const last=Number.MAX_SAFE_INTEGER
   if(search&&sort==='NAME')found.sort((a,b)=>byRelevance({...a.row,rank:a.rank},{...b.row,rank:b.rank}))
   else if(sort==='GRADE')found.sort((a,b)=>(rank(a.row)??last)-(rank(b.row)??last)||compareNames(a.row.name,b.row.name))
-  else if(sort==='QUALITY')found.sort((a,b)=>(statedQuality(b.row.details?.characteristics)??-1)-(statedQuality(a.row.details?.characteristics)??-1)||compareNames(a.row.name,b.row.name))
+  else if(sort==='QUALITY')found.sort((a,b)=>qualityOrder(b.row.details)-qualityOrder(a.row.details)||compareNames(a.row.name,b.row.name))
   return {items:found.map(f=>f.row)}
 }

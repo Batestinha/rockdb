@@ -26,7 +26,7 @@ export const ExplorerPageV1Schema=z.object({schemaVersion:z.literal(1),contract:
   /** Sent when climbs are counted by sector: all that match, and those whose place nobody knows. */
   matches:z.number().int().nonnegative().optional(),unplaced:z.number().int().nonnegative().optional()});
 export const ExplorerQueryV1Schema=z.object({
-  ...ClimbingExplorerQuerySchema.innerType().pick({facilityClimbing:true,facilityBoard:true,discipline:true,protectionStyle:true,minimumGrade:true,maximumGrade:true,minimumPitches:true,maximumPitches:true,browse:true,placeUnknown:true,group:true}).shape,
+  ...ClimbingExplorerQuerySchema.innerType().pick({facilityClimbing:true,facilityBoard:true,discipline:true,protectionStyle:true,minimumGrade:true,maximumGrade:true,minimumPitches:true,maximumPitches:true,browse:true,placeUnknown:true,group:true,outline:true,quality:true,angle:true,landing:true,holds:true,movement:true,traits:true,rock:true}).shape,
   hideEmptyBoulders:z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]).default(false),
   q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER']).optional(),kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),
   parent:ExplorerIdSchema.optional(),within:ExplorerIdSchema.optional(),related:ExplorerIdSchema.optional(),mode:z.enum(['TREE','FLAT']).default('FLAT'),

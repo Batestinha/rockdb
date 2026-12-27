@@ -21,3 +21,13 @@ test('a saved area filters, sorts and counts by sector',()=>{
   // The sector above this route was not saved.
   assert.equal(browseList(all,all,new URLSearchParams('discipline=ROPED&group=SECTOR')).unplaced,1)
 })
+test('saved branches combine grade, quality and characteristics before counting',()=>{
+  const rich=climb('rich','Ridge','6B',sector,{characteristics:[{key:'QUALITY',value:{stars:4,outOf:5}},
+    {key:'WALL_ANGLE',value:{observations:[{types:['ROOF']}]}}]})
+  const rows=[...all,rich]
+  const read=(more='')=>browseList(rows,rows,new URLSearchParams('mode=TREE&outline=true&browse=true&discipline=BOULDERING&maximumGrade=6C&quality=2&angle=SLAB,ROOF'+more))
+  assert.equal(read().matches,1)
+  assert.deepEqual(read().items.map(i=>i.id),['s'])
+  assert.deepEqual(read('&parent=s').items.map(i=>i.id),['rich'])
+  assert.equal(read('&landing=2').items.length,0)
+})
