@@ -15,7 +15,7 @@ export function useExplorerTrails(bounds:readonly number[]|undefined,enabled:boo
    timer=setTimeout(()=>void load(),180);return()=>{controller.abort();clearTimeout(timer);};
  },[bbox,enabled,online,saved,retry]);
  const features=useMemo<ThematicFeature[]>(()=>enabled?records.flatMap(record=>record.parts.map((part,index)=>({key:'rockdev-trail:'+record.id+':'+index,name:record.name,
-   geometry:{type:'LineString',coordinates:simplifyTrail(part.coordinates,zoom)},difficulty:part.difficulty,authoredTrail:{trailId:record.id,name:record.name,notes:record.notes,revision:record.revision,difficulty:part.difficulty},
+   geometry:{type:'LineString',coordinates:simplifyTrail(part.coordinates,zoom)},authoredTrail:{trailId:record.id,name:record.name,notes:record.notes,revision:record.revision,difficulty:part.difficulty},
    color:OUTDOOR_DIFFICULTIES.find(d=>`T${d.grade}`===part.difficulty)?.color??OUTDOOR_NEUTRAL,lineWidth:3,opacity:1,highlight:false,stack:32,label:record.name,
  }))):[],[records,enabled,zoom]);
  return {features,error,limited,retry:()=>setRetry(v=>v+1)};
