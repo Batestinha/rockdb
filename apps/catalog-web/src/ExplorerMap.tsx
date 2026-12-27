@@ -23,7 +23,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {StyleSpecification} from 'maplibre-gl';
 import type {GeographyProfile,ExplorerParking,ExplorerTrail,ExplorerOverlay,NavigationDataset,ExplorerItemV1} from '@topomare/rockdb-contracts';
-import {explorerLegendContent,OfficialRouteSwatch,RockTypeTree,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,NavigationView,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
+import {leadLegendGroup,explorerLegendContent,OfficialRouteSwatch,RockTypeTree,MapView,MapContextMenu,MapHitChooser,WorkspacePanel,type MapContextPoint,MapControls,MapToolbar,MapLayers,MapLegend,DistanceMeasurePanel,NavigationPanel,NavigationView,CoordinateDetailsPanel,useRouteTool,type GeographicEntry} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
 import {mapMarkerImageId,lifecyclePresentation,placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry';
 import type {MapSource as PresentationSource,PlaceLifecycle,PoiCategory} from '@topomare/rockexplorer/map/presentation-types';
@@ -75,12 +75,12 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({pointConsumer,contextActions,toolbarExtension,layerExtension,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+export function ExplorerMap({pointConsumer,contextActions,toolbarExtension,layerExtension,leadLegend=false,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
   /** Takes a map click before any selection or tool of the map itself, while the host draws on the map. */
   pointConsumer?:((point:[number,number],detail:{point:{x:number;y:number}})=>boolean)|undefined;
   /** Contextual actions the host offers on a map location, listed before the map's own. */
   contextActions?:((coordinate:[number,number])=>readonly {label:string;run:()=>void}[])|undefined;
-  toolbarExtension?:React.ReactNode;layerExtension?:React.ReactNode;
+  toolbarExtension?:React.ReactNode;layerExtension?:React.ReactNode;leadLegend?:boolean;
   augmentStyle?:(style:StyleSpecification)=>StyleSpecification;relief?:boolean;
   onReady?:(map:import('maplibre-gl').Map)=>void;
   accessActive?:boolean;accessCameraRequest?:{placeId:string;key:string}|undefined;
@@ -158,7 +158,7 @@ export function ExplorerMap({pointConsumer,contextActions,toolbarExtension,layer
   const tools=<><MapControls toolbar={<MapToolbar extension={toolbarExtension} routeAvailable={routeAvailable} active={[...route.toolbarActive,...(measuring?['measure' as const]:[]),...(inspecting?['inspect' as const]:[])]}
     onTool={tool=>{if(tool==='route'){route.toggle();setMeasuring(false);setInspecting(false);setLayersOpen(false);setLegendOpen(false);return;}
       setLayersOpen(false);setLegendOpen(false);route.giveWay();if(tool==='measure'){setInspecting(false);if(!measuring)setPoints([]);setMeasuring(v=>!v);}else{setMeasuring(false);setInspecting(v=>!v);}}}/>}
-    legend={<MapLegend open={legendOpen} onOpenChange={open=>{setLegendOpen(open);if(open){setLayersOpen(false);route.giveWay();}}} content={explorerLegendContent({trailsToggle:{checked:appearance.trails,onChange:trails=>patch({trails})},roadsToggle:{checked:appearance.roads,onChange:roads=>patch({roads})},
+    legend={<MapLegend open={legendOpen} onOpenChange={open=>{setLegendOpen(open);if(open){setLayersOpen(false);route.giveWay();}}} content={explorerLegendContent({groups:leadLegend?[leadLegendGroup()]:[],trailsToggle:{checked:appearance.trails,onChange:trails=>patch({trails})},roadsToggle:{checked:appearance.roads,onChange:roads=>patch({roads})},
       places:{kinds:placeKinds,toggle:{checked:placeKinds.some(kind=>!hiddenKinds.includes(kind)),onChange:on=>patch({hiddenKinds:on?[]:[...placeKinds]})},
         kindToggle:kind=>({checked:!hiddenKinds.includes(kind),onChange:on=>patch({hiddenKinds:on?hiddenKinds.filter(value=>value!==kind):[...hiddenKinds,kind]})}),containerColors,
         parking:{checked:appearance.parking!==false,onChange:parking=>patch({parking})},approaches:{checked:appearance.access,onChange:access=>patch({access})},
