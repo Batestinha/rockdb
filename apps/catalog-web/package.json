@@ -17,7 +17,7 @@
     "react-dom": "^19.2.0",
     "maplibre-gl": "5.19.0",
     "@topomare/administrative-areas": "file:../../vendor/rockexplorer/administrative-areas-2024.1.0-55ebf589c15a97d9.tgz",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.19.0-c0c93ae47b62d945.tgz",
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.19.0-55897d117480407c.tgz",
     "@stadiamaps/ferrostar": "0.57.0",
     "routewasm": "0.3.3",
     "@topomare/ui": "file:../../packages/ui"
