@@ -261,6 +261,14 @@ async function journey(width,locale){
     assert.match(reads.findLast(path=>path.includes('/leads')),/target=BOULDER|^(?!.*scope=)/)
     await box(names.bustedLeads).uncheck()
     await shown(2,'data-leads-shown');await shown(0,'data-leads-busted')
+    // Switching focus preserves the lead filters and restores the same visible records.
+    const focus=page.getByRole('combobox',{name:label('Map focus','Foco do mapa')})
+    await focus.selectOption('explore')
+    await shown(0,'data-leads-shown');await shown(0)
+    await focus.selectOption('discovery')
+    await shown(2,'data-leads-shown');await shown(1);await shown(0,'data-cliff-leads')
+    await focus.selectOption('all')
+    await shown(2,'data-leads-shown');await shown(1)
     // The busted area alone, with open areas hidden: each switch decides only its own kind.
     await box(names.areas).uncheck();await shown(0)
     await box(names.bustedAreas).check();await shown(1)
