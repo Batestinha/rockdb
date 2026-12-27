@@ -1,5 +1,5 @@
 import { Accordion, Alert, BodyParagraph, BodyText, Button, Segmented, Slider, Switch } from "@topomare/ui";
-import {ContainerLegendHelp,SourceAssessmentStatus,fieldVerification,markedMapName,UnverifiedTag} from '@topomare/rockexplorer';
+import {LEGEND_PLACE_KINDS,ContainerLegendHelp,SourceAssessmentStatus,fieldVerification,markedMapName,UnverifiedTag} from '@topomare/rockexplorer';
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import type {MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy';
 import {useAdministrativePlaces} from '@topomare/rockexplorer/map/administrative-places';
@@ -75,7 +75,7 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({trackedLocation,previewId,pointConsumer,contextActions,toolbarExtension,layerExtension,leadLegend,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+export function ExplorerMap({trackedLocation,previewId,pointConsumer,contextActions,toolbarExtension,layerExtension,discoveryLegend,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
   /** Marker emphasis in the guide is independent of the selected sector's camera. */
   previewId?:string|undefined;
   /** Unified Explore supplies its foreground GPS source. Standalone maps retain manual location. */
@@ -84,7 +84,7 @@ export function ExplorerMap({trackedLocation,previewId,pointConsumer,contextActi
   pointConsumer?:((point:[number,number],detail:{point:{x:number;y:number}})=>boolean)|undefined;
   /** Contextual actions the host offers on a map location, listed before the map's own. */
   contextActions?:((coordinate:[number,number])=>readonly {label:string;run:()=>void}[])|undefined;
-  toolbarExtension?:React.ReactNode;layerExtension?:React.ReactNode;leadLegend?:LegendGroup|undefined;
+  toolbarExtension?:React.ReactNode;layerExtension?:React.ReactNode;discoveryLegend?:readonly LegendGroup[]|undefined;
   augmentStyle?:(style:StyleSpecification)=>StyleSpecification;relief?:boolean;
   onReady?:(map:import('maplibre-gl').Map)=>void;
   accessActive?:boolean;accessCameraRequest?:{placeId:string;key:string}|undefined;
@@ -159,7 +159,7 @@ export function ExplorerMap({trackedLocation,previewId,pointConsumer,contextActi
   const highlightHit=useCallback((hit:MapHit|undefined)=>{setHighlight(hit?.geometry);setHighlightKind(hit?.kind==='PLACE'?hit.objectType:undefined);},[]);
   const selectHit=(hit:MapHit)=>{setMapHits(undefined);if(hit.kind==='PLACE'||(hit.kind==='PARKING'||hit.kind==='APPROACH')&&accessRecords.some(item=>item.id===hit.id)){setHighlight(undefined);onSelect(hit.id);setObject(undefined);}else {setHighlightKind(undefined);setHighlight(hit.geometry);setCoordinate(undefined);setObject(hit);}};
   const patch=(p:Partial<MapAppearance>)=>onAppearance({...appearance,...p});
-  const placeKinds=(['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'] as const),hiddenKinds=appearance.hiddenKinds??EMPTY_KINDS;
+  const placeKinds=LEGEND_PLACE_KINDS,hiddenKinds=appearance.hiddenKinds??EMPTY_KINDS;
   const assessments=selected?explorerSourceAssessments(selected):[];
   const placement=selected&&fieldVerification({verification:explorerItemVerification(selected)},'climb','rockId');
   const namedCliff=placement&&(selected!.path??selected!.view?.ancestors)?.find(part=>part.id===selected!.parentId&&part.kind==='CLIFF');
@@ -167,7 +167,7 @@ export function ExplorerMap({trackedLocation,previewId,pointConsumer,contextActi
   const tools=<><MapControls toolbar={<MapToolbar extension={toolbarExtension} routeAvailable={routeAvailable} active={[...route.toolbarActive,...(measuring?['measure' as const]:[]),...(inspecting?['inspect' as const]:[])]}
     onTool={tool=>{if(tool==='route'){route.toggle();setMeasuring(false);setInspecting(false);setLayersOpen(false);setLegendOpen(false);return;}
       setLayersOpen(false);setLegendOpen(false);route.giveWay();if(tool==='measure'){setInspecting(false);if(!measuring)setPoints([]);setMeasuring(v=>!v);}else{setMeasuring(false);setInspecting(v=>!v);}}}/>}
-    legend={<MapLegend open={legendOpen} onOpenChange={open=>{setLegendOpen(open);if(open){setLayersOpen(false);route.giveWay();}}} content={explorerLegendContent({groups:leadLegend?[leadLegend]:[],trailsToggle:{checked:appearance.trails,onChange:trails=>patch({trails})},roadsToggle:{checked:appearance.roads,onChange:roads=>patch({roads})},
+    legend={<MapLegend open={legendOpen} onOpenChange={open=>{setLegendOpen(open);if(open){setLayersOpen(false);route.giveWay();}}} content={explorerLegendContent({groups:discoveryLegend??[],trailsToggle:{checked:appearance.trails,onChange:trails=>patch({trails})},roadsToggle:{checked:appearance.roads,onChange:roads=>patch({roads})},
       places:{kinds:placeKinds,toggle:{checked:placeKinds.some(kind=>!hiddenKinds.includes(kind)),onChange:on=>patch({hiddenKinds:on?[]:[...placeKinds]})},
         kindToggle:kind=>({checked:!hiddenKinds.includes(kind),onChange:on=>patch({hiddenKinds:on?hiddenKinds.filter(value=>value!==kind):[...hiddenKinds,kind]})}),containerColors,
         parking:{checked:appearance.parking!==false,onChange:parking=>patch({parking})},approaches:{checked:appearance.access,onChange:access=>patch({access})},
