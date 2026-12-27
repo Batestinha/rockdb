@@ -96,6 +96,7 @@ function Refresh({ t, onClick }: { t: Translate; onClick: () => void }) {
 }
 
 interface RecordItem {
+  description?:string
   id: string
   name: string
   kind: string
@@ -470,7 +471,43 @@ function Logbook(ctx: Context) {
   </>
 }
 
-function LogForm({ ctx, climb, previous }: { ctx: Context; climb: RecordItem; previous?: Entry | undefined }) {
+/** Load personal and community data only when a reader expands a problem. */
+export function ProblemPanel({ctx,id,visibleDescription}:{ctx:Context;id:string;visibleDescription:string|undefined}) {
+  const {t}=ctx
+  const [logging,setLogging]=useState(false)
+  const [saved,setSaved]=useState<string>()
+  const climb=useData<RecordItem>(ctx,detail(id))
+  const history=useData<{entries:Entry[]}>(ctx,entries+'?'+new URLSearchParams({climbId:id}))
+  const community=useData<{climbId:string;officialBeta?:{videoId:string};ascents:Entry[]}>(ctx,
+    '/v1/community/climb?'+new URLSearchParams({id}))
+  const beta=community.data?.climbId===id ? community.data : undefined
+  const videos=new Set(beta?.ascents.flatMap(e=>e.videos.filter(v=>v.state==='READY'&&!v.hidden).map(v=>v.id)))
+  if(beta?.officialBeta)videos.add(beta.officialBeta.videoId)
+  if(!climb.data || climb.data.id!==id || climb.data.kind!=='PROBLEM')return climb.status
+  if(logging)return <LogForm ctx={{...ctx,back:()=>setLogging(false)}} climb={climb.data} done={queued=>{
+    setLogging(false)
+    setSaved(queued?t('Saved on this device','Guardado neste dispositivo'):t('Entry saved','Registo guardado'))
+    if(!queued)history.refresh()
+  }}/>
+  return <div className="rock-form">
+    {climb.data.description&&climb.data.description!==visibleDescription&&<p className="rx-description">{climb.data.description}</p>}
+    <div className="rock-actions">
+      <Button variant="primary" onClick={()=>setLogging(true)}>{t('Log climb','Registar escalada')}</Button>
+      <Button onClick={()=>ctx.navigate('explore',{selected:id})}>{t('Details','Detalhes')}</Button>
+    </div>
+    {saved&&<small role="status">{saved}</small>}
+    {history.data?.entries.filter(e=>e.mine&&e.climbId===id).map(e=><small key={e.id}>
+      {e.climbedOn} · {kindLabels(t).find(([key])=>key===e.kind)?.[1]} {e.comment}
+    </small>)}
+    {history.status}
+    {community.status}
+    {community.data && videos.size>0 && <strong>{t('Beta videos','Vídeos de beta')}</strong>}
+    {[...videos].map(video=><video key={video} controls playsInline preload="none" aria-label={t('Beta video','Vídeo de beta')}
+      src={'/api/v1/logbook/videos/'+encode(video)+'/stream'}/>)}
+  </div>
+}
+
+function LogForm({ ctx, climb, previous, done }: { done?:(queued:boolean)=>void; ctx: Context; climb: RecordItem; previous?: Entry | undefined }) {
   const { t, request, navigate } = ctx
   const [id] = useState(() => previous?.id ?? crypto.randomUUID())
   const [kind, setKind] = useState(previous?.kind ?? 'ASCENT')
@@ -513,10 +550,11 @@ function LogForm({ ctx, climb, previous }: { ctx: Context; climb: RecordItem; pr
         countPrivateVote: vote && visibility === 'PRIVATE' && countPrivateVote
       }
       void action.run(async () => {
-        await request(entries + '/' + id, json('PUT', { entry, version: previous?.version ?? 0 }))
+        const result=await request<{queued?:boolean}>(entries + '/' + id, json('PUT', { entry, version: previous?.version ?? 0 }))
         if (!form.isConnected) return
         delete form.dataset.unsaved
-        navigate('logbook', { entry: null, after: null }, true)
+        if(done)done(!!result?.queued)
+        else navigate('logbook', { entry: null, after: null }, true)
       })
     }}>
       <div className="rock-grid">

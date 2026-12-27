@@ -5,6 +5,8 @@ import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 
+import {sectorGuide,followCheck} from './sector-guide.mjs'
+
 const site='https://rockdb.invalid/'
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
   args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
@@ -354,7 +356,7 @@ async function visibilityCheck(page,open,action) {
       await list.getByText(named.name,{exact:true}).waitFor()
       assert.equal(await list.getByText(empty.name,{exact:true}).count(),Number(grant.development))
       await open('?view=list&selected=coast')
-      const detail=page.locator('.rx-detail')
+      const detail=page.locator('.rx-detail .rx-rock-head')
       await detail.getByText(named.name,{exact:true}).waitFor()
       assert.equal(await detail.getByText(empty.name,{exact:true}).count(),Number(grant.development))
     }
@@ -661,6 +663,11 @@ try {
     await page.locator('[data-account-role=climber]').waitFor()
     await assertRole('climber')
     assert.equal(await links.count(),3)
+    if(illustrate && locale==='en'){
+      await sectorGuide(page,open,width)
+      if(width===390)await followCheck(page,open)
+      await check()
+    }
     calls.length=0
     await context.close()
     console.log('Passed',width,locale,theme)

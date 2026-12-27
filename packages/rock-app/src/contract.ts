@@ -7,6 +7,7 @@ export interface Access {
  ingest: null | {view:true; review:boolean; operate:boolean; configure:boolean}
 }
 export interface Context {
+ renderProblem?:(id:string,visibleDescription?:string)=>ReactNode
  originalPreview?:(raster:string)=>string
  openOriginal?:(book:string,page:number)=>void
  access: Access

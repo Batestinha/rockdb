@@ -31,6 +31,10 @@ Explore uses a single map. The original styles, hierarchy, marker art, map fonts
 
 The Layers panel retains its map view, paths and environment settings. More map sources opens the additional imagery and terrain choices. Three-dimensional terrain waits for decoded elevation data. The map container and canvas must always fill their viewport, including when returning from the list or resizing a phone. During a viewport refresh, the map keeps the last successful page visible and reprojects its features. A new search, permission change, catalog revision or explicit data refresh invalidates that page.
 
+On phones, map details open in a drawer with two stops at half and full height. Tap or drag the handle to switch without losing your place. On larger screens, drag the panel edge to change its width. With location permission, the active map shows your position automatically. The location button toggles camera follow. Panning stops follow and keeps the position visible.
+
+A sector groups photos by boulder. Scroll, jump to a boulder by name or select its map marker. Scrolling highlights the current boulder without recentering the map. Each photo lists its linked problems. Problems without a photo link appear after the photos. Where the catalog identifies a matching unmarked original, the guide opens with lines visible and offers a toggle. Expand a problem to see personal history, watch available beta videos or log a climb.
+
 ## Reproducible checks
 
 Use Node 22.23 or compatible and Chromium. Put the repositories side by side under the names in sources.json, with this repository named rockdb. Use the exact sibling revisions there. For private reader frontend builds only packages/rock-reader is needed. No reader reports, drafts or credentials belong in the web build.

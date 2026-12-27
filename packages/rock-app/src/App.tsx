@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import Explorer from '@rock/explorer'
 import { Topos, originalPreview } from './Topos'
-import Community from './Community'
+import Community, { ProblemPanel } from './Community'
 import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
 import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
 import { addContribution, contributionsAccount, useContributions, waitingContributions } from './contributions'
@@ -117,7 +117,7 @@ function useRoute(access: Access, t: Context['t']) {
     // Confirm before replacing an editor, including browser history transitions.
     // One editing interaction at a time: a tool inside Explore counts exactly like a specialist page.
     const unsaved = document.querySelector(isSpecialist(to.page)
-      ? ':is(.rock-scroll,.rx-tool) [data-unsaved=true]' : ':is(.rock-scroll:not([hidden]),.rx-tool) [data-unsaved=true]')
+      ? ':is(.rock-scroll,.rx-tool,.rx-inline) [data-unsaved=true]' : ':is(.rock-scroll:not([hidden]),.rx-tool,.rock-explore:not([hidden]) .rx-inline) [data-unsaved=true]')
     return !unsaved || window.confirm(t('Discard unsaved changes?', 'Descartar alterações por guardar?'))
   }, [t])
   useLayoutEffect(() => {
@@ -140,7 +140,7 @@ function useRoute(access: Access, t: Context['t']) {
       setSearch(location.search)
     }
     function warn(event: BeforeUnloadEvent) {
-      if (document.querySelector(':is(.rock-scroll,.rx-tool) [data-unsaved=true]')) {
+      if (document.querySelector(':is(.rock-scroll,.rx-tool,.rx-inline) [data-unsaved=true]')) {
         event.preventDefault()
         event.returnValue = true
       }
@@ -315,7 +315,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
     }}>
       <main className="rock-main" aria-label={currentTitle}>
         {(explored || exploring) &&
-          <div className="rock-explore" hidden={!exploring}><Explorer {...context} page="explore" tool={exploreTool} originalPreview={disconnected?undefined:originalPreview} openOriginal={disconnected?undefined:(edition,sheet)=>navigate('topos',{topo:edition,sheet:String(sheet)})} navigate={exploreNavigate} params={explorerParams} /></div>}
+          <div className="rock-explore" hidden={!exploring}><Explorer {...context} visible={exploring} renderProblem={(id,description)=><ProblemPanel ctx={context} key={owner+id} id={id} visibleDescription={description}/>} page="explore" tool={exploreTool} originalPreview={disconnected?undefined:originalPreview} openOriginal={disconnected?undefined:(edition,sheet)=>navigate('topos',{topo:edition,sheet:String(sheet)})} navigate={exploreNavigate} params={explorerParams} /></div>}
         {activeTool && <div className="rock-scroll" ref={toolScroll} hidden={!specialist}>
           {page==='paths' && <ProjectTools {...context}/>}
           {page==='review' ? <Review {...context}/> : page==='activity' ? <Activity {...context}/> : page==='surveys'?<Surveys key={params.get("survey")} {...context}/> :
