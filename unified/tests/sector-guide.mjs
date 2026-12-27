@@ -25,8 +25,19 @@ export async function sectorGuide(page,open,width) {
     view:{...view,record:{printedLabel:'4'},media:guide.view.media}}
   rocks[1]=guide
   const sector={...base,id:'sector',kind:'SECTOR',name:'West ridge',hasChildren:true,view:{...view,children:rocks}}
+  const legacy={...guide,id:'legacy',media:[printed,{...raw,imageView:{role:'ORIGINAL',originalSha256:raw.sha256}}],
+    details:{},view:{...guide.view,children:[{kind:'PROBLEM',id:'fifth',name:'Crack'}],media:[{...printed,problemIds:['fifth']}]}}
+  const fifth={...fourth,id:'fifth',name:'Crack',parentId:legacy.id,view:{...fourth.view,media:legacy.view.media}}
+  const textured=new PNG({width:200,height:132})
+  for(let i=0;i<textured.data.length;i+=4){
+    const value=25+Math.floor(i/64)%5*19
+    textured.data.set([value,value,value,255],i)
+  }
+  const cleanBytes=PNG.sync.write(textured)
+  for(let y=0;y<120;y++)textured.data.set([170,150,55,255],4*(200*y+80))
+  const markedBytes=PNG.sync.write(textured)
   const rows=[...rocks,...problems,fourth]
-  const records=new Map([sector,...rows].map(r=>[r.id,r]))
+  const records=new Map([sector,legacy,fifth,...rows].map(r=>[r.id,r]))
   const ids=new Set()
   let logged
   const fixture=u=>['/api/v1/explorer/map','/api/v1/explorer/items','/api/v1/explorer/detail','/api/v1/community/climb'].includes(u.pathname)||
@@ -38,7 +49,10 @@ export async function sectorGuide(page,open,width) {
       return r.fulfill({json:{items:[marker],total:1,offset:0,limit:5000,revision:'1'}})
     }
     if(url.pathname.endsWith('/detail')){ids.add(id);return r.fulfill({json:records.get(id)})}
-    if(url.pathname.includes('/media/'))return r.fulfill({body:bytes,contentType:'image/png'})
+    if(url.pathname.includes('/media/')){
+      const body=url.pathname.endsWith(raw.sha256)?cleanBytes:url.pathname.endsWith(printed.sha256)?markedBytes:bytes
+      return r.fulfill({body,contentType:'image/png'})
+    }
     if(url.pathname.includes('/community/'))return r.fulfill({json:{climbId:id,ascents:[]}})
     if(url.pathname.includes('/logbook/')){
       if(r.request().method()==='PUT')logged=r.request().postDataJSON().entry
@@ -117,6 +131,13 @@ export async function sectorGuide(page,open,width) {
     await gallery.first().getByText('Hide lines').click()
     await gallery.first().locator('img[src$="'+raw.sha256+'"]').waitFor()
     assert.equal(await pane.getByText('Corner',{exact:true}).count(),1)
+    await open('?view=map&selected=legacy')
+    await gallery.first().getByText('Crack',{exact:true}).waitFor()
+    await gallery.first().getByText('Hide lines').click()
+    await gallery.first().locator('img[src$="'+raw.sha256+'"]').waitFor()
+    assert.equal(await gallery.count(),1)
+    await gallery.first().getByText('Show lines').click()
+    await gallery.first().getByText('Crack',{exact:true}).waitFor()
   }finally{await page.unroute(fixture)}
 }
 
