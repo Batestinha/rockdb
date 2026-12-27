@@ -189,7 +189,7 @@ async function journey(width,locale){
     for(let step=0;step<8&&await pinGroup.count();step++){await pinGroup.first().click();await page.waitForTimeout(900)}
     await page.waitForFunction(()=>!document.querySelector('.rx-unknown-group')&&document.querySelectorAll('.rx-unknown-position').length===2)
     assert.deepEqual((await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.kind+' '+node.dataset.marker))).sort(),
-      ['BOULDER rock-art:BOULDER:DEVELOPMENT_STARTED:full:none','CLIFF rock-art:SPORT_ROUTE:DEVELOPMENT_ADVANCED:full:none'])
+      ['BOULDER rock-art:BOULDER:DEVELOPMENT_STARTED:full:none','CLIFF rock-art:CLIFF:DEVELOPMENT_ADVANCED:full:none'])
     await shot('unknown-rocks')
     // Under an area whose own point is only approximate, the places without a position stand together at that point,
     // never scattered. They are drawn like every marker: counted and ringed by the climbing they hold, and two such
