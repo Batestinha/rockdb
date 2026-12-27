@@ -2,7 +2,7 @@
   "revisions": {
     "platform": "d24073fce285669b6690b02dd856a9e031ebc87b",
     "waap": "20ac0fd992b1ef86fa3fc36e2aac6df964c8222c",
-    "rockexplorer": "7f9262953b31980ef7a6024b2c6e3fa42bfcb616",
+    "rockexplorer": "04ef36966c7205b7c2c7f7de20a533f85a96d702",
     "rockdev": "bb3ceb61353951500e069c0939451396a8488bf4",
     "rockingest": "8fce89d575eb04dbb1157124278ba048ef76317f"
   },
@@ -11,6 +11,6 @@
     "explorer": "a0d590cf037a5fcccf1505bcf5071f3c58ae2a873f8e7a326e1dd7cd31a2d9af",
     "development": "ae552cb82b50cec5c31ebe35e4da5f204b3e7bd23d35b9e5687c2b2119537f77",
     "reader": "a656a620805160571fe480d2b97890a836ffe41fa069cbb90c8c094044dd4073",
-    "mapCore": "e71fba970ee14f1943176f10dae0c573beff3982ad31410733f3501fb1fa6b65"
+    "mapCore": "c5fc5180917479f71adeb408306b437f27f8fbadf9bb3ca008927c232e6b1ae3"
   }
 }
