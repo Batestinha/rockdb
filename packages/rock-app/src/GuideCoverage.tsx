@@ -58,6 +58,9 @@ export default function GuideCoverage({request,t,lang,navigate}:Context) {
           <dt>{t('Mapped approaches','Acessos no mapa')}</dt><dd>{guide.checks.guide_mapped}</dd>
           <dt>{t('Written directions only','Apenas indicações escritas')}</dt><dd>{guide.checks.guide_directions}</dd>
           <dt>{t('Access unresolved','Acesso por resolver')}</dt><dd>{guide.checks.guide_unresolved}</dd>
+          {guide.checks.guide_withheld!==undefined&&<>
+            <dt>{t('Access guidance withheld','Indicações de acesso omitidas')}</dt><dd>{guide.checks.guide_withheld}</dd>
+          </>}
           <dt>{t('Access undocumented','Acesso sem documentação')}</dt><dd>{guide.checks.guide_undocumented}</dd>
           <dt>{t('No approach needed','Sem aproximação necessária')}</dt><dd>{guide.checks.guide_not_applicable}</dd>
           <dt>{t('Marked photos awaiting digitization','Fotos assinaladas por digitalizar')}</dt>
