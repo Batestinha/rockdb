@@ -54,9 +54,9 @@ export function Review(ctx:Context){
   const {access,params,navigate,t}=ctx
   const queue=params.get('queue')
   const sources=queue==='history' ? [['history','Revision history','Histórico de revisões',History]] as const
-    :queue==='active' ? [['reconstruction','Reconstruction','Reconstrução',Layers],['sources','Original sources','Fontes originais',Files]] as const
-    : [['drafts','Check extracted climbs','Verificar escaladas extraídas',NotebookPen],
-       ['reconciliation','Compare readings','Comparar leituras',FolderSearch],
+    :queue==='active' ? [['reconstruction','Reading','Leitura',Layers],['sources','Intake','Receção',Files]] as const
+    : [['drafts','Investigation','Investigação',NotebookPen],
+       ['reconciliation','Reconciliation','Conciliação',FolderSearch],
        ['publication','Publication decisions','Decisões de publicação',ShieldCheck]] as const
   const maps=canReviewMaps(access)
   return <div className="rock-page">
