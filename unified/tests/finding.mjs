@@ -16,6 +16,8 @@ const lisboa={geometry:{type:'Point',coordinates:[-9.43,38.78]}}
 const opening=[{...roca,...lisboa,hasChildren:true,details:{matches:1}},
   {...row('gym','CLIMBING_FACILITY','Altissimo'),...lisboa},{...row('hunt','SEARCH_AREA','Alto da Pena'),...lisboa},
   row('unknown','REGION','Sem coordenadas'),
+  row('6bee6de9-a030-5c1f-a16e-474b209d7635','REGION','Algarve',[],{matches:2},{hasChildren:true}),
+  row('es','REGION','Siurana',[],{matches:4},{geometry:{type:'Point',coordinates:[0.93,41.26]},hasChildren:true}),
   row('arrabida','REGION','Arrábida',[],{matches:3},{geometry:{type:'Point',coordinates:[-8.98,38.48]},hasChildren:true})]
 const matched=n=>row('ridge','SECTOR','Vale de Poios',[region],{matches:n})
 const child=(id,kind,name,grade=null)=>({id,kind,name,grade})
@@ -61,12 +63,24 @@ async function journey(width,locale){
     await open('?view=list');await list.getByText(unknown).waitFor();await shot('opening');await fits('opening')
     const country=list.locator('[data-level=country]').filter({hasText:'Portugal'})
     await country.waitFor()
+    assert.equal(await country.locator('.rx-flag').textContent(),'🇵🇹')
+    assert.deepEqual((await list.locator('.rx-flag').allTextContents()).sort(),['🇪🇸','🇵🇹'])
+    await page.evaluate(()=>document.fonts.ready)
+    assert.ok(await page.evaluate(()=>[...document.fonts].some(f=>f.family.includes('Twemoji Country Flags')&&f.status==='loaded')))
+    await shot('flags')
     assert.equal(await list.getByText('Cabo da Roca',{exact:true}).count(),0)
-    assert.equal(await country.locator('.rx-count').innerText(),en?'4 climbs':'4 escaladas')
+    assert.equal(await country.locator('.rx-count').innerText(),en?'6 climbs':'6 escaladas')
     await country.click()
     const division=list.locator('[data-level=subdivision]').filter({hasText:'Grande Lisboa'})
     await list.getByText('Península de Setúbal').waitFor()
     assert.equal(await division.locator('.rx-count').innerText(),en?'1 climb':'1 escalada')
+    const algarve=list.locator('[data-level=subdivision]').filter({hasText:'Algarve'})
+    await algarve.click()
+    const climbingRegion=list.locator('.rx-node:not(.rx-geography)').filter({hasText:'Algarve'})
+    await climbingRegion.getByText('Algarve',{exact:true}).waitFor()
+    assert.ok((await climbingRegion.innerText()).includes(en?'Climbing region':'Região de escalada'))
+    assert.equal(await climbingRegion.locator('.rx-flag, [aria-label*="Show on map"], [aria-label*="Ver no mapa"]').count(),0)
+    await algarve.click()
     await division.click()
     order(await list.innerText(),'Portugal','Grande Lisboa',en?'Places to climb':'Locais para escalar','Cabo da Roca',en?'Climbing region':'Região de escalada',en?'Climbing gyms':'Ginásios de escalada','Altissimo',en?'Search areas':'Zonas de pesquisa','Alto da Pena',unknown,'67')
     assert.equal(await list.getByText('Arrábida',{exact:true}).count(),0)

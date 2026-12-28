@@ -197,6 +197,8 @@ try{
   await context.setOffline(true)
   await page.reload()
   await button('Remove').first().waitFor()
+  const flags=await page.evaluate(async()=> (await document.fonts.load('28px "Twemoji Country Flags"','🇵🇹🇪🇸')).map(f=>f.status))
+  assert.deepEqual(flags,['loaded'])
   assert.equal(await page.locator('[data-account-role]').getAttribute('data-account-role'),field?'developer':'climber')
   const statuses=await page.evaluate(async paths=>Promise.all(paths.map(async path=>{
     const result=await fetch(path)
