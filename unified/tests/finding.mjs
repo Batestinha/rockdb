@@ -12,7 +12,11 @@ const row=(id,kind,name,path=[],details={},extra={})=>({id,kind,name,parentId:pa
 const roca=row('roca','REGION','Cabo da Roca'),region={id:'roca',kind:'REGION',name:'Cabo da Roca'},ridge={id:'ridge',kind:'SECTOR',name:'Vale de Poios'}
 const made=[{id:'r1',kind:'REGION',name:'Arca de Noé · sector · area · region'},{id:'a1',kind:'AREA',name:'Arca de Noé · sector · area'},{id:'s1',kind:'SECTOR',name:'Arca de Noé · sector'}]
 const arca=row('arca','PROBLEM','Arca de Noé',made,{gradeValue:'6B'}),mar=row('mar','ROUTE','Mar',[region,ridge],{gradeValue:'6a'})
-const opening=[{...roca,hasChildren:true,details:{matches:1}},row('gym','CLIMBING_FACILITY','Altissimo'),row('hunt','SEARCH_AREA','Alto da Pena')]
+const lisboa={geometry:{type:'Point',coordinates:[-9.43,38.78]}}
+const opening=[{...roca,...lisboa,hasChildren:true,details:{matches:1}},
+  {...row('gym','CLIMBING_FACILITY','Altissimo'),...lisboa},{...row('hunt','SEARCH_AREA','Alto da Pena'),...lisboa},
+  row('unknown','REGION','Sem coordenadas'),
+  row('arrabida','REGION','Arrábida',[],{matches:3},{geometry:{type:'Point',coordinates:[-8.98,38.48]},hasChildren:true})]
 const matched=n=>row('ridge','SECTOR','Vale de Poios',[region],{matches:n})
 const child=(id,kind,name,grade=null)=>({id,kind,name,grade})
 const detail={
@@ -55,16 +59,29 @@ async function journey(width,locale){
   const unknown=en?'Place not known yet':'Local ainda desconhecido'
   try{
     await open('?view=list');await list.getByText(unknown).waitFor();await shot('opening');await fits('opening')
-    order(await list.innerText(),en?'Places to climb':'Locais para escalar','Cabo da Roca',unknown,'67',en?'Climbing gyms':'Ginásios de escalada','Altissimo',en?'Search areas':'Zonas de pesquisa','Alto da Pena')
+    const country=list.locator('[data-level=country]').filter({hasText:'Portugal'})
+    await country.waitFor()
+    assert.equal(await list.getByText('Cabo da Roca',{exact:true}).count(),0)
+    assert.equal(await country.locator('.rx-count').innerText(),en?'4 climbs':'4 escaladas')
+    await country.click()
+    const division=list.locator('[data-level=subdivision]').filter({hasText:'Grande Lisboa'})
+    await list.getByText('Península de Setúbal').waitFor()
+    assert.equal(await division.locator('.rx-count').innerText(),en?'1 climb':'1 escalada')
+    await division.click()
+    order(await list.innerText(),'Portugal','Grande Lisboa',en?'Places to climb':'Locais para escalar','Cabo da Roca',en?'Climbing region':'Região de escalada',en?'Climbing gyms':'Ginásios de escalada','Altissimo',en?'Search areas':'Zonas de pesquisa','Alto da Pena',unknown,'67')
+    assert.equal(await list.getByText('Arrábida',{exact:true}).count(),0)
+    assert.ok(asked.every(q=>!q.parent))
     assert.ok(asked.every(q=>q.browse==='true'));assert.equal(asked[0].mode,'TREE')
     assert.equal(asked[0].outline,'true')
-    await list.locator('button[aria-expanded=false]').first().click()
+    await list.locator('.rx-expand[aria-expanded=false]').first().click()
     await list.getByText('Vale de Poios').waitFor()
-    await list.locator('button[aria-expanded=false]').first().click()
+    await list.locator('.rx-expand[aria-expanded=false]').first().click()
     await list.getByText('Mar',{exact:true}).waitFor();await fits('expanded')
     assert.ok(asked.some(q=>q.parent==='ridge'&&q.mode==='TREE'))
     await list.getByRole('button',{name:en?'Collapse all':'Recolher tudo'}).click()
     assert.equal(await list.locator('.rx-branch').count(),0)
+    await list.getByText(en?'Country unknown':'País desconhecido',{exact:true}).click()
+    await list.getByText('Sem coordenadas',{exact:true}).waitFor()
     await list.getByRole('button',{name:new RegExp(unknown)}).click();await list.getByText('Arca de Noé').waitFor()
     let text=await list.innerText();assert.ok(text.includes(unknown));assert.equal(/· (sector|area|region)/.test(text),false)
     await list.getByRole('button',{name:/Arca de Noé/}).click();await page.locator('.rx-detail h2').waitFor()
@@ -81,6 +98,8 @@ async function journey(width,locale){
     await form.getByRole('button',{name:en?'Dynamic':'Dinâmico',exact:true}).click()
     await page.getByRole('button',{name:en?'Apply':'Aplicar',exact:true}).click()
     await list.getByText('Mar',{exact:true}).waitFor();await fits('matching tree');await shot('filtered-tree')
+    assert.deepEqual(await list.locator('.rx-count').allTextContents(),Array(2).fill(en?'1 match':'1 resultado'))
+    order(await list.innerText(),'Portugal','Grande Lisboa','Cabo da Roca','Vale de Poios','Mar')
     assert.ok(asked.some(q=>q.parent==='ridge'&&q.quality==='2'&&q.angle==='ROOF'&&q.movement==='DYNAMIC'&&q.minimumGrade==='6a'))
     assert.ok((await list.innerText()).includes('3/3'))
     await list.getByRole('radio',{name:en?'Climbs':'Escaladas'}).click()
