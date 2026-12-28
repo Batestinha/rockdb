@@ -109,8 +109,8 @@ async function serve(r){
     const kind=u.searchParams.get('kind'),place=(id,extra)=>({id,kind,name:'Place '+id,parentId:null,lifecycle:'DEVELOPMENT_STARTED',details:{},media:[],...extra})
     const mix={BOULDERING:4,SPORT:8,TRAD:0,UNKNOWN:0}
     const items=kind==='AREA'?[place('serra',{geometry:{type:'Point',coordinates:[-9,38.02]},...(unlocated==='anchor'?{details:{approximate:true}}:{})}),
-        // A second area a few hundred metres away, also placed only roughly by its guide.
-        ...(unlocated==='anchor'?[place('vale',{geometry:{type:'Point',coordinates:[-8.996,38.02]},details:{approximate:true}})]:[])]:
+        // A second area about 90 metres away, also placed only roughly by its guide.
+        ...(unlocated==='anchor'?[place('vale',{geometry:{type:'Point',coordinates:[-8.999,38.02]},details:{approximate:true}})]:[])]:
       kind==='SECTOR'&&unlocated==='anchor'?[...['s1','s2'].map(id=>place(id,{parentId:'serra',details:{disciplineMix:mix}})),place('s3',{parentId:'vale',details:{disciplineMix:mix}})]:
       kind==='SECTOR'&&unlocated==='sectors'?['s1','s2','s3'].map(id=>place(id,{parentId:'serra',details:{disciplineMix:mix}})):
       kind==='CLIFF'&&unlocated==='rocks'?[place('wall',{parentId:'serra',lifecycle:'DEVELOPMENT_ADVANCED',details:{protectionStyle:'SPORT'}})]:
@@ -177,8 +177,12 @@ async function journey(width,locale){
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
     const pins=page.locator('.rx-unknown-position'),pinGroup=page.locator('.rx-unknown-group')
-    assert.equal(await pins.count(),0,'Sectors without a position wait for the zoom their kind shows at')
-    await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(850);await page.keyboard.press('Equal')
+    assert.equal(await pins.count(),0,'Sectors without a position wait for their parent to open')
+    await canvas.focus()
+    for(let i=0;i<4;i++){
+      await page.keyboard.press('Equal');await page.waitForTimeout(700)
+      if(i===1)assert.equal(await pins.count(),0,'The point-only area is still closed at sector marker zoom')
+    }
     await page.locator('.rx-unknown-group[data-count="3"]').waitFor()
     assert.equal(await pins.count(),1,'Three overlapping pins are one counted pin')
     assert.match(await pinGroup.getAttribute('aria-label'),en?/^3 places · Position unknown$/:/^3 locais · Posição desconhecida$/)
@@ -209,7 +213,11 @@ async function journey(width,locale){
     unlocated='anchor'
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
-    await canvas.focus();await page.keyboard.press('Equal');await page.waitForTimeout(850);await page.keyboard.press('Equal')
+    await canvas.focus()
+    for(let i=0;i<4;i++){
+      await page.keyboard.press('Equal');await page.waitForTimeout(700)
+      if(i===1)assert.equal(await pins.count(),0,'The point-only area is still closed at sector marker zoom')
+    }
     const merged=page.locator('.rx-unknown-group[data-count="3"]')
     await merged.waitFor()
     assert.equal(await pins.count(),1,'Two approximate anchors that would overlap show their places as one counted marker')
@@ -465,7 +473,7 @@ async function journey(width,locale){
     throw error
   }finally{await context.close()}
 }
-async function geographicJourney(width,locale,neighbours=false){
+async function geographicJourney(width,locale,neighbours=false,selection=''){
   reset()
   access=viewer
   const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
@@ -474,6 +482,9 @@ async function geographicJourney(width,locale,neighbours=false){
   const roots=['REGION','CLIMBING_FACILITY'].map((kind,i)=>({kind,name:i?'Test gym':'Test region',id:'place-'+i,
     geometry:at,lifecycle:'DEVELOPMENT_STARTED',parentId:null,details:{matches:i?0:32},media:[]}))
   const searches=[{...areas[0],location:at,footprint:null}]
+  const unknown={...roots[0],id:'cascais',kind:'AREA',parentId:'place-0',name:'Cascais · Farol da Guia',geometry:null,details:{}}
+  const nested={...unknown,id:'sector',kind:'SECTOR',parentId:'cascais',name:'Ribeira das Vinhas'}
+  const branch=[roots[0],unknown,nested]
   if(neighbours){
     // Phone overview around Lisbon, with a large neighbouring subdivision and
     // a search area available from both the catalogue and discovery feeds.
@@ -491,7 +502,23 @@ async function geographicJourney(width,locale,neighbours=false){
     const u=new URL(r.request().url()),path=u.pathname
     if(path==='/api/v2/explorer/maps')return r.fulfill({json:{
       sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],
-      geography:{initialCamera:neighbours?{center:[-8.75,38.7],zoom:7.5}:{center:[-9,39],zoom:3}}}})
+      geography:{initialCamera:neighbours?{center:[-8.75,38.7],zoom:7.5}:{center:[-9.15,38.7],zoom:selection==='place-1'?9:3}}}})
+    if(path==='/api/v1/explorer/detail'){
+      const id=u.searchParams.get('id')
+      const row=[...branch,roots[1]].find(row=>row.id===id)
+      assert.ok(row)
+      const children=branch.filter(child=>child.parentId===id)
+      const ancestors=selection==='cascais'?[roots[0]]:[]
+      return r.fulfill({json:{...row,revision:1,source:'ROCKEXPLORER',sourceId:id,subjectId:id,description:'',
+        rootIds:[],provenance:{owner:'ROCKEXPLORER'},context:false,extent:null,path:[...ancestors,row],hasChildren:!!children.length,
+        view:{record:{id,kind:row.kind,name:row.name},children,ancestors,located:!!row.geometry,access:[],credits:[],counts:{climbs:0,problems:0,routes:0,pitches:0}}}})
+    }
+    if(selection==='cascais' && path==='/api/v1/explorer/items' && u.searchParams.get('mode')==='FLAT'){
+      const items=branch.filter(row=>row.kind===u.searchParams.get('kind'))
+      return r.fulfill({json:{...empty,items,total:items.length}})
+    }
+    if(selection==='cascais' && path==='/api/v1/explorer/map')
+      return r.fulfill({json:{...empty,items:[roots[0]],total:1}})
     if((path==='/api/v1/explorer/items'&&u.searchParams.get('mode')==='TREE')||path==='/api/v1/explorer/map')
       return r.fulfill({json:{...empty,items:roots,total:roots.length,unplaced:0}})
     if(path.endsWith('/rockdev/search-areas'))return r.fulfill({json:{areas:searches}})
@@ -508,9 +535,53 @@ async function geographicJourney(width,locale,neighbours=false){
     return serve(r)
   })
   try{
-    await page.goto(site)
+    const query=selection==='area'?'?page=area&selected='+openId:selection==='lead'?'?page=lead&lead='+pointLead:
+      selection?'?selected='+selection:''
+    await page.goto(site+query)
     const country=page.locator('.rx-geo-pin[data-geo-id="country:PT"][data-count="510"]')
     const region=page.locator('.rx-geo-pin[data-geo-id="region:nuts:PT1A"][data-count="510"]')
+    if(selection){
+      const canvas=page.locator('canvas.maplibregl-canvas')
+      const dots=page.locator('.rx-unknown-position')
+      const anchors=n=>page.locator('[data-anchor-count="'+n+'"]').waitFor({state:'attached'})
+      const zoom=async(key,n)=>{
+        await canvas.focus()
+        for(let i=0;i<n;i++){await page.keyboard.press(key);await page.waitForTimeout(550)}
+      }
+      if(selection==='area'||selection==='lead')await page.locator('.rx-tool').waitFor()
+      else await page.locator('.rx-detail h2').filter({hasText:selection==='cascais'?unknown.name:'Test gym'}).waitFor()
+      if(selection==='place-1'){
+        await anchors(2)
+        for(let i=0;i<16&&!await country.isVisible();i++)await zoom('Minus',1)
+      }
+      await country.waitFor()
+      await anchors(selection==='place-1'?1:0)
+      const areaCount=selection==='area'?1:0,leadCount=selection==='lead'?1:0
+      await page.locator('[data-search-areas="'+areaCount+'"][data-leads-shown="'+leadCount+'"]').waitFor({state:'attached'})
+      assert.equal(await dots.count(),0)
+      if(selection==='cascais'){
+        await zoom('Equal',9)
+        await anchors(1)
+        await page.waitForTimeout(1300)
+        assert.equal(await dots.count(),0,'Closed region contains its unlocated area and sector')
+        await zoom('Equal',1)
+        await page.locator('.rx-unknown-position[data-kind="AREA"]').waitFor()
+        await anchors(0)
+        assert.equal(await dots.count(),1)
+        await zoom('Equal',2)
+        await page.locator('.rx-unknown-position[data-kind="SECTOR"]').waitFor()
+        assert.equal(await dots.count(),1)
+        await zoom('Minus',2)
+        await page.locator('.rx-unknown-position[data-kind="AREA"]').waitFor()
+        await zoom('Minus',1)
+        await anchors(1)
+        assert.equal(await dots.count(),0)
+        await page.locator('.rx-detail h2').filter({hasText:unknown.name}).waitFor()
+      }
+      assert.deepEqual(issues,[])
+      console.log('Passed selected geographic branch',selection,width,locale)
+      return
+    }
     if(neighbours){
       const collapsed=async()=>{
         await region.waitFor()
@@ -561,6 +632,7 @@ async function geographicJourney(width,locale,neighbours=false){
   }finally{await context.close()}
 }
 try{
+  for(const selection of ['place-1','cascais','area','lead'])await geographicJourney(1749,'en',false,selection)
   await geographicJourney(412,'en',true)
   for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await geographicJourney(width,locale)
   if(!process.env.GEOGRAPHY_ONLY)for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
