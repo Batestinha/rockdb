@@ -423,7 +423,12 @@ async function journey(width,locale){
       await open('')
       await page.locator('canvas.maplibregl-canvas').waitFor({state:'attached'})
       const box=name=>page.getByRole('switch',{name,exact:true})
-      await page.locator('button.rockdev-map-legend').click();await box(label('Boulder leads','Pistas de bloco')).waitFor()
+      await page.locator('button.rockdev-map-key').click()
+      for(const id of ['leads','search']){
+        const header=page.locator('[data-legend-section="'+id+'"] [data-ui=collapse-header]')
+        if(await header.getAttribute('aria-expanded')==='false')await header.click()
+      }
+      await box(label('Boulder leads','Pistas de bloco')).waitFor()
       await shown(0,'data-leads-shown')
       await box(label('Cliff leads','Pistas de falésia')).check()
       await shown(1,'data-cliff-leads');await shown(0,'data-boulder-leads')
@@ -431,6 +436,7 @@ async function journey(width,locale){
       await box(label('Search terrain','Terreno a explorar')).check()
       await shown(1,'data-search-terrain')
       await box(label('Searched ground','Terreno percorrido')).check();await shown(1,'data-searched-patches')
+      await page.locator('button.rockdev-map-legend').click()
       await box(label('Dataset coverage','Cobertura de dados')).check();await shown(1,'data-dataset-coverage')
       await shot('layers')
       await page.keyboard.press('Escape')

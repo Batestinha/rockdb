@@ -144,18 +144,21 @@ async function journey(width,locale){
   const shown=async(count,what='data-search-areas')=>page.waitForFunction(([attribute,n])=>
     document.querySelector('['+attribute+']')?.getAttribute(attribute)===String(n),[what,count])
   const box=name=>page.getByRole('switch',{name,exact:true})
-  const names={areas:label('Search areas','Áreas de procura'),boulders:label('Boulder leads','Pistas de bloco'),cliffs:label('Cliff leads','Pistas de falésia'),
+  const names={areas:label('Open search areas','Áreas de procura abertas'),boulders:label('Boulder leads','Pistas de bloco'),cliffs:label('Cliff leads','Pistas de falésia'),
     terrain:label('Search terrain','Terreno a explorar'),searched:label('Searched ground','Terreno percorrido'),datasets:label('Dataset coverage','Cobertura de dados'),
     bustedAreas:label('Show busted search areas','Mostrar áreas de procura sem interesse'),bustedLeads:label('Show busted leads','Mostrar pistas sem interesse')}
   const layersButton=page.locator('button.rockdev-map-legend')
-  const layers=async()=>{if(!await box(names.areas).isVisible())await layersButton.click();await box(names.areas).waitFor()}
+  const keyButton=page.locator('button.rockdev-map-key')
+  const legend=async()=>{
+    if(!await page.locator('.map-key-content').isVisible())await keyButton.click()
+    await box(names.areas).waitFor()
+  }
   try{
     // A climber's map is the one they had: no exploration is read and no switch is offered.
     access=climber
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(600)
     assert.deepEqual(reads,[]);assert.equal(await page.locator('[data-search-areas]').getAttribute('data-search-areas'),'0')
-    const keyButton=page.locator('button.rockdev-map-key')
     await keyButton.click()
     await page.locator('.map-key-content').waitFor()
     assert.equal(await page.locator('[data-legend-section="leads"], [data-legend-section="search"]').count(),0)
@@ -257,11 +260,15 @@ async function journey(width,locale){
     // Both targets are explained even with no leads enabled and just a boulder search on screen.
     for(const key of ['MACHINE_CLIFF','MACHINE_BOULDER','CLIFF_SEARCH_AREA','BOULDER_SEARCH_AREA'])
       assert.ok(catalogue.includes(key),key)
-    await keyButton.click()
-    await layers()
+    assert.equal(await box(names.datasets).count(),0)
     assert.equal(await box(names.areas).isChecked(),true)
-    for(const off of [names.boulders,names.cliffs,names.terrain,names.searched,names.datasets,names.bustedAreas,names.bustedLeads])assert.equal(await box(off).isChecked(),false,off+' starts off')
-    await shot('layers')
+    for(const off of [names.boulders,names.cliffs,names.terrain,names.searched,names.bustedAreas,names.bustedLeads])assert.equal(await box(off).isChecked(),false,off+' starts off')
+    await layersButton.click()
+    await box(names.datasets).waitFor()
+    assert.equal(await box(names.datasets).isChecked(),false)
+    for(const name of Object.values(names).filter(n=>n!==names.datasets))assert.equal(await box(name).count(),0)
+    await shot('settings')
+    await legend()
 
     // Search areas whose markers would overlap stand as one counted marker, like every marker on the map, and part
     // again when the map comes closer. At z9 these centers are 29px apart inside a 34px footprint.
@@ -270,7 +277,7 @@ async function journey(width,locale){
     await shown(2,'data-search-area-groups');await shown(0,'data-search-area-markers');await shot('grouped')
     await page.keyboard.press('Equal');await page.waitForTimeout(850);await page.keyboard.press('Equal')
     await shown('','data-search-area-groups');await shown(2,'data-search-area-markers')
-    await layers();await box(names.bustedAreas).uncheck();await shown(1)
+    await legend();await box(names.bustedAreas).uncheck();await shown(1)
 
     // The two busted switches are independent.
     await box(names.bustedAreas).check()
@@ -289,12 +296,15 @@ async function journey(width,locale){
     assert.match(reads.findLast(path=>path.includes('/leads')),/target=BOULDER|^(?!.*scope=)/)
     await box(names.bustedLeads).uncheck()
     await shown(2,'data-leads-shown');await shown(0,'data-leads-busted')
+    const leadsGroup=page.locator('[data-legend-section="leads"] .map-key-switch [role="switch"]')
+    await leadsGroup.uncheck();await shown(0,'data-leads-shown')
+    await leadsGroup.check();await shown(2,'data-leads-shown')
+    assert.equal(await box(names.cliffs).isChecked(),false)
     await keyButton.click()
-    await page.locator('.map-key-content').waitFor()
+    await legend()
     assert.deepEqual(await expanded(),['places','leads','search'])
     assert.deepEqual(await legendMarkers(),catalogue,'Filtering and moving the map must leave the marker key intact')
-    await keyButton.click()
-    await layers()
+    await layersButton.click()
     // Switching focus preserves the lead filters and restores the same visible records.
     const focus=page.getByRole('combobox',{name:label('Map focus','Foco do mapa')})
     await focus.selectOption('explore')
@@ -303,6 +313,7 @@ async function journey(width,locale){
     await shown(2,'data-leads-shown');await shown(1);await shown(0,'data-cliff-leads')
     await focus.selectOption('all')
     await shown(2,'data-leads-shown');await shown(1)
+    await legend()
     // The busted area alone, with open areas hidden: each switch decides only its own kind.
     await box(names.areas).uncheck();await shown(0)
     await box(names.bustedAreas).check();await shown(1)
@@ -406,7 +417,7 @@ async function journey(width,locale){
     // It left the map, and comes back only through its own switch.
     await action(label('Close tool','Fechar ferramenta')).click();await tool.waitFor({state:'detached'})
     await shown(0)
-    await layers();await box(names.bustedAreas).check();await shown(2)
+    await legend();await box(names.bustedAreas).check();await shown(2)
     await box(names.bustedAreas).uncheck();await page.keyboard.press('Escape')
 
     // An area lead: two finds, still open; data and detector coverage are not measured and say so.
