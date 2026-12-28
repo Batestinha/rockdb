@@ -20,11 +20,11 @@ export async function sectorGuide(page,open,width) {
   const printed={...picture('d'),provider:'CATALOG',id:'guide-photo:'+'d'.repeat(64)}
   const guide={...rocks[1],media:[raw,printed,side],
     details:{originals:[{panels:[printed.sha256],duplicates:[raw.sha256]}]},
-    view:{...view,children:[{kind:'PROBLEM',id:'four',name:'Corner'}],media:[{...printed,problemIds:['four']}]}}
+    view:{...view,record:{printedLabel:'B′'},children:[{kind:'PROBLEM',id:'four',name:'Corner'}],media:[{...printed,problemIds:['four']}]}}
   const fourth={...problems[0],id:'four',name:'Corner',parentId:guide.id,
     view:{...view,record:{printedLabel:'4'},media:guide.view.media}}
   rocks[1]=guide
-  const sector={...base,id:'sector',kind:'SECTOR',name:'West ridge',hasChildren:true,view:{...view,children:rocks}}
+  const sector={...base,id:'sector',kind:'SECTOR',name:'West ridge',hasChildren:true,view:{...view,children:rocks.map((rock,i)=>i===1?{...rock,printedLabel:'B′'}:rock)}}
   const legacy={...guide,id:'legacy',media:[printed,{...raw,imageView:{role:'ORIGINAL',originalSha256:raw.sha256}}],
     details:{},view:{...guide.view,children:[{kind:'PROBLEM',id:'fifth',name:'Crack'}],media:[{...printed,problemIds:['fifth']}]}}
   const fifth={...fourth,id:'fifth',name:'Crack',parentId:legacy.id,view:{...fourth.view,media:legacy.view.media}}
@@ -55,6 +55,8 @@ export async function sectorGuide(page,open,width) {
     const pane=page.locator('.rx-pane'),scroll=pane.locator('.rx-scroll'),rock=pane.locator('[data-rock=rock0]')
     const photos=rock.locator('.rx-gallery')
     await photos.first().getByText('First light',{exact:true}).waitFor()
+    assert.equal(await pane.locator('[data-rock=rock1] .rx-rock-head .rx-guide-label').innerText(),'B′')
+    assert.equal(await pane.locator('.rx-jump option[value=rock1]').innerText(),'B′ · Granite 2')
     assert.equal(await photos.count(),2)
     assert.equal(await photos.nth(1).locator('.rx-row').count(),2)
     assert.equal(await rock.getByText('Sunset',{exact:true}).count(),1)
@@ -115,6 +117,7 @@ export async function sectorGuide(page,open,width) {
     const gallery=pane.locator('.rx-gallery')
     await gallery.first().getByText('Corner',{exact:true}).waitFor()
     assert.equal(await gallery.count(),2)
+    assert.equal(await pane.locator('h2 .rx-guide-label').innerText(),'B′')
     assert.equal(await gallery.first().locator('.rx-num').innerText(),'4')
     assert.equal(await gallery.nth(1).locator('.rx-row').count(),0)
     await gallery.first().getByText('Hide lines').click()
