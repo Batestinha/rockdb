@@ -86,12 +86,12 @@ export function hierarchyPlaces(items:readonly ExplorerItemV1[]){return publicEx
   if(!['REGION','AREA','SECTOR','BOULDER','CLIFF','SEARCH_AREA','CLIMBING_FACILITY'].includes(item.kind))return [];
   const point=item.geometry?.type==='Point'?{coordinates:item.geometry.coordinates as [number,number]}:null;
   return [{placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],location:point,labelPoint:point,footprint:item.extent?.type==='Polygon'||item.extent?.type==='MultiPolygon'?item.extent:null,
-    sketch:item.details.sketch===true,facility:FacilityDetailsSchema.safeParse(item.details.facility).data,protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
+    sketch:item.details.sketch===true||item.details.certainty==='ESTIMATED',facility:FacilityDetailsSchema.safeParse(item.details.facility).data,protectionStyle:ProtectionStyleSchema.safeParse(item.details.protectionStyle).data,
     // The owner's opening box (outline, sector parkings, child containers): read once, by Rockexplorer.
     ...placeOpeningFields(item.details),
     disciplineMix:DisciplineMixSchema.safeParse(item.details.disciplineMix).data,
     // Very rough (Rockexplorer isVeryRough, user 2026-11-10): faded, with a dashed ring, drawn inside its sector.
-    veryRough:item.details.sketch===true&&item.details.veryRough===true,
+    veryRough:item.details.veryRough===true||item.details.certainty==='VERY_UNCERTAIN',
     // Obsolete (awaiting an update from its producer): drawn faded with a clock badge by the shared map, never hidden.
     obsolete:isObsolete(item.details.obsolete),
     // Its name is an unverified reading (core 2.6.0): the shared map labels it "<name> · Não verificado".
