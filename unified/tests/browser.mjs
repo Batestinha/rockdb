@@ -312,6 +312,8 @@ async function zoomContinuity(page,open,action,toggle,development) {
     const before=await settle(visible)
     await action('Map legend').click()
     const stages=page.locator('[data-legend-section=lifecycle]')
+    const stageHeader=stages.getByRole('button',{name:'Marker badges & rings',exact:true})
+    if(await stageHeader.getAttribute('aria-expanded')==='false')await stageHeader.click()
     await stages.getByText('Early',{exact:true}).waitFor()
     await stages.getByText('Advanced',{exact:true}).waitFor()
     assert.equal(await stages.getByRole('switch').count(),0)
