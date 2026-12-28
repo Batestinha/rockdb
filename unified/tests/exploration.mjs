@@ -88,6 +88,7 @@ async function serve(r){
     areas=areas.map(a=>a.id===transition[1]?{...a,state:'BUSTED',revision:a.revision+1}:a)
     return r.fulfill({status:201,json:{place:{placeId:transition[1]},replayed:false,sequence:'13'}})
   }
+  if(path===dev+'leads/geography')return r.fulfill({json:{groups:[]}})
   if(path===dev+'leads'&&method==='GET'){
     reads.push(path+u.search)
     const q=u.searchParams
@@ -464,6 +465,68 @@ async function journey(width,locale){
     throw error
   }finally{await context.close()}
 }
+async function geographicJourney(width,locale){
+  reset()
+  access=viewer
+  const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
+  const page=await context.newPage()
+  const at={type:'Point',coordinates:[-9.15,38.7]}
+  const roots=['REGION','CLIMBING_FACILITY'].map((kind,i)=>({kind,name:i?'Test gym':'Test region',id:'place-'+i,
+    geometry:at,lifecycle:'DEVELOPMENT_STARTED',parentId:null,details:{matches:i?0:32},media:[]}))
+  let opened=0
+  page.setDefaultTimeout(20000)
+  page.on('pageerror',error=>issues.push(error.message))
+  await page.addInitScript(()=>localStorage.setItem('rockdb-exploration-v2',JSON.stringify({boulderLeads:true})))
+  await page.route('**/*',async r=>{
+    const u=new URL(r.request().url()),path=u.pathname
+    if(path==='/api/v2/explorer/maps')return r.fulfill({json:{
+      sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],
+      geography:{initialCamera:{center:[-9,39],zoom:3}}}})
+    if((path==='/api/v1/explorer/items'&&u.searchParams.get('mode')==='TREE')||path==='/api/v1/explorer/map')
+      return r.fulfill({json:{...empty,items:roots,total:2,unplaced:0}})
+    if(path.endsWith('/rockdev/search-areas'))return r.fulfill({json:{areas:[{...areas[0],location:at,footprint:null}]}})
+    if(path.endsWith('/rockdev/leads/geography')){
+      assert.equal(u.searchParams.get('family'),'boulder')
+      if(u.searchParams.has('branch')){
+        assert.equal(u.searchParams.get('branch'),'region:nuts:PT1A')
+        opened++
+        return r.fulfill({json:{leads:[{...leads[2],location:at,label:'Test lead'}],next:null}})
+      }
+      return r.fulfill({json:{groups:[{country:'country:PT',region:'region:nuts:PT1A',kind:'boulder',count:507}]}})
+    }
+    if(path.endsWith('/rockdev/leads'))return r.fulfill({json:{leads:[{...leads[2],location:at}],nextCursor:null}})
+    return serve(r)
+  })
+  try{
+    await page.goto(site)
+    const country=page.locator('.rx-geo-pin[data-geo-id="country:PT"][data-count="510"]')
+    const region=page.locator('.rx-geo-pin[data-geo-id="region:nuts:PT1A"][data-count="510"]')
+    if(process.env.SHOTS){await country.waitFor();await page.screenshot({path:join(process.env.SHOTS,"geo-"+width+".png")})}
+    await country.locator('button').first().click()
+    await region.waitFor()
+    assert.equal(await country.count(),0)
+    await region.locator('button').last().click()
+    await page.getByText('Test gym',{exact:true}).waitFor()
+    await page.getByText('Test region',{exact:true}).waitFor()
+    await page.getByText('North slope',{exact:true}).waitFor()
+    assert.equal(opened,0)
+    await page.locator('[data-level=leads]').click()
+    await page.getByText('Test lead',{exact:true}).waitFor()
+    if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'list-'+width+'.png')})
+    assert.equal(opened,1)
+    await page.locator('.rx-geo-row').filter({hasText:'Grande Lisboa'}).locator('button').last().click()
+    await page.waitForFunction(()=>new URL(location.href).searchParams.get('view')==='map')
+    await page.locator('[data-leads-shown="1"]').waitFor({state:'attached'})
+    await page.waitForTimeout(1000)
+    assert.equal(await page.locator('.rx-geo-pin').count(),0)
+    assert.deepEqual(issues,[])
+    console.log('Passed geographic branches',width,locale)
+  }catch(error){
+    console.error((await page.locator('body').innerText()).slice(0,600),issues.slice(0,4))
+    throw error
+  }finally{await context.close()}
+}
 try{
-  for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
+  for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await geographicJourney(width,locale)
+  if(!process.env.GEOGRAPHY_ONLY)for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
 }finally{await browser.close()}

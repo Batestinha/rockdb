@@ -75,10 +75,11 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({trackedLocation,previewId,pointConsumer,contextActions,toolbarExtension,layerExtension,discoveryLegend,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,pointConsumer,contextActions,toolbarExtension,layerExtension,discoveryLegend,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
   /** Marker emphasis in the guide is independent of the selected sector's camera. */
   previewId?:string|undefined;
   /** Unified Explore supplies its foreground GPS source. Standalone maps retain manual location. */
+  unifiedGeography?:boolean;
   trackedLocation?:ReturnType<typeof useMapLocation>&{following:boolean;stopFollowing:()=>void};
   /** Takes a map click before any selection or tool of the map itself, while the host draws on the map. */
   pointConsumer?:((point:[number,number],detail:{point:{x:number;y:number}})=>boolean)|undefined;
@@ -120,7 +121,9 @@ export function ExplorerMap({trackedLocation,previewId,pointConsumer,contextActi
   const style=useMemo(()=>augmentStyle?augmentStyle(baseStyle):baseStyle,[baseStyle,augmentStyle]);
   const renderRevision=useMemo(()=>({appearance,retry:thematic.retry,trails:authored.features}),[appearance,thematic.retry,authored.features]);
   const shownItems=useMemo(()=>filterMapItems(items,appearance),[items,appearance.hiddenKinds,appearance.hiddenStages]);
-  const places=useAdministrativePlaces(useMemo(()=>hierarchyPlaces(shownItems),[shownItems]),getPreferences().language==='pt'?'pt':'en');
+  const roots=useMemo(()=>hierarchyPlaces(shownItems),[shownItems]);
+  const located=useAdministrativePlaces(roots,getPreferences().language==='pt'?'pt':'en');
+  const places=unifiedGeography?roots:located;
   const administrative=useMemo(()=>new Map(places.flatMap(place=>{
     const area=(place as typeof place&{administrative?:AdministrativeAssignment}).administrative;return area?[[place.placeId,area] as const]:[];})),[places]);
   // Reading another boulder changes marker emphasis without issuing a camera selection.
