@@ -465,7 +465,7 @@ async function journey(width,locale){
     throw error
   }finally{await context.close()}
 }
-async function geographicJourney(width,locale){
+async function geographicJourney(width,locale,neighbours=false){
   reset()
   access=viewer
   const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
@@ -473,6 +473,16 @@ async function geographicJourney(width,locale){
   const at={type:'Point',coordinates:[-9.15,38.7]}
   const roots=['REGION','CLIMBING_FACILITY'].map((kind,i)=>({kind,name:i?'Test gym':'Test region',id:'place-'+i,
     geometry:at,lifecycle:'DEVELOPMENT_STARTED',parentId:null,details:{matches:i?0:32},media:[]}))
+  const searches=[{...areas[0],location:at,footprint:null}]
+  if(neighbours){
+    // Phone overview around Lisbon, with a large neighbouring subdivision and
+    // a search area available from both the catalogue and discovery feeds.
+    const setubal={type:'Point',coordinates:[-8.92,38.56]}
+    const alentejo={type:'Point',coordinates:[-8.29,38.68]}
+    searches.push({...searches[0],id:'setubal',name:'Setubal search',location:setubal},
+      {...searches[0],id:'alentejo',name:'Alentejo search',location:alentejo})
+    roots.push({...roots[0],id:'setubal',kind:'SEARCH_AREA',name:'Setubal search',geometry:setubal,details:{}})
+  }
   let opened=0
   page.setDefaultTimeout(20000)
   page.on('pageerror',error=>issues.push(error.message))
@@ -481,10 +491,10 @@ async function geographicJourney(width,locale){
     const u=new URL(r.request().url()),path=u.pathname
     if(path==='/api/v2/explorer/maps')return r.fulfill({json:{
       sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],
-      geography:{initialCamera:{center:[-9,39],zoom:3}}}})
+      geography:{initialCamera:neighbours?{center:[-8.75,38.7],zoom:7.5}:{center:[-9,39],zoom:3}}}})
     if((path==='/api/v1/explorer/items'&&u.searchParams.get('mode')==='TREE')||path==='/api/v1/explorer/map')
-      return r.fulfill({json:{...empty,items:roots,total:2,unplaced:0}})
-    if(path.endsWith('/rockdev/search-areas'))return r.fulfill({json:{areas:[{...areas[0],location:at,footprint:null}]}})
+      return r.fulfill({json:{...empty,items:roots,total:roots.length,unplaced:0}})
+    if(path.endsWith('/rockdev/search-areas'))return r.fulfill({json:{areas:searches}})
     if(path.endsWith('/rockdev/leads/geography')){
       assert.equal(u.searchParams.get('family'),'boulder')
       if(u.searchParams.has('branch')){
@@ -501,6 +511,30 @@ async function geographicJourney(width,locale){
     await page.goto(site)
     const country=page.locator('.rx-geo-pin[data-geo-id="country:PT"][data-count="510"]')
     const region=page.locator('.rx-geo-pin[data-geo-id="region:nuts:PT1A"][data-count="510"]')
+    if(neighbours){
+      const collapsed=async()=>{
+        await region.waitFor()
+        const counts=await page.locator('.rx-geo-pin').evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>[n.dataset.geoId,+n.dataset.count])))
+        assert.deepEqual(counts,{'region:nuts:PT1A':510,'region:nuts:PT1B':1,'region:nuts:PT1C':1})
+        await page.locator('[data-search-areas="0"][data-leads-shown="0"]').waitFor({state:'attached'})
+      }
+      const expanded=async()=>{
+        await page.locator('[data-search-areas="3"][data-leads-shown="1"]').waitFor({state:'attached'})
+        assert.equal(await page.locator('.rx-geo-pin').count(),0)
+      }
+      await collapsed()
+      await page.locator('.rx-geo-pin[data-geo-id="region:nuts:PT1B"] button').first().click()
+      await expanded()
+      const canvas=page.locator('canvas.maplibregl-canvas')
+      await canvas.focus()
+      await page.keyboard.press('Minus')
+      await collapsed()
+      await page.keyboard.press('Equal')
+      await expanded()
+      assert.deepEqual(issues,[])
+      console.log('Passed synchronized subdivision zoom',width,locale)
+      return
+    }
     if(process.env.SHOTS){await country.waitFor();await page.screenshot({path:join(process.env.SHOTS,"geo-"+width+".png")})}
     await country.locator('button').first().click()
     await region.waitFor()
@@ -527,6 +561,7 @@ async function geographicJourney(width,locale){
   }finally{await context.close()}
 }
 try{
+  await geographicJourney(412,'en',true)
   for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await geographicJourney(width,locale)
   if(!process.env.GEOGRAPHY_ONLY)for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
 }finally{await browser.close()}
