@@ -15,18 +15,21 @@ const metrics=(metres,seconds)=>({schemaVersion:1,distanceMetres:metres,toblerSe
 const base={revision:1,description:'',characteristics:[],spatial,sectorIds:[],sectorId:null,parkingId:null}
 const parkings=[{...base,id:'p1',kind:'PARKING',name:'Parking Espinhaço',sectorIds:['ridge','bay']},{...base,id:'p2',kind:'PARKING',name:'Parking Pirolita',sectorIds:['ridge']}]
 const walks=[{...base,id:'w1',kind:'APPROACH',name:'Approach',sectorId:'ridge',parkingId:'p1',description:'Follow the flat path.'},
-  {...base,id:'w2',kind:'APPROACH',name:'Acesso Força na Verga',sectorId:'ridge',parkingId:'p1',approachMetrics:metrics(1061.477,1500),approachPreference:{preferred:true,basis:'TERRAIN'}},
-  {...base,id:'w3',kind:'APPROACH',name:'Acesso Baieta C',sectorId:'ridge',parkingId:'p2',approachMetrics:metrics(420,360)},
-  {...base,id:'w4',kind:'APPROACH',name:'Approach',sectorId:'ridge',parkingId:null,description:'1 minute from the parking.'},
+  {...base,id:'w2',segmentIds:['path'],kind:'APPROACH',name:'Acesso Força na Verga',sectorId:'ridge',parkingId:'p1',approachMetrics:metrics(1061.477,1500),approachPreference:{preferred:true,basis:'TERRAIN'}},
+  {...base,id:'w3',segmentIds:['partial'],kind:'APPROACH',name:'Acesso Baieta C',sectorId:'ridge',parkingId:'p2',approachMetrics:metrics(420,360)},
+  {...base,id:'w4',segmentIds:[],sourceAccess:{minutes:1,metres:null,lineOrigin:null},kind:'APPROACH',name:'Approach',sectorId:'ridge',parkingId:null,description:'1 minute from the parking.'},
   {...base,id:'w5',kind:'APPROACH',name:'Approach',sectorId:'bay',parkingId:'p1'}]
 const ridge={id:'ridge',kind:'SECTOR',name:'Espinhaço'},bay={id:'bay',kind:'SECTOR',name:'Baía'},area={id:'area',kind:'AREA',name:'Forte do Espinhaço'}
 const falcon='Restrições de escalada devido à nidificação de aves, nomeadamente do Falcão-peregrino.'
 const notice=[{placeId:'ridge',placeKind:'SECTOR',placeName:'Espinhaço',text:falcon}]
 const make=(record,ancestors,access,extra={},view={})=>({...record,parentId:ancestors.at(-1)?.id??null,revision:1,source:'ROCKEXPLORER',sourceId:record.id,subjectId:record.id,context:false,rootIds:[],provenance:{owner:'ROCKEXPLORER'},lifecycle:'DEVELOPMENT_ADVANCED',updatedAt:'2026-12-24T00:00:00Z',media:[],geometry:null,extent:null,description:'',
   path:[...ancestors,{id:record.id,kind:record.kind,name:record.name}],hasChildren:false,...extra,details:{...extra.details},
-  view:{record:{...base,...record},children:[],access,ancestors,counts:{climbs:0,problems:0,routes:0,pitches:0},credits:[],...view}})
+  view:{record:{...base,...record},children:[],access,ancestors,walks:Object.fromEntries(access.flatMap(a=>a.id==='w2'?[[a.id,mappedWalk]]:a.id==='w3'?[[a.id,partial]]:[])),counts:{climbs:0,problems:0,routes:0,pitches:0},credits:[],...view}})
 const ridgeAccess=[walks[0],parkings[1],walks[3],parkings[0],walks[2],walks[1]]
+const mappedWalk={legs:[{instruction:'FOLLOW',metres:1061}]}
+const partial={legs:[{instruction:'UNVERIFIED',metres:420}]}
 const records={
+  written:make({id:'written',kind:'SECTOR',name:'Written only'},[area],[],{description:'Access: Along the stream.'}),
   cliff:make({id:'cliff',kind:'CLIFF',name:'Força na Verga'},[area,ridge],ridgeAccess,{description:'A fine wall.\n\nAccess: Cross the stream.',details:{accessNotices:notice}}),
   ridge:make(ridge,[area],ridgeAccess,{description:'Main wall.\n\nAccess: Park by the last houses.\n\nAccess: '+falcon,details:{accessNotices:notice}}),
   // A place saved before the owner sent notices and sector names.
@@ -107,6 +110,10 @@ async function journey(width,locale){
     before(text,en?'Restrictions':'Restrições','Espinhaço: ',falcon,'A fine wall.',there,'Cross the stream.','Parking Espinhaço','Acesso Força na Verga',en?'Preferred':'Preferida',
       en?'25 min · 1.1 km':'25 min · 1,1 km',to+'Espinhaço','Parking Pirolita','Acesso Baieta C',unknown,to+'Espinhaço','1 minute from the parking.')
     assert.equal(text.includes('Access:'),false)
+    before(text,en?'Mapped approach':'Aproximação no mapa',en?'Written directions':'Indicações escritas',en?'Incomplete or estimated path':'Trilho incompleto ou estimado')
+    text=await open('written')
+    before(text,there,en?'Written directions':'Indicações escritas','Along the stream.')
+    assert.doesNotMatch(text,/No parking or approach|Ainda sem estacionamento/)
     text=await open('ridge');before(text,falcon,'Main wall.',there,'Park by the last houses.','Parking Espinhaço');assert.equal(text.split(falcon).length,2)
     text=await open('saved');before(text,falcon,there,'Parking Espinhaço')
     text=await open('area');before(text,there,'Baía','Parking Espinhaço',to+'Baía','Espinhaço','Parking Espinhaço','Acesso Força na Verga','Parking Pirolita')
@@ -117,7 +124,9 @@ async function journey(width,locale){
     assert.equal(/1061|★|Unlocated|Por localizar|Approximate|aproximada/.test(text),false,text)
     await page.locator('.rx-steps summary').click()
     assert.equal(await page.locator('.rx-steps li').count(),3)
-    text=await open('w4');before(text,to+'Espinhaço',unknown)
+    text=await open('w4');before(text,to+'Espinhaço',en?'Written directions':'Indicações escritas',en?'No mapped path':'Sem trilho no mapa',unknown,'1 min')
+    assert.equal(await detail.locator('.rx-steps').count(),0)
+    assert.doesNotMatch(text,/Show on map|Ver no mapa/)
     await open('cliff');await page.getByRole('button',{name:/^Parking Espinhaço/}).click()
     await detail.getByRole('heading',{name:'Parking Espinhaço'}).waitFor()
     await page.getByRole('button',{name:/^Acesso Força na Verga/}).click()
