@@ -177,7 +177,14 @@ function visitPlan(row:Row,maps:Maps,recent:Row[]){
   const climbs=new Set<string>()
   for(const slide of photos(item)){
     if(slide.kind!=='PHOTO'&&slide.kind!=='TOPO')continue
-    ordered.add('/api/v1/explorer/media/'+slide.sha256)
+    if(slide.layer){
+      // A render digest identifies the revision, but the displayed pixels
+      // come from the approved sheet and the paired marked original.
+      for(const source of [slide.background,slide.originalPhoto]){
+        if(source?.sha256&&ordered.size<6)ordered.add('/api/v1/explorer/media/'+source.sha256)
+      }
+    }
+    if(ordered.size<6)ordered.add('/api/v1/explorer/media/'+slide.sha256)
     for(const route of slide.publication?.routes??[])climbs.add(route.climbId)
     // Explore can replace the original with a cleaned sheet from a climb
     // we just viewed. Retain the matching child record and its rendering.

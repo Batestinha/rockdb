@@ -476,7 +476,7 @@ const selected='?view=list&q=Silver&selected=route-one'
 let page
 try {
   const primary=[[1440,'en','light'],[320,'pt-PT','dark'],[390,'en','dark'],[768,'pt-PT','light']]
-  const matrix=process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
+  const matrix=process.env.PANEL?[1440,320,390,768].map(width=>[width,'en','light']):process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
   for(const [width,locale,theme] of matrix){
     const illustrate=primary.some(([w,l,t])=>w===width && l===locale && t===theme)
     const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,colorScheme:theme,serviceWorkers:'block'})
@@ -496,6 +496,12 @@ try {
     }
     const label=(en,pt)=>locale==='en'?en:pt
     const action=name=>page.getByRole('button',{name,exact:true})
+    if(process.env.PANEL){
+      await galleryCheck(page,open,action)
+      await context.close()
+      console.log('Verified guide panel',width)
+      continue
+    }
     const roleColors=new Map()
     const assertRole=async (mode,workspace='climber')=>{
       assert.equal(await page.locator('.rock-shell.rock-role-'+workspace).count(),1)
