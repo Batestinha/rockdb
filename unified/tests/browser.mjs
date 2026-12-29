@@ -89,6 +89,7 @@ async function problemGradeCheck(page,open,label){
     await panel.getByText(label('IV Table · 2001','IV Tabela · 2001'),{exact:true}).waitFor()
     assert.equal(await heading.count(),0)
     readings[0].text='6A seated'
+    readings.push({text:'6B high start',kind:'SCHEMATIC',sourceDate:'2001'})
     readings.push({text:'5 standing',kind:'PHOTO_CAPTION',sourceDate:'2002'})
     record.details.gradeValue='6A'
     await open(selected)
@@ -96,6 +97,7 @@ async function problemGradeCheck(page,open,label){
     const section=panel.locator('section').filter({has:page.getByRole('heading',{name:label('Grades in sources','Graus nas fontes')})}).last()
     assert.deepEqual(await section.locator('p').allInnerTexts(),[
       label('6A seated Table · 2001','6A seated Tabela · 2001'),
+      label('6B high start Schematic · 2001','6B high start Esquema · 2001'),
       label('5 standing Photo caption · 2002','5 standing Legenda da fotografia · 2002')])
     assert.equal(await panel.getByText(unknown,{exact:true}).count(),0)
   }finally{await page.unroute(detail)}
@@ -106,7 +108,7 @@ async function pitchCheck(page,open,label){
   const children=[{id:'p1',kind:'PITCH',name:'Lower',grade:null,roped:{protectionStyle:'TRAD',lengthMetres:17}},
     {id:'p2',kind:'PITCH',name:'Upper',grade:'6a',roped:{protectionStyle:'SPORT',boltCount:0,lengthMetres:21}}]
   const record={...route,view:{ancestors:[],access:[],counts:{climbs:0},children},
-    details:{pitchCount:1,information:{gradeReadings:[{text:'6a? / A0'}],classifications:[{text:'Sport'},{text:'Classical'}]}}}
+    details:{pitchCount:1,information:{gradeReadings:[{text:'6a? / A0',kind:'TABLE'},{text:'V+',kind:'SCHEMATIC'}],classifications:[{text:'Sport'},{text:'Classical'}]}}}
   const styles=['Option A','Option B'].map((text,i)=>({id:String(i),text,sourceId:'g',kind:'STYLE',evidenceIds:['e']}))
   const sector={id:'s',kind:'SECTOR',name:'Test sector',view:{record:{visibility:'PUBLIC'}},details:{},description:'Access: Walk from gate'}
   const area={id:'a',kind:'AREA',name:'Test area',view:{record:{visibility:'PUBLIC'}},details:{}}
@@ -115,7 +117,8 @@ async function pitchCheck(page,open,label){
   try{
     await open(selected)
     const panel=page.locator('.rx-detail:visible')
-    await panel.getByText('6a? / A0',{exact:false}).waitFor()
+    await panel.getByText(label('6a? / A0 Table','6a? / A0 Tabela'),{exact:true}).waitFor()
+    await panel.getByText(label('V+ Schematic','V+ Esquema'),{exact:true}).waitFor()
     assert.ok((await panel.innerText()).includes(label('Canonical grade','Grau confirmado')))
     assert.equal(await panel.getByText(label('Pitches','Largos'),{exact:true}).count(),0)
     record.details.route={pitchIds:['p2','p1'],pitchSequenceComplete:true,statedPitchCount:2,descents:[],startDirections:''}
