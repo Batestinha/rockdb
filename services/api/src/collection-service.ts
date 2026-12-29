@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import {recordActorSnapshot} from './actor-snapshot.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
@@ -140,4 +141,6 @@ export class CollectionService{
   }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
  }
 }
-export function startCollectionSnapshots(service:CollectionService,onError:(e:unknown)=>void){let pending:Promise<void>|undefined;const timer=setInterval(()=>{if(!pending)pending=service.buildNext().catch(onError).finally(()=>{pending=undefined;});},3000);timer.unref();return async()=>{clearInterval(timer);await pending;};}
+export function startCollectionSnapshots(service:CollectionService,onError:(e:unknown)=>void){
+  return durablePass('snapshots',async()=>{await service.buildNext();return 3000;},onError);
+}

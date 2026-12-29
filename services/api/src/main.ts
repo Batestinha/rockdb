@@ -1,3 +1,4 @@
+import {listenForWork} from './durable-pass.js';
 import {GuidebookService,startGuidebooks} from './guidebook-service.js';
 import {CollectionService,startCollectionSnapshots} from './collection-service.js';
 import {GeographyClient} from '@topomare/geography-client';
@@ -128,4 +129,5 @@ process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
 
 await sourcePlaceTree.ready;
+listenForWork();
 await server.listen({ host: config.httpHost, port: config.httpPort });

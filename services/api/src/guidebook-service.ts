@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
 import {createHash,randomUUID} from 'node:crypto';
@@ -122,4 +123,6 @@ export class GuidebookService{
   }finally{clearInterval(poll);await closeBrowser?.();}
  }
 }
-export function startGuidebooks(service:GuidebookService,onError:(e:unknown)=>void){let pending:Promise<void>|undefined;const timer=setInterval(()=>{if(!pending)pending=service.buildNext().catch(onError).finally(()=>{pending=undefined;});},4000);timer.unref();return async()=>{clearInterval(timer);await pending;};}
+export function startGuidebooks(service:GuidebookService,onError:(e:unknown)=>void){
+  return durablePass('guidebooks',async()=>{await service.buildNext();return 4000;},onError);
+}

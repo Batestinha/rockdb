@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import type {PoolClient} from 'pg';
@@ -496,11 +497,11 @@ function uploadView(row:Row){
 }
 
 export function startLogbookWork(service:LogbookService,onError:(e:unknown)=>void){
-  let pending:Promise<unknown>|undefined,ticks=0;
-  const timer=setInterval(()=>{if(pending)return;ticks++;
-    pending=(async()=>{await service.syncProcessing();if(ticks%10===1)await service.recomputeDue();if(ticks%720===1)await service.retention();})()
-      .catch(onError).finally(()=>{pending=undefined;});},15_000);
-  timer.unref();
-  return async()=>{clearInterval(timer);await pending;};
+  const stops=[
+    durablePass('logbook',async()=>{await service.syncProcessing();return 15000;},onError),
+    durablePass('rankings',async()=>{await service.recomputeDue();return 150000;},onError),
+    durablePass('retention',async()=>{await service.retention();return 10800000;},onError),
+  ];
+  return async()=>{await Promise.all(stops.map(stop=>stop()));};
 }
 export type GradeScaleName=GradeScale;

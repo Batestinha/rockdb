@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabasePool } from './database.js';
 import type { BearerTokenProvider } from './oidc-client-credentials-token-provider.js';
@@ -42,16 +43,11 @@ export async function deliverWorkspaceAscent(pool: DatabasePool, origin: string,
 }
 
 export function startWorkspaceAscents(pool:DatabasePool, origin:string, tokens:BearerTokenProvider, onError:(e:unknown)=>void) {
-  let stopping=false, idle=1000, running:Promise<void>|undefined;
-  const schedule=(delay:number):NodeJS.Timeout=>setTimeout(()=>{running=drain();},delay).unref();
-  let timer=schedule(idle);
-  async function drain() {
-    try {
-      let count=0;
-      while (!stopping && count<20 && await deliverWorkspaceAscent(pool,origin,tokens)) count++;
-      idle=count ? 1000 : Math.min(120000, idle*2);
-    } catch (error) { onError(error); idle=30000; }
-    finally { if (!stopping) timer=schedule(idle); }
-  }
-  return async()=>{stopping=true; clearTimeout(timer); await running;};
+  let idle=1000;
+  return durablePass('workspace-ascents',async signal=>{
+    let count=0;
+    while(!signal.aborted && count<20 && await deliverWorkspaceAscent(pool,origin,tokens))count++;
+    idle=count?1000:Math.min(120000,idle*2);
+    return idle;
+  },onError);
 }

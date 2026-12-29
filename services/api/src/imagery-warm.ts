@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import type {GeographyClient} from '@topomare/geography-client';
 
 export type PlaceExtent={kind:string;west:number;south:number;east:number;north:number};
@@ -28,20 +29,18 @@ export function warmAreas(places:readonly PlaceExtent[]):WarmArea[]{
 
 /** Ask the shared geography service to keep imagery for every mapped place warm. Repeats daily. */
 export function startImageryWarm(input:{extents:()=>Promise<PlaceExtent[]>;geography:Pick<GeographyClient,'rpc'>;onError:(e:unknown)=>void;
-  onRequested?:(summary:{areas:number;accepted:number})=>void;initialDelayMs?:number;intervalMs?:number;
+  onRequested?:(summary:{areas:number;accepted:number})=>void;intervalMs?:number;
   /** Decides whether this pass may warm. Without it, every pass does. */claim?:()=>Promise<boolean>}){
-  let pending:Promise<void>|undefined;
-  const run=()=>{if(pending)return;pending=(async()=>{
-    if(input.claim&&!await input.claim())return;
+  return durablePass('imagery',async()=>{
+    const wait=input.intervalMs??86_400_000;
+    if(input.claim&&!await input.claim())return wait;
     const areas=warmAreas(await input.extents());let accepted=0;
     for(let i=0;i<areas.length;i+=AREAS_PER_REQUEST){
       const result=await input.geography.rpc<{accepted:number}>('national.warm',[{areas:areas.slice(i,i+AREAS_PER_REQUEST)}]);accepted+=result.accepted;
     }
     input.onRequested?.({areas:areas.length,accepted});
-  })().catch(input.onError).finally(()=>{pending=undefined;});};
-  const first=setTimeout(run,input.initialDelayMs??120_000);first.unref();
-  const timer=setInterval(run,input.intervalMs??86_400_000);timer.unref();
-  return async()=>{clearTimeout(first);clearInterval(timer);await pending;};
+    return wait;
+  },input.onError);
 }
 
 /** Warming is daily, not per restart: a pass only proceeds if the last one was about a day ago and it isn't paused.

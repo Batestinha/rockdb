@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import type {PoolClient} from 'pg';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingReplicaSchema,type ClimbingReplica} from '@topomare/rockexplorer/climbing/replica';
@@ -50,8 +51,5 @@ export class ClimbingCommunityCache{
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}
 }
 export function startClimbingCommunityCache(service:ClimbingCommunityCache,onError:(error:unknown)=>void){
-  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
-  const run=async()=>{let more=false;try{more=await service.poll();}catch(error){onError(error);}
-    if(!stopped){timer=setTimeout(()=>{pending=run();},more?100:5000);timer.unref();}};
-  pending=run();return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+  return durablePass('climbing-cache',async()=>{return await service.poll()?100:5000;},onError);
 }

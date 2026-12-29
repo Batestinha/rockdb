@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import {GeographyClient} from '@topomare/geography-client';
 import type {GeographyService} from './geography-service.js';
 import {GlobalGeographicResultSchema,ExplorerGeographicResultSchema,ExplorerGeographicQuerySchema} from '@topomare/rockdb-contracts';
@@ -197,6 +198,6 @@ export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerP
     return reply.header('x-content-sha256',sha).header('content-length',media.bytes.length).type(media.type).send(media.bytes);
   });
 }
-export function startExplorerMediaCopies(provider:ExplorerProvider,onError:(e:unknown)=>void){let pending:Promise<void>|undefined;
-  const timer=setInterval(()=>{if(!pending)pending=provider.copyPending().catch(onError).finally(()=>{pending=undefined;});},20000);timer.unref();
-  return async()=>{clearInterval(timer);await pending;};}
+export function startExplorerMediaCopies(provider:ExplorerProvider,onError:(e:unknown)=>void){
+  return durablePass('media-copy',async()=>{await provider.copyPending();return 20000;},onError);
+}

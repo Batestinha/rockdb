@@ -18,24 +18,22 @@ describe('warmAreas',()=>{
 });
 
 describe('startImageryWarm',()=>{
-  it('sends areas in bounded requests after the initial delay, then daily',async()=>{
-    vi.useFakeTimers();
+  it('sends areas in bounded requests on each scheduled pass',async()=>{
     const places=Array.from({length:2500},(_,i)=>({kind:'BOULDER',west:-8+i*0.01,south:38,east:-8+i*0.01,north:38}));
     const rpc=vi.fn(async(_operation:string,args:unknown[]=[])=>({accepted:(args[0] as {areas:unknown[]}).areas.length}));
     const requested=vi.fn();
-    const stop=startImageryWarm({extents:async()=>places,geography:{rpc} as never,onError:e=>{throw e;},onRequested:requested,initialDelayMs:1000,intervalMs:10_000});
+    const stop=startImageryWarm({extents:async()=>places,geography:{rpc} as never,onError:e=>{throw e;},onRequested:requested,intervalMs:10_000});
     expect(rpc).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1000);
+    expect(await stop.run('first')).toEqual({wait:10_000});
     expect(rpc.mock.calls.map(c=>[c[0],(c[1]![0] as {areas:unknown[]}).areas.length])).toEqual([['national.warm',2000],['national.warm',500]]);
     expect(requested).toHaveBeenCalledWith({areas:2500,accepted:2500});
-    await vi.advanceTimersByTimeAsync(10_000);expect(rpc).toHaveBeenCalledTimes(4);
+    await stop.run('next');expect(rpc).toHaveBeenCalledTimes(4);
     await stop();
   });
   it('reports failures without stopping later runs',async()=>{
-    vi.useFakeTimers();
     const errors:unknown[]=[];let calls=0;
-    const stop=startImageryWarm({extents:async()=>{calls++;throw Error('database unavailable');},geography:{rpc:vi.fn()} as never,onError:e=>errors.push(e),initialDelayMs:1,intervalMs:5});
-    await vi.advanceTimersByTimeAsync(12);
+    const stop=startImageryWarm({extents:async()=>{calls++;throw Error('database unavailable');},geography:{rpc:vi.fn()} as never,onError:e=>errors.push(e),intervalMs:5});
+    await stop.run('first');await stop.run('next');
     expect(calls).toBeGreaterThanOrEqual(2);expect(errors).toHaveLength(calls);
     await stop();
   });
@@ -43,12 +41,11 @@ describe('startImageryWarm',()=>{
 
 describe('imagery warm claim',()=>{
   it('does nothing on a pass the claim refuses, and warms on one it allows',async()=>{
-    vi.useFakeTimers();
     const rpc=vi.fn(async()=>({accepted:1}));let allowed=false;
     const stop=startImageryWarm({extents:async()=>[{kind:'BOULDER',west:-8,south:38,east:-8,north:38}],geography:{rpc} as never,onError:e=>{throw e;},
-      initialDelayMs:1000,intervalMs:10_000,claim:async()=>allowed});
-    await vi.advanceTimersByTimeAsync(1000);expect(rpc).not.toHaveBeenCalled();
-    allowed=true;await vi.advanceTimersByTimeAsync(10_000);expect(rpc).toHaveBeenCalledTimes(1);
+      intervalMs:10_000,claim:async()=>allowed});
+    expect(await stop.run('first')).toEqual({wait:10_000});expect(rpc).not.toHaveBeenCalled();
+    allowed=true;await stop.run('next');expect(rpc).toHaveBeenCalledTimes(1);
     await stop();
   });
   it('claims only when one row was updated',async()=>{

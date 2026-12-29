@@ -1,3 +1,4 @@
+import {serveWorker} from './durable-pass.js';
 import {rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {CommunityStore} from './community-store.js';
@@ -31,13 +32,11 @@ async function main(){
   const threads=Number(process.env.ROCKDB_VIDEO_WORKER_THREADS??'2');
   const store=new CommunityStore(root);await store.initialize();
   const log=(m:string,d?:unknown)=>process.stdout.write(JSON.stringify({time:new Date().toISOString(),msg:m,...(d as object)})+'\n');
-  let stopping=false,lastSweep=0;
-  process.once('SIGTERM',()=>{stopping=true;});process.once('SIGINT',()=>{stopping=true;});
+  let lastSweep=0;
   log('community video worker started',{threads});
-  while(!stopping){
+  await serveWorker('video',async()=>{
     if(Date.now()-lastSweep>3600_000){await store.sweep().catch(e=>log('sweep failed',{error:String(e)}));lastSweep=Date.now();}
-    const worked=await processNext(store,{threads,log}).catch(e=>{log('worker error',{error:String(e)});return false;});
-    if(!worked)await new Promise(r=>setTimeout(r,5000));
-  }
+    return await processNext(store,{threads,log})?100:5000;
+  },e=>log('worker error',{error:String(e)}));
 }
 if(import.meta.url===`file://${process.argv[1]}`)await main();
