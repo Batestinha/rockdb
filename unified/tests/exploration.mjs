@@ -636,8 +636,11 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
       assert.equal(await symbol.locator('[data-metric]').count(),1)
       assert.equal(await symbol.locator('[data-metric="climbs"]').innerText(),'32')
       assert.equal(await symbol.locator('[data-ring]').count(),1)
-      const ring=await symbol.locator('[data-metric="climbs"] svg').boundingBox()
-      assert.ok(ring.width>=24 && ring.height>=24)
+      const ring=await symbol.locator('[data-metric="climbs"] svg').evaluate(node=>{
+        const {width,height}=getComputedStyle(node)
+        return [width,height]
+      })
+      assert.deepEqual(ring,['24px','24px'])
       assert.ok((await symbol.boundingBox()).height<=30)
       assert.ok((await pin.locator('button').boundingBox()).height>=44)
     }
