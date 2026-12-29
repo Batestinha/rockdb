@@ -26,6 +26,33 @@ let access=viewer, revision=1, paused=false
 const editRequests=[]
 const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 
+async function problemGradeCheck(page,open,label){
+  const detail='**/api/v1/explorer/detail?*'
+  const readings=[{text:'IV',kind:'TABLE',sourceDate:'2001'}]
+  const record={...route,kind:'PROBLEM',details:{gradeValue:null,information:{gradeReadings:readings}}}
+  await page.route(detail,r=>r.fulfill({json:record}))
+  try{
+    const panel=page.locator('.rx-detail:visible')
+    const heading=panel.locator('h2 .rx-grade')
+    const unknown=label('Source grades · unconfirmed','Graus na fonte · por confirmar')
+    await open(selected)
+    await panel.getByText(unknown,{exact:true}).waitFor()
+    await panel.getByText(label('Canonical grade','Grau confirmado'),{exact:true}).waitFor()
+    await panel.getByText(label('IV Table · 2001','IV Tabela · 2001'),{exact:true}).waitFor()
+    assert.equal(await heading.count(),0)
+    readings[0].text='6A seated'
+    readings.push({text:'5 standing',kind:'PHOTO_CAPTION',sourceDate:'2002'})
+    record.details.gradeValue='6A'
+    await open(selected)
+    await heading.filter({hasText:/^6A$/}).waitFor()
+    const section=panel.locator('section').filter({has:page.getByRole('heading',{name:label('Grades in sources','Graus nas fontes')})}).last()
+    assert.deepEqual(await section.locator('p').allInnerTexts(),[
+      label('6A seated Table · 2001','6A seated Tabela · 2001'),
+      label('5 standing Photo caption · 2002','5 standing Legenda da fotografia · 2002')])
+    assert.equal(await panel.getByText(unknown,{exact:true}).count(),0)
+  }finally{await page.unroute(detail)}
+}
+
 async function pitchCheck(page,open,label){
   const detail='**/api/v1/explorer/detail?*'
   const children=[{id:'p1',kind:'PITCH',name:'Lower',grade:null,roped:{protectionStyle:'TRAD',lengthMetres:17}},
@@ -564,6 +591,7 @@ try {
     assert.equal(await links.count(),3)
     // Fieldwork alone qualifies as development even on Explore. Map review
     // also qualifies for the reviewer badge, independently of guide access.
+    if(illustrate)await problemGradeCheck(page,open,label)
     if(illustrate)await pitchCheck(page,open,label)
     if(illustrate)await originalTopoCheck(page,open,label)
     const fieldOnly={...developer,actions:developer.actions.filter(a=>a!=='rockdev.osm.review')}
