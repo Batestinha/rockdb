@@ -34,8 +34,9 @@ async function pitchCheck(page,open,label){
     details:{pitchCount:1,information:{gradeReadings:[{text:'6a? / A0'}],classifications:[{text:'Sport'},{text:'Classical'}]}}}
   const styles=['Option A','Option B'].map((text,i)=>({id:String(i),text,sourceId:'g',kind:'STYLE',evidenceIds:['e']}))
   const sector={id:'s',kind:'SECTOR',name:'Test sector',view:{record:{visibility:'PUBLIC'}},details:{},description:'Access: Walk from gate'}
+  const area={id:'a',kind:'AREA',name:'Test area',view:{record:{visibility:'PUBLIC'}},details:{}}
   const pitch={id:'p1',kind:'PITCH',view:{record:{printedLabel:'L1'}},details:{protectionStyle:'UNKNOWN',information:{classifications:styles}}}
-  await page.route(detail,r=>r.fulfill({json:({s:sector,p1:pitch})[new URL(r.request().url()).searchParams.get('id')]??record}))
+  await page.route(detail,r=>r.fulfill({json:({s:sector,p1:pitch,a:area})[new URL(r.request().url()).searchParams.get('id')]??record}))
   try{
     await open(selected)
     const panel=page.locator('.rx-detail:visible')
@@ -64,6 +65,31 @@ async function pitchCheck(page,open,label){
     await open(selected)
     await panel.getByText('Use local path').waitFor()
     assert.equal(await panel.getByText('Walk from gate').count(),0)
+    record.description=''
+    sector.description=''
+    sector.parentId=area.id
+    record.view.ancestors.unshift({id:area.id,name:area.name,kind:area.kind})
+    const direction={id:'rockingest:directions',kind:'SITE_PRACTICE',text:'Area path'}
+    const capacity={kind:'CAPACITY_LIMIT',text:'Group size',capacity:{maximum:7,unit:'CLIMBERS_PER_PLACE'}}
+    area.details.information={accessRules:[direction,capacity]}
+    sector.details.information={accessRules:[{...capacity,capacity:{maximum:2,unit:'CLIMBERS_PER_SECTOR'}}]}
+    record.details.accessNotices=[{placeId:'a',placeName:area.name,text:capacity.text}]
+    await open(selected)
+    await panel.getByText('Area path').waitFor()
+    await panel.getByText(label('7 climbers per place','7 escaladores por local'),{exact:false}).waitFor()
+    await panel.getByText(label('2 climbers per sector','2 escaladores por setor'),{exact:false}).waitFor()
+    assert.equal((await panel.innerText()).split('Group size').length,3)
+    area.details.information.accessRules.push({kind:'CLOSURE',text:'Annual pause',recurrence:{start:'12-01',end:'02-28'}},
+      {kind:'PERMISSION',text:'Ask first',mandatory:true,validUntil:'2030-01-15'})
+    await open(selected)
+    await panel.getByText(/12-01.*02-28/).waitFor()
+    await panel.getByText(/2030-01-15/).waitFor()
+    assert.equal(await panel.getByText('Area path').count(),0)
+    area.details.information.accessRules=[direction]
+    sector.details.information.accessRules=[{kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Check locally'}]
+    await open(selected)
+    await panel.getByText('Check locally',{exact:false}).waitFor()
+    assert.equal(await panel.getByText('Area path').count(),0)
   }finally{await page.unroute(detail)}
 }
 
