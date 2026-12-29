@@ -390,6 +390,28 @@ async function galleryCheck(page,open,action){
       assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['6','5'])
       await page.unroute(path)
     }
+    {
+      const printed={...source,id:'guide-photo:'+raw,problemIds:[route.id,neighbour.id]}
+      const background={...source,id:'guide-frame:'+high,sha256:high,revisionId:'trace'}
+      const lines=[{climbId:route.id,label:'5',points:[{x:.1,y:.75},{x:.1,y:.6},{x:.1,y:.5},{x:.1,y:.2}],
+        gaps:[1],placement:{x:.16,y:.8,point:0}},guideLayer.lines[1]]
+      const trace={contract:'rockexplorer.trace.v2',version:'trace',origin:printed.id,original:raw,clean:high,size:[400,400],lines}
+      const holder={...record,id:'wall',kind:'BOULDER',media:[printed,background],details:{ownerTraces:[trace]},
+        view:{children:[route,neighbour],ancestors:[],access:[],counts:{climbs:2},media:[printed,background],record:{}}}
+      const path='**/api/v1/explorer/detail?id=wall'
+      await page.route(path,r=>r.fulfill({json:holder}))
+      await open('?view=list&selected=wall')
+      await gallery.locator('img[src$="'+high+'"]').waitFor()
+      await gallery.locator('.rx-guide-overlay').waitFor()
+      assert.equal(await gallery.count(),1)
+      assert.equal(await gallery.locator('g[data-selected] polyline').count(),6)
+      assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['5','6'])
+      await gallery.getByText('Original',{exact:true}).click()
+      await gallery.locator('img[src$="'+raw+'"]').waitFor()
+      assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+      await page.unroute(path)
+      await open('?view=list&selected='+route.id)
+    }
     record.media.splice(-4)
     delete guideLayer.frames
     delete record.details.uploadedPhotos
