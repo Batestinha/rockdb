@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {facets} from '@topomare/rockexplorer/climbing/explorer-filters';
 import {VerificationSchema,fieldVerification} from '@topomare/rockexplorer/climbing/unverified';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
@@ -5,6 +6,14 @@ import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explore
 import {ExplorerQueryV1Schema,ExplorerItemV1Schema,ExplorerPageV1Schema,publicExplorerItems,type ExplorerItemV1} from '@topomare/rockdb-contracts';
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
+
+const hash=z.string().regex(/^[a-f0-9]{64}$/);
+const bound=z.number().int().nonnegative();
+const Panel=z.object({
+  original:hash,box:z.tuple([bound,bound,bound,bound]),imageSize:z.tuple([bound,bound]),
+  links:z.array(z.object({id:z.string(),number:z.number().int().positive()})).min(1).max(256),
+  duplicates:z.array(hash).optional(),
+});
 
 export const DETAIL_ATTEMPTS=3,DETAIL_BACKOFF_MS=250;
 /** Compatibility transport for the viewer. The owner resolves identities,
@@ -21,7 +30,34 @@ export class ClimbingExplorer{
   private async annotate(items:ClimbingExplorerItem[]):Promise<ExplorerItemV1[]>{
     const visible=publicExplorerItems(items.map(item=>ExplorerItemV1Schema.parse(item)));
     // Only the Catalog may supply crop recipes.
-    for(const item of visible)delete item.details.guideVisuals;
+    for(const item of visible){
+      delete item.details.guideVisuals;
+      delete item.details.guidePanels;
+    }
+    // Fetch the reviewed panel bounds for authorized full sheets on direct
+    // detail and offline reads too. This grants no additional media access.
+    const guides=visible.filter(i=>i.view&&Array.isArray(i.details.guideLayers)&&i.details.guideLayers.length);
+    const sectors=(i:ExplorerItemV1)=>i.view?.ancestors.filter(a=>a.kind==='SECTOR').map(a=>a.id)??[];
+    const ids=[...new Set(guides.flatMap(sectors))];
+    if(ids.length){
+      const panels=await this.community.query(`SELECT place_id,originals,info FROM catalog.guide_visuals
+        WHERE place_id=ANY($1::text[]) AND info->>'kind'='panel'`,[ids]);
+      for(const guide of guides){
+        const owners=sectors(guide);
+        const matches=panels.rows.flatMap(row=>{
+          if(!owners.includes(row.place_id)||row.originals.length!==1)return [];
+          const source=guide.media.find(m=>m.status==='READY'&&m.sha256===row.originals[0]);
+          const p=source&&'publication' in source&&source.publication;
+          const panel=Panel.safeParse(row.info);
+          if(!p||!panel.success||p.imageSha256!==source.sha256||
+             ![p.photoSha256,p.originalSha256].includes(panel.data.original))return [];
+          const {box,imageSize,links,duplicates}=panel.data;
+          if(!links.every(l=>p.routes.some(r=>r.climbId===l.id&&r.number===l.number)))return [];
+          return [{imageSha256:p.imageSha256,box,imageSize,links,duplicates}];
+        });
+        if(matches.length)guide.details={...guide.details,guidePanels:matches};
+      }
+    }
     const places=visible.filter(i=>['SECTOR','AREA','REGION'].includes(i.kind)&&i.media.length);
     if(!places.length)return visible;
     // The returned owner projection supplies the complete allow-list, even in an offline snapshot.

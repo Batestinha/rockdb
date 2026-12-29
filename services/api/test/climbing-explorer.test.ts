@@ -94,3 +94,21 @@ it('presents a crop and keeps distinct maps even when their PDF page numbers coi
   vi.mocked(pool.query).mockResolvedValueOnce({rows:[]} as never).mockResolvedValueOnce({rows:[rule]} as never);
   expect((await service.page({})).items[0]!.media.map(m=>m.id)).toEqual(['b','c']);
 });
+
+it('binds guide panels only to a visible sheet in the selected ancestry and its approved line numbers',async()=>{
+  const id=record.id,sha='a'.repeat(64),photo='b'.repeat(64),sector='sector'
+  const publication={contract:'rocksuite.topo-publication.v2',renderer:'rocksuite.topo-renderer.v2',viewId:'view',
+    imageSha256:sha,photoSha256:photo,originalSha256:photo,revisionId:'r',preparationEvidenceId:'checked',
+    verificationEvidenceId:'verified',expectedClimbIds:[id],routes:[
+      {climbId:id,number:1,kind:'PROBLEM',color:'#ff00ee',start:[35,80],labelDrawn:true,inkPixels:14}]}
+  const owner=index.item(id)!
+  const item={...owner,view:{...owner.view,ancestors:[{id:sector,name:'Granite',kind:'SECTOR'}]},
+    details:{...owner.details,guideLayers:[{imageSha256:sha}],guidePanels:[{imageSha256:'stale'}]},
+    media:[{id:'topo',kind:'TOPO',status:'READY',sha256:sha,byteSize:90,mimeType:'image/jpeg',revisionId:'r',attribution:'',publication}]}
+  const row={place_id:sector,originals:[sha],info:{original:photo,box:[10,20,110,120],imageSize:[120,240],links:[{id,number:1,x:25,y:60}]}}
+  const {service,pool}=fixture(path=>path.endsWith('/evidence')?{id,revision:item.revision,facts:[]}:item)
+  vi.mocked(pool.query).mockResolvedValue({rows:[row,{...row,place_id:'elsewhere'},{...row,originals:[photo]},
+    {...row,info:{...row.info,links:[{id,number:3}]}},{...row,info:{...row.info,original:sha}}]} as never)
+  expect((await service.detail(id)).details.guidePanels).toEqual([
+    {imageSha256:sha,box:row.info.box,imageSize:row.info.imageSize,links:[{id,number:1}]}])
+})

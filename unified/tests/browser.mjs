@@ -231,20 +231,27 @@ async function galleryCheck(page,open,action){
     await gallery.getByText('Start seated. Exit right.').waitFor()
     // Two entries from a larger sheet share one view. Guide labels
     // replace both the visible ordinals and the legend together.
-    record.details.guideLayers=[{revisionId:'r',imageSha256:published,photoSha256:output,reviewed:[{box:[0,200,200,400],imageSize:[400,400],order:['neighbour',route.id],legacy:'unused'}],lines:[
+    record.details.guideLayers=[{revisionId:'r',imageSha256:published,photoSha256:output,lines:[
       {climbId:route.id,label:'5',points:[{x:.1,y:.75},{x:.1,y:.6}]},
       {climbId:'neighbour',label:'6',points:[{x:.15,y:.75},{x:.2,y:.6}]}]}]
+    record.details.guidePanels=[{imageSha256:published,imageSize:[400,400],box:[0,200,200,400],
+      links:[{id:route.id,number:4},{id:'neighbour',number:7}]}]
+    await page.reload()
+    await gallery.locator('.rx-guide-overlay').waitFor()
+    assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['5','6'])
+    assert.equal(await gallery.locator('g[data-selected=true]').count(),1)
+    assert.equal(await gallery.getByText('Hide lines').count(),0)
+    record.details.guideLayers[0].reviewed=[{box:[0,200,200,400],imageSize:[400,400],
+      order:['neighbour',route.id],legacy:'unused'}]
     await page.reload()
     await gallery.locator('.rx-guide-overlay').waitFor()
     assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['6','5'])
     assert.equal(await gallery.locator('g[data-selected=true]').count(),1)
-    await gallery.getByText('Hide lines').click()
-    await gallery.locator('img[src$="'+output+'"]').first().waitFor()
-    assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
-    await gallery.getByText('Show lines').click()
+    assert.equal(await gallery.getByText('Hide lines').count(),0)
     await action('Enlarge').click()
     const dialog=page.getByRole('dialog')
     await dialog.getByText('5 · Silver Fern').waitFor()
+    assert.equal(await dialog.getByText('Hide lines').count(),0)
     await action('Zoom').click()
     await dialog.getByText('Original',{exact:true}).click()
     await dialog.locator('.rx-lightbox[data-zoom=true] img[src$="'+raw+'"]').waitFor()
