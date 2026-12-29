@@ -26,6 +26,38 @@ let access=viewer, revision=1, paused=false
 const editRequests=[]
 const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 
+async function cliffPlateCheck(page,open,label){
+  const detail='**/api/v1/explorer/detail?*',media='**/api/v1/explorer/media/**'
+  const images=['7','8'].map(k=>({sha256:k.repeat(64),id:'guide-plate:'+k.repeat(64),kind:'PHOTO',status:'READY',provider:'CATALOG'}))
+  const links=images.map((m,i)=>({...m,problemIds:i?['r']:['n','r']}))
+  const view={ancestors:[],access:[],children:[],counts:{climbs:0},media:links}
+  const cliff={...route,kind:'CLIFF',parentId:null,media:images,details:{},view:{...view,record:{}}}
+  const child=(id,name,printedLabel)=>({...route,id,name,parentId:cliff.id,media:images,
+    view:{...view,record:{printedLabel}},details:{gradeValue:'6b'}})
+  const records={r:child('r','Unnamed climb · X10','X10'),n:child('n','Second','Y8')}
+  await page.route(detail,r=>r.fulfill({json:records[new URL(r.request().url()).searchParams.get('id')]??cliff}))
+  const bytes=PNG.sync.write(new PNG({width:30,height:20}))
+  await page.route(media,r=>r.fulfill({body:bytes,contentType:'image/png'}))
+  try{
+    await open(selected)
+    const gallery=page.locator('.rx-gallery:visible')
+    const marks=gallery.locator('.rx-num')
+    await gallery.locator('img[src$="'+images[0].sha256+'"]').waitFor()
+    await marks.nth(1).waitFor()
+    assert.deepEqual(await marks.allTextContents(),['Y8','X10'])
+    await gallery.getByText(label('Unnamed route','Via sem nome'),{exact:true}).waitFor()
+    await gallery.getByRole('button',{name:label('Next image','Imagem seguinte')}).click()
+    await gallery.locator('img[src$="'+images[1].sha256+'"]').waitFor()
+    await marks.first().waitFor()
+    assert.deepEqual(await marks.allTextContents(),['X10'])
+    assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+    await marks.first().click()
+    const title=page.locator('.rx-detail:visible h2').first()
+    await title.filter({hasText:'X10'}).waitFor()
+    assert.equal((await title.innerText()).split('X10').length,2)
+  }finally{await page.unroute(detail);await page.unroute(media)}
+}
+
 async function problemGradeCheck(page,open,label){
   const detail='**/api/v1/explorer/detail?*'
   const readings=[{text:'IV',kind:'TABLE',sourceDate:'2001'}]
@@ -591,6 +623,7 @@ try {
     assert.equal(await links.count(),3)
     // Fieldwork alone qualifies as development even on Explore. Map review
     // also qualifies for the reviewer badge, independently of guide access.
+    if(illustrate)await cliffPlateCheck(page,open,label)
     if(illustrate)await problemGradeCheck(page,open,label)
     if(illustrate)await pitchCheck(page,open,label)
     if(illustrate)await originalTopoCheck(page,open,label)
