@@ -1,4 +1,3 @@
-import {createHash} from 'node:crypto'
 import {PNG} from 'pngjs'
 import {chromium} from 'playwright-core'
 import {readFile} from 'node:fs/promises'
@@ -23,10 +22,8 @@ const viewer={user,development:false,actions:[],ingest:null}
 const fieldId='7231a908-3576-4355-adc5-738e72b549ab'
 const origin='https://master.apis.dev.openstreetmap.org'
 const proposal={id:fieldId,origin,revision:1,state:'READY',issues:[],sections:[{segmentId:fieldId,revision:1}]}
-let access=viewer, revision=1, delivered=false
+let access=viewer, revision=1, paused=false
 const editRequests=[]
-const reading={id:'source',lookup:{kind:'ROUTE',name:'Silver Fern',grades:['6a'],sectors:[]},title:'Private reading',subtitle:'Guide',status:'Draft',facts:[],links:[],citations:[],
-  edit:{name:'',grade:'',note:'',state:'open',revision:0,actor:'',at:''}}
 const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 
 async function originalTopoCheck(page,open,label){
@@ -176,19 +173,21 @@ async function serve(r){
     return r.fulfill({contentType,body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
   }
   calls.push(path)
-  if(path.startsWith('/platform-api/v1/rockdb/reader/')&&
-     (u.searchParams.get('id')==='native-guide-index'||['approve','publish'].includes(path.split('/').pop()))){
-    const payload=JSON.stringify({contract:'rocksuite.reviewed-guide-index.v1',inventory:2,held:1,
-      places:[{id:'sector',name:'West'}],
-      climbs:[{id:'climb',name:'Test climb',book:'Test guide',sector:'sector',key:'test/P1.2',grade:['Font','6A'],printed:'6a',label:'1'}]})
-    const id='native-guide-index',sha256=createHash('sha256').update(payload).digest('hex')
+  if(path.startsWith('/platform-api/v1/rockdb/reader/')){
     const op=path.split('/').pop()
-    if(op!=='item'){
+    if(op==='control'){
       assert.equal(r.request().headers()['x-topomare-csrf'],'fixture')
-      assert.deepEqual(r.request().postDataJSON(),{id,sha256,revision:1})
+      assert.equal(access.ingest.configure,true)
+      paused=r.request().postDataJSON().action==='pause'
     }
-    return r.fulfill({json:{id,title:'Native Explorer import',subtitle:'',status:'',facts:[],citations:[],links:[],
-      seal:{payload,sha256,revision:1,approved:op!=='item',queued:op==='publish',live:!delivered,receipt:delivered?'fixture-receipt':undefined,blockers:[]}}})
+    if(op==='status'||op==='control')return r.fulfill({json:{paused,state:'working',at:10000}})
+    if(op==='library')return r.fulfill({json:[{id:'a'.repeat(64),name:'Source.pdf',authorized:false,size:3040}]})
+    if(op==='events'){
+      const kind=u.searchParams.get('kind')
+      const row=kind==='receipt'?{kind,detail:{delivery:'fixture-receipt',records:[{id:fieldId,revision:3,name:'Test climb'}]}}:
+        {kind:'report',detail:'Comparing guide photographs'}
+      return r.fulfill({json:{items:[{...row,id:1,at:10000}],before:null}})
+    }
   }
   if(u.searchParams.get('q')==='@guide-map-v1')issues.push('Requested retired overlay')
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
@@ -221,11 +220,6 @@ async function serve(r){
     if(revision++===1)return r.fulfill({status:409,json:{error:'changed'}})
     return r.fulfill({json:{record:{...record,...update.patch,revision}}})
   }
-  if(path==='/platform-api/v1/rockdb/reader/correct'){
-    const change=r.request().postDataJSON()
-    if(change.note!=='Check the guide' || change.revision!==0)issues.push('Invalid private correction')
-    return r.fulfill({json:{...reading,edit:{...change,revision:1,actor:'Alex',at:'2026-01-01'}}})
-  }
   const fixtures={
     '/development/api/v1/rockdev/work-feed':{items:[],limited:false},
     ['/development/api/v7/rockdev/places/'+fieldId+'/media']:{placeId:fieldId,scopeKind:'BOULDER',acceptsNewBoulderMedia:true,
@@ -238,7 +232,6 @@ async function serve(r){
     '/development/api/v2/rockdev/osm/contributions':proposal,
     ['/development/api/v2/rockdev/osm/contributions/'+fieldId]:proposal,
     '/development/api/v1/rockdev/osm/capabilities':{canReview:true,canPublish:false,publishingEnabled:false,origin},
-    '/platform-api/v1/rockdb/reader/item':reading,
     '/development/api/v7/rockdev/places/route-one/media':{boulders:[{id:'cliff',name:'West Wall',photos:[{
       id:'image',drawing:{problems:[{id:'topo-one',presentationName:'Fern',archiveState:'ACTIVE',
         capabilities:{canOpenEditor:true}}],capabilities:{canAddProblem:false}}}]}]},
@@ -255,7 +248,6 @@ async function serve(r){
       {id:'dtm',title:'Relief',revision:'1',kind:'dem',role:'LIDAR_DEM',encoding:'terrarium',terrainPurpose:'BOTH',
         tileSize:256,minzoom:0,maxzoom:14,attribution:'test'}],geography:{initialCamera:{center:[-9,38],zoom:10}}},
     '/api/v1/logbook/entries':{entries:[]},
-    '/platform-api/v1/rockdb/reader/items':{items:[{id:'source',title:'Private reading',subtitle:'Guide',status:'Draft'}],total:1}
   }
   if(fixtures[path])return r.fulfill({json:fixtures[path]})
   return r.fulfill({status:404,json:{error:'No fixture'}})
@@ -384,6 +376,9 @@ try {
     const illustrate=primary.some(([w,l,t])=>w===width && l===locale && t===theme)
     const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,colorScheme:theme,serviceWorkers:'block'})
     await context.addCookies([{name:'topomare_csrf',value:'fixture',url:site}])
+    // This online fixture intercepts every request. With no network interface,
+    // Chromium would otherwise skip the mocked session and enter offline mode.
+    await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}))
     page=await context.newPage()
     page.setDefaultTimeout(5000)
     page.on('pageerror',err=>issues.push(err.message))
@@ -643,47 +638,32 @@ try {
       await check()
     }
     access=reviewer
+    await open('?page=review')
+    await assertRole('reviewer','reviewer')
+    await page.locator('button').filter({hasText:/^Ingest$|^Ingestão$/}).last().click()
+    await page.getByText('Comparing guide photographs',{exact:true}).waitFor()
+    const monitor=page.locator('.ri-monitor')
+    assert.equal(await monitor.getByRole('button',{name:/Pause|Pausar/}).count(),0)
+    await monitor.getByRole('button',{name:/Publications|Publicações/}).click()
+    await monitor.getByRole('link',{name:/Test climb/}).waitFor()
+    await monitor.getByRole('button',{name:/Library|Biblioteca/}).click()
+    await monitor.getByText('Source.pdf').waitFor()
     if(illustrate){
-      await open('?page=ingest&stage=publication&item=native-guide-index')
-      await page.getByText('Test climb · Font 6A',{exact:true}).waitFor()
-      await page.getByRole('button',{name:/Approve and queue all|Aprovar e enviar todas/}).click()
-      await page.getByText(/Queued for Explorer|Na fila do Explorer/).waitFor()
-      delivered=true
-      await open('?page=ingest&stage=publication&item=native-guide-index')
-      await page.getByText('fixture-receipt',{exact:true}).waitFor()
-      assert.equal(await page.getByRole('button',{name:/Approve and queue all|Aprovar e enviar todas/}).count(),0)
-      delivered=false
-      await open('?view=map&guides=1')
-      assert.equal(await page.locator('.rock-guide-pin').count(),0)
-    }
-    if(width===1440&&illustrate){
-      await open('?page=ingest&stage=drafts&item=source')
-      await page.getByLabel('Reviewer note').fill('Check the guide')
-      await action('Save correction').click()
-      await page.getByText('Saved · Revision 1').waitFor()
-      await open('?page=ingest&stage=reconciliation&item=source')
-      await page.getByText('Silver Fern · 6b',{exact:true}).waitFor()
-      await page.getByText(/grade differs/).waitFor()
-      access={...fieldOnly,ingest:{...reviewer.ingest,review:false}}
-      await open('?page=ingest&stage=drafts&item=source')
-      await page.getByText('Private reading',{exact:true}).first().waitFor()
-      assert.equal(await action('Save correction').count(),0)
-      await assertRole('developer','reviewer')
+      access={...reviewer,ingest:{...reviewer.ingest,configure:true}}
+      await open('?page=ingest')
+      await monitor.getByRole('button',{name:/Pause|Pausar/}).click()
+      await monitor.getByRole('button',{name:/Resume|Retomar/}).click()
+      await monitor.getByRole('button',{name:/Pause|Pausar/}).waitFor()
       access=reviewer
     }
-    await open('?page=review')
-    await action('Private reading').waitFor()
-    await assertRole('reviewer','reviewer')
-    await action('Private reading').click()
-    assert.equal(new URL(page.url()).searchParams.get('item'),'source')
     await open('?page=ingest')
-    await page.getByText('Private reading',{exact:true}).waitFor()
+    await page.getByText('Comparing guide photographs',{exact:true}).waitFor()
     await assertRole('reviewer','reviewer')
     if(process.env.SHOTS&&illustrate)await page.screenshot({path:join(process.env.SHOTS,'review-'+width+'.png')})
     await check()
     access=fieldOnly
     await page.evaluate(()=>window.dispatchEvent(new Event('rockdb:reauthorize')))
-    await page.getByText('Private reading',{exact:true}).waitFor({state:'detached'})
+    await page.getByText('Comparing guide photographs',{exact:true}).waitFor({state:'detached'})
     assert.equal(new URL(page.url()).searchParams.has('page'),false)
     await assertRole('developer')
     access=viewer

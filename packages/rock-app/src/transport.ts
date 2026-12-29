@@ -6,7 +6,7 @@ export function endpoint(path:string) {
   if (/[#\\\u0000-\u0020]/.test(path) || /%(?:25|5c|00)/i.test(clean) ||
       /(?:^|\/|%2f)(?:\.|%2e){1,2}(?:\/|%2f|$)/i.test(clean)) throw Error('Invalid API path')
   if (/^\/development\/v[1-9]\d*\/rockdev\//.test(clean)) return '/development/api'+path.slice(12)
-  if (/^\/ingest\/v1\/(items|item|correct|approve|publish)$/.test(clean))
+  if (/^\/ingest\/v1\/(status|library|events|original|image|control|upload)$/.test(clean))
     return '/platform-api/v1/rockdb/reader/'+path.slice('/ingest/v1/'.length)
   if (/^\/v[1-9]\d*\//.test(clean)) return '/api'+path
   throw Error('Unsupported application route')
