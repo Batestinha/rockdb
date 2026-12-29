@@ -332,6 +332,24 @@ async function galleryCheck(page,open,action){
     await gallery.locator('img[src*="'+raw+'"]').first().waitFor()
     assert.equal(await gallery.locator('img[src*="'+published+'"],.rx-num').count(),0)
     assert.equal(await gallery.getByText('Hide lines').count(),0)
+    // An uploaded original and its exact verified RockDev drawing never go
+    // through guide page splitting, even when the pixels resemble a grid.
+    const link={documentId:'camera-render',photoId:'camera',revisionId:'native',photoSha256:raw,imageSha256:published}
+    const view={id:link.photoId,originalSha256:raw,processing:'READY'}
+    const camera={...source,provider:'ROCKDEV',id:link.photoId,imageView:{...view,role:'ORIGINAL'}}
+    record.media=[camera,{...camera,kind:'TOPO',id:link.documentId,revisionId:'native',sha256:published,
+      imageView:{...view,role:'PROCESSED'},publication:{viewId:link.photoId,photoSha256:raw,originalSha256:raw,
+        revisionId:'native',imageSha256:published,preparationEvidenceId:null,expectedClimbIds:[route.id],
+        routes:[{climbId:route.id,number:1,labelDrawn:true,inkPixels:30,color:'#f0f'}]}}]
+    record.details.originalPhotoTopos=[link]
+    await page.reload()
+    await gallery.locator('img[src*="'+published+'"]').waitFor()
+    assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['1'])
+    assert.equal(await gallery.locator('.rx-frame,.rx-guide-overlay').count(),0)
+    await gallery.getByText('Original',{exact:true}).click()
+    await gallery.locator('img[src*="'+raw+'"]').waitFor()
+    await gallery.getByText('Digital topo',{exact:true}).click()
+    await gallery.locator('img[src*="'+published+'"]').waitFor()
   }finally{
     access=developer
     await page.unroute(list)

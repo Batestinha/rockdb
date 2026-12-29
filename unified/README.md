@@ -39,6 +39,8 @@ On phones, tap or drag the title row to switch between half and full height on t
 
 A sector groups photos by boulder. Scroll, jump to a boulder by name or select its map marker. Scrolling highlights the current boulder without recentering the map. Each photo lists its linked problems. Problems without a photo link appear after the photos. A verified digital topo and its marked original share one entry. Cleaned backgrounds are internal drawing inputs. A reviewed panel can place each label independently and connect it to the relevant section of the tracing. Older panels use the visible endpoints, so converging routes can show their numbers at separate starts. Where a guide supplies verified paths and panel bindings, the photo and legend use the guide’s labels and the viewer highlights the selected line. Expand a problem to see personal history, watch available beta videos or log a climb.
 
+RockDev identifies original uploads by photo ID and image digest. The owner pairs each one with its verified drawing revision and route list. The gallery keeps these photos whole and offers the unmarked original alongside the digital topo. Imported and restyled guide pages require separate cleanup evidence even when stored by RockDev on the same boulder.
+
 ## Reproducible checks
 
 Use Node 22.23 or compatible and Chromium. Put the repositories side by side under the names in sources.json, with this repository named rockdb. Use the exact sibling revisions there. For private reader frontend builds only packages/rock-reader is needed. No reader reports, drafts or credentials belong in the web build.
