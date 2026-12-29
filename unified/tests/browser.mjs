@@ -32,7 +32,10 @@ async function pitchCheck(page,open,label){
     {id:'p2',kind:'PITCH',name:'Upper',grade:'6a',roped:{protectionStyle:'SPORT',boltCount:0,lengthMetres:21}}]
   const record={...route,view:{ancestors:[],access:[],counts:{climbs:0},children},
     details:{pitchCount:1,information:{gradeReadings:[{text:'6a? / A0'}],classifications:[{text:'Sport'},{text:'Classical'}]}}}
-  await page.route(detail,r=>r.fulfill({json:record}))
+  const styles=['Option A','Option B'].map((text,i)=>({id:String(i),text,sourceId:'g',kind:'STYLE',evidenceIds:['e']}))
+  const sector={id:'s',kind:'SECTOR',name:'Test sector',view:{record:{visibility:'PUBLIC'}},details:{},description:'Access: Walk from gate'}
+  const pitch={id:'p1',kind:'PITCH',view:{record:{printedLabel:'L1'}},details:{protectionStyle:'UNKNOWN',information:{classifications:styles}}}
+  await page.route(detail,r=>r.fulfill({json:({s:sector,p1:pitch})[new URL(r.request().url()).searchParams.get('id')]??record}))
   try{
     await open(selected)
     const panel=page.locator('.rx-detail:visible')
@@ -46,6 +49,21 @@ async function pitchCheck(page,open,label){
     assert.match(await rows.nth(0).innerText(),/Upper.*6a.*21 m.*0/s)
     assert.match(await rows.nth(1).innerText(),/Lower.*17 m/s)
     assert.equal(await panel.getByText('Upper',{exact:true}).count(),1)
+    Object.assign(children[0],{name:'Unnamed climb · L1',printedLabel:'L1',roped:{protectionStyle:'UNKNOWN',boltCount:5}})
+    record.details.protectionStyle='UNKNOWN'
+    record.details.information.classifications=styles
+    record.view.ancestors=[{id:'s',kind:'SECTOR',name:sector.name}]
+    await open(selected)
+    await panel.getByText('Walk from gate').waitFor()
+    await rows.nth(1).getByText('L1',{exact:true}).waitFor()
+    await panel.locator('ol > li').filter({hasText:/Option A.*Option B/}).first().waitFor()
+    assert.match(await rows.nth(1).innerText(),/Option A.*Option B.*5/s)
+    assert.doesNotMatch(await panel.innerText(),/Unnamed climb|No parking or approach|Ainda sem estacionamento/)
+    assert.equal((await panel.innerText()).split('Option A').length,3)
+    record.description='Access: Use local path'
+    await open(selected)
+    await panel.getByText('Use local path').waitFor()
+    assert.equal(await panel.getByText('Walk from gate').count(),0)
   }finally{await page.unroute(detail)}
 }
 
