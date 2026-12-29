@@ -34,7 +34,7 @@ const records={
   ridge:make(ridge,[area],ridgeAccess,{description:'Main wall.\n\nAccess: Park by the last houses.\n\nAccess: '+falcon,details:{accessNotices:notice}}),
   // A place saved before the owner sent notices and sector names.
   saved:make({id:'ridge',kind:'SECTOR',name:'Espinhaço'},[area],ridgeAccess,{description:'Main wall.\n\nAccess: '+falcon}),
-  area:make(area,[],[...parkings,...walks],{details:{accessPlaces:[ridge,bay]}}),
+  area:make(area,[],[...parkings,...walks],{description:'Access: Unverified area path.',details:{accessPlaces:[ridge,bay]}}),
   empty:make({id:'empty',kind:'SECTOR',name:'Quiet'},[area],[]),
   p1:make(parkings[0],[],[walks[0],walks[1],walks[4]],{geometry:{type:'Point',coordinates:[-9.49,38.77]},details:{accessPlaces:[ridge,bay],accessNotices:notice}}),
   w2:make(walks[1],[area],[parkings[0]],{geometry:line(1),details:{approximate:true,distanceMetres:1061.477,sectorName:'Espinhaço',parkingName:'Parking Espinhaço',accessPlaces:[ridge],
@@ -64,6 +64,7 @@ const mapped=[{...make(ridge,[area],[]),view:undefined,extent:{type:'Polygon',co
   drawn('east','East walk','p1',at(8,0)),drawn('west','West walk','p2',at(-8,0))]
 async function mapJourney(){
   const context=await browser.newContext({viewport:{width:1100,height:800},locale:'en',serviceWorkers:'block',colorScheme:'light'})
+  await context.addInitScript(()=>Object.defineProperty(navigator,"onLine",{get:()=>true}))
   const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>issues.push(e.message))
   await page.route('**/*',serve)
   let away=false
@@ -96,12 +97,14 @@ async function mapJourney(){
 const failures=[]
 async function journey(width,locale){
   const context=await browser.newContext({viewport:{width,height:900},locale,serviceWorkers:'block',colorScheme:width<500?'dark':'light'})
+  await context.addInitScript(()=>Object.defineProperty(navigator,"onLine",{get:()=>true}))
   const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
   await page.route('**/*',serve)
   const en=locale==='en',detail=page.locator('.rx-detail')
   const open=async id=>{await page.goto(site+'?view=list&selected='+id);await detail.locator('h2').waitFor();
     if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,`access-${id}-${width}-${locale}.png`),fullPage:false})
     assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.rx-detail,.rx-pane')].some(n=>n.scrollWidth>n.clientWidth+1)),false,'overflow on '+id)
+    await detail.locator('.rx-there [role=status]').waitFor({state:'hidden'})
     return detail.innerText()}
   const before=(text,...parts)=>{let at=-1;for(const p of parts){const next=text.indexOf(p,at+1);assert.ok(next>at,`"${p}" missing or out of order in:\n${text}`);at=next}}
   try{
@@ -118,7 +121,9 @@ async function journey(width,locale){
     text=await open('saved');before(text,falcon,there,'Parking Espinhaço')
     text=await open('area');before(text,there,'Baía','Parking Espinhaço',to+'Baía','Espinhaço','Parking Espinhaço','Acesso Força na Verga','Parking Pirolita')
     assert.equal(/^Approach$/m.test(text),false)
-    text=await open('empty');before(text,there,en?'No parking or approach recorded yet':'Ainda sem estacionamento ou aproximação registados')
+    // An older area snapshot without public visibility cannot supply directions.
+    text=await open('empty');before(text,there,en?'No verified directions to display':'Sem indicações verificadas para apresentar')
+    assert.doesNotMatch(text,/Unverified area path|No parking or approach|Ainda sem estacionamento/)
     text=await open('p1');before(text,falcon,en?'Where you can go from here':'Onde pode ir a partir daqui','Espinhaço','Acesso Força na Verga','Baía',to+'Baía')
     text=await open('w2');before(text,'Parking Espinhaço','Espinhaço',en?'about 25 min':'cerca de 25 min',en?'1.1 km':'1,1 km','42 m',en?'Steep':'Íngreme',en?'Low':'Baixa')
     assert.equal(/1061|★|Unlocated|Por localizar|Approximate|aproximada/.test(text),false,text)
