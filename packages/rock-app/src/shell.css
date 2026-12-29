@@ -124,3 +124,11 @@
 @media(max-width:380px){
   [data-theme] .rock-sections nav[data-variant="inline"] a { font-size:12px; padding-inline:6px; }
 }
+
+/* Keep the sector title, navigation toggle and close control in the same row.
+   The details scroller stays mounted, including when a map is underneath. */
+[data-theme] .rock-shell:has(.rock-explore:not([hidden]) .rx[data-reading=true]) {
+  padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom);
+}
+[data-theme] .rock-shell:has(.rock-explore:not([hidden]) .rx[data-reading=true])
+  [data-workspace-area="main"] > :is([data-ui="adwaita-headerbar"],nav[data-variant="bottom"]) { display:none }

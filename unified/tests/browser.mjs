@@ -301,10 +301,14 @@ async function galleryCheck(page,open,action){
     assert.equal(await gallery.locator('g[data-selected=true]').count(),1)
     assert.equal(await gallery.getByText('Hide lines').count(),0)
     record.details.guideLayers[0].reviewed=[{box:[0,200,200,400],imageSize:[400,400],
-      order:['neighbour',route.id],legacy:'unused'}]
+      order:['neighbour',route.id],legacy:'unused',placements:{[route.id]:{x:.77,y:.24,point:0,via:[{x:.65,y:.45}]}}}]
     await page.reload()
     await gallery.locator('.rx-guide-overlay').waitFor()
     assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['6','5'])
+    const badge='[data-label="5"] text'
+    const labelPosition=target=>target.locator(badge).evaluate(el=>[+el.getAttribute('x'),+el.getAttribute('y')])
+    assert.deepEqual(await labelPosition(gallery),[154,48])
+    assert.equal(await gallery.locator('polyline[points="154,48 130,90 40,100"]').count(),2)
     assert.equal(await gallery.locator('g[data-selected=true]').count(),1)
     assert.equal(await gallery.getByText('Hide lines').count(),0)
     await action('Enlarge').click()
@@ -317,6 +321,7 @@ async function galleryCheck(page,open,action){
     assert.equal(await dialog.locator('.rx-guide-overlay').count(),0)
     await dialog.getByText('Digital topo',{exact:true}).click()
     await dialog.locator('.rx-lightbox[data-zoom=true] .rx-guide-overlay').waitFor()
+    assert.deepEqual(await labelPosition(dialog),[154,48])
     await dialog.getByRole('button',{name:'Close',exact:true}).click()
     // A cached native rendering of an older crop must fall back as one unit.
     const orphan={...record.media[2],preparation:undefined,publication:{...record.media[2].publication,
@@ -564,6 +569,9 @@ try {
     const action=name=>page.getByRole('button',{name,exact:true})
     if(process.env.PANEL){
       await galleryCheck(page,open,action)
+      access=viewer
+      await sectorGuide(page,open,width)
+      access=developer
       await context.close()
       console.log('Verified guide panel',width)
       continue
