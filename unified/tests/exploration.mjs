@@ -686,9 +686,81 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
     throw error
   }finally{await context.close()}
 }
+// The bounded response has both located records but excludes their
+// coordinate-free region. Only the membership read can restore that level.
+async function branchJourney(width,locale,role){
+  reset()
+  access=role
+  const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
+  const page=await context.newPage()
+  page.setDefaultTimeout(18000)
+  const point={type:'Point',coordinates:[-9,38.02]}
+  const chain=[]
+  for(const kind of ['REGION','AREA','SECTOR','BOULDER']){
+    const row={id:'branch-'+kind,kind,name:'Test '+kind,parentId:chain.at(-1)?.id??null,
+      lifecycle:'DEVELOPMENT_STARTED',geometry:chain.length?point:null,extent:null,
+      details:{},hasProblems:true,media:[],revision:1,source:'ROCKEXPLORER'}
+    chain.push(row)
+    row.path=chain.map(({id,name,kind})=>({id,name,kind}))
+  }
+  page.on('pageerror',error=>issues.push(error.message))
+  await page.route('**/*',async r=>{
+    const url=new URL(r.request().url()),q=url.searchParams
+    if(url.pathname==='/api/v1/explorer/detail'){
+      const id=q.get('id')
+      const row=chain.find(item=>item.id===id)
+      assert.ok(row)
+      return r.fulfill({json:{...row,sourceId:id,subjectId:id,description:'',rootIds:[],provenance:{owner:'ROCKEXPLORER'},context:false,
+        view:{record:{id,kind:row.kind,name:row.name},children:chain.filter(item=>item.parentId===id),ancestors:row.path.slice(0,-1),
+          located:!!row.geometry,access:[],credits:[],counts:{climbs:0,problems:0,routes:0,pitches:0}}}})
+    }
+    if(url.pathname==='/api/v1/explorer/items'||url.pathname==='/api/v1/explorer/map'){
+      const items=chain.filter(p=>(!q.has('bounds')||p.geometry)&&(!q.has('kind')||p.kind===q.get('kind')))
+      return r.fulfill({json:{...empty,items,total:items.length}})
+    }
+    if(url.pathname.endsWith('/rockdev/search-areas'))return r.fulfill({json:{areas:[]}})
+    return serve(r)
+  })
+  const pin=kind=>page.locator('[data-map-markers] [data-pin^="rock-art:'+kind+':"]')
+  const canvas=page.locator('canvas.maplibregl-canvas')
+  const check=async(kind,key,n)=>{
+    await canvas.focus()
+    for(let i=0;i<n;i++){await page.keyboard.press(key);await page.waitForTimeout(600)}
+    await pin(kind).waitFor({state:'attached'})
+    for(const row of chain)assert.equal(await pin(row.kind).count(),Number(row.kind===kind))
+    assert.equal(await page.locator('.rx-unknown-position').count(),0)
+    assert.equal(await pin(kind).getAttribute('data-place-id'),'branch-'+kind)
+    assert.equal(await pin(kind).getAttribute('data-display-anchor'),kind==='REGION'?'branch-AREA':null)
+    if(kind==='REGION')assert.equal(await pin(kind).locator(':scope > circle[stroke-dasharray]').count(),1)
+  }
+  try{
+    await page.goto(site)
+    await check('REGION','',0)
+    await check('AREA','Equal',2)
+    await check('SECTOR','Equal',2)
+    await check('BOULDER','Equal',2)
+    await check('SECTOR','Minus',2)
+    await check('AREA','Minus',2)
+    await check('REGION','Minus',2)
+    const box=await pin('REGION').boundingBox()
+    assert.ok(box)
+    const x=box.x+box.width/2,y=box.y+box.height/2
+    if(width<768)await page.touchscreen.tap(x,y)
+    else await page.mouse.click(x,y)
+    await page.waitForURL(url=>url.searchParams.get('selected')==='branch-REGION')
+    assert.deepEqual(issues,[])
+    console.log('Passed unlocated parent journey',width,locale,role.development)
+  }catch(error){
+    console.error('Branch markers',await page.locator('[data-pin]').evaluateAll(nodes=>nodes.map(n=>n.dataset.pin)),issues.slice(0,4))
+    throw error
+  }finally{await context.close()}
+}
 try{
-  for(const selection of ['place-1','cascais','area','lead'])await geographicJourney(1749,'en',false,selection)
-  await geographicJourney(412,'en',true)
-  for(const [width,locale] of [[1280,'en'],[390,'pt-PT'],[320,'en']])await geographicJourney(width,locale)
-  if(!process.env.GEOGRAPHY_ONLY)for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
+  for(const [width,locale,role] of [[1746,'en',viewer],[390,'pt-PT',climber]])await branchJourney(width,locale,role)
+  if(!process.env.BRANCH_ONLY){
+    for(const selection of ['place-1','cascais','area','lead'])await geographicJourney(1749,'en',false,selection)
+    await geographicJourney(412,'en',true)
+    for(const [width,locale] of [[1280,'en'],[390,'pt-PT'],[320,'en']])await geographicJourney(width,locale)
+    if(!process.env.GEOGRAPHY_ONLY)for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
+  }
 }finally{await browser.close()}
