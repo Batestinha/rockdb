@@ -420,6 +420,22 @@ async function galleryCheck(page,open,action){
     await gallery.locator('img[src*="'+raw+'"]').waitFor()
     await gallery.getByText('Digital topo',{exact:true}).click()
     await gallery.locator('img[src*="'+published+'"]').waitFor()
+    // A reviewed frame on this upload has no prepared full-page publication.
+    record.media.push(...assets)
+    const line=guideLayer.lines.find(l=>l.climbId===route.id)
+    record.details.guideLayers=[{direct:true,revisionId:'native',imageSha256:published,photoSha256:raw,
+      lines:[line],frames:[{clean:high,original:ink,size:[1600,1200],lines:[line]}]}]
+    await page.reload()
+    await gallery.locator('.rx-guide-overlay').waitFor()
+    await gallery.locator('img[src$="'+high+'"]').waitFor()
+    assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['5'])
+    await gallery.getByText('Original',{exact:true}).click()
+    await gallery.locator('img[src$="'+ink+'"]').waitFor()
+    assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+    record.details.guideLayers[0].revisionId='stale'
+    await page.reload()
+    await gallery.locator('img[src$="'+published+'"]').waitFor()
+    assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
   }finally{
     access=developer
     await page.unroute(list)
