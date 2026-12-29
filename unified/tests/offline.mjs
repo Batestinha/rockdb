@@ -39,10 +39,11 @@ const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
 const cleaned='c'.repeat(64),original='d'.repeat(64)
-const background={id:'bg',kind:'PHOTO',status:'READY',sha256:cleaned,
-  preparation:{outputSha256:cleaned,originalSha256:original,outcome:'CLEANED'}}
+const background={id:'bg',kind:'PHOTO',provider:'CATALOG',status:'READY',sha256:cleaned,
+  preparation:{owner:'ROCKINGEST',schemaVersion:1,recipe:'topo-cleanup-v1',verificationId:'checked',outputSha256:cleaned,originalSha256:original,outcome:'CLEANED'}}
 const topo=(hash,photoSha256)=>({id:'drawing',kind:'TOPO',status:'READY',revisionId:'current',sha256:hash,
-  publication:{revisionId:'current',imageSha256:hash,photoSha256,routes:[{climbId:'child',number:1,color:'red'},{climbId:'partner',number:2,color:'red'}]}})
+  preparation:photoSha256===cleaned?background.preparation:{...background.preparation,outputSha256:original,outcome:'ALREADY_CLEAN'},
+  publication:{preparationEvidenceId:'checked',originalSha256:original,revisionId:'current',imageSha256:hash,photoSha256,routes:[{climbId:'child',number:1,color:'red'},{climbId:'partner',number:2,color:'red'}]}})
 const boulder={...item,id:'stone',kind:'BOULDER',name:'Stone',media:[topo(sha256,original),background],
   view:{ancestors:[],access:[],counts:{climbs:2,problems:2,routes:0},credits:[],
     children:[{id:'child',name:'Linked climb',kind:'PROBLEM'},{id:'partner',name:'Left',kind:'PROBLEM'}],

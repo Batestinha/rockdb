@@ -138,10 +138,12 @@ async function galleryCheck(page,open,action){
   }
   const bytes=PNG.sync.write(sheet)
   const raw='a'.repeat(64),output='b'.repeat(64),published='c'.repeat(64)
-  const source={id:'raw',kind:'PHOTO',sha256:raw,status:'READY'}
+  const source={id:'raw',kind:'PHOTO',provider:'CATALOG',sha256:raw,status:'READY'}
+  const preparation={owner:'ROCKINGEST',schemaVersion:1,recipe:'topo-cleanup-v1',verificationId:'checked',
+    originalSha256:raw,outputSha256:output,outcome:'CLEANED'}
   const record={...route,details:{...route.details,originals:[{book:'sample',title:'Granite',page:1,raster:'unused'}]},media:[source,{...source,id:'clean',sha256:output,
-    preparation:{originalSha256:raw,outputSha256:output,outcome:'CLEANED'}},
-    {...source,id:'render',kind:'TOPO',sha256:published,revisionId:'r',publication:{
+    preparation},
+    {...source,id:'render',kind:'TOPO',sha256:published,preparation,revisionId:'r',publication:{preparationEvidenceId:'checked',
       imageSha256:published,revisionId:'r',originalSha256:raw,photoSha256:output,
       routes:[{climbId:'other',number:1,start:[40,100]},{climbId:route.id,number:4,start:[40,300]},
         {climbId:'neighbour',number:7,start:[60,300]}]}},
@@ -201,6 +203,15 @@ async function galleryCheck(page,open,action){
     await gallery.getByText('Start seated. Exit right.').waitFor()
     await page.reload()
     await gallery.getByText('Start seated. Exit right.').waitFor()
+    // A cached native rendering of an older crop must fall back as one unit.
+    const orphan={...record.media[2],preparation:undefined,publication:{...record.media[2].publication,
+      originalSha256:raw,photoSha256:raw,preparationEvidenceId:null}}
+    record.media=[{...source,provider:'ROCKDEV'},orphan]
+    record.details.originals=[]
+    await page.reload()
+    await gallery.locator('img[src*="'+raw+'"]').first().waitFor()
+    assert.equal(await gallery.locator('img[src*="'+published+'"],.rx-num').count(),0)
+    assert.equal(await gallery.getByText('Hide lines').count(),0)
   }finally{
     access=developer
     await page.unroute(list)

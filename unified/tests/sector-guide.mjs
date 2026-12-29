@@ -7,7 +7,10 @@ export async function sectorGuide(page,open,width) {
   const bytes=PNG.sync.write(img)
   const picture=(id)=>({id,kind:'PHOTO',sha256:id.repeat(64),attribution:'Stone guide',status:'READY'})
   const raw=picture('a'),front=picture('b'),side=picture('c')
-  const topo={...front,kind:'TOPO',revisionId:'r',publication:{imageSha256:front.sha256,revisionId:'r',originalSha256:raw.sha256,
+  raw.provider='CATALOG'
+  raw.preparation={owner:'ROCKINGEST',schemaVersion:1,recipe:'topo-cleanup-v1',verificationId:'checked',
+    outcome:'ALREADY_CLEAN',outputSha256:raw.sha256,originalSha256:raw.sha256}
+  const topo={...front,kind:'TOPO',preparation:raw.preparation,revisionId:'r',publication:{preparationEvidenceId:'checked',imageSha256:front.sha256,revisionId:'r',originalSha256:raw.sha256,
     photoSha256:raw.sha256,routes:[{number:1,climbId:'one',color:'red'}]}}
   const base={geometry:{type:'Point',coordinates:[-9,38]},extent:null,path:[],details:{},source:'ROCKEXPLORER',description:'',media:[]}
   const view={record:{},ancestors:[],children:[],counts:{climbs:3,problems:3,routes:0},access:[],credits:[]}
