@@ -26,6 +26,29 @@ let access=viewer, revision=1, paused=false
 const editRequests=[]
 const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 
+async function pitchCheck(page,open,label){
+  const detail='**/api/v1/explorer/detail?*'
+  const children=[{id:'p1',kind:'PITCH',name:'Lower',grade:null,roped:{protectionStyle:'TRAD',lengthMetres:17}},
+    {id:'p2',kind:'PITCH',name:'Upper',grade:'6a',roped:{protectionStyle:'SPORT',boltCount:0,lengthMetres:21}}]
+  const record={...route,view:{ancestors:[],access:[],counts:{climbs:0},children},
+    details:{pitchCount:1,information:{gradeReadings:[{text:'6a? / A0'}],classifications:[{text:'Sport'},{text:'Classical'}]}}}
+  await page.route(detail,r=>r.fulfill({json:record}))
+  try{
+    await open(selected)
+    const panel=page.locator('.rx-detail:visible')
+    await panel.getByText('6a? / A0',{exact:false}).waitFor()
+    assert.ok((await panel.innerText()).includes(label('Canonical grade','Grau confirmado')))
+    assert.equal(await panel.getByText(label('Pitches','Largos'),{exact:true}).count(),0)
+    record.details.route={pitchIds:['p2','p1'],pitchSequenceComplete:true,statedPitchCount:2,descents:[],startDirections:''}
+    await open(selected)
+    const rows=panel.locator('ol > li')
+    await rows.nth(1).waitFor()
+    assert.match(await rows.nth(0).innerText(),/Upper.*6a.*21 m.*0/s)
+    assert.match(await rows.nth(1).innerText(),/Lower.*17 m/s)
+    assert.equal(await panel.getByText('Upper',{exact:true}).count(),1)
+  }finally{await page.unroute(detail)}
+}
+
 async function originalTopoCheck(page,open,label){
   const root='/api/v2/catalog/source-evidence'
   const raster='8219b9c9-a516-5924-a3f6-a6b37713684d'
@@ -446,6 +469,7 @@ try {
     assert.equal(await links.count(),3)
     // Fieldwork alone qualifies as development even on Explore. Map review
     // also qualifies for the reviewer badge, independently of guide access.
+    if(illustrate)await pitchCheck(page,open,label)
     if(illustrate)await originalTopoCheck(page,open,label)
     const fieldOnly={...developer,actions:developer.actions.filter(a=>a!=='rockdev.osm.review')}
     access=fieldOnly
