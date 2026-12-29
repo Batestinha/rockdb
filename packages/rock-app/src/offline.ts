@@ -264,11 +264,10 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
       const item=row as unknown as Item
       if(!item.media?.length)continue
       for(const slide of photos({...item,details:item.details??{}})){
-        for(const candidate of [slide,slide.barePhoto]){
-          if(!candidate?.sha256||!savedMedia.has(candidate.sha256))continue
-          const query=toneQuery(candidate)
-          if(query)variants.set(candidate.sha256,query)
-        }
+        // A traced panel uses the exact clean or marked source in both modes.
+        if(slide.layer||!slide.sha256||!savedMedia.has(slide.sha256))continue
+        const query=toneQuery(slide)
+        if(query)variants.set(slide.sha256,query)
       }
     }
     for(const [hash,query] of variants){
