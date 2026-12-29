@@ -476,11 +476,11 @@ async function journey(width,locale){
 async function geographicJourney(width,locale,neighbours=false,selection=''){
   reset()
   access=viewer
-  const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
+  const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,colorScheme:width===390?'dark':'light',serviceWorkers:'block'})
   const page=await context.newPage()
   const at={type:'Point',coordinates:[-9.15,38.7]}
   const roots=['REGION','CLIMBING_FACILITY'].map((kind,i)=>({kind,name:i?'Test gym':'Test region',id:'place-'+i,
-    geometry:at,lifecycle:'DEVELOPMENT_STARTED',parentId:null,details:{matches:i?0:32},media:[]}))
+    geometry:at,lifecycle:'DEVELOPMENT_STARTED',parentId:null,details:{matches:i?0:32,disciplineMix:{BOULDERING:i?1:24,SPORT:5,TRAD:3,UNKNOWN:1}},media:[]}))
   const searches=[{...areas[0],location:at,footprint:null}]
   const unknown={...roots[0],id:'cascais',kind:'AREA',parentId:'place-0',name:'Cascais · Farol da Guia',geometry:null,details:{}}
   const nested={...unknown,id:'sector',kind:'SECTOR',parentId:'cascais',name:'Ribeira das Vinhas'}
@@ -537,6 +537,18 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
   try{
     const query=selection==='area'?'?page=area&selected='+openId:selection==='lead'?'?page=lead&lead='+pointLead:
       selection?'?selected='+selection:''
+    if(width===1280){
+      await page.addInitScript(()=>{
+        if(location.search.includes('kind=PROBLEM'))
+          localStorage.setItem('rockdb-map-presentation-v1',JSON.stringify({hiddenKinds:['CLIMBING_FACILITY']}))
+      })
+      await page.goto(site+'?kind=PROBLEM&bounds=-12,34,-5,45')
+      const filtered=page.locator('.rx-geo-pin[data-geo-id="country:PT"]')
+      await filtered.waitFor()
+      assert.equal(await filtered.locator('[data-metric="matches"]').innerText(),'32')
+      assert.equal(await filtered.locator('[data-metric]').count(),1)
+      await page.evaluate(()=>localStorage.removeItem('rockdb-map-presentation-v1'))
+    }
     await page.goto(site+query)
     const country=page.locator('.rx-geo-pin[data-geo-id="country:PT"][data-count="510"]')
     const region=page.locator('.rx-geo-pin[data-geo-id="region:nuts:PT1A"][data-count="510"]')
@@ -594,6 +606,13 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
         assert.equal(await page.locator('.rx-geo-pin').count(),0)
       }
       await collapsed()
+      const boxes=await page.locator('.rx-geo-pin button:visible').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()))
+      assert.equal(boxes.length,3)
+      for(const [i,a] of boxes.entries()){
+        assert.ok(a.left>=0 && a.right<=width && a.height>=44)
+        for(const b of boxes.slice(i+1))assert.ok(a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top)
+      }
+      if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'neighbours.png')})
       await page.locator('.rx-geo-pin[data-geo-id="region:nuts:PT1B"] button').first().click()
       await expanded()
       const canvas=page.locator('canvas.maplibregl-canvas')
@@ -607,10 +626,25 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
       return
     }
     if(process.env.SHOTS){await country.waitFor();await page.screenshot({path:join(process.env.SHOTS,"geo-"+width+".png")})}
-    await country.locator('button').first().click()
+    const button=country.locator('button')
+    await button.waitFor()
+    assert.equal(await button.count(),1)
+    assert.match(await button.locator('.geo-name:visible').innerText(),/Portugal/)
+    assert.equal(await button.locator('.geo-flag:visible').count(),1)
+    assert.equal(await button.locator('[data-metric="BOULDERING"]:visible').innerText(),'24')
+    assert.match(await button.getAttribute('aria-label'),locale==='en'?/Leads 507/:/Pistas 507/)
+    await button.press('Enter')
     await region.waitFor()
     assert.equal(await country.count(),0)
-    await region.locator('button').last().click()
+    assert.equal(await region.locator('button').count(),1)
+    assert.equal(await region.locator('.geo-flag').count(),0)
+    assert.match(await region.locator('button').getAttribute('aria-label'),/Grande Lisboa/)
+    if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'subdivision-'+width+'.png')})
+    await region.locator('button').click()
+    await page.locator('[data-leads-shown="1"]').waitFor({state:'attached'})
+    assert.equal(await page.locator('.rx-geo-pin').count(),0)
+    await page.locator('.rx-toolbar').getByRole('radio',{name:locale==='en'?'List':'Lista',exact:true}).click()
+    await page.locator('.rx-geography[data-geo-id="region:nuts:PT1A"][aria-expanded="true"]').waitFor()
     await page.getByText('Test gym',{exact:true}).waitFor()
     await page.getByText('Test region',{exact:true}).waitFor()
     await page.getByText('North slope',{exact:true}).waitFor()
@@ -619,12 +653,18 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
     await page.getByText('Test lead',{exact:true}).waitFor()
     if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'list-'+width+'.png')})
     assert.equal(opened,1)
+    const branchButton=page.locator('.rx-geography[data-geo-id="region:nuts:PT1A"]')
+    assert.match(await branchButton.innerText(),/24/)
+    await branchButton.click()
     await page.locator('.rx-geo-row').filter({hasText:'Grande Lisboa'}).locator('button').last().click()
     await page.waitForFunction(()=>new URL(location.href).searchParams.get('view')==='map')
     await page.locator('[data-leads-shown="1"]').waitFor({state:'attached'})
     await page.waitForTimeout(1000)
     assert.equal(await page.locator('.rx-geo-pin').count(),0)
     assert.deepEqual(issues,[])
+    await page.locator('.rx-toolbar').getByRole('radio',{name:locale==='en'?'List':'Lista',exact:true}).click()
+    await branchButton.waitFor()
+    assert.equal(await branchButton.getAttribute('aria-expanded'),'false')
     console.log('Passed geographic branches',width,locale)
   }catch(error){
     console.error((await page.locator('body').innerText()).slice(0,600),issues.slice(0,4))
@@ -634,6 +674,6 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
 try{
   for(const selection of ['place-1','cascais','area','lead'])await geographicJourney(1749,'en',false,selection)
   await geographicJourney(412,'en',true)
-  for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await geographicJourney(width,locale)
+  for(const [width,locale] of [[1280,'en'],[390,'pt-PT'],[320,'en']])await geographicJourney(width,locale)
   if(!process.env.GEOGRAPHY_ONLY)for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
 }finally{await browser.close()}
