@@ -339,6 +339,24 @@ async function galleryCheck(page,open,action){
     await dialog.locator('.rx-lightbox[data-zoom=true] .rx-guide-overlay').waitFor()
     assert.deepEqual(await labelPosition(dialog),[154,48])
     await dialog.getByRole('button',{name:'Close',exact:true}).click()
+    // A reviewed native-resolution frame replaces the small page crop, including its Original.
+    const high='d'.repeat(64),ink='e'.repeat(64)
+    const assets=[high,ink].map(sha256=>({...source,id:'guide-frame:'+sha256,sha256}))
+    record.media.push(...assets,{...source,provider:'ROCKDEV',id:'legacy',sha256:'f'.repeat(64)})
+    record.details.uploadedPhotos=[]
+    const guideLayer=record.details.guideLayers[0]
+    guideLayer.frames=[{clean:high,original:ink,size:[1600,1200],lines:[...guideLayer.lines].reverse()}]
+    await page.reload()
+    await gallery.locator('.rx-guide-overlay').waitFor()
+    await gallery.locator('img[src$="'+high+'"]').waitFor()
+    assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['6','5'])
+    assert.match(await gallery.innerText(),/1 \/ 2/)
+    await gallery.getByText('Original',{exact:true}).click()
+    await gallery.locator('img[src*="'+ink+'"]').waitFor()
+    assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+    record.media.splice(-3)
+    delete guideLayer.frames
+    delete record.details.uploadedPhotos
     // A cached native rendering of an older crop must fall back as one unit.
     const orphan={...record.media[2],preparation:undefined,publication:{...record.media[2].publication,
       originalSha256:raw,photoSha256:raw,preparationEvidenceId:null}}
