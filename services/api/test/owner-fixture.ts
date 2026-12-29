@@ -15,7 +15,12 @@ export function ownerFixture(records:ClimbingRecord[],aliases=new Map<string,str
   const index=()=>new ClimbingExplorerIndex([...states.values()].map(s=>({record:s.record,createdByHuman:s.createdByHuman,
     updatedAt:'2026-11-17T00:00:00Z'})),aliases,'fixture');
   const canonical=(id:string)=>aliases.get(id)??id;
-  const item=(id:string)=>hidden.has(canonical(id))?null:index().item(id)??null;
+  const historical=new Set<string>();
+  const item=(id:string)=>{
+    const row=hidden.has(canonical(id))?null:index().item(id);
+    if(row&&historical.has(row.id))row.details.routeHistory={status:'DESTROYED',reason:'Fixture',guide:'Source'};
+    return row??null;
+  };
   const client=new ClimbingClient('https://owner.fixture','x'.repeat(43),async(raw,options)=>{
     const path=new URL(String(raw)),json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
     if(path.pathname.endsWith('/community-votes')){
@@ -52,7 +57,7 @@ export function ownerFixture(records:ClimbingRecord[],aliases=new Map<string,str
     }
     await pool.query('UPDATE community.climbing_cache_state SET ready=true,refreshed_at=clock_timestamp() WHERE singleton');
   }
-  return {client,states,votes,hidden,item,cache};
+  return {client,states,votes,hidden,historical,item,cache};
 }
 
 export const fixtureRecord=(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null,grade:string|null=null)=>ClimbingRecordSchema.parse({

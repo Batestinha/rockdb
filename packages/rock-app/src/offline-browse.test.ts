@@ -31,3 +31,9 @@ test('saved branches combine grade, quality and characteristics before counting'
   assert.deepEqual(read('&parent=s').items.map(i=>i.id),['rich'])
   assert.equal(read('&landing=2').items.length,0)
 })
+test('historical records remain in the pack outside active lists and recommendations',()=>{
+  const past={...all.at(-1)!,id:'past',details:{routeHistory:{status:'DESTROYED'}}}
+  const rows=[...all,past]
+  assert.deepEqual(browseList(rows,rows,new URLSearchParams('discipline=ROPED&sort=QUALITY')).items.map(r=>r.id),['r'])
+  assert.equal(rows.at(-1),past)
+})

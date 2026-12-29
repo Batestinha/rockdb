@@ -115,10 +115,13 @@ export class LogbookService{
           if(existing.version===1&&existing.payload_sha256===payloadSha)return {row:existing,before:null,replay:true};
           throw new ProjectionError('entry_changed',409);
         }
+        // An identical committed create above remains replayable after the lifecycle transition.
+        if(item.details.routeHistory)throw new ProjectionError('historical_route_logging_closed',409);
         row=(await client.query(`INSERT INTO community.logbook_entries(id,owner_id,climb_ref,climb_id,climb_name,climb_path,kind,style,climbed_on,attempts,high_point,
           suggested_grade,grade_feel,stars,comment,tags,visibility,count_private_vote,payload_sha256,roped_log) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb) RETURNING *`,values)).rows[0];
       }else{
         if(!existing||existing.owner_id!==owner||existing.deleted_at)throw new ProjectionError('entry_unavailable',404);
+        if(item.details.routeHistory)throw new ProjectionError('historical_route_logging_closed',409);
         if(existing.climb_ref!==entry.climbId&&existing.climb_id!==item.id)throw new ProjectionError('An entry cannot move to another climb',400);
         row=(await client.query(`UPDATE community.logbook_entries SET climb_id=$4,climb_name=$5,climb_path=$6,kind=$7,style=$8,climbed_on=$9,attempts=$10,high_point=$11,
           suggested_grade=$12,grade_feel=$13,stars=$14,comment=$15,tags=$16,visibility=$17,count_private_vote=$18,payload_sha256=$19,roped_log=$20::jsonb,version=version+1,updated_at=clock_timestamp()

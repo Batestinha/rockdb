@@ -26,6 +26,22 @@ let access=viewer, revision=1, paused=false
 const editRequests=[]
 const draw='/development/api/v6/rockdev/topo-problems/topo-one/'
 
+async function historyCheck(page,open,label){
+  const path='**/api/v1/explorer/detail?*'
+  const historical={...route,details:{...route.details,routeHistory:{status:'DESTROYED',reason:'Fixture reason',guide:'Fixture guide'}}}
+  const cliff={...route,kind:'CLIFF',id:'fixture-west',name:'Fixture wall',details:{historicalRoutes:[{id:route.id,name:route.name}]}}
+  await page.route(path,r=>r.fulfill({json:new URL(r.request().url()).searchParams.get('id')===cliff.id?cliff:historical}))
+  try{
+    await open('?view=list&selected='+cliff.id)
+    const group=page.locator('section').filter({has:page.getByRole('heading',{name:label('Historical routes','Vias históricas')})})
+    await group.getByRole('button',{name:route.name,exact:true}).last().click()
+    await page.getByText(label('Historical route · Destroyed','Via histórica · Destruída'),{exact:true}).first().waitFor()
+    await page.getByText('Fixture reason · Fixture guide').first().waitFor()
+    for(const name of [label('Log ascent','Registar ascensão'),label('Show on map','Ver no mapa')])
+      assert.equal(await page.locator('article').getByRole('button',{name,exact:true}).count(),0)
+  }finally{await page.unroute(path)}
+}
+
 async function cliffPlateCheck(page,open,label){
   const detail='**/api/v1/explorer/detail?*',media='**/api/v1/explorer/media/**'
   const images=['7','8'].map(k=>({sha256:k.repeat(64),id:'guide-plate:'+k.repeat(64),kind:'PHOTO',status:'READY',provider:'CATALOG'}))
@@ -649,6 +665,7 @@ try {
     assert.equal(await links.count(),3)
     // Fieldwork alone qualifies as development even on Explore. Map review
     // also qualifies for the reviewer badge, independently of guide access.
+    if(illustrate)await historyCheck(page,open,label)
     if(illustrate)await cliffPlateCheck(page,open,label)
     if(illustrate)await problemGradeCheck(page,open,label)
     if(illustrate)await pitchCheck(page,open,label)

@@ -101,7 +101,7 @@ interface RecordItem {
   name: string
   kind: string
   path?: { id: string; name: string; kind: string }[]
-  details?: { disciplineMix?: unknown; grade?: string; gradeValue?: string; route?: { pitchIds?: string[] } }
+  details?: { routeHistory?:unknown; disciplineMix?: unknown; grade?: string; gradeValue?: string; route?: { pitchIds?: string[] } }
 }
 
 function RecordName({ ctx, id, remove }: { ctx: Context; id: string; remove?: () => void }) {
@@ -642,6 +642,7 @@ function Log(ctx: Context) {
   if (previous.data && !previous.data.mine) return <p role="alert">{t('Access denied.', 'Acesso negado.')}</p>
   if (!climb.data || !climbs.includes(climb.data.kind)) return <RecordPicker ctx={ctx} kinds={climbs}
     choose={selected => ctx.navigate('log', { selected, entry: null }, true)} />
+  if (climb.data.details?.routeHistory) return <p role="alert">{t('Historical route. Logging is closed.', 'Via histórica. Registo encerrado.')}</p>
   return <LogForm ctx={ctx} key={id ?? climbId} climb={climb.data} previous={previous.data} />
 }
 

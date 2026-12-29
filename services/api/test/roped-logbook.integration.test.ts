@@ -24,6 +24,11 @@ describe.skipIf(!url)('roped community entries on PostgreSQL',()=>{
   expect(await service.putEntry(id,request,auth)).toMatchObject({version:1});
   expect((await service.climbCommunity(route.id,auth,false)).grade).toMatchObject({official:'6b',displayed:'6b',voteCount:0});
   await expect(service.putEntry(randomUUID(),{...request,entry:{...request.entry,completion:'COMPLETE'}},auth)).rejects.toMatchObject({statusCode:400});
+  fixture.historical.add(route.id);
+  await expect(service.putEntry(randomUUID(),request,auth)).rejects.toMatchObject({statusCode:409});
+  await expect(service.putEntry(id,{...request,version:1},auth)).rejects.toMatchObject({statusCode:409});
+  expect(await service.putEntry(id,request,auth)).toMatchObject({version:1});
+  expect((await service.listMine(auth,{climbId:route.id})).entries).toHaveLength(1);
   hidden.add(pitches[0]!.id);
   expect((await service.listMine(auth,{climbId:route.id})).entries[0]!.pitches).toEqual([]);
   expect((await pool.query('SELECT roped_log FROM community.logbook_entries WHERE id=$1',[id])).rows[0].roped_log.pitches).toHaveLength(1);
