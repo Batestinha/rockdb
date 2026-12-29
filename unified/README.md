@@ -37,7 +37,7 @@ Map settings owns the base map, labels, focus, configurable overlays and source 
 
 On phones, map details open in a drawer with two stops at half and full height. Tap or drag the handle to switch without losing your place. On larger screens, drag the panel edge to change its width. With location permission, the active map shows your position automatically. The location button toggles camera follow. Panning stops follow and keeps the position visible.
 
-A sector groups photos by boulder. Scroll, jump to a boulder by name or select its map marker. Scrolling highlights the current boulder without recentering the map. Each photo lists its linked problems. Problems without a photo link appear after the photos. Where the catalog identifies a matching unmarked original, the guide opens with lines visible and offers a toggle. Expand a problem to see personal history, watch available beta videos or log a climb.
+A sector groups photos by boulder. Scroll, jump to a boulder by name or select its map marker. Scrolling highlights the current boulder without recentering the map. Each photo lists its linked problems. Problems without a photo link appear after the photos. A verified digital topo and its marked original share one entry. Cleaned backgrounds are internal drawing inputs. Where a guide supplies verified paths and panel bindings, the photo and legend use the guide’s labels and the viewer highlights the selected line. Expand a problem to see personal history, watch available beta videos or log a climb.
 
 ## Reproducible checks
 
