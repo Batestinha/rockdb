@@ -354,7 +354,40 @@ async function galleryCheck(page,open,action){
     await gallery.getByText('Original',{exact:true}).click()
     await gallery.locator('img[src*="'+ink+'"]').waitFor()
     assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
-    record.media.splice(-3)
+    // A guide reuses a photograph with different ink per printed problem.
+    const extraInk='9'.repeat(64)
+    record.media.push({...source,id:'guide-frame:'+extraInk,sha256:extraInk})
+    guideLayer.frames[0].lines=guideLayer.frames[0].lines.map(l=>({...l,originalSha256:l.climbId===route.id?extraInk:ink}))
+    await page.reload()
+    await gallery.locator('.rx-guide-overlay').waitFor()
+    await gallery.getByText('Original',{exact:true}).click()
+    await gallery.locator('img[src*="'+extraInk+'"]').waitFor()
+    assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['5'])
+    assert.equal(await gallery.locator('.rx-ink-select').count(),0)
+    {
+      const holder={...record,id:'wall',kind:'BOULDER',media:record.media.filter(m=>m.id!=='map'),
+        view:{children:[route,neighbour],ancestors:[],access:[],counts:{climbs:2},media:[],record:{}}}
+      const path='**/api/v1/explorer/detail?id=wall'
+      await page.route(path,r=>r.fulfill({json:holder}))
+      await open('?view=list&selected=wall')
+      await gallery.locator('.rx-guide-overlay').waitFor()
+      assert.equal(await gallery.count(),1)
+      await gallery.getByText('Original',{exact:true}).click()
+      const choose=gallery.locator('.rx-ink-select select')
+      assert.deepEqual(await choose.locator('option').allTextContents(),['6','5'])
+      await choose.selectOption(extraInk)
+      await gallery.locator('img[src*="'+extraInk+'"]').waitFor()
+      assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['5'])
+      await action('Enlarge').click()
+      await dialog.locator('.rx-ink-select select').selectOption(ink)
+      await dialog.locator('img[src*="'+ink+'"]').waitFor()
+      await dialog.getByRole('button',{name:'Close',exact:true}).click()
+      await gallery.getByText('Digital topo',{exact:true}).click()
+      await gallery.locator('.rx-guide-overlay').waitFor()
+      assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['6','5'])
+      await page.unroute(path)
+    }
+    record.media.splice(-4)
     delete guideLayer.frames
     delete record.details.uploadedPhotos
     // A cached native rendering of an older crop must fall back as one unit.
@@ -362,7 +395,7 @@ async function galleryCheck(page,open,action){
       originalSha256:raw,photoSha256:raw,preparationEvidenceId:null}}
     record.media=[{...source,provider:'ROCKDEV'},orphan]
     record.details.originals=[]
-    await page.reload()
+    await open(selected)
     await gallery.locator('img[src*="'+raw+'"]').first().waitFor()
     assert.equal(await gallery.locator('img[src*="'+published+'"],.rx-num').count(),0)
     assert.equal(await gallery.getByText('Hide lines').count(),0)
