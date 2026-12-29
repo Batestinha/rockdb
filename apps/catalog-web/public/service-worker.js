@@ -22,6 +22,12 @@ self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(ur
       for(const pack of (session.packIds??[session.packId])){
         if(typeof pack!=='string'||!/^[a-zA-Z0-9_-]+$/.test(pack))continue;
         id=session.account+':'+session.device+':asset:'+pack+':'+url.pathname;
+        // Old packs and unchanged photos have only the original. Never
+        // answer an original request with an adjusted presentation asset.
+        if(url.pathname.startsWith('/api/v1/explorer/media/')&&/^\?tone=photo-v1(?:&background=[a-f0-9]{64})?$/.test(url.search)){
+          record=await getRecord(id+url.search);
+          if(record){id+=url.search;break;}
+        }
         record=await getRecord(id);
         if(record)break;
       }

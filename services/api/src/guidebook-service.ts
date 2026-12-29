@@ -3,6 +3,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {Browser} from 'playwright-core';
 import {openGuidebookBrowser} from './guidebook-browser.js';
+import {photoPipeline} from './photo-tone.js';
 import {guidebookImage,withViewerSafeJpegColor} from './guidebook-images.js';
 import {z} from 'zod';
 import {CollectionIndex,type GuidebookJob,type CollectionEditionManifest} from '@topomare/rockdb-contracts';
@@ -95,10 +96,20 @@ export class GuidebookService{
   const poll=setInterval(()=>void check().catch(()=>undefined),2000);poll.unref();
   try{await check();const items=await this.collections.items(j.editionId),index=new CollectionIndex(items),matches=index.evaluate(manifest.definition),selected=new Set(matches.matches.flatMap(m=>{const p=index.items.get(m.problemId)!;return [p.id,...index.ancestors(p).map(a=>a.id)];}));
    if(matches.problemCount!==manifest.problemCount)throw Error('Frozen selection count differs');
-   const wanted=[...new Map(items.filter(i=>selected.has(i.id)).flatMap<import('@topomare/rockdb-contracts').ExplorerItemV1['media'][number]>(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize).map(m=>[m.sha256!,m])).values()];
+   const assets=items.filter(i=>selected.has(i.id)).flatMap<import('@topomare/rockdb-contracts').ExplorerItemV1['media'][number]>(i=>i.media).filter(m=>m.status==='READY'&&m.sha256&&m.byteSize);
+   const wanted=[...new Map(assets.map(m=>[m.sha256!,m])).values()];
+   // An identical image reused as a map or illustration stays unadjusted.
+   const excluded=new Set(assets.filter(m=>m.kind!=='PHOTO'&&m.kind!=='TOPO').map(m=>m.sha256));
+   const photos=new Set(assets.filter(m=>m.kind==='PHOTO'&&!excluded.has(m.sha256)).map(m=>m.sha256));
    const media=new Map<string,{bytes:Buffer;type:string}>();
    for(const [i,m] of wanted.entries()){await check();if(!this.provider)throw Error('Media service unavailable');
-    const original=await this.collections.frozenAsset(j.editionId,m.sha256!),print=await guidebookImage(original.bytes,j.format==='A5'?1800:2400);
+    const original=await this.collections.frozenAsset(j.editionId,m.sha256!);
+    const publication='publication' in m?m.publication:undefined;
+    const base=publication?.imageSha256===m.sha256?publication?.photoSha256:undefined;
+    const background=base&&photos.has(base)?await this.collections.frozenAsset(j.editionId,base):undefined;
+    const adjusted=!excluded.has(m.sha256)&&((m.kind==='PHOTO'&&!publication)||background)
+      ?await photoPipeline.prepare(original,background):undefined;
+    const print=await guidebookImage((adjusted??original).bytes,j.format==='A5'?1800:2400);
     media.set(m.sha256!,print);
     await this.pool.query("UPDATE catalog.guidebook_jobs SET progress=$2 WHERE id=$1 AND state='BUILDING'",[j.id,5+Math.round(35*(i+1)/Math.max(1,wanted.length))]);}
    const renderer=await openGuidebookBrowser();browser=renderer.browser;closeBrowser=renderer.close;

@@ -12,6 +12,7 @@ import {readBoundedResponseBytes} from './bounded-response.js';
 import {ExplorerTileCache,TILE_LIMITS} from './explorer-tile-cache.js';
 import {TileResponseBudget} from './tile-response-budget.js';
 import {ClimbingMediaDownloadSchema,type ClimbingMediaDownload} from '@topomare/rockexplorer/climbing/media';
+import {PHOTO_TONE,photoPipeline} from './photo-tone.js';
 import {ClimbAssets} from './climb-assets.js';
 import {readSourceMapImage} from './source-maps.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u),Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
@@ -172,9 +173,28 @@ export function registerExplorerAssets(server:FastifyInstance,provider:ExplorerP
     }catch(error){if(controller.signal.aborted)return reply;throw error;}
     finally{reply.raw.off('close',closed);}
   });
-  server.get('/v1/explorer/media/:sha256',async(request,reply)=>{await authorize(request);const sha=Hash.parse((request.params as {sha256:string}).sha256),
-    media=ownedMedia?await provider.coreMediaBytes(await ownedMedia(request,sha)):await provider.mediaBytes(sha);
-    return reply.header('cache-control','private, no-store').header('x-content-sha256',sha).header('content-length',media.bytes.length).type(media.type).send(media.bytes);
+  server.get('/v1/explorer/media/:sha256',async(request,reply)=>{
+    await authorize(request);
+    const sha=Hash.parse((request.params as {sha256:string}).sha256);
+    const read=async(hash:string)=>ownedMedia?provider.coreMediaBytes(await ownedMedia(request,hash)):provider.mediaBytes(hash);
+    const media=await read(sha);
+    reply.header('cache-control','private, no-store');
+    // The bare digest URL is an immutable source used by evidence, authoring
+    // and offline verification. Only an explicit presentation request opts in.
+    const options=z.object({tone:z.literal(PHOTO_TONE),background:Hash.optional()}).strict().safeParse(request.query);
+    if(options.success&&ownedMedia){
+      const base=options.data.background;
+      // Recheck both grants on every read, including hits. Without the
+      // authorized background never guess which pixels are route ink.
+      const background=base&&base!==sha?await read(base).catch(()=>undefined):undefined;
+      if(!base||background){
+        const adjusted=await photoPipeline.prepare(media,background);
+        if(adjusted)return reply.header('x-photo-tone',PHOTO_TONE).header('x-source-sha256',sha)
+          .header('x-content-sha256',adjusted.sha256).header('content-length',adjusted.bytes.length)
+          .type(adjusted.type).send(adjusted.bytes);
+      }
+    }
+    return reply.header('x-content-sha256',sha).header('content-length',media.bytes.length).type(media.type).send(media.bytes);
   });
 }
 export function startExplorerMediaCopies(provider:ExplorerProvider,onError:(e:unknown)=>void){let pending:Promise<void>|undefined;

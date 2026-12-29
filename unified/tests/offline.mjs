@@ -35,6 +35,7 @@ const api={
   '/api/v1/logbook/entries':{entries:[]},
   '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Map',revision:'1',kind:'vector',minzoom:1,maxzoom:2,offlineAllowed:true,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}]}
 }
+const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
 const cleaned='c'.repeat(64),original='d'.repeat(64)
@@ -89,6 +90,12 @@ const server=createServer(async(req,res)=>{
   }
   if(path.endsWith('/status'))return reply({revoked:false})
   if(path.startsWith('/api/v1/explorer/tiles/')){tile=path;res.statusCode=204;return res.end()}
+  if(path==='/api/v1/explorer/media/'+sha256&&req.url.endsWith('?tone=photo-v1')){
+    res.setHeader('x-source-sha256',sha256)
+    res.setHeader('x-content-sha256',createHash('sha256').update(adjusted).digest('hex'))
+    res.setHeader('x-photo-tone','photo-v1')
+    return reply(adjusted,'image/png')
+  }
   if(path==='/api/v1/explorer/media/'+sha256)return reply(image,'image/png')
   if(path.startsWith('/api/v1/logbook/entries/')&&req.method==='PUT'){saves++;return reply({id:path.split('/').pop(),version:1})}
   if(/^\/map-assets\/fonts\/Noto%20Sans%20(Regular|Italic)\/\d+-\d+\.pbf$/.test(path)){
@@ -206,6 +213,9 @@ try{
   })),[tile,'/api/v1/explorer/media/'+sha256,'/api/v1/explorer/media/'+'0'.repeat(64)])
   assert.deepEqual(statuses.slice(0,2),[[204,0],[200,image.length]])
   assert.equal(statuses[2][0],404)
+  assert.deepEqual(await page.evaluate(async hash=>Promise.all(['?tone=photo-v1','?tone=unknown',''].map(async suffix=>
+    (await (await fetch('/api/v1/explorer/media/'+hash+suffix)).arrayBuffer()).byteLength)),sha256),
+    [adjusted.length,image.length,image.length])
   await page.goto(origin+'/?view=list&kind=BOULDER&hideEmptyBoulders='+field)
   const list=page.locator('.rx-results')
   await list.getByText('Outão',{exact:true}).waitFor()
@@ -263,7 +273,7 @@ try{
   if(!field){
     await page.goto(origin+'/?view=list&selected=stone')
     await page.locator('.rx-gallery').getByText('Exit left at the lip.').waitFor()
-    await page.locator('.rx-gallery img[src$="'+sheetHash+'"]').waitFor()
+    await page.locator('.rx-gallery img[src*="'+sheetHash+'"]').waitFor()
     await page.locator('.rx-detail').getByRole('button',{name:'Save',exact:true}).click()
     await button('Unsave Stone').waitFor()
     await button('Manage storage').click()

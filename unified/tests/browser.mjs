@@ -59,7 +59,7 @@ async function originalTopoCheck(page,open,label){
   const book={id:'sample',title:'Granite',web:false}
   const bytes=PNG.sync.write(new PNG({width:10,height:20}))
   const bare={kind:'PHOTO',id:'ref',sha256:'f'.repeat(64),status:'READY'}
-  const media='**/api/v1/explorer/media/'+bare.sha256
+  const media='**/api/v1/explorer/media/'+bare.sha256+'*'
   let record={...route,kind:'BOULDER',hasProblems:true,media:[bare],details:{originals:[original]}}
   let failed=false
   await page.route(media,r=>r.fulfill({body:bytes,contentType:'image/png'}))
@@ -80,12 +80,16 @@ async function originalTopoCheck(page,open,label){
     const gallery=page.locator('.rx-gallery:visible')
     assert.ok(await gallery.evaluate(el=>el.scrollWidth<=el.clientWidth+2))
     await page.getByText(label('Photos (1)','Fotos (1)'),{exact:true}).click()
+    await gallery.locator('img[src$="'+bare.sha256+'?tone=photo-v1"]').waitFor()
+    await gallery.getByRole('button',{name:label('Original lighting','Luz original')}).click()
     await gallery.locator('img[src$="'+bare.sha256+'"]').waitFor()
+    await gallery.getByRole('button',{name:label('Auto brightness','Brilho automático')}).click()
+    await gallery.locator('img[src$="'+bare.sha256+'?tone=photo-v1"]').waitFor()
     await page.getByText(label('Guide','Guia'),{exact:true}).click()
     await preview()
     failed=true
     await open(selected)
-    await gallery.locator('img[src$="'+bare.sha256+'"]').waitFor()
+    await gallery.locator('img[src$="'+bare.sha256+'?tone=photo-v1"]').waitFor()
     failed=false
     record={...route,details:{...route.details,originals:[original]}}
     await open(selected)

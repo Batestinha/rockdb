@@ -1,5 +1,6 @@
 import {matchesProblemFilter} from '../explorer/visibility'
 import {browseList} from './offline-browse'
+import {photoTone,toneQuery} from '../explorer/photo-tone'
 import {linkedSheet,photos} from '../explorer/album'
 import type {Item} from '../explorer/records'
 import {legendPath,type Note} from '../explorer/legend'
@@ -124,9 +125,17 @@ export async function needsPin(userId:string){
   return !!device&&deviceNeedsPin(device)
 }
 
-async function download(url:string,signal:AbortSignal,remaining:number){
+async function download(url:string,signal:AbortSignal,remaining:number,source?:string){
   const res=await send(url,{signal})
   const media=url.startsWith('/api/v1/explorer/media/')
+  // Optional variants have their own digest. Never relax verification for
+  // a required source, or store a second copy of an unchanged photo.
+  const hash=source?res.headers.get('x-content-sha256'):url.split('/').pop()
+  if(source&&(res.headers.get('x-photo-tone')!==photoTone||res.headers.get('x-source-sha256')!==source||
+      !hash||hash===source||!/^[a-f0-9]{64}$/.test(hash))){
+    await res.body?.cancel()
+    throw Error('No photo derivative')
+  }
   const type=res.headers.get('content-type')??'application/octet-stream'
   if((res.status!==200 && (media||res.status!==204))||type.includes('text/html')||
       Number(res.headers.get('content-length'))>Math.min(remaining,32*1024*1024)){
@@ -134,7 +143,7 @@ async function download(url:string,signal:AbortSignal,remaining:number){
     throw Error('Cannot save asset')
   }
   const bytes=new Uint8Array(await res.arrayBuffer())
-  if(bytes.length>32*1024*1024 || (media && await digest(bytes)!==url.split('/').pop()))throw Error('Invalid asset')
+  if(bytes.length>32*1024*1024 || (media && await digest(bytes)!==hash))throw Error('Invalid asset')
   const header=new TextEncoder().encode(JSON.stringify({type,status:res.status}))
   const data=new Uint8Array(4+header.length+bytes.length)
   new DataView(data.buffer).setUint32(0,header.length)
@@ -148,7 +157,7 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
     checkUser(userId)
     if(!selected||!name.trim()||local)throw Error('Select an area')
     const previous=(await listPacks(userId)).filter(p=>p.place===selected)
-    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===3&&Date.now()-Date.parse(p.savedAt)<86400000)))return
+    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===4&&Date.now()-Date.parse(p.savedAt)<86400000)))return
     const vault=await deviceVault(userId,pin)
     await buildPack(userId,selected,name,fieldEditing,visit,vault)
     for(const old of previous)if(old.automatic||!old.editing||fieldEditing)await removePack(userId,old.id)
@@ -227,6 +236,7 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
   if(size>budget)throw Error('Choose a smaller area')
   try{
     if(fieldEditing)await saveField(vault,id,selected)
+    const savedMedia=new Set<string>()
     for(const url of plan.urls){
       verify()
       if(automatic&&(timeout.aborted||budget-size<1024||!navigator.onLine))break
@@ -242,15 +252,41 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
       }
       verify()
       await vaultPut(vault,'asset:'+id+':'+url,asset)
+      if(url.startsWith('/api/v1/explorer/media/'))savedMedia.add(url.split('/').pop()!)
       size+=asset.length
       stored++
     }
     if(automatic&&plan.urls.size&&!stored)throw Error('No assets available')
+    // Originals and tiles have priority. A cached enhancement is optional,
+    // private to this pack, and cannot displace the verified source.
+    const variants=new Map<string,string>()
+    for(const row of items){
+      const item=row as unknown as Item
+      if(!item.media?.length)continue
+      for(const slide of photos({...item,details:item.details??{}})){
+        for(const candidate of [slide,slide.barePhoto]){
+          if(!candidate?.sha256||!savedMedia.has(candidate.sha256))continue
+          const query=toneQuery(candidate)
+          if(query)variants.set(candidate.sha256,query)
+        }
+      }
+    }
+    for(const [hash,query] of variants){
+      if(timeout.aborted||budget-size<1024||!navigator.onLine||stored>=800)break
+      verify()
+      const url='/api/v1/explorer/media/'+hash+query
+      const asset=await download(url,timeout,budget-size,hash).catch(()=>undefined)
+      if(!asset||size+asset.length>budget)continue
+      verify()
+      try{await vaultPut(vault,'asset:'+id+':'+url,asset)}catch{break}
+      size+=asset.length
+      stored++
+    }
     await checkDevice(vault)
     verify()
     await vaultPut(vault,'snapshot:'+id,bytes)
     const total=items.length+stored
-    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:3}
+    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:4}
     await saveRecord('pack:'+id,pack)
   }catch(e){
     await deletePrefix(prefix+'asset:'+id+':')
