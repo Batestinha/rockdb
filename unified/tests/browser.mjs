@@ -237,7 +237,7 @@ async function originalTopoCheck(page,open,label){
       await open(selected)
       await related.waitFor()
       assert.equal(await maps.count(),0)
-      await page.getByText(/No map assigned|Sem mapa atribuído/).waitFor()
+      await page.locator('.rx-detail:visible').getByText(/No map assigned|Sem mapa atribuído/).waitFor()
       await related.click()
       await page.locator('.rt-pages img').first().waitFor()
       console.log('Passed assigned map and related guide pages',page.viewportSize().width)
