@@ -35,6 +35,15 @@ const api={
   '/api/v1/logbook/entries':{entries:[]},
   '/api/v2/explorer/maps':{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Map',revision:'1',kind:'vector',minzoom:1,maxzoom:2,offlineAllowed:true,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}]}
 }
+const accessSector={id:'sector-fixture',name:'Sector fixture',kind:'SECTOR'}
+const accessRock={id:'cliff-fixture',name:'Cliff fixture',kind:'CLIFF'}
+const snapshot=(row,ancestors,details)=>({...item,...row,media:[],details,parentId:ancestors.at(-1)?.id??null,
+  view:{record:{visibility:'PUBLIC'},ancestors,access:[],counts:{climbs:0},credits:[],children:[]}})
+api['/api/v1/explorer/offline-manifest'].items.push(
+  snapshot(accessSector,[],{information:{accessRules:[{kind:'SITE_PRACTICE',id:'rule',mandatory:true,text:'Saved scope practice'}]}}),
+  snapshot(accessRock,[accessSector],{information:{accessRules:[{kind:'SITE_PRACTICE',id:'rockingest:environment:source:LOW_TIDE_ONLY',
+    sourceId:'source',evidenceIds:['a'.repeat(64),'b'.repeat(64)],text:'Saved environmental condition'}]}}),
+  snapshot({id:'saved-child',name:'Saved route'},[accessSector,accessRock],{climb:{rockId:accessRock.id,sectorId:accessSector.id}}))
 const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
@@ -222,6 +231,10 @@ try{
   await list.getByText('Outão',{exact:true}).waitFor()
   assert.equal(await list.getByText('Empty rock',{exact:true}).count(),Number(field))
   console.log('Passed offline boulder visibility with field access',field)
+  await page.goto(origin+'/?view=list&selected=saved-child')
+  await page.locator('.rx-detail').getByText('Saved scope practice',{exact:false}).first().waitFor()
+  await page.locator('.rx-detail').getByText('Low tide only',{exact:false}).first().waitFor()
+  console.log('Passed offline inherited formation access',field)
   if(field){
     // Offline corrections start where the record is: its place in Explore, then Edit.
     await page.goto(origin+'/?view=list')

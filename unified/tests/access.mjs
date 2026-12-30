@@ -42,6 +42,21 @@ const records={
     {located:false,walks:{w2:{legs:[['FOLLOW',554],['LEFT',299],['LEFT',11],['LEFT',17],['RIGHT',180]].map(([instruction,metres])=>({instruction,metres}))}}}),
   w4:make(walks[3],[area],[],{description:'1 minute from the parking.',details:{sectorName:'Espinhaço',accessPlaces:[ridge]}},{located:false})
 }
+// Direct visits must resolve the public parent, even without browsing a sector.
+const a={id:'a',kind:'AREA',name:'Highland'},s={id:'s',kind:'SECTOR',name:'Terrace'}
+const practice={kind:'SITE_PRACTICE',id:'conserve',text:'Conservation notice',mandatory:true,validUntil:'2032-01-15'}
+const warning={kind:'SITE_PRACTICE',id:'rockingest:environment:fixture:LOW_TIDE_ONLY',sourceId:'fixture',
+  text:'Recorded constraint',sourceDate:'Edition 1',evidenceIds:['a'.repeat(64),'b'.repeat(64)]}
+const scoped=(record,parents,accessRules,details={})=>make(record,parents,[],{details:{information:{accessRules},...details}},
+  {counts:{climbs:1,problems:1,routes:0,pitches:0},record:{...base,...record,visibility:'PUBLIC',sources:[{sourceId:'fixture',guide:'Fixture guide'}]}})
+records.a=scoped(a,[],[practice,{kind:'PERMISSION',text:'Permit notice',mandatory:true}])
+records.s=scoped(s,[a],[{...practice,id:'advice',text:'Local advice',mandatory:false}])
+for(const [id,kind] of [['face','CLIFF'],['block','BOULDER'],['sibling','BOULDER']]){
+  const rock={id,name:'Physical '+id,kind}
+  records[id]=scoped(rock,[a,s],id==='sibling'?[]:[warning])
+  records[id+'-child']=scoped({id:id+'-child',name:'Example',kind:kind==='CLIFF'?'ROUTE':'PROBLEM'},[a,s,rock],[],
+    {climb:{rockId:id,sectorId:s.id}})
+}
 const access={user:{id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'},development:false,actions:[],ingest:null}
 const issues=[]
 async function serve(r){
@@ -109,6 +124,24 @@ async function journey(width,locale){
   const before=(text,...parts)=>{let at=-1;for(const p of parts){const next=text.indexOf(p,at+1);assert.ok(next>at,`"${p}" missing or out of order in:\n${text}`);at=next}}
   try{
     const unknown=en?'Parking not known':'Estacionamento desconhecido',there=en?'Getting there':'Como chegar',to=en?'Approach to ':'Aproximação a '
+    for(const id of ['block-child','face-child','block','sibling-child','s']){
+      await open(id)
+      await detail.getByText('Conservation notice',{exact:false}).first().waitFor()
+      await detail.getByText('Local advice',{exact:false}).first().waitFor()
+      const applies=id.startsWith('block')||id==='face-child'
+      if(applies)await detail.getByText('Recorded constraint',{exact:false}).first().waitFor()
+      const shown=await detail.innerText()
+      assert.equal(shown.split('Conservation notice').length,2)
+      assert.equal(shown.split('Recorded constraint').length,applies?2:1)
+      assert.match(shown,/2032-01-15/)
+      assert(shown.includes(en?'Advisory':'Recomendação'))
+      assert(shown.includes(en?'Mandatory':'Obrigatório'))
+      if(applies){
+        before(shown,'Physical '+id.split('-')[0],en?'Low tide only':'Apenas na maré baixa','Edition 1','Recorded constraint','Fixture guide')
+        if(id.endsWith('-child'))before(shown,'Recorded constraint',en?'Log ascent':'Registar ascensão')
+      }
+    }
+    console.log('Passed formation conditions',width,locale)
     let text=await open('cliff')
     before(text,en?'Restrictions':'Restrições','Espinhaço: ',falcon,'A fine wall.',there,'Cross the stream.','Parking Espinhaço','Acesso Força na Verga',en?'Preferred':'Preferida',
       en?'25 min · 1.1 km':'25 min · 1,1 km',to+'Espinhaço','Parking Pirolita','Acesso Baieta C',unknown,to+'Espinhaço','1 minute from the parking.')
