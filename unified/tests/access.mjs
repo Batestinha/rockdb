@@ -61,6 +61,17 @@ for(const [id,kind] of [['face','CLIFF'],['block','BOULDER'],['sibling','BOULDER
   records[id+'-child']=scoped({id:id+'-child',name:'Example',kind:kind==='CLIFF'?'ROUTE':'PROBLEM'},[a,s,rock],[],
     {climb:{rockId:id,sectorId:s.id}})
 }
+const sourceId='11111111-2222-4333-8444-555555555555'
+for(const [id,role] of [['old','HISTORICAL_APPROACH'],['rough','APPROXIMATE_LOCATION'],['now','VERIFIED_NAVIGATION'],
+    ['blocked','VERIFIED_NAVIGATION'],['raw',''],['cleared',null]]){
+  const parent={id:'parent-'+id,kind:'BOULDER',name:'Physical parent'}
+  records[parent.id]=scoped(parent,[a,s],id==='blocked'?[{kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Notice'}]:[])
+  const evidenceIds=['a'.repeat(64),'b'.repeat(64),['rockingest','hint','v1',role,sourceId,sourceId,sourceId].join(':')]
+  const locationHint=role===null?undefined:{description:'Same source words',evidenceIds:role?evidenceIds:['old']}
+  const row=records[id]=scoped({id,kind:'PROBLEM',name:'Example'},[a,s,parent],[],
+    {climb:{rockId:parent.id,sectorId:s.id,locationHint}})
+  row.view.record.sources=[{sourceId,subjectId:sourceId,guide:'Test edition'}]
+}
 records.past=scoped({id:'past',name:'Historical example',kind:'ROUTE'},[a,s],[],
   {routeHistory:{status:'DESTROYED',reason:'Fixture reason',guide:'Fixture guide'},
     originals:[{book:'example',page:1,title:'Source figure',section:'Sector',raster:'f'.repeat(64)}]})
@@ -179,6 +190,16 @@ async function journey(width,locale){
     }
     assert(!(await open('face-child')).includes('240 m'))
     console.log('Passed site uncertainty and separate child access',width,locale)
+    for(const [id,title] of [['old',en?'Historical approach observation':'Observação histórica de acesso'],
+        ['rough',en?'Approximate location reference':'Referência de localização aproximada'],
+        ['raw',en?'Source location note':'Nota de localização da fonte']]){
+      const content=await open(id)
+      before(content,title,'Same source words',en?'Not verified for navigation':'Sem confirmação para navegação','Test edition',there)
+    }
+    const current=await open('now')
+    before(current,there,en?'Verified navigation':'Indicações verificadas','Test edition','Same source words')
+    for(const id of ['blocked','cleared'])assert(!(await open(id)).includes('Same source words'))
+    console.log('Passed location note roles and withholding',width,locale)
     const past=await open('past')
     assert(past.includes(en?'No linked topo':'Sem croqui associado'))
     assert(!past.includes(en?'Exact rock pending':'Rocha por identificar'))
