@@ -403,7 +403,60 @@ async function journey(width,locale){
     console.log('Passed access journeys',width,locale)
   }catch(error){failures.push(`${width} ${locale}: ${error.message}`)}finally{await context.close()}
 }
-if(process.env.ROCK_SEARCH){
+async function pitches(width){
+  const context=await browser.newContext({viewport:{width,height:920},locale:'en',serviceWorkers:'block'})
+  // The host qualification container has no network. Route this online
+  // journey to the in-memory API, just as rockSearch does.
+  await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}))
+  const page=await context.newPage()
+  page.setDefaultTimeout(7500)
+  page.on('pageerror',e=>issues.push(e.message))
+  const rock={id:'wall',kind:'CLIFF',name:'Wall'}
+  const line=(id,name,pitchIds)=>make({id,kind:'ROUTE',name},[area,ridge,rock],[],
+    {details:{climb:{rockId:rock.id},route:{pitchIds,pitchSequenceComplete:false}}})
+  const pitch=(id,routeId,label)=>make({id,kind:'PITCH',name:'Unnamed climb · '+label},[area,ridge,rock],[],
+    {details:{nameKnown:false,climb:{rockId:rock.id,routeId}}})
+  const members=[line('r1','Red',['pa','absent','pc']),line('r2','Green',['pb']),
+    pitch('pc','r1','L3'),pitch('pb','r2','L1'),pitch('pa','r1','L1')]
+  const wall=make(rock,[area,ridge],[],{hasChildren:true},{children:members.map(({id,name,kind})=>({id,name,kind}))})
+  const all=[...members,wall,records.ridge,records.area]
+  await page.route('**/*',serve)
+  await page.route('**/api/v1/explorer/detail?*',r=>{
+    const row=all.find(x=>x.id===new URL(r.request().url()).searchParams.get('id'))
+    return r.fulfill(row?{json:row}:{status:404,json:{}})
+  })
+  let queries=0
+  await page.route('**/api/v1/explorer/items?*',r=>{
+    const q=new URL(r.request().url()).searchParams
+    const group=q.get('related')==='wall'
+    if(group)queries++
+    const items=(group?members:members.slice(3)).map(({view,...row})=>row)
+    return r.fulfill({json:{items,offset:0,limit:5000,total:items.length,unlocated:0,revision:'1'}})
+  })
+  try{
+    await page.goto(site+'?view=list&q=L1&search=1')
+    const rows=page.locator('.rx-results[aria-busy=false] .rx-row')
+    await rows.filter({hasText:'Red'}).first().waitFor()
+    assert.deepEqual(await rows.locator('.rx-entry > strong').allTextContents(),['L1','L1'])
+    assert.equal(queries,1)
+    await rows.filter({hasText:'Green'}).click()
+    await page.waitForURL(u=>u.searchParams.get('selected')==='pb')
+    await page.goto(site+'?view=list&selected=wall')
+    const detail=page.locator('.rx-detail')
+    await detail.getByRole('heading',{name:/Climbs\s*2/}).waitFor()
+    const group=detail.locator('section').filter({has:page.getByRole('heading',{name:/Pitches\s*3/})}).last()
+    await group.locator('button.rx-row').filter({hasText:'Red'}).first().waitFor()
+    assert.deepEqual(await group.locator('.rx-entry > strong').allTextContents(),['L1','L1','L3'])
+    assert.equal(await group.locator('button.rx-row').filter({hasText:'Red'}).count(),2)
+    assert.equal(await group.evaluate(n=>n.scrollWidth>n.clientWidth+1),false)
+    await group.locator('button.rx-row').last().click()
+    await page.waitForURL(u=>u.searchParams.get('selected')==='pc')
+    console.log('Passed explicit pitch ownership',width)
+  }finally{await context.close()}
+}
+if(process.env.PITCHES){
+  for(const width of [412,1440])await pitches(width)
+}else if(process.env.ROCK_SEARCH){
   for(const width of [412,1440])await rockSearch(width)
 }else if(formationOnly||historyOnly){
   for(const width of [412,1440])for(const locale of ['en','pt-PT'])await journey(width,locale)

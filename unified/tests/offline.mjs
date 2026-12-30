@@ -51,6 +51,14 @@ api['/api/v1/explorer/offline-manifest'].items.push(
   snapshot(accessRock,[accessSector],{information:{accessRules:[{kind:'SITE_PRACTICE',id:'rockingest:environment:source:LOW_TIDE_ONLY',
     sourceId:'source',evidenceIds:['a'.repeat(64),'b'.repeat(64)],text:'Saved environmental condition'}]}}),
   snapshot({id:'saved-child',name:'Saved route'},[accessSector,accessRock],{accessNotices,climb:{rockId:accessRock.id,sectorId:accessSector.id}}))
+const pitchWall={id:'pitch-wall',kind:'CLIFF',name:'Test wall'}
+const pitchMembers=[
+  snapshot({id:'owner',name:'Saved ascent'},[accessSector,pitchWall],{route:{pitchIds:['p1','missing'],pitchSequenceComplete:false}}),
+  ...['owner','not-saved'].map((routeId,i)=>snapshot({id:'p'+(i+1),name:'Unnamed climb · L1',kind:'PITCH'},
+    [accessSector,pitchWall],{nameKnown:false,climb:{routeId,rockId:pitchWall.id}}))]
+const pitchRock=snapshot(pitchWall,[accessSector],{})
+pitchRock.view.children=pitchMembers.map(({id,name,kind})=>({id,name,kind}))
+api['/api/v1/explorer/offline-manifest'].items.push(pitchRock,...pitchMembers)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
@@ -254,6 +262,14 @@ try{
   assert(!saved.includes('Not a general restriction'))
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
+  await page.goto(origin+'/?view=list&selected=pitch-wall')
+  const pitchRows=page.locator('.rx-detail .rx-row').filter({hasText:'Pitch'})
+  await pitchRows.filter({hasText:'Saved ascent'}).first().waitFor()
+  assert.equal(await pitchRows.count(),2)
+  assert.equal(await pitchRows.filter({hasText:'Saved ascent'}).count(),1)
+  assert.equal(await pitchRows.first().locator('.rx-entry > strong').innerText(),'L1')
+  assert.equal((await pitchRows.last().innerText()).includes('not-saved'),false)
+  console.log('Passed offline pitch scope',field)
   await page.goto(origin+'/?view=list&selected=park-fixture')
   await page.locator('.rx-detail').getByText('Related climbing',{exact:true}).waitFor()
   const parking=await page.locator('.rx-detail').innerText()
