@@ -19,6 +19,11 @@ const opening=[{...roca,...lisboa,hasChildren:true,details:{matches:1}},
   row('6bee6de9-a030-5c1f-a16e-474b209d7635','REGION','Algarve',[],{matches:2},{hasChildren:true}),
   row('es','REGION','Siurana',[],{matches:4},{geometry:{type:'Point',coordinates:[0.93,41.26]},hasChildren:true}),
   row('arrabida','REGION','Arrábida',[],{matches:3},{geometry:{type:'Point',coordinates:[-8.98,38.48]},hasChildren:true})]
+const siurana={id:'es',kind:'REGION',name:'Siurana'},area={id:'area',kind:'AREA',name:'Falésia'}
+const wall={id:'wall',kind:'SECTOR',name:'Norte'}
+const locations=[...opening,row('area','AREA','Falésia',[region]),row('ridge','SECTOR','Vale de Poios',[region]),
+  row('local','SECTOR','Norte',[region,area]),mar,row('wall','SECTOR','Norte',[siurana]),row('mix','ROUTE','Foreign match',[siurana,wall]),
+  row('other','SECTOR','Sud',[siurana])]
 const matched=n=>row('ridge','SECTOR','Vale de Poios',[region],{matches:n})
 const child=(id,kind,name,grade=null)=>({id,kind,name,grade})
 const detail={
@@ -44,6 +49,8 @@ async function journey(width,locale){
     if(path!=='/api/v1/explorer/items')return r.fulfill({status:404,json:{error:'No fixture'}})
     asked.push(Object.fromEntries(q))
     const reply=(items,more={})=>r.fulfill({json:{items,offset:0,limit:Number(q.get('limit')),total:items.length,unlocated:0,revision:'1',...more}})
+    if(q.get('mode')==='FLAT'&&['REGION','AREA','SECTOR'].includes(q.get('kind')))return reply(locations.filter(row=>row.kind===q.get('kind')))
+    if(q.get('mode')==='FLAT'&&q.get('limit')==='1000')return reply(locations)
     if(q.get('group')==='SECTOR')return q.get('protectionStyle')==='UNKNOWN'?reply([matched(9)],{matches:1577,unplaced:0}):reply([matched(12)],{matches:14,unplaced:2})
     if(q.get('placeUnknown'))return reply([arca],{total:67})
     if(q.get('outline')==='true'){
@@ -104,6 +111,39 @@ async function journey(width,locale){
     await open('?view=list')
     await page.getByRole('button',{name:en?'Filters':'Filtros',exact:true}).click()
     const form=page.locator('#rx-filters')
+    const level=key=>form.locator('#rx-'+key)
+    const toggle=key=>form.locator('[aria-controls=rx-'+key+']').click()
+    await toggle('countries')
+    await level('countries').getByText('Portugal',{exact:true}).click()
+    await toggle('subdivisions')
+    await level('subdivisions').getByText(/Grande Lisboa/).first().click()
+    await toggle('regions')
+    await level('regions').getByText(/Cabo da Roca/).first().click()
+    await toggle('areas')
+    await level('areas').getByRole('searchbox').fill('falesia')
+    await level('areas').getByRole('checkbox').check()
+    await toggle('sectors')
+    const sector=level('sectors')
+    await sector.getByRole('searchbox').fill('Norte')
+    assert.equal(await sector.getByRole('checkbox').count(),2)
+    await sector.getByRole('checkbox',{name:/Siurana/}).check()
+    await sector.getByRole('checkbox',{name:/Falésia/}).check()
+    await shot('locations')
+    await page.getByRole('button',{name:en?'Apply':'Aplicar',exact:true}).click()
+    await list.locator('[data-level=country]').filter({hasText:'Portugal'}).waitFor()
+    await list.getByRole('radio',{name:en?'Flat list':'Lista simples'}).click()
+    await list.getByText('Foreign match',{exact:true}).waitFor()
+    assert.equal(await list.getByText('Mar',{exact:true}).count(),1)
+    assert.equal(await list.getByText('Sud',{exact:true}).count(),0)
+    assert.equal(await list.getByText('Sem coordenadas',{exact:true}).count(),0)
+    assert.ok(asked.every(q=>!q.countries&&!q.subdivisions&&!q.regions&&!q.areas&&!q.sectors))
+    await fits('location filters')
+    await page.reload()
+    await list.getByText('Foreign match',{exact:true}).waitFor()
+    await page.getByRole('button',{name:en?'Filters':'Filtros',exact:true}).click()
+    await form.getByRole('button',{name:/Norte.*Siurana/}).waitFor()
+    await page.getByRole('button',{name:en?'Reset':'Repor',exact:true}).click()
+    assert.equal(await form.locator('.rx-location-tags button').count(),0)
     await form.getByLabel(en?'Discipline':'Modalidade').selectOption('ROPED')
     await form.getByLabel(en?'Min grade':'Grau mínimo').selectOption('6a')
     await shot('filters')
