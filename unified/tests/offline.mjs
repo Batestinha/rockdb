@@ -39,11 +39,18 @@ const accessSector={id:'sector-fixture',name:'Sector fixture',kind:'SECTOR'}
 const accessRock={id:'cliff-fixture',name:'Cliff fixture',kind:'CLIFF'}
 const snapshot=(row,ancestors,details)=>({...item,...row,media:[],details,parentId:ancestors.at(-1)?.id??null,
   view:{record:{visibility:'PUBLIC'},ancestors,access:[],counts:{climbs:0},credits:[],children:[]}})
+// A partial download can contain inherited notices without the area's own detail.
+const areaNotice=rule=>({placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',guide:'Archived guide',text:rule.text,rule})
+const accessNotices=[
+  areaNotice({id:'permission',kind:'PERMISSION',mandatory:true,text:'Saved permission'}),
+  areaNotice({id:'conservation',kind:'SITE_PRACTICE',mandatory:true,text:'Area practice',validUntil:'2030-10-10'}),
+  areaNotice({id:'recommendation',kind:'SITE_PRACTICE',mandatory:false,text:'Area advice'}),
+  areaNotice({id:'rockingest:directions',kind:'SITE_PRACTICE',text:'Not a general restriction'})]
 api['/api/v1/explorer/offline-manifest'].items.push(
   snapshot(accessSector,[],{information:{accessRules:[{kind:'SITE_PRACTICE',id:'rule',mandatory:true,text:'Saved scope practice'}]}}),
   snapshot(accessRock,[accessSector],{information:{accessRules:[{kind:'SITE_PRACTICE',id:'rockingest:environment:source:LOW_TIDE_ONLY',
     sourceId:'source',evidenceIds:['a'.repeat(64),'b'.repeat(64)],text:'Saved environmental condition'}]}}),
-  snapshot({id:'saved-child',name:'Saved route'},[accessSector,accessRock],{climb:{rockId:accessRock.id,sectorId:accessSector.id}}))
+  snapshot({id:'saved-child',name:'Saved route'},[accessSector,accessRock],{accessNotices,climb:{rockId:accessRock.id,sectorId:accessSector.id}}))
 const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
@@ -234,6 +241,11 @@ try{
   await page.goto(origin+'/?view=list&selected=saved-child')
   await page.locator('.rx-detail').getByText('Saved scope practice',{exact:false}).first().waitFor()
   await page.locator('.rx-detail').getByText('Low tide only',{exact:false}).first().waitFor()
+  const saved=await page.locator('.rx-detail').innerText()
+  for(const token of ['Saved area','Saved permission','Area practice','Mandatory','Area advice','Advisory','Archived guide','2030-10-10'])
+    assert(saved.includes(token),token)
+  assert(!saved.includes('Not a general restriction'))
+  console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
   if(field){
     // Offline corrections start where the record is: its place in Explore, then Edit.

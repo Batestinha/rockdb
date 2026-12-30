@@ -53,6 +53,22 @@ const scoped=(record,parents,accessRules,details={})=>make(record,parents,[],{de
   {counts:{climbs:1,problems:1,routes:0,pitches:0},record:{...base,...record,visibility:'PUBLIC',sources:[{sourceId:'fixture',guide:'Fixture guide'}]}})
 records.a=scoped(a,[],[practice,{kind:'PERMISSION',text:'Permit notice',mandatory:true}])
 records.s=scoped(s,[a],[{...practice,id:'advice',text:'Local advice',mandatory:false}])
+const reserved={kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Navigation suspended'}
+const local={...practice,id:'recommended',text:'Separate advisory',mandatory:false}
+const permit={kind:'PERMISSION',id:'permit',text:'Documented permission',mandatory:true}
+const conservation={...practice,sourceId:'fixture',sourceDate:'Edition 3',reason:'Separate basis',validFrom:'2020-02-20'}
+const high={id:'high',kind:'AREA',name:'High region'}
+const lower={id:'lower',kind:'SECTOR',name:'Lower sector'}
+const rules=[permit,conservation,local,reserved]
+records.high=scoped(high,[],rules)
+records.lower=scoped(lower,[high],[reserved])
+records.testRoute=scoped({id:'testRoute',name:'Direct visit',kind:'ROUTE'},[high,lower],[],{
+  accessNotices:[...rules.slice(0,3).map(rule=>({placeId:high.id,placeName:high.name,placeKind:high.kind,text:rule.text,rule})),
+    {placeId:lower.id,placeName:lower.name,text:reserved.text}]})
+// A saved record with only the native projection must still enforce the withholding.
+records.high.view.record.information=records.high.details.information
+delete records.high.details.information
+records.testRoute.description='Access: Obsolete directions'
 for(const id of ['s','a']){
   records[id].geometry={type:'Point',coordinates:[10,20]}
   Object.assign(records[id].details,{approximate:true,certainty:'APPROXIMATE',horizontalUncertaintyMetres:240})
@@ -215,6 +231,29 @@ async function journey(width,locale){
       }
     }
     console.log('Passed initial scoped warning, sibling isolation and combined rules',width,locale)
+    for(const id of ['high','testRoute']){
+      await open(id)
+      const notice=detail.getByText('Navigation suspended',{exact:false}).first()
+      await notice.waitFor()
+      await detail.getByText('Edition 3',{exact:false}).first().waitFor()
+      const text=await detail.innerText()
+      for(const token of ['Documented permission','Conservation notice','Separate advisory','Navigation suspended',
+        'Separate basis','2020-02-20','Edition 3',en?'Site practice':'Prática local',en?'Advisory':'Recomendação']){
+        assert(text.includes(token),token)
+      }
+      for(const token of ['Documented permission','Conservation notice','Separate advisory','Navigation suspended'])
+        assert.equal(text.split(token).length,2)
+      const alerts=detail.locator('[data-ui=alert]')
+      const general=alerts.filter({hasText:'Documented permission'})
+      assert(!(await general.innerText()).includes('Navigation suspended'))
+      const nav=await alerts.filter({hasText:'Navigation suspended'}).innerText()
+      assert(nav.includes(high.name)&&(!id.includes('Route')||nav.includes(lower.name)))
+      assert(!text.includes('Obsolete directions'))
+      const line=general.locator('p').filter({hasText:'Conservation notice'})
+      await line.scrollIntoViewIfNeeded()
+      assert(await line.evaluate(p=>p.clientWidth>0&&p.scrollWidth<=p.clientWidth+1&&p.scrollHeight<=p.clientHeight+1))
+    }
+    console.log('Passed mandatory and advisory practice, scoped withholding and partial details',width,locale)
     if(formationOnly)return
     for(const id of ['a','s']){
       const text=await open(id)
