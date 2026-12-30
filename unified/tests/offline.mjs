@@ -54,6 +54,10 @@ api['/api/v1/explorer/offline-manifest'].items.push(
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
+const savedFragment=snapshot({id:'gap-fixture',kind:'APPROACH',name:'Partial walk'},[],{})
+savedFragment.view.record={...savedFragment.view.record,id:savedFragment.id,kind:'APPROACH',segmentIds:['leg'],
+  spatial:{horizontalUncertaintyMetres:19,evidenceIds:['rockingest:walk:v1','scope:PARTIAL','end:GAP','access:CLOSED']}}
+api['/api/v1/explorer/offline-manifest'].items.push(savedFragment)
 const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
@@ -256,6 +260,12 @@ try{
   assert.match(parking,/No approach recorded from here/)
   assert.doesNotMatch(parking,/Where you can go|Other parking walk/)
   console.log('Passed offline parking association',field)
+  await page.goto(origin+'/?view=list&selected=gap-fixture')
+  await page.locator('.rx-detail').getByText('Gap before destination',{exact:false}).first().waitFor()
+  assert.match(await page.locator('.rx-detail').innerText(),/Gap before destination.*Closed.*19 m/)
+  console.log('Passed offline partial walk',field)
+  await page.goto(origin+'/?view=list&selected=park-fixture')
+  await page.locator('.rx-detail').getByText('Related climbing',{exact:true}).waitFor()
   if(field){
     // Offline corrections start where the record is: its place in Explore, then Edit.
     await page.goto(origin+'/?view=list')

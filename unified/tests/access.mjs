@@ -120,6 +120,12 @@ for(const id of ['s','block-child','face-child']){
 }
 records.unlinked=make({id:'unlinked',kind:'PARKING',name:'Other parking'},[],[walks[1],walks[3]],{details:{accessPlaces:[ridge]}})
 records.partial=make({...parkings[1],id:'partial'},[],[{...walks[2],parkingId:'partial'}],{details:{accessPlaces:[ridge]}})
+const target='88888888-0000-4000-8000-000000000001'
+const gapWalk={...walks[1],id:'gap',name:'Shared fragment',parkingId:null,spatial:{horizontalUncertaintyMetres:27,
+  evidenceIds:['rockingest:walk:v1','scope:PARTIAL','end:GAP','access:WITHHELD','toward:'+target+':1']}}
+records[target]=make({id:target,name:'Target rock',kind:'CLIFF',visibility:'PUBLIC'},[area,ridge],[gapWalk])
+records.neighbour=make({id:'neighbour',name:'Other rock',kind:'CLIFF'},[area,ridge],[gapWalk])
+records.gap=make(gapWalk,[area],[],{geometry:line(1),details:{accessPlaces:[ridge]}},{walks:{gap:mappedWalk}})
 records.closed=make({...parkings[0],id:'closed'},[],[{...walks[1],parkingId:'closed'}],{details:{accessPlaces:[ridge],
   information:{accessRules:[{id:'rockingest:withheld',kind:'CLOSURE',text:'Closed for testing'}]}}})
 const access={user:{id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'},development:false,actions:[],ingest:null}
@@ -306,6 +312,15 @@ async function journey(width,locale){
     }
     console.log('Passed mandatory and advisory practice, scoped withholding and partial details',width,locale)
     const associated=en?'Related climbing':'Locais de escalada relacionados'
+    const gap=en?'Gap before destination':'Falta o troço final'
+    before(await open(target),'Shared fragment',gap,'27 m')
+    assert(!(await open('neighbour')).includes('Shared fragment'))
+    await open('gap')
+    await detail.getByText('Target rock',{exact:false}).first().waitFor()
+    const gapDetail=await detail.innerText()
+    before(gapDetail,gap,en?'Directions withheld':'Indicações omitidas','27 m','Target rock')
+    assert.doesNotMatch(gapDetail,/Turn-by-turn|passo a passo|Preferred|Preferida/)
+    console.log('Passed partial target isolation',width,locale)
     const noWalk=en?'No approach recorded from here':'Sem aproximação registada a partir daqui'
     const unlinked=await open('unlinked')
     before(unlinked,associated,ridge.name,noWalk)
