@@ -51,6 +51,9 @@ api['/api/v1/explorer/offline-manifest'].items.push(
   snapshot(accessRock,[accessSector],{information:{accessRules:[{kind:'SITE_PRACTICE',id:'rockingest:environment:source:LOW_TIDE_ONLY',
     sourceId:'source',evidenceIds:['a'.repeat(64),'b'.repeat(64)],text:'Saved environmental condition'}]}}),
   snapshot({id:'saved-child',name:'Saved route'},[accessSector,accessRock],{accessNotices,climb:{rockId:accessRock.id,sectorId:accessSector.id}}))
+const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
+savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
+api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
 const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
@@ -247,6 +250,12 @@ try{
   assert(!saved.includes('Not a general restriction'))
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
+  await page.goto(origin+'/?view=list&selected=park-fixture')
+  await page.locator('.rx-detail').getByText('Related climbing',{exact:true}).waitFor()
+  const parking=await page.locator('.rx-detail').innerText()
+  assert.match(parking,/No approach recorded from here/)
+  assert.doesNotMatch(parking,/Where you can go|Other parking walk/)
+  console.log('Passed offline parking association',field)
   if(field){
     // Offline corrections start where the record is: its place in Explore, then Edit.
     await page.goto(origin+'/?view=list')

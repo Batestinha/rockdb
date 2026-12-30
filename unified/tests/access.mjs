@@ -118,6 +118,10 @@ for(const id of ['s','block-child','face-child']){
   row.media=row.view.media.map(({documentaryPhoto,...raw})=>raw)
   row.details.documentaryPhotos=[documentary]
 }
+records.unlinked=make({id:'unlinked',kind:'PARKING',name:'Other parking'},[],[walks[1],walks[3]],{details:{accessPlaces:[ridge]}})
+records.partial=make({...parkings[1],id:'partial'},[],[{...walks[2],parkingId:'partial'}],{details:{accessPlaces:[ridge]}})
+records.closed=make({...parkings[0],id:'closed'},[],[{...walks[1],parkingId:'closed'}],{details:{accessPlaces:[ridge],
+  information:{accessRules:[{id:'rockingest:withheld',kind:'CLOSURE',text:'Closed for testing'}]}}})
 const access={user:{id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'},development:false,actions:[],ingest:null}
 const issues=[]
 async function serve(r){
@@ -173,6 +177,53 @@ async function mapJourney(){
     console.log('Passed map access')
   }catch(error){failures.push('map: '+error.message)}finally{await context.close()}
 }
+async function rockSearch(width){
+  const context=await browser.newContext({viewport:{width,height:920},locale:'en',serviceWorkers:'block'})
+  await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}))
+  const page=await context.newPage()
+  page.setDefaultTimeout(9000)
+  page.on('pageerror',e=>issues.push(e.message))
+  const rocks=['first','second','absent'].map((id,i)=>make({id,kind:'BOULDER',name:'Rock '+id},[area,ridge],[],{
+    hasProblems:true,geometry:i===2?null:{type:'Point',coordinates:at(i*9,0)}
+  },{located:i!==2,counts:{climbs:1,problems:1,routes:0,pitches:0}}))
+  const leaves=rocks.map(({id,kind,name})=>make({id:'child-'+id,kind:'PROBLEM',name:id==='absent'?'No position':'Same label'},
+    [area,ridge,{id,kind,name}],[],{details:{climb:{rockId:id,sectorId:ridge.id}}},{located:id!=='absent'}))
+  const all=[...leaves,...rocks,records.ridge,records.area]
+  await page.route('**/*',serve)
+  await page.route('**/api/v1/explorer/detail?*',r=>{
+    const row=all.find(x=>x.id===new URL(r.request().url()).searchParams.get('id'))
+    return r.fulfill(row?{json:row}:{status:404,json:{}})
+  })
+  const results=items=>({items,offset:0,limit:5000,total:items.length,unlocated:0,revision:'1'})
+  await page.route('**/api/v1/explorer/items?*',r=>r.fulfill({json:results(leaves.slice(0,2))}))
+  // The text filter matches two leaf records and no independently mapped objects.
+  await page.route('**/api/v1/explorer/map?*',r=>r.fulfill({json:results(new URL(r.request().url()).searchParams.has('q')?[]:all)}))
+  await page.route('**/api/v2/explorer/maps',r=>r.fulfill({json:{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Map',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],geography:{initialCamera:{center:at(5,0),zoom:14}}}}))
+  await page.route('**/api/v1/explorer/tiles/**',r=>r.fulfill({status:204}))
+  try{
+    for(const [i,rock] of rocks.slice(0,2).entries()){
+      await page.goto(site+'?view=list&q=Same+label&search=1')
+      await page.locator('.rx-results').getByText('Same label',{exact:true}).nth(i).click()
+      await page.locator('.rx-detail').getByRole('button',{name:'Show on map',exact:true}).click()
+      const pin=page.locator('[data-map-markers] [data-place-id="'+rock.id+'"]')
+      await pin.first().waitFor({state:'visible'})
+      assert.equal(new URL(page.url()).searchParams.get('selected'),leaves[i].id)
+      assert.equal(new URL(page.url()).searchParams.get('q'),'Same label')
+      assert.equal(await page.getByText('No mapped results',{exact:true}).count(),0)
+      assert.equal(await page.locator('[data-place-id^="child-"], [data-place-id="'+rocks[1-i].id+'"]').count(),0)
+      await page.goBack()
+      await page.locator('.rx-results').getByText('Same label',{exact:true}).first().waitFor()
+    }
+    await page.goto(site+'?view=list&selected=child-absent')
+    await page.locator('.rx-detail h2').waitFor()
+    assert.equal(await page.locator('.rx-detail').getByRole('button',{name:'Show on map'}).count(),0)
+    console.log('Passed filtered rock search',width)
+  }catch(error){
+    console.error(page.url(),(await page.locator('body').innerText()).slice(0,440),await page.locator('[data-place-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.placeId)))
+    failures.push(width+' rock search '+error.message)
+  }finally{await context.close()}
+}
+
 const failures=[]
 async function journey(width,locale){
   const context=await browser.newContext({viewport:{width,height:900},locale,serviceWorkers:'block',colorScheme:width<500?'dark':'light'})
@@ -254,6 +305,17 @@ async function journey(width,locale){
       assert(await line.evaluate(p=>p.clientWidth>0&&p.scrollWidth<=p.clientWidth+1&&p.scrollHeight<=p.clientHeight+1))
     }
     console.log('Passed mandatory and advisory practice, scoped withholding and partial details',width,locale)
+    const associated=en?'Related climbing':'Locais de escalada relacionados'
+    const noWalk=en?'No approach recorded from here':'Sem aproximação registada a partir daqui'
+    const unlinked=await open('unlinked')
+    before(unlinked,associated,ridge.name,noWalk)
+    assert.doesNotMatch(unlinked,/Acesso Força|1 minute|Where you can go|Onde pode ir/)
+    before(await open('partial'),associated,ridge.name,en?'Incomplete or estimated path':'Trilho incompleto ou estimado')
+    const withheld=await open('closed')
+    before(withheld,associated,ridge.name,en?'Directions withheld':'Indicações omitidas')
+    assert.doesNotMatch(withheld,/Acesso Força|1 minute/)
+    before(await open('p1'),associated,ridge.name,en?'Mapped approach':'Aproximação no mapa')
+    console.log('Passed parking associations',width,locale)
     if(formationOnly)return
     for(const id of ['a','s']){
       const text=await open(id)
@@ -311,7 +373,7 @@ async function journey(width,locale){
     // An older area snapshot without public visibility cannot supply directions.
     text=await open('empty');before(text,there,en?'No verified directions to display':'Sem indicações verificadas para apresentar')
     assert.doesNotMatch(text,/Unverified area path|No parking or approach|Ainda sem estacionamento/)
-    text=await open('p1');before(text,falcon,en?'Where you can go from here':'Onde pode ir a partir daqui','Espinhaço','Acesso Força na Verga','Baía',to+'Baía')
+    text=await open('p1');before(text,falcon,en?'Related climbing':'Locais de escalada relacionados','Espinhaço','Acesso Força na Verga','Baía',to+'Baía')
     text=await open('w2');before(text,'Parking Espinhaço','Espinhaço',en?'about 25 min':'cerca de 25 min',en?'1.1 km':'1,1 km','42 m',en?'Steep':'Íngreme',en?'Low':'Baixa')
     assert.equal(/1061|★|Unlocated|Por localizar|Approximate|aproximada/.test(text),false,text)
     await page.locator('.rx-steps summary').click()
@@ -326,7 +388,9 @@ async function journey(width,locale){
     console.log('Passed access journeys',width,locale)
   }catch(error){failures.push(`${width} ${locale}: ${error.message}`)}finally{await context.close()}
 }
-if(formationOnly||historyOnly){
+if(process.env.ROCK_SEARCH){
+  for(const width of [412,1440])await rockSearch(width)
+}else if(formationOnly||historyOnly){
   for(const width of [412,1440])for(const locale of ['en','pt-PT'])await journey(width,locale)
 }else{
   await Promise.all([journey(1440,'en'),journey(390,'pt-PT')])
