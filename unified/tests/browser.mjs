@@ -213,6 +213,35 @@ async function originalTopoCheck(page,open,label){
     await open(selected)
     await gallery.locator('img[src$="'+bare.sha256+'?tone=photo-v1"]').waitFor()
     failed=false
+    const maps=page.getByRole('button',{name:label('Original guide map','Mapa original do guia'),exact:true})
+    const related=page.getByRole('button',{name:/Related guide pages|Páginas relacionadas do guia/})
+    const full={...bare,id:'sheet',kind:'SOURCE_MAP',source:{mapId:'own',page:9,printedPage:17,role:'PAGE'}}
+    const figure={...full,id:'crop',sha256:'e'.repeat(64),source:{...full.source,role:'FIGURE'}}
+    const crop='**/api/v1/explorer/media/'+figure.sha256
+    await page.route(crop,r=>r.fulfill({body:bytes,contentType:'image/png'}))
+    try{
+      record={...route,kind:'AREA',details:{originals:[original]},media:[full,figure]}
+      await open(selected)
+      await maps.click()
+      const box=page.locator('.rx-lightbox:visible')
+      await box.locator('img[src$="'+figure.sha256+'"]').waitFor()
+      const choose=page.locator('.rx-ink-select select:visible')
+      assert.match(await choose.innerText(),/PDF 9.*17/)
+      await choose.selectOption('1')
+      await box.locator('img[src$="'+full.sha256+'"]').waitFor()
+      await page.waitForFunction(()=>document.querySelector('.rx-lightbox img')?.naturalWidth===10)
+      await page.getByRole('button',{name:label('Close','Fechar'),exact:true}).last().click()
+      await related.click()
+      await page.waitForFunction(()=>document.querySelector('.rt-pages img')?.naturalWidth===10)
+      record={...record,kind:'REGION',media:[]}
+      await open(selected)
+      await related.waitFor()
+      assert.equal(await maps.count(),0)
+      await page.getByText(/No map assigned|Sem mapa atribuído/).waitFor()
+      await related.click()
+      await page.locator('.rt-pages img').first().waitFor()
+      console.log('Passed assigned map and related guide pages',page.viewportSize().width)
+    }finally{await page.unroute(crop)}
     record={...route,details:{...route.details,originals:[original]}}
     await open(selected)
     const link=page.getByRole('button',{name:label('Guide reference','Referência do guia'),exact:true})
