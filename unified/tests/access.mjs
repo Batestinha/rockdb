@@ -57,6 +57,20 @@ for(const [id,kind] of [['face','CLIFF'],['block','BOULDER'],['sibling','BOULDER
   records[id+'-child']=scoped({id:id+'-child',name:'Example',kind:kind==='CLIFF'?'ROUTE':'PROBLEM'},[a,s,rock],[],
     {climb:{rockId:id,sectorId:s.id}})
 }
+records.past=scoped({id:'past',name:'Historical example',kind:'ROUTE'},[a,s],[],
+  {routeHistory:{status:'DESTROYED',reason:'Fixture reason',guide:'Fixture guide'},
+    originals:[{book:'example',page:1,title:'Source figure',section:'Sector',raster:'f'.repeat(64)}]})
+// Exact source photographs remain independent of a parent's linked plate.
+const documentary={id:'guide-photo:'+'a'.repeat(64),sha256:'a'.repeat(64),provider:'CATALOG',kind:'PHOTO',
+  status:'READY',attribution:'Documentary caption · Fixture',documentaryPhoto:{sourceId:'fixture'},problemIds:[]}
+const plate={...documentary,id:'guide-plate:'+'b'.repeat(64),sha256:'b'.repeat(64),documentaryPhoto:undefined,
+  attribution:'Marked plate',problemIds:['face-child']}
+for(const id of ['s','block-child','face-child']){
+  const row=records[id]
+  row.view.media=id==='face-child'?[documentary,plate]:[documentary]
+  row.media=row.view.media.map(({documentaryPhoto,...raw})=>raw)
+  row.details.documentaryPhotos=[documentary]
+}
 const access={user:{id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'},development:false,actions:[],ingest:null}
 const issues=[]
 async function serve(r){
@@ -65,6 +79,7 @@ async function serve(r){
   if(path==='/'||path.startsWith('/assets/')||path.startsWith('/map-assets/'))return r.fulfill({
     contentType:path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream',
     body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
+  if(path.startsWith('/api/v1/explorer/media/'))return r.fulfill({contentType:'image/png',body:PNG.sync.write(new PNG({width:8,height:8}))})
   if(path==='/platform-api/v1/rockdb/capabilities')return r.fulfill({json:access})
   if(path==='/api/v1/explorer/detail'){const found=records[u.searchParams.get('id')];return r.fulfill(found?{json:found}:{status:404,json:{}})}
   if(['/api/v1/explorer/items','/api/v1/explorer/map'].includes(path))return r.fulfill({json:{items:[],offset:0,limit:36,total:0,unlocated:0,revision:'1'}})
@@ -130,6 +145,17 @@ async function journey(width,locale){
       await detail.getByText('Local advice',{exact:false}).first().waitFor()
       const applies=id.startsWith('block')||id==='face-child'
       if(applies)await detail.getByText('Recorded constraint',{exact:false}).first().waitFor()
+      if(['s','block-child','face-child'].includes(id)){
+        const photo=detail.locator('figure.rx-gallery').filter({hasText:'Documentary caption'})
+        await photo.scrollIntoViewIfNeeded()
+        const image=photo.locator('img')
+        await image.evaluate(img=>img.decode())
+        assert.equal(await image.getAttribute('src'),'/api/v1/explorer/media/'+documentary.sha256)
+        assert((await photo.innerText()).includes(en?'Documentary photo':'Fotografia documental'))
+        assert.equal(await photo.locator('ol,svg.rx-lines,[role=tablist]').count(),0)
+        assert.equal(await detail.locator('figure.rx-gallery').filter({hasText:'Marked plate'}).count(),Number(id==='face-child'))
+        assert.equal((await detail.innerText()).includes(en?'No linked topo':'Sem croqui associado'),id==='block-child')
+      }
       const shown=await detail.innerText()
       assert.equal(shown.split('Conservation notice').length,2)
       assert.equal(shown.split('Recorded constraint').length,applies?2:1)
@@ -141,6 +167,12 @@ async function journey(width,locale){
         if(id.endsWith('-child'))before(shown,'Recorded constraint',en?'Log ascent':'Registar ascensão')
       }
     }
+    const past=await open('past')
+    assert(past.includes(en?'No linked topo':'Sem croqui associado'))
+    assert(!past.includes(en?'Exact rock pending':'Rocha por identificar'))
+    assert(!past.includes(en?'Log ascent':'Registar ascensão'))
+    assert.equal(await detail.locator('figure.rx-gallery').count(),0)
+    console.log('Passed documentary photos and unbound historical detail',width,locale)
     console.log('Passed formation conditions',width,locale)
     let text=await open('cliff')
     before(text,en?'Restrictions':'Restrições','Espinhaço: ',falcon,'A fine wall.',there,'Cross the stream.','Parking Espinhaço','Acesso Força na Verga',en?'Preferred':'Preferida',
