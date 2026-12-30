@@ -51,6 +51,10 @@ const scoped=(record,parents,accessRules,details={})=>make(record,parents,[],{de
   {counts:{climbs:1,problems:1,routes:0,pitches:0},record:{...base,...record,visibility:'PUBLIC',sources:[{sourceId:'fixture',guide:'Fixture guide'}]}})
 records.a=scoped(a,[],[practice,{kind:'PERMISSION',text:'Permit notice',mandatory:true}])
 records.s=scoped(s,[a],[{...practice,id:'advice',text:'Local advice',mandatory:false}])
+for(const id of ['s','a']){
+  records[id].geometry={type:'Point',coordinates:[10,20]}
+  Object.assign(records[id].details,{approximate:true,certainty:'APPROXIMATE',horizontalUncertaintyMetres:240})
+}
 for(const [id,kind] of [['face','CLIFF'],['block','BOULDER'],['sibling','BOULDER']]){
   const rock={id,name:'Physical '+id,kind}
   records[id]=scoped(rock,[a,s],id==='sibling'?[]:[warning])
@@ -167,6 +171,14 @@ async function journey(width,locale){
         if(id.endsWith('-child'))before(shown,'Recorded constraint',en?'Log ascent':'Registar ascensão')
       }
     }
+    for(const id of ['a','s']){
+      const text=await open(id)
+      assert(text.includes(en?'Horizontal uncertainty · 240 m':'Incerteza horizontal · 240 m'))
+      assert(text.includes(en?'For orientation only':'Apenas para orientação'))
+      assert.equal(await detail.locator('a[href^="geo:"]').count(),0)
+    }
+    assert(!(await open('face-child')).includes('240 m'))
+    console.log('Passed site uncertainty and separate child access',width,locale)
     const past=await open('past')
     assert(past.includes(en?'No linked topo':'Sem croqui associado'))
     assert(!past.includes(en?'Exact rock pending':'Rocha por identificar'))

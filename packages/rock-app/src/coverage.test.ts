@@ -31,3 +31,10 @@ test('recent views retain the opening zoom and at most four local tile grids',()
   assert.ok(levels.has('14'))
   assert.ok(plan.urls.size<=36)
 })
+test('a saved partial outline and its separately located label both receive tiles',()=>{
+  const area={id:'a',extent:{coordinates:[[[10,20],[10.001,20],[10.001,20.001],[10,20]]]}}
+  const label={id:'a',geometry:{coordinates:[10.014,20]}}
+  const saved=coverage([{...area,...label}],{sources:[source]})
+  for(const record of [area,label])for(const url of coverage([record],{sources:[source]}).urls)
+    assert(saved.urls.has(url))
+})

@@ -15,7 +15,7 @@ import {network,send} from './transport'
 import {coverage,type Maps} from './coverage'
 import {digest} from './vault'
 
-type Row={hasProblems?:boolean;id:string;name:string;kind:string;parentId?:string;description?:string;geometry?:{type:string;coordinates:number[]};path?:{id:string;name:string;kind:string}[];details?:Record<string,unknown>}
+type Row={extent?:{coordinates:unknown};hasProblems?:boolean;id:string;name:string;kind:string;parentId?:string;description?:string;geometry?:{type:string;coordinates:number[]};path?:{id:string;name:string;kind:string}[];details?:Record<string,unknown>}
 type Snapshot={items:Row[];revision:string;maps:unknown}
 let local:Access|undefined
 let user:Access['user']|undefined
@@ -324,7 +324,7 @@ export function offlineRead(path:string){
   const offset=Number(p.get('offset'))||0,limit=Number(p.get('limit'))||100
   const {items,...counts}=browseList(rows,snapshot.items,p)
   return {contract:'rockdb.explorer-page.v1',schemaVersion:1,items:items.slice(offset,offset+limit),offset,limit,total:items.length,
-    unlocated:items.filter(r=>!r.geometry).length,revision:snapshot.revision,...counts}
+    unlocated:items.filter(r=>!r.geometry&&!r.extent).length,revision:snapshot.revision,...counts}
 }
 
 export function autoEnabled(id:string){

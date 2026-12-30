@@ -29,7 +29,10 @@ export function coverage(items:Area[],maps:Maps,recent=false) {
     west=Math.min(west,lon);east=Math.max(east,lon);south=Math.min(south,lat);north=Math.max(north,lat)
   }
   for(const item of items){
-    if(!parents.has(item.id))include(item.extent?.coordinates??item.geometry?.coordinates)
+    if(!parents.has(item.id)){
+      include(item.extent?.coordinates)
+      include(item.geometry?.coordinates)
+    }
     for(const media of item.media??[]){
       if(media.status!=='READY'||!/^[a-f0-9]{64}$/.test(media.sha256))continue
       if(media.kind==='TOPO'&&(!media.publication || media.publication.revisionId!==media.revisionId ||
