@@ -171,8 +171,7 @@ async function journey(width,locale){
     assert.equal(await page.locator('[data-exploration-controls]').count(),0)
     await page.keyboard.press('Escape')
 
-    // Places whose position nobody knows are dotted pins inside what holds them. Pins that would overlap stand as one
-    // counted pin, like every marker on the map, and a tap brings the map closer until they part.
+    // A real point may host an unknown-position chooser, never a cloud of made-up points.
     unlocated='sectors'
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
@@ -185,27 +184,20 @@ async function journey(width,locale){
     }
     await page.locator('.rx-unknown-group[data-count="3"]').waitFor()
     assert.equal(await pins.count(),1,'Three overlapping pins are one counted pin')
-    assert.match(await pinGroup.getAttribute('aria-label'),en?/^3 places · Position unknown$/:/^3 locais · Posição desconhecida$/)
+    assert.equal(await pinGroup.getAttribute('data-anchor'),'serra')
+    assert.match(await pinGroup.getAttribute('aria-label'),en?/^Place serra · 3 places · Position unknown$/:/^Place serra · 3 locais · Posição desconhecida$/)
     await shot('unknown-group')
-    for(let step=0;step<8&&await pinGroup.count();step++){await pinGroup.first().click();await page.waitForTimeout(900)}
-    assert.equal(await pinGroup.count(),0,'The group parts when the map is close enough')
-    assert.equal(await pins.count(),3)
-    // Each pin is the marker its place has everywhere else: a sector's disc, ringed by the climbing it holds.
-    for(const marker of await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.marker)))
-      assert.match(marker,/^rock-art:SECTOR:DEVELOPMENT_STARTED:(stage|full):b\d+s\d+t0u0$/)
-    assert.match(await pins.first().evaluate(node=>node.style.backgroundImage),/^url\("data:image\/png/)
-    await shot('unknown-parted')
-    // A cliff and a boulder nobody has located are drawn with the established cliff and boulder artwork.
+    await canvas.focus()
+    for(let i=0;i<3;i++){await page.keyboard.press('Equal');await page.waitForTimeout(700)}
+    assert.equal(await pinGroup.getAttribute('data-count'),'3')
+    assert.equal(await pins.count(),1)
     unlocated='rocks'
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
     await canvas.focus();for(let step=0;step<5;step++){await page.keyboard.press('Equal');await page.waitForTimeout(950)}
-    // The cliff shows one zoom before the boulder: wait until both are on the map, alone or as one counted pin.
-    await page.waitForFunction(()=>document.querySelector('.rx-unknown-group[data-count="2"]')||document.querySelectorAll('.rx-unknown-position').length===2)
-    for(let step=0;step<8&&await pinGroup.count();step++){await pinGroup.first().click();await page.waitForTimeout(900)}
-    await page.waitForFunction(()=>!document.querySelector('.rx-unknown-group')&&document.querySelectorAll('.rx-unknown-position').length===2)
-    assert.deepEqual((await pins.evaluateAll(nodes=>nodes.map(node=>node.dataset.kind+' '+node.dataset.marker))).sort(),
-      ['BOULDER rock-art:BOULDER:DEVELOPMENT_STARTED:full:none','CLIFF rock-art:CLIFF:DEVELOPMENT_ADVANCED:full:none'])
+    await page.locator('.rx-unknown-position[data-anchor="serra"]').first().waitFor()
+    assert.equal(await pins.evaluateAll(nodes=>nodes.reduce((n,node)=>n+Number(node.dataset.count||1),0)),2)
+    assert.equal(await page.locator('.rx-unknown-position:not([data-anchor="serra"])').count(),0)
     await shot('unknown-rocks')
     // Under an area whose own point is only approximate, the places without a position stand together at that point,
     // never scattered. They are drawn like every marker: counted and ringed by the climbing they hold, and two such
@@ -703,6 +695,7 @@ async function branchJourney(width,locale,role){
     chain.push(row)
     row.path=chain.map(({id,name,kind})=>({id,name,kind}))
   }
+  chain[0].details.openingBounds=[[-9.004,38.017],[-8.996,38.023]]
   page.on('pageerror',error=>issues.push(error.message))
   await page.route('**/*',async r=>{
     const url=new URL(r.request().url()),q=url.searchParams
@@ -712,7 +705,7 @@ async function branchJourney(width,locale,role){
       assert.ok(row)
       return r.fulfill({json:{...row,sourceId:id,subjectId:id,description:'',rootIds:[],provenance:{owner:'ROCKEXPLORER'},context:false,
         view:{record:{id,kind:row.kind,name:row.name},children:chain.filter(item=>item.parentId===id),ancestors:row.path.slice(0,-1),
-          located:!!row.geometry,access:[],credits:[],counts:{climbs:0,problems:0,routes:0,pitches:0}}}})
+          located:!!(row.geometry||row.details.openingBounds),access:[],credits:[],counts:{climbs:0,problems:0,routes:0,pitches:0}}}})
     }
     if(url.pathname==='/api/v1/explorer/items'||url.pathname==='/api/v1/explorer/map'){
       const items=chain.filter(p=>(!q.has('bounds')||p.geometry)&&(!q.has('kind')||p.kind===q.get('kind')))
@@ -748,6 +741,13 @@ async function branchJourney(width,locale,role){
     if(width<768)await page.touchscreen.tap(x,y)
     else await page.mouse.click(x,y)
     await page.waitForURL(url=>url.searchParams.get('selected')==='branch-REGION')
+    assert.deepEqual(issues,[])
+    const detail=page.locator('.rx-detail')
+    await detail.getByText(locale==='en'?/map frames this group/:/mapa enquadra o conjunto/).waitFor()
+    assert.equal(await detail.locator('a[href^="geo:"]').count(),0)
+    await detail.getByRole('button',{name:locale==='en'?'Show on map':'Ver no mapa',exact:true}).click()
+    await pin('SECTOR').or(pin('BOULDER')).first().waitFor({state:'attached'})
+    assert.equal(await pin('REGION').count(),0)
     assert.deepEqual(issues,[])
     console.log('Passed unlocated parent journey',width,locale,role.development)
   }catch(error){
