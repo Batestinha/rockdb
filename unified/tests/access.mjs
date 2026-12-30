@@ -150,17 +150,22 @@ const drawn=(id,name,parkingId,to)=>({...make({...base,id,kind:'APPROACH',name,s
 const mapped=[{...make(ridge,[area],[]),view:undefined,extent:{type:'Polygon',coordinates:[[at(-12,-9),at(12,-9),at(12,9),at(-12,9),at(-12,-9)]]}},
   {...make(parkings[0],[],[]),view:undefined,geometry:{type:'Point',coordinates:at(0,0)},details:{places:['ridge']}},
   drawn('east','East walk','p1',at(8,0)),drawn('west','West walk','p2',at(-8,0))]
-async function mapJourney(){
+async function mapJourney(width=1100,segments=false){
   const {PNG}=await import('pngjs')
-  const context=await browser.newContext({viewport:{width:1100,height:800},locale:'en',serviceWorkers:'block',colorScheme:'light'})
+  const context=await browser.newContext({viewport:{width,height:800},locale:'en',serviceWorkers:'block',colorScheme:'light'})
   await context.addInitScript(()=>Object.defineProperty(navigator,"onLine",{get:()=>true}))
   const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>issues.push(e.message))
   await page.route('**/*',serve)
   let away=false
   const detail={p1:{...records.p1,geometry:{type:'Point',coordinates:at(0,0)}},east:{...records.w2,id:'east',name:'East walk',geometry:mapped[2].geometry}}
+  const segment={id:'single',kind:'PATH_SEGMENT',name:'Standalone path'}
+  detail.single=make(segment,[area],[],{geometry:{type:'LineString',coordinates:[at(-1.5,0),at(0,0.8),at(1.5,0)]},
+    details:{accessNotices:[{placeId:segment.id,placeName:segment.name,placeKind:segment.kind,text:'Access · UNKNOWN'}]}})
+  detail[area.id]=make(area,[],[],{},{children:[segment]})
   await page.route('**/api/v1/explorer/detail?*',r=>r.fulfill({json:detail[new URL(r.request().url()).searchParams.get('id')]}))
   await page.route('**/api/v1/explorer/map?*',r=>r.fulfill({json:{items:mapped,offset:0,limit:5000,total:mapped.length,unlocated:0,revision:'1'}}))
-  await page.route('**/api/v2/explorer/maps',r=>r.fulfill({json:{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'}],geography:{initialCamera:{center:away?[-9.2,38.9]:[-9.49,38.77],zoom:14}}}}))
+  await page.route('**/api/v2/explorer/maps',r=>r.fulfill({json:{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'},
+    {id:'slope',role:'LIDAR_SLOPE',title:'Slope fixture',revision:'1',kind:'raster',minzoom:0,maxzoom:17,tileSize:256,attribution:'test'}],geography:{initialCamera:{center:away?[-9.2,38.9]:[-9.49,38.77],zoom:14}}}}))
   await page.route('**/api/v1/explorer/map-appearance',r=>r.fulfill({json:{schemaVersion:1,revision:1,containerColors:{REGION:'#004444',AREA:'#227755',SECTOR:'#447755'},updatedAt:'2026-03-01T10:00:00Z',updatedBy:null}}))
   await page.route('**/api/v1/explorer/tiles/**',r=>r.fulfill({status:204}))
   try{
@@ -170,6 +175,47 @@ async function mapJourney(){
       let min=width,max=0,count=0
       for(let y=60;y<height-90;y++)for(let x=60;x<width;x++){const i=4*(y*width+x);if(data[i]>95&&data[i]<150&&data[i+1]<90&&data[i+2]>200){count++;min=Math.min(min,x);max=Math.max(max,x)}}
       return {count,min,max,width}
+    }
+    // Check pixels of the selected stroke and both white-centred end rings.
+    // The feature is absent from map results and has no point or approach.
+    const selectedPixels=async()=>{
+      const {width:w,height:h,data}=PNG.sync.read(await page.locator('.rx-map canvas.maplibregl-canvas').screenshot())
+      const pink=(x,y)=>{const i=4*(y*w+x);return Math.abs(data[i]-194)<5&&Math.abs(data[i+1]-24)<5&&Math.abs(data[i+2]-99)<5}
+      let count=0,rings=0,minX=w,maxX=0,minY=h,maxY=0
+      for(let y=8;y<h-8;y++)for(let x=8;x<w-8;x++){
+        if(pink(x,y)){count++;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)}
+        else if(data[4*(y*w+x)+1]>245&&pink(x-6,y)&&pink(x+6,y)&&pink(x,y-6)&&pink(x,y+6))rings|=x<w/2?1:2
+      }
+      return {count,rings,dx:maxX-minX,dy:maxY-minY}
+    }
+    const checkLine=async()=>{
+      const end=Date.now()+10000
+      let seen
+      do{await page.waitForTimeout(300);seen=await selectedPixels()}while(seen.rings!==3&&Date.now()<end)
+      assert.ok(seen.count>600&&seen.rings===3&&seen.dx>200&&seen.dy>55,JSON.stringify(seen))
+    }
+    if(segments){
+      away=true
+      const button=name=>page.getByRole('button',{name,exact:true})
+      await page.goto(site+'?view=list&selected='+area.id)
+      await page.locator('.rx-detail').getByText('Path segments',{exact:false}).first().waitFor()
+      await page.locator('.rx-detail .rx-row').filter({hasText:segment.name}).click()
+      await page.getByText('Mapped path segment',{exact:true}).waitFor()
+      await page.locator('.rx-detail').getByText('Access · UNKNOWN',{exact:true}).waitFor()
+      await button('Show on map').click()
+      await checkLine()
+      await button('Map settings').click()
+      await button('More map sources').click()
+      await page.getByText('Slope fixture',{exact:false}).first().click()
+      await button('Apply').click()
+      await button('Map settings').click()
+      await checkLine()
+      await page.evaluate(()=>history.pushState({},'', '?view=map&selected=p1'))
+      await page.evaluate(()=>dispatchEvent(new PopStateEvent('popstate')))
+      await page.locator('.rx-detail').getByText('Parking Espinhaço',{exact:true}).first().waitFor()
+      await page.waitForTimeout(400)
+      assert.equal((await selectedPixels()).count,0)
+      console.log('Passed standalone path and endpoints',width)
     }
     for(const [id,elsewhere] of [['p1',false],['east',true]]){
       away=elsewhere
@@ -181,7 +227,7 @@ async function mapJourney(){
       if(id==='p1')assert.ok(seen.min>seen.width/2-25,'A walk from another parking is drawn '+JSON.stringify(seen))
     }
     console.log('Passed map access')
-  }catch(error){failures.push('map: '+error.message)}finally{await context.close()}
+  }catch(error){console.error(page.url(),(await page.locator('body').innerText()).slice(0,520));failures.push('map: '+error.stack)}finally{await context.close()}
 }
 async function rockSearch(width){
   const context=await browser.newContext({viewport:{width,height:920},locale:'en',serviceWorkers:'block'})
@@ -490,7 +536,9 @@ async function pitches(width){
     console.log('Passed explicit pitch ownership',width)
   }finally{await context.close()}
 }
-if(process.env.PITCHES){
+if(process.env.SEGMENTS){
+  for(const width of [412,1440])await mapJourney(width,true)
+}else if(process.env.PITCHES){
   for(const width of [412,1440])await pitches(width)
 }else if(process.env.ROCK_SEARCH){
   for(const width of [412,1440])await rockSearch(width)

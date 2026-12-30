@@ -473,6 +473,19 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
   const at={type:'Point',coordinates:[-9.15,38.7]}
   const roots=['REGION','CLIMBING_FACILITY'].map((kind,i)=>({kind,name:i?'Test gym':'Test region',id:'place-'+i,
     geometry:at,lifecycle:'DEVELOPMENT_STARTED',parentId:null,details:{matches:i?0:32,disciplineMix:{BOULDERING:i?1:24,SPORT:5,TRAD:3,UNKNOWN:1}},media:[]}))
+  if(selection==='administrative'){
+    roots.splice(0,roots.length,{...roots[0],id:'ridge',name:'Test ridge',geometry:null,extent:null,
+      details:{...roots[0].details,administrative:{version:1,status:'ASSIGNED',members:[{country:'country:ES',region:'region:nuts:ES24'}]}}})
+    access=climber
+  }
+  if(selection==='crowded'){
+    roots.splice(0,roots.length,...['PT1B','PT11','PT1A','PT19','PT15','PT1C','PT1D'].map((code,i)=>({
+      ...roots[0],id:'area-'+i,name:'Group '+i,geometry:null,extent:null,
+      details:{disciplineMix:{BOULDERING:i===2?2141:120,SPORT:0,TRAD:0,UNKNOWN:0},
+        administrative:{version:1,status:'ASSIGNED',members:[{country:'country:PT',region:'region:nuts:'+code}]}}
+    })))
+    access=climber
+  }
   const searches=[{...areas[0],location:at,footprint:null}]
   const unknown={...roots[0],id:'cascais',kind:'AREA',parentId:'place-0',name:'Cascais · Farol da Guia',geometry:null,details:{}}
   const nested={...unknown,id:'sector',kind:'SECTOR',parentId:'cascais',name:'Ribeira das Vinhas'}
@@ -527,6 +540,27 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
     return serve(r)
   })
   try{
+    if(selection==='administrative'||selection==='crowded'){
+      await page.goto(site)
+      const pin=id=>page.locator('.rx-geo-pin[data-geo-id="'+id+'"] button')
+      if(selection==='administrative'){
+        await pin('country:ES').click()
+        await pin('region:nuts:ES24').click()
+        await page.locator('.rx-geography[data-geo-id="region:nuts:ES24"][aria-expanded="true"]').waitFor()
+        await page.getByText('Test ridge',{exact:true}).waitFor()
+      }else{
+        await pin('country:PT').click()
+        await page.waitForTimeout(900)
+        const exposed=await page.locator('.rx-geo-pin button').evaluateAll(nodes=>nodes.filter(n=>{
+          const b=n.getBoundingClientRect()
+          return n.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
+        }).length)
+        assert.equal(exposed,7)
+      }
+      assert.deepEqual(issues,[])
+      console.log('Passed administrative navigation',selection,width)
+      return
+    }
     const query=selection==='area'?'?page=area&selected='+openId:selection==='lead'?'?page=lead&lead='+pointLead:
       selection?'?selected='+selection:''
     if(width===1280){
@@ -763,8 +797,11 @@ async function branchJourney(width,locale,role){
   }finally{await context.close()}
 }
 try{
-  for(const [width,locale,role] of [[1746,'en',viewer],[390,'pt-PT',climber]])await branchJourney(width,locale,role)
-  if(!process.env.BRANCH_ONLY){
+  if(process.env.ADMINISTRATIVE){
+    for(const width of [412,1440])await geographicJourney(width,'en',false,'administrative')
+    await geographicJourney(412,'en',false,'crowded')
+  }else for(const [width,locale,role] of [[1746,'en',viewer],[390,'pt-PT',climber]])await branchJourney(width,locale,role)
+  if(!process.env.BRANCH_ONLY&&!process.env.ADMINISTRATIVE){
     for(const selection of ['place-1','cascais','area','lead'])await geographicJourney(1749,'en',false,selection)
     await geographicJourney(412,'en',true)
     for(const [width,locale] of [[1280,'en'],[390,'pt-PT'],[320,'en']])await geographicJourney(width,locale)

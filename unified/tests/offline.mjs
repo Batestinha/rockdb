@@ -64,6 +64,9 @@ api['/api/v1/explorer/offline-manifest'].items.push(pitchRock,...pitchMembers)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
+api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
+  id:'saved-line',kind:'PATH_SEGMENT',name:'Saved path',geometry:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]}
+},[],{}))
 const savedFragment=snapshot({id:'gap-fixture',kind:'APPROACH',name:'Partial walk'},[],{})
 savedFragment.view.record={...savedFragment.view.record,id:savedFragment.id,kind:'APPROACH',segmentIds:['leg'],
   spatial:{horizontalUncertaintyMetres:19,evidenceIds:['rockingest:walk:v1','scope:PARTIAL','end:GAP','access:CLOSED']}}
@@ -264,6 +267,10 @@ try{
   assert(!saved.includes('Not a general restriction'))
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
+  await page.goto(origin+'/?view=list&selected=saved-line')
+  await page.getByText('Mapped path segment',{exact:true}).waitFor()
+  await page.locator('.rx-detail').getByRole('button',{name:'Show on map'}).waitFor()
+  console.log('Passed offline path segment',field)
   await page.goto(origin+'/?view=list&selected=pitch-wall')
   const pitchRows=page.locator('.rx-detail .rx-row').filter({hasText:'Pitch'})
   await pitchRows.filter({hasText:'Saved ascent'}).first().waitFor()
