@@ -418,6 +418,19 @@ async function pitches(width){
     {details:{nameKnown:false,climb:{rockId:rock.id,routeId}}})
   const members=[line('r1','Red',['pa','absent','pc']),line('r2','Green',['pb']),
     pitch('pc','r1','L3'),pitch('pb','r2','L1'),pitch('pa','r1','L1')]
+  const [red,green,last,first,one]=members
+  first.details.information={gradeReadings:[{kind:'TABLE',text:'IV+?',sourceId:'guide',sourceDate:'2006'}]}
+  first.provenance.sources=[{sourceId:'guide',guide:'Printed guide'}]
+  one.details.information={gradeReadings:[{kind:'SCHEMATIC',text:'V-/A0',sourceDate:'2001'},{kind:'PHOTO_CAPTION',text:'5c ?',sourceDate:'2004'}]}
+  const blank=pitch('blank','r1','L4')
+  const shared=pitch('other','r2','L5')
+  shared.parentId='another-wall'
+  shared.details.information={gradeReadings:[{kind:'TABLE',text:'III?'}]}
+  red.details.route.pitchIds.push(blank.id,shared.id)
+  red.view.children=[one,last,blank,shared].map(({id,kind,name})=>({id,kind,name,grade:id==='pc'?'6a':null}))
+  green.view.children=[{id:first.id,kind:first.kind,name:first.name,grade:null}]
+  last.details.information={gradeReadings:[{kind:'HIGHLIGHT',text:'5+',sourceDate:'1996'}]}
+  last.details.gradeValue='6a'
   const wall=make(rock,[area,ridge],[],{hasChildren:true},{children:members.map(({id,name,kind})=>({id,name,kind}))})
   const all=[...members,wall,records.ridge,records.area]
   await page.route('**/*',serve)
@@ -430,7 +443,7 @@ async function pitches(width){
     const q=new URL(r.request().url()).searchParams
     const group=q.get('related')==='wall'
     if(group)queries++
-    const items=(group?members:members.slice(3)).map(({view,...row})=>row)
+    const items=(q.get('related')==='r1'?[shared]:group?(q.get('kind')==='PITCH'?[one,last,first,blank]:members):members.slice(3)).map(({view,...row})=>row)
     return r.fulfill({json:{items,offset:0,limit:5000,total:items.length,unlocated:0,revision:'1'}})
   })
   try{
@@ -441,6 +454,15 @@ async function pitches(width){
     assert.equal(queries,1)
     await rows.filter({hasText:'Green'}).click()
     await page.waitForURL(u=>u.searchParams.get('selected')==='pb')
+    const owner=page.locator('.rx-detail .rx-pitch-owner')
+    await owner.filter({hasText:'Green'}).waitFor()
+    assert((await owner.boundingBox()).y<480)
+    await owner.click()
+    const seq=page.locator('.rx-detail section').filter({has:page.getByRole('heading',{name:'Pitch sequence'})}).last()
+    await seq.getByText('Source grades · unconfirmed',{exact:true}).first().waitFor()
+    assert.match(await seq.innerText(),/IV\+\? Table · Printed guide · 2006/)
+    assert.doesNotMatch(await seq.innerText(),/Grade unknown|V-\/A0/)
+    assert.equal(await seq.evaluate(n=>n.scrollWidth>n.clientWidth+1),false)
     await page.goto(site+'?view=list&selected=wall')
     const detail=page.locator('.rx-detail')
     await detail.getByRole('heading',{name:/Climbs\s*2/}).waitFor()
@@ -451,6 +473,20 @@ async function pitches(width){
     assert.equal(await group.evaluate(n=>n.scrollWidth>n.clientWidth+1),false)
     await group.locator('button.rx-row').last().click()
     await page.waitForURL(u=>u.searchParams.get('selected')==='pc')
+    await owner.filter({hasText:'Red'}).click()
+    await detail.getByText('Incomplete pitch sequence',{exact:true}).first().waitFor()
+    await seq.getByText('Source grades · unconfirmed',{exact:true}).first().waitFor()
+    const lines=seq.locator('ol > li')
+    assert.equal(await lines.count(),5)
+    assert.match(await lines.nth(4).innerText(),/III\? Table/)
+    assert.deepEqual(await lines.nth(0).locator('p').allInnerTexts(),['V-/A0 Schematic · 2001','5c ? Photo caption · 2004'])
+    assert.match(await lines.nth(1).innerText(),/Pitch unavailable/)
+    assert.match(await lines.nth(2).innerText(),/6a/)
+    assert.match(await lines.nth(2).innerText(),/Grades in sources/)
+    assert.match(await lines.nth(2).innerText(),/5\+ Highlight · 1996/)
+    assert.match(await lines.nth(3).innerText(),/Grade unknown/)
+    assert.equal(await seq.evaluate(n=>n.scrollWidth>n.clientWidth+1),false)
+    console.log('Passed pitch observations',width)
     console.log('Passed explicit pitch ownership',width)
   }finally{await context.close()}
 }

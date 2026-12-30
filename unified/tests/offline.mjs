@@ -56,6 +56,8 @@ const pitchMembers=[
   snapshot({id:'owner',name:'Saved ascent'},[accessSector,pitchWall],{route:{pitchIds:['p1','missing'],pitchSequenceComplete:false}}),
   ...['owner','not-saved'].map((routeId,i)=>snapshot({id:'p'+(i+1),name:'Unnamed climb · L1',kind:'PITCH'},
     [accessSector,pitchWall],{nameKnown:false,climb:{routeId,rockId:pitchWall.id}}))]
+pitchMembers[1].details.information={gradeReadings:[{kind:'TABLE',text:'IV+?',sourceDate:'2011'}]}
+pitchMembers[0].view.children=[{id:'p1',kind:'PITCH',name:'Unnamed climb · L1',grade:null}]
 const pitchRock=snapshot(pitchWall,[accessSector],{})
 pitchRock.view.children=pitchMembers.map(({id,name,kind})=>({id,name,kind}))
 api['/api/v1/explorer/offline-manifest'].items.push(pitchRock,...pitchMembers)
@@ -269,6 +271,17 @@ try{
   assert.equal(await pitchRows.filter({hasText:'Saved ascent'}).count(),1)
   assert.equal(await pitchRows.first().locator('.rx-entry > strong').innerText(),'L1')
   assert.equal((await pitchRows.last().innerText()).includes('not-saved'),false)
+  await page.goto(origin+'/?view=list&selected=p2')
+  await page.locator('.rx-detail h2').first().waitFor()
+  assert.equal(await page.locator('.rx-detail .rx-pitch-owner').count(),0)
+  await page.goto(origin+'/?view=list&selected=p1')
+  await page.locator('.rx-detail .rx-pitch-owner').filter({hasText:'Saved ascent'}).click()
+  const sequence=page.locator('.rx-detail ol').filter({hasText:'Source grades · unconfirmed'}).first()
+  await sequence.waitFor()
+  assert.match(await sequence.innerText(),/IV\+\? Table · 2011/)
+  assert.match(await sequence.innerText(),/Pitch unavailable/)
+  assert.doesNotMatch(await sequence.innerText(),/Grade unknown/)
+  console.log('Passed offline source-only pitch',field)
   console.log('Passed offline pitch scope',field)
   await page.goto(origin+'/?view=list&selected=park-fixture')
   await page.locator('.rx-detail').getByText('Related climbing',{exact:true}).waitFor()
