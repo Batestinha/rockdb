@@ -215,8 +215,10 @@ async function originalTopoCheck(page,open,label){
     failed=false
     record={...route,details:{...route.details,originals:[original]}}
     await open(selected)
-    await preview()
-    await page.locator('.rx-original').click()
+    const link=page.getByRole('button',{name:label('Guide reference','Referência do guia'),exact:true})
+    await link.waitFor()
+    assert.equal(await page.locator('.rx-original').count(),0)
+    await link.click()
     await page.waitForFunction(()=>document.querySelector('.rt-pages img')?.naturalWidth===10)
     await page.getByRole('button',{name:label('Two pages','Duas páginas')}).click()
     await page.locator('.rt-pages img').nth(1).waitFor()
@@ -416,6 +418,20 @@ async function galleryCheck(page,open,action){
       await gallery.getByText('Original',{exact:true}).click()
       await gallery.locator('img[src$="'+raw+'"]').waitFor()
       assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+      // A matched panel on a larger sheet must work offline without
+      // downloading that sheet or revealing its whole printed fallback.
+      previous.publication.routes=record.media[2].publication.routes
+      const unavailable='**/api/v1/explorer/media/'+published+'*'
+      let downloads=0
+      await page.route(unavailable,r=>{downloads++;return r.fulfill({status:404})})
+      await page.reload()
+      await gallery.locator('img[src$="'+high+'"]').waitFor()
+      await gallery.locator('.rx-guide-overlay').waitFor()
+      await gallery.getByText('Original',{exact:true}).click()
+      await gallery.locator('img[src$="'+raw+'"]').waitFor()
+      assert.equal(await gallery.count(),1)
+      assert.equal(downloads,0)
+      await page.unroute(unavailable)
       await page.unroute(path)
       await open('?view=list&selected='+route.id)
     }
