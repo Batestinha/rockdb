@@ -396,7 +396,14 @@ async function galleryCheck(page,open,action){
       const lines=[{climbId:route.id,label:'5',points:[{x:.1,y:.75},{x:.1,y:.6},{x:.1,y:.5},{x:.1,y:.2}],
         gaps:[1],placement:{x:.16,y:.8,point:0}},guideLayer.lines[1]]
       const trace={contract:'rockexplorer.trace.v2',version:'trace',origin:printed.id,original:raw,clean:high,size:[400,400],lines}
-      const holder={...record,id:'wall',kind:'BOULDER',media:[printed,background],details:{ownerTraces:[trace]},
+      // A differently encoded printing already has a legacy drawing.
+      const prior='7'.repeat(64)
+      const scan={...source,id:'prior',sha256:prior,imageView:{role:'ORIGINAL',originalSha256:prior,processing:'PENDING'}}
+      const oldProof={...preparation,originalSha256:prior}
+      const previous={...record.media[2],preparation:oldProof,publication:{...record.media[2].publication,
+        originalSha256:prior,routes:record.media[2].publication.routes.slice(1)}}
+      trace.equivalents=[{photo:prior,asset:scan.id,background:output,render:published,revision:'r'}]
+      const holder={...record,id:'wall',kind:'BOULDER',media:[printed,background,scan,{...record.media[1],preparation:oldProof},previous],details:{ownerTraces:[trace]},
         view:{children:[route,neighbour],ancestors:[],access:[],counts:{climbs:2},media:[printed,background],record:{}}}
       const path='**/api/v1/explorer/detail?id=wall'
       await page.route(path,r=>r.fulfill({json:holder}))
