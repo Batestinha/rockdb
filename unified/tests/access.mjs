@@ -2,7 +2,8 @@
 import {chromium} from 'playwright-core'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import {PNG} from 'pngjs'
+const formationOnly=process.env.FORMATION_ONLY==='1'
+const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 import {join} from 'node:path'
 
 const site='https://rockdb.invalid/'
@@ -61,6 +62,8 @@ for(const [id,kind] of [['face','CLIFF'],['block','BOULDER'],['sibling','BOULDER
   records[id+'-child']=scoped({id:id+'-child',name:'Example',kind:kind==='CLIFF'?'ROUTE':'PROBLEM'},[a,s,rock],[],
     {climb:{rockId:id,sectorId:s.id}})
 }
+// Identical prose on another rock is not an inherited condition.
+records.sibling.description='Recorded constraint'
 const sourceId='11111111-2222-4333-8444-555555555555'
 for(const [id,role] of [['old','HISTORICAL_APPROACH'],['rough','APPROXIMATE_LOCATION'],['now','VERIFIED_NAVIGATION'],
     ['blocked','VERIFIED_NAVIGATION'],['raw',''],['cleared',null]]){
@@ -94,7 +97,7 @@ async function serve(r){
   if(path==='/'||path.startsWith('/assets/')||path.startsWith('/map-assets/'))return r.fulfill({
     contentType:path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream',
     body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
-  if(path.startsWith('/api/v1/explorer/media/'))return r.fulfill({contentType:'image/png',body:PNG.sync.write(new PNG({width:8,height:8}))})
+  if(path.startsWith('/api/v1/explorer/media/'))return r.fulfill({contentType:'image/png',body:pixel})
   if(path==='/platform-api/v1/rockdb/capabilities')return r.fulfill({json:access})
   if(path==='/api/v1/explorer/detail'){const found=records[u.searchParams.get('id')];return r.fulfill(found?{json:found}:{status:404,json:{}})}
   if(['/api/v1/explorer/items','/api/v1/explorer/map'].includes(path))return r.fulfill({json:{items:[],offset:0,limit:36,total:0,unlocated:0,revision:'1'}})
@@ -108,6 +111,7 @@ const mapped=[{...make(ridge,[area],[]),view:undefined,extent:{type:'Polygon',co
   {...make(parkings[0],[],[]),view:undefined,geometry:{type:'Point',coordinates:at(0,0)},details:{places:['ridge']}},
   drawn('east','East walk','p1',at(8,0)),drawn('west','West walk','p2',at(-8,0))]
 async function mapJourney(){
+  const {PNG}=await import('pngjs')
   const context=await browser.newContext({viewport:{width:1100,height:800},locale:'en',serviceWorkers:'block',colorScheme:'light'})
   await context.addInitScript(()=>Object.defineProperty(navigator,"onLine",{get:()=>true}))
   const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>issues.push(e.message))
@@ -160,6 +164,20 @@ async function journey(width,locale){
       await detail.getByText('Local advice',{exact:false}).first().waitFor()
       const applies=id.startsWith('block')||id==='face-child'
       if(applies)await detail.getByText('Recorded constraint',{exact:false}).first().waitFor()
+      if(id.endsWith('-child')){
+        const text=await detail.innerText()
+        assert(text.includes('Permit notice')&&text.includes('Conservation notice')&&text.includes('Local advice'))
+        const tide=en?'Low tide only':'Apenas na maré baixa'
+        assert.equal(text.includes(tide),applies)
+        if(applies){
+          before(text,'Physical '+id.split('-')[0],tide,'Recorded constraint',en?'Log ascent':'Registar ascensão',there)
+          const line=detail.locator('strong').filter({hasText:tide})
+          assert(await line.evaluate(el=>{
+            const b=el.getBoundingClientRect(),p=el.closest('p').getBoundingClientRect()
+            return b.top>=0&&p.bottom<=innerHeight&&el.closest('.rx-detail').scrollTop===0
+          }),'Scoped warning missing from initial viewport')
+        }
+      }
       if(['s','block-child','face-child'].includes(id)){
         const photo=detail.locator('figure.rx-gallery').filter({hasText:'Documentary caption'})
         await photo.scrollIntoViewIfNeeded()
@@ -182,6 +200,8 @@ async function journey(width,locale){
         if(id.endsWith('-child'))before(shown,'Recorded constraint',en?'Log ascent':'Registar ascensão')
       }
     }
+    console.log('Passed initial scoped warning, sibling isolation and combined rules',width,locale)
+    if(formationOnly)return
     for(const id of ['a','s']){
       const text=await open(id)
       assert(text.includes(en?'Horizontal uncertainty · 240 m':'Incerteza horizontal · 240 m'))
@@ -237,7 +257,11 @@ async function journey(width,locale){
     console.log('Passed access journeys',width,locale)
   }catch(error){failures.push(`${width} ${locale}: ${error.message}`)}finally{await context.close()}
 }
-await Promise.all([journey(1440,'en'),journey(390,'pt-PT')])
-await Promise.all([journey(320,'en'),journey(768,'pt-PT'),mapJourney()])
+if(formationOnly){
+  for(const width of [412,1440])for(const locale of ['en','pt-PT'])await journey(width,locale)
+}else{
+  await Promise.all([journey(1440,'en'),journey(390,'pt-PT')])
+  await Promise.all([journey(320,'en'),journey(768,'pt-PT'),mapJourney()])
+}
 await browser.close()
 assert.deepEqual(failures,[]);assert.deepEqual(issues,[])
