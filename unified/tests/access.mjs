@@ -3,6 +3,7 @@ import {chromium} from 'playwright-core'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 const formationOnly=process.env.FORMATION_ONLY==='1'
+const historyOnly=process.env.HISTORY_ONLY==='1'
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 import {join} from 'node:path'
 
@@ -83,6 +84,18 @@ const documentary={id:'guide-photo:'+'a'.repeat(64),sha256:'a'.repeat(64),provid
   status:'READY',attribution:'Documentary caption · Fixture',documentaryPhoto:{sourceId:'fixture'},problemIds:[]}
 const plate={...documentary,id:'guide-plate:'+'b'.repeat(64),sha256:'b'.repeat(64),documentaryPhoto:undefined,
   attribution:'Marked plate',problemIds:['face-child']}
+const unavailable='c'.repeat(64)
+for(const id of ['shared','missing','unbound']){
+  const row=records[id]=structuredClone(records.past)
+  row.id=row.view.record.id=row.path.at(-1).id=id
+  row.details.routeHistory.status='HISTORICAL'
+  row.details.climb={sectorId:s.id,rockId:null}
+  row.view.access=ridgeAccess
+  if(id==='unbound')continue
+  const sha256=id==='missing'?unavailable:plate.sha256
+  row.media=row.view.media=[{...plate,sha256,id:'guide-plate:'+sha256,
+    attribution:'Archive panel · Mark F1',problemIds:[id,'past']}]
+}
 for(const id of ['s','block-child','face-child']){
   const row=records[id]
   row.view.media=id==='face-child'?[documentary,plate]:[documentary]
@@ -97,6 +110,7 @@ async function serve(r){
   if(path==='/'||path.startsWith('/assets/')||path.startsWith('/map-assets/'))return r.fulfill({
     contentType:path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream',
     body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
+  if(path==='/api/v1/explorer/media/'+unavailable)return r.fulfill({status:404,body:''})
   if(path.startsWith('/api/v1/explorer/media/'))return r.fulfill({contentType:'image/png',body:pixel})
   if(path==='/platform-api/v1/rockdb/capabilities')return r.fulfill({json:access})
   if(path==='/api/v1/explorer/detail'){const found=records[u.searchParams.get('id')];return r.fulfill(found?{json:found}:{status:404,json:{}})}
@@ -220,12 +234,28 @@ async function journey(width,locale){
     before(current,there,en?'Verified navigation':'Indicações verificadas','Test edition','Same source words')
     for(const id of ['blocked','cleared'])assert(!(await open(id)).includes('Same source words'))
     console.log('Passed location note roles and withholding',width,locale)
-    const past=await open('past')
-    assert(past.includes(en?'No linked topo':'Sem croqui associado'))
-    assert(!past.includes(en?'Exact rock pending':'Rocha por identificar'))
-    assert(!past.includes(en?'Log ascent':'Registar ascensão'))
-    assert.equal(await detail.locator('figure.rx-gallery').count(),0)
-    console.log('Passed documentary photos and unbound historical detail',width,locale)
+    for(const id of ['past','unbound','shared','missing']){
+      const past=await open(id)
+      assert(past.includes(en?'Historical route':'Via histórica'))
+      assert.equal(past.includes(en?'Destroyed':'Destruída'),id==='past')
+      for(const action of [there,en?'Exact rock pending':'Rocha por identificar',en?'Log ascent':'Registar ascensão',
+        en?'Show on map':'Ver no mapa',en?'Original topo':'Croqui original'])assert(!past.includes(action),action)
+      assert.equal(await detail.locator('a[href^="geo:"]').count(),0)
+      if(id==='shared'){
+        assert(!past.includes(en?'No linked topo':'Sem croqui associado'))
+        assert(past.includes(en?'Marked illustration':'Ilustração marcada'))
+        const image=detail.locator('figure.rx-gallery').filter({hasText:'Archive panel · Mark F1'}).locator('img')
+        await image.scrollIntoViewIfNeeded()
+        await image.evaluate(img=>img.decode())
+        assert.equal(await image.getAttribute('src'),'/api/v1/explorer/media/'+plate.sha256)
+      }else{
+        if(id==='missing')await detail.getByText(en?'Image unavailable':'Imagem indisponível',{exact:false}).first().waitFor()
+        else assert(past.includes(en?'No linked topo':'Sem croqui associado'))
+        assert.equal(await detail.locator('figure.rx-gallery').count(),0)
+      }
+    }
+    console.log('Passed documentary, shared, unavailable and unbound historical detail',width,locale)
+    if(historyOnly)return
     console.log('Passed formation conditions',width,locale)
     let text=await open('cliff')
     before(text,en?'Restrictions':'Restrições','Espinhaço: ',falcon,'A fine wall.',there,'Cross the stream.','Parking Espinhaço','Acesso Força na Verga',en?'Preferred':'Preferida',
@@ -257,7 +287,7 @@ async function journey(width,locale){
     console.log('Passed access journeys',width,locale)
   }catch(error){failures.push(`${width} ${locale}: ${error.message}`)}finally{await context.close()}
 }
-if(formationOnly){
+if(formationOnly||historyOnly){
   for(const width of [412,1440])for(const locale of ['en','pt-PT'])await journey(width,locale)
 }else{
   await Promise.all([journey(1440,'en'),journey(390,'pt-PT')])
