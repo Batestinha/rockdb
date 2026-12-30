@@ -220,6 +220,32 @@ async function originalTopoCheck(page,open,label){
     const crop='**/api/v1/explorer/media/'+figure.sha256
     await page.route(crop,r=>r.fulfill({body:bytes,contentType:'image/png'}))
     try{
+      const archived={...bare,id:'archived',kind:'SOURCE_MAP',attribution:'Archived source',
+        source:{role:'WEB',mapId:'web',purpose:'HISTORICAL',web:{gallery:2,entry:5,variant:'original'}}}
+      for(const role of [viewer,developer]){
+        const previous=access
+        access=role
+        record={...route,kind:'AREA',details:{},media:[archived,{...figure,source:{...full.source,mapId:"other",order:1}}]}
+        await open(selected)
+        const caption=label('Historical reference','Referência histórica')
+        const notice=label('Current access and safety are unverified','Acesso atual e segurança por verificar')
+        const compact=page.locator('.rx-gallery:visible').first()
+        await compact.getByText(caption,{exact:false}).first().waitFor()
+        assert.ok((await compact.innerText()).includes(notice))
+        assert.doesNotMatch(await compact.innerText(),/PDF|Page |Página /)
+        await maps.click()
+        const summary=page.locator('.rx-map-caption:visible')
+        await summary.waitFor()
+        assert.ok((await summary.innerText()).includes(caption))
+        assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth))
+        const frame=page.locator('.rx-lightbox:visible')
+        await frame.locator('img[src$="'+archived.sha256+'"]').waitFor()
+        const alt=await frame.locator('img').getAttribute('alt')
+        assert.ok(alt.includes(caption)&&alt.includes(' 2')&&alt.includes(' 5')&&!alt.includes('PDF'))
+        await page.getByRole('button',{name:label('Close','Fechar'),exact:true}).last().click()
+        access=previous
+        console.log('Passed web map',role.development,page.viewportSize().width)
+      }
       record={...route,kind:'AREA',details:{originals:[original]},media:[full,figure]}
       await open(selected)
       await maps.click()
@@ -725,7 +751,7 @@ const selected='?view=list&q=Silver&selected=route-one'
 let page
 try {
   const primary=[[1440,'en','light'],[320,'pt-PT','dark'],[390,'en','dark'],[768,'pt-PT','light']]
-  const matrix=process.env.PANEL?[1440,320,390,768].map(width=>[width,'en','light']):process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
+  const matrix=process.env.WEB_MAP?[[412,'pt-PT','light'],[1440,'en','dark']]:process.env.PANEL?[1440,320,390,768].map(width=>[width,'en','light']):process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
   for(const [width,locale,theme] of matrix){
     const illustrate=primary.some(([w,l,t])=>w===width && l===locale && t===theme)
     const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,colorScheme:theme,serviceWorkers:'block'})
@@ -745,6 +771,11 @@ try {
     }
     const label=(en,pt)=>locale==='en'?en:pt
     const action=name=>page.getByRole('button',{name,exact:true})
+    if(process.env.WEB_MAP){
+      await originalTopoCheck(page,open,label)
+      await context.close()
+      continue
+    }
     if(process.env.PANEL){
       await galleryCheck(page,open,action)
       access=viewer

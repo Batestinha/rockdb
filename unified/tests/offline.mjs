@@ -61,6 +61,10 @@ pitchMembers[0].view.children=[{id:'p1',kind:'PITCH',name:'Unnamed climb · L1',
 const pitchRock=snapshot(pitchWall,[accessSector],{})
 pitchRock.view.children=pitchMembers.map(({id,name,kind})=>({id,name,kind}))
 api['/api/v1/explorer/offline-manifest'].items.push(pitchRock,...pitchMembers)
+const savedMap=snapshot({id:'archived-map',kind:'AREA',name:'Archived map'},[],{})
+savedMap.media=[{id:'map',kind:'SOURCE_MAP',status:'READY',sha256,attribution:'Archive fixture',
+  source:{mapId:'web',role:'WEB',purpose:'HISTORICAL',web:{gallery:2,entry:5,variant:'original'}}}]
+api['/api/v1/explorer/offline-manifest'].items.push(savedMap)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
@@ -296,6 +300,14 @@ try{
   assert.match(parking,/No approach recorded from here/)
   assert.doesNotMatch(parking,/Where you can go|Other parking walk/)
   console.log('Passed offline parking association',field)
+  await page.goto(origin+'/?view=list&selected=archived-map')
+  await button('Original guide map').first().click()
+  const archive=page.locator('.rx-lightbox:visible img')
+  await archive.waitFor()
+  assert.match(await archive.getAttribute('alt'),/Historical reference · Gallery 2 · Entry 5 · Original/)
+  assert.equal(await archive.getAttribute('src'),'/api/v1/explorer/media/'+sha256)
+  await page.waitForFunction(()=>document.querySelector('.rx-lightbox img')?.naturalWidth===1)
+  console.log('Passed offline web map',field)
   await page.goto(origin+'/?view=list&selected=gap-fixture')
   await page.locator('.rx-detail').getByText('Gap before destination',{exact:false}).first().waitFor()
   assert.match(await page.locator('.rx-detail').innerText(),/Gap before destination.*Closed.*19 m/)
