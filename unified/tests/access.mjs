@@ -290,7 +290,7 @@ async function journey(width,locale){
     return detail.innerText()}
   const before=(text,...parts)=>{let at=-1;for(const p of parts){const next=text.indexOf(p,at+1);assert.ok(next>at,`"${p}" missing or out of order in:\n${text}`);at=next}}
   try{
-    const unknown=en?'Parking not known':'Estacionamento desconhecido',there=en?'Getting there':'Como chegar',to=en?'Approach to ':'Aproximação a '
+    const unknown=en?'Approaches without a linked car park':'Aproximações sem estacionamento associado',there=en?'Getting there':'Como chegar',to=en?'Approach to ':'Aproximação a '
     for(const id of ['block-child','face-child','block','sibling-child','s']){
       await open(id)
       await detail.getByText('Conservation notice',{exact:false}).first().waitFor()
@@ -334,6 +334,21 @@ async function journey(width,locale){
       }
     }
     console.log('Passed initial scoped warning, sibling isolation and combined rules',width,locale)
+    if(width===390||width===1440){
+      const late='**/api/v1/explorer/detail?id=lower'
+      let resume
+      const wait=new Promise(resolve=>{resume=resolve})
+      await page.route(late,async route=>{await wait;await route.fulfill({status:404,json:{}})},{times:1})
+      await page.goto(site+'?view=list&selected=testRoute')
+      const status=detail.locator('.rx-scope-status')
+      try{
+        await status.filter({hasText:en?'Checking access notices…':'A verificar avisos de acesso…'}).waitFor()
+      }finally{resume()}
+      await status.getByRole('button').click()
+      await status.waitFor({state:'hidden'})
+      await detail.getByText('Navigation suspended',{exact:false}).first().waitFor()
+      console.log('Passed delayed access and retry',width)
+    }
     for(const id of ['high','testRoute']){
       await open(id)
       const notice=detail.getByText('Navigation suspended',{exact:false}).first()

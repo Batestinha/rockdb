@@ -465,6 +465,16 @@ async function journey(width,locale){
     throw error
   }finally{await context.close()}
 }
+// Wait for MapLibre to finish a step before sending the next keystroke.
+// A fixed delay can interrupt the camera during a slow render.
+async function zoomSteps(page,key,n){
+  for(let i=0;i<n;i++){
+    const before=Number(await page.locator('.rx-map [data-map-markers]').getAttribute('data-zoom'))
+    await page.keyboard.press(key)
+    await page.waitForFunction(z=>Math.abs(Number(document.querySelector('.rx-map [data-map-markers]')?.dataset.zoom)-z)<0.0001,
+      before+(key==='Equal'?1:-1))
+  }
+}
 async function geographicJourney(width,locale,neighbours=false,selection=''){
   reset()
   access=viewer
@@ -473,9 +483,15 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
   const at={type:'Point',coordinates:[-9.15,38.7]}
   const roots=['REGION','CLIMBING_FACILITY'].map((kind,i)=>({kind,name:i?'Test gym':'Test region',id:'place-'+i,
     geometry:at,lifecycle:'DEVELOPMENT_STARTED',parentId:null,details:{matches:i?0:32,disciplineMix:{BOULDERING:i?1:24,SPORT:5,TRAD:3,UNKNOWN:1}},media:[]}))
-  if(selection==='administrative'){
+  const framed=selection==='framed'
+  if(selection==='administrative'||framed){
     roots.splice(0,roots.length,{...roots[0],id:'ridge',name:'Test ridge',geometry:null,extent:null,
       details:{...roots[0].details,administrative:{version:1,status:'ASSIGNED',members:[{country:'country:ES',region:'region:nuts:ES24'}]}}})
+    if(framed){
+      roots[0].details.openingBounds=[[-1.52,40.31],[-1.48,40.37]]
+      roots[0].path=[{kind:'REGION',name:'Test ridge',id:'ridge'}]
+      roots[0].hasProblems=true
+    }
     access=climber
   }
   if(selection==='crowded'){
@@ -522,6 +538,12 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
       const items=branch.filter(row=>row.kind===u.searchParams.get('kind'))
       return r.fulfill({json:{...empty,items,total:items.length}})
     }
+    if(framed&&path==='/api/v1/explorer/map'){
+      const child={...roots[0],id:'below',kind:'AREA',name:'Test child',parentId:'ridge',
+        geometry:{type:'Point',coordinates:[-1.5,40.34]},details:{}}
+      child.path=[...roots[0].path,{id:child.id,kind:child.kind,name:child.name}]
+      return r.fulfill({json:{...empty,items:[roots[0],child],total:2}})
+    }
     if(selection==='cascais' && path==='/api/v1/explorer/map')
       return r.fulfill({json:{...empty,items:[roots[0]],total:1}})
     if((path==='/api/v1/explorer/items'&&u.searchParams.get('mode')==='TREE')||path==='/api/v1/explorer/map')
@@ -540,14 +562,29 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
     return serve(r)
   })
   try{
-    if(selection==='administrative'||selection==='crowded'){
+    if(selection==='administrative'||framed||selection==='crowded'){
       await page.goto(site)
       const pin=id=>page.locator('.rx-geo-pin[data-geo-id="'+id+'"] button')
-      if(selection==='administrative'){
+      if(selection==='administrative'||framed){
         await pin('country:ES').click()
         await pin('region:nuts:ES24').click()
+        const visibleBranch=async()=>{
+          await page.waitForFunction(()=>{
+            const mark=document.querySelector('[data-map-markers] [data-place-id="ridge"]')
+            const b=mark?.getBoundingClientRect()
+            return b&&b.width>0&&b.left>0&&b.right<innerWidth&&b.top>105&&b.bottom<innerHeight-65
+          })
+        }
+        if(framed){
+          await visibleBranch()
+          await page.locator('.rx-toolbar').getByRole('radio',{name:'List',exact:true}).click()
+        }
         await page.locator('.rx-geography[data-geo-id="region:nuts:ES24"][aria-expanded="true"]').waitFor()
         await page.getByText('Test ridge',{exact:true}).waitFor()
+        if(framed){
+          await page.locator('.rx-geo-row').filter({hasText:'Aragón'}).locator('button').last().click()
+          await visibleBranch()
+        }
       }else{
         await pin('country:PT').click()
         await page.waitForTimeout(900)
@@ -584,7 +621,7 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
       const anchors=n=>page.locator('[data-anchor-count="'+n+'"]').waitFor({state:'attached'})
       const zoom=async(key,n)=>{
         await canvas.focus()
-        for(let i=0;i<n;i++){await page.keyboard.press(key);await page.waitForTimeout(550)}
+        await zoomSteps(page,key,n)
       }
       if(selection==='area'||selection==='lead')await page.locator('.rx-tool').waitFor()
       else await page.locator('.rx-detail h2').filter({hasText:selection==='cascais'?unknown.name:'Test gym'}).waitFor()
@@ -752,7 +789,7 @@ async function branchJourney(width,locale,role){
   const canvas=page.locator('canvas.maplibregl-canvas')
   const check=async(kind,key,n)=>{
     await canvas.focus()
-    for(let i=0;i<n;i++){await page.keyboard.press(key);await page.waitForTimeout(600)}
+    await zoomSteps(page,key,n)
     await pin(kind).waitFor({state:'attached'})
     for(const row of chain)assert.equal(await pin(row.kind).count(),Number(row.kind===kind))
     assert.equal(await page.locator('.rx-unknown-position').count(),0)
@@ -800,6 +837,7 @@ try{
   if(process.env.ADMINISTRATIVE){
     for(const width of [412,1440])await geographicJourney(width,'en',false,'administrative')
     await geographicJourney(412,'en',false,'crowded')
+    for(const width of [412,1440])await geographicJourney(width,'en',false,'framed')
   }else for(const [width,locale,role] of [[1746,'en',viewer],[390,'pt-PT',climber]])await branchJourney(width,locale,role)
   if(!process.env.BRANCH_ONLY&&!process.env.ADMINISTRATIVE){
     for(const selection of ['place-1','cascais','area','lead'])await geographicJourney(1749,'en',false,selection)
