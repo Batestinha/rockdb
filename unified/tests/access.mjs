@@ -75,10 +75,18 @@ const gated={id:'gated',kind:'SECTOR',name:'Linked sector'}
 const gatedParking={...parkings[0],id:'gatedParking',sectorIds:['gated']}
 const gatedWalk={...walks[1],id:'gatedWalk',sectorId:'gated',parkingId:gatedParking.id,description:'Old path text'}
 const gatedAccess=[gatedParking,gatedWalk]
-records.high.description='Old free prose'
+const inheritedText='Two old entrances. Follow the track to the bend. Check restrictions at the gate.'
+const localText='Park beyond the barrier. Seasonal restrictions apply.'
+const legacy=(place,text)=>({placeId:place.id,placeKind:place.kind,placeName:place.name,text,unverified:true})
+records.high.description='Old free prose\n\nAccess: '+inheritedText
+records.high.details.accessNotices=[legacy(high,inheritedText)]
 records.high.details.accessPlaces=[gated]
 records.high.view.access=gatedAccess
 records.gated=make(gated,[high],gatedAccess,{description:'Old free prose\n\nAccess: Old itinerary'})
+records.gated.description+='\n\nContinue past the gate.\n\nAccess: '+localText+'\n\nHistory: First edition note'
+records.gated.details.accessNotices=[legacy(gated,localText),legacy(high,inheritedText)]
+records.gatedWalkNotice=make({id:'gatedWalkNotice',kind:'SECTOR',name:'Old approach'},[high],
+  [{...gatedWalk,description:'Access: '+localText}])
 records.gatedParking=make(gatedParking,[],[gatedWalk],{description:'Old free prose',details:{accessPlaces:[gated]}})
 records.gatedWalk=make(gatedWalk,[high],[gatedParking],{geometry:line(1),description:'Old free prose',details:{accessPlaces:[gated]}},
   {walks:{gatedWalk:mappedWalk}})
@@ -86,7 +94,8 @@ const directive={kind:'SITE_PRACTICE',id:'rockingest:directions',text:'Local sta
 records.narrow=scoped({...gated,id:'narrow'},[high],[directive])
 records.locked=scoped({...gated,id:'locked'},[high],[directive,{id:'season',kind:'CLOSURE',text:'Seasonal notice',mandatory:true,recurrence:{start:'12-01',end:'02-15'}}])
 records.mixed=make({...parkings[0],id:'mixed',sectorIds:['gated','ridge']},[],
-  [{...gatedWalk,parkingId:'mixed'},{...walks[1],parkingId:'mixed',name:'Other sector walk'}],{details:{accessPlaces:[gated,ridge]}})
+  [{...gatedWalk,parkingId:'mixed'},{...walks[1],parkingId:'mixed',name:'Other sector walk'}],
+  {details:{accessPlaces:[gated,ridge],accessNotices:[legacy(gated,localText),...notice]}})
 records.testRoute.description='Access: Obsolete directions'
 for(const id of ['s','a']){
   records[id].geometry={type:'Point',coordinates:[10,20]}
@@ -407,10 +416,22 @@ async function journey(width,locale){
       assert.doesNotMatch(text,/Old free prose|Old itinerary|Old path text|Written directions|Indicações escritas|25 min|Preferred|Preferida|passo a passo|Turn-by-turn/)
       assert(text.includes(en?'Reference only':'Apenas para consulta'))
       if(id==='gated')assert.match(await detail.locator('.rx-parking').first().innerText(),/Reference only|Apenas para consulta/)
+      for(const token of [inheritedText,localText,'Continue past the gate.'])assert(!text.includes(token),text)
+      assert(!(await detail.locator('[data-ui=alert]').allTextContents()).some(t=>t.includes(inheritedText)||t.includes(localText)))
+      if(id==='gated'){
+        assert(text.includes('First edition note'))
+        await detail.locator('.rx-excerpt summary').click()
+        assert((await detail.innerText()).includes(inheritedText))
+        await detail.locator('.rx-excerpt summary').click()
+      }
       await detail.locator('.rx-reference summary').click()
+      if(id==='gated'||id==='high')assert((await detail.innerText()).includes(records[id].description),id)
       assert.match(await detail.innerText(),/Old free prose/)
     }
+    assert(!(await open('gatedWalkNotice')).includes(localText))
+    console.log('Passed held original, inherited excerpt and linked walk',width,locale)
     const mixed=await open('mixed')
+    assert(mixed.includes(falcon)&&!mixed.includes(localText),mixed)
     assert(mixed.includes('Other sector walk')&&!mixed.includes(gatedWalk.name),mixed)
     assert.match(await open('narrow'),/Local statement text/)
     const locked=await open('locked')

@@ -87,7 +87,11 @@ export default function Projects(ctx:Context){
     </>:id?section==='photos'&&!offline?<Fieldwork key={id} {...ctx}/>:<RecordLoader id={id} ctx={ctx}>{record=>
       <Group title={record.name}>
         <Row icon={<ObjectIcon kind={record.kind}/>} title={kindName(record.kind,t)} subtitle={record.stage&&kindName(record.stage,t)}/>
-        {record.description&&<p className="rd-pad">{record.description}</p>}
+        {/* Project overviews contain source fields without a verified ancestor chain. */}
+        {record.description&&<details className="rd-pad" key={id}>
+          <summary>{t('Source text · Reference only · Do not use for navigation','Texto da fonte · Apenas para consulta · Não usar para navegação')}</summary>
+          <p style={{whiteSpace:'pre-wrap'}}>{record.description}</p>
+        </details>}
         <div className="rd-actions rd-pad">
           <Button onClick={()=>navigate('explore',{view:'map'})}>{t('Show on map','Mostrar no mapa')}</Button>
           <KeepProject key={id} ctx={ctx} id={id} name={record.name}/>

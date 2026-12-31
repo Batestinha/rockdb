@@ -42,6 +42,8 @@ const snapshot=(row,ancestors,details)=>({...item,...row,media:[],details,parent
 // A partial download can contain inherited notices without the area's own detail.
 const areaNotice=rule=>({placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',guide:'Archived guide',text:rule.text,rule})
 const accessNotices=[
+  areaNotice({kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Saved navigation withheld'}),
+  {placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',text:'Old entrance via a restricted road.'},
   areaNotice({id:'permission',kind:'PERMISSION',mandatory:true,text:'Saved permission'}),
   areaNotice({id:'conservation',kind:'SITE_PRACTICE',mandatory:true,text:'Area practice',validUntil:'2030-10-10'}),
   areaNotice({id:'recommendation',kind:'SITE_PRACTICE',mandatory:false,text:'Area advice'}),
@@ -310,6 +312,11 @@ try{
   for(const token of ['Saved area','Saved permission','Area practice','Mandatory','Area advice','Advisory','Archived guide','2030-10-10'])
     assert(saved.includes(token),token)
   assert(!saved.includes('Not a general restriction'))
+  assert.match(saved,/Saved navigation withheld/)
+  assert.doesNotMatch(saved,/Old entrance via a restricted road/)
+  await page.locator('.rx-detail .rx-excerpt summary').click()
+  assert.match(await page.locator('.rx-detail').innerText(),/Old entrance via a restricted road/)
+  console.log('Passed offline held excerpt without parent',field)
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
   await page.goto(origin+'/?view=list&selected=saved-line')
