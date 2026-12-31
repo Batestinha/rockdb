@@ -88,6 +88,7 @@ api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
 const savedFragment=snapshot({id:'gap-fixture',kind:'APPROACH',name:'Partial walk'},[],{})
 savedFragment.view.record={...savedFragment.view.record,id:savedFragment.id,kind:'APPROACH',segmentIds:['leg'],
   spatial:{horizontalUncertaintyMetres:19,evidenceIds:['rockingest:walk:v1','scope:PARTIAL','start:GAP','end:GAP','access:CLOSED']}}
+savedFragment.description='Old walking instructions'
 savedFragment.details.journey={scope:'PARTIAL',start:'GAP',end:'GAP',status:'CLOSED',blocked:true,navigation:false,reviewed:true}
 savedFragment.details.accessNotices=[{placeId:savedFragment.id,placeName:savedFragment.name,placeKind:'APPROACH',text:'PARTIAL · GAP → GAP · CLOSED · Directions withheld'}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedFragment)
@@ -376,6 +377,9 @@ try{
   assert.match(await page.locator('.rx-detail').innerText(),/Gaps at both ends.*Closed.*19 m/)
   assert.doesNotMatch(await page.locator('.rx-detail').innerText(),/PARTIAL|GAP|CLOSED/)
   assert.match(await page.locator('.rx-detail').innerText(),/Gaps at both ends.*Closed.*Directions withheld/)
+  assert.doesNotMatch(await page.locator('.rx-detail').innerText(),/Old walking instructions|Written directions|Turn-by-turn/)
+  await page.locator('.rx-detail .rx-reference summary').click()
+  assert.match(await page.locator('.rx-detail').innerText(),/Old walking instructions/)
   console.log('Passed offline partial walk',field)
   await page.goto(origin+'/?view=list&selected=park-fixture')
   await page.locator('.rx-detail').getByText('Related climbing',{exact:true}).waitFor()

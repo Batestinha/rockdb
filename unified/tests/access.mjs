@@ -14,7 +14,7 @@ const line=n=>({type:'LineString',coordinates:[[-9.49,38.77],[-9.48,38.77+n/1000
 const spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}
 const metrics=(metres,seconds)=>({schemaVersion:1,distanceMetres:metres,toblerSeconds:seconds,steepnessStars:1,safetyStars:3,
   elevation:{status:'COMPLETE',ascentMetres:42.4,descentMetres:95.2}})
-const base={revision:1,description:'',characteristics:[],spatial,sectorIds:[],sectorId:null,parkingId:null}
+const base={visibility:"PUBLIC",revision:1,description:'',characteristics:[],spatial,sectorIds:[],sectorId:null,parkingId:null}
 const parkings=[{...base,id:'p1',kind:'PARKING',name:'Parking Espinhaço',sectorIds:['ridge','bay']},{...base,id:'p2',kind:'PARKING',name:'Parking Pirolita',sectorIds:['ridge']}]
 const walks=[{...base,id:'w1',kind:'APPROACH',name:'Approach',sectorId:'ridge',parkingId:'p1',description:'Follow the flat path.'},
   {...base,id:'w2',segmentIds:['path'],kind:'APPROACH',name:'Acesso Força na Verga',sectorId:'ridge',parkingId:'p1',approachMetrics:metrics(1061.477,1500),approachPreference:{preferred:true,basis:'TERRAIN'}},
@@ -30,14 +30,17 @@ const make=(record,ancestors,access,extra={},view={})=>({...record,parentId:ance
 const ridgeAccess=[walks[0],parkings[1],walks[3],parkings[0],walks[2],walks[1]]
 const mappedWalk={legs:[{instruction:'FOLLOW',metres:1061}]}
 const partial={legs:[{instruction:'UNVERIFIED',metres:420}]}
+const older={...area,id:'older'}
 const records={
+  older:make({...older,visibility:undefined},[],[],{description:'Access: Unverified area path.'}),
+  bay:make(bay,[area],[]),
   written:make({id:'written',kind:'SECTOR',name:'Written only'},[area],[],{description:'Access: Along the stream.'}),
   cliff:make({id:'cliff',kind:'CLIFF',name:'Força na Verga'},[area,ridge],ridgeAccess,{description:'A fine wall.\n\nAccess: Cross the stream.',details:{accessNotices:notice}}),
   ridge:make(ridge,[area],ridgeAccess,{description:'Main wall.\n\nAccess: Park by the last houses.\n\nAccess: '+falcon,details:{accessNotices:notice}}),
   // A place saved before the owner sent notices and sector names.
   saved:make({id:'ridge',kind:'SECTOR',name:'Espinhaço'},[area],ridgeAccess,{description:'Main wall.\n\nAccess: '+falcon}),
   area:make(area,[],[...parkings,...walks],{description:'Access: Unverified area path.',details:{accessPlaces:[ridge,bay]}}),
-  empty:make({id:'empty',kind:'SECTOR',name:'Quiet'},[area],[]),
+  empty:make({id:'empty',kind:'SECTOR',name:'Quiet'},[older],[]),
   p1:make(parkings[0],[],[walks[0],walks[1],walks[4]],{geometry:{type:'Point',coordinates:[-9.49,38.77]},details:{accessPlaces:[ridge,bay],accessNotices:notice}}),
   w2:make(walks[1],[area],[parkings[0]],{geometry:line(1),details:{approximate:true,distanceMetres:1061.477,sectorName:'Espinhaço',parkingName:'Parking Espinhaço',accessPlaces:[ridge],
     characteristics:[{key:'APPROACH_DISTANCE',value:{distanceMetres:1061.477,stars:2}},{key:'APPROACH_STEEPNESS',value:{stars:1}},{key:'APPROACH_SAFETY',value:{stars:3}}]}},
@@ -68,6 +71,22 @@ records.testRoute=scoped({id:'testRoute',name:'Direct visit',kind:'ROUTE'},[high
 // A saved record with only the native projection must still enforce the withholding.
 records.high.view.record.information=records.high.details.information
 delete records.high.details.information
+const gated={id:'gated',kind:'SECTOR',name:'Linked sector'}
+const gatedParking={...parkings[0],id:'gatedParking',sectorIds:['gated']}
+const gatedWalk={...walks[1],id:'gatedWalk',sectorId:'gated',parkingId:gatedParking.id,description:'Old path text'}
+const gatedAccess=[gatedParking,gatedWalk]
+records.high.description='Old free prose'
+records.high.details.accessPlaces=[gated]
+records.high.view.access=gatedAccess
+records.gated=make(gated,[high],gatedAccess,{description:'Old free prose\n\nAccess: Old itinerary'})
+records.gatedParking=make(gatedParking,[],[gatedWalk],{description:'Old free prose',details:{accessPlaces:[gated]}})
+records.gatedWalk=make(gatedWalk,[high],[gatedParking],{geometry:line(1),description:'Old free prose',details:{accessPlaces:[gated]}},
+  {walks:{gatedWalk:mappedWalk}})
+const directive={kind:'SITE_PRACTICE',id:'rockingest:directions',text:'Local statement text'}
+records.narrow=scoped({...gated,id:'narrow'},[high],[directive])
+records.locked=scoped({...gated,id:'locked'},[high],[directive,{id:'season',kind:'CLOSURE',text:'Seasonal notice',mandatory:true,recurrence:{start:'12-01',end:'02-15'}}])
+records.mixed=make({...parkings[0],id:'mixed',sectorIds:['gated','ridge']},[],
+  [{...gatedWalk,parkingId:'mixed'},{...walks[1],parkingId:'mixed',name:'Other sector walk'}],{details:{accessPlaces:[gated,ridge]}})
 records.testRoute.description='Access: Obsolete directions'
 for(const id of ['s','a']){
   records[id].geometry={type:'Point',coordinates:[10,20]}
@@ -296,7 +315,7 @@ async function journey(width,locale){
   const open=async id=>{await page.goto(site+'?view=list&selected='+id);await detail.locator('h2').waitFor();
     if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,`access-${id}-${width}-${locale}.png`),fullPage:false})
     assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.rx-detail,.rx-pane')].some(n=>n.scrollWidth>n.clientWidth+1)),false,'overflow on '+id)
-    await detail.locator('.rx-there [role=status]').waitFor({state:'hidden'})
+    await detail.locator('.rx-scope-status,.rx-there [role=status]').filter({hasText:/Checking|A verificar/}).first().waitFor({state:'hidden'})
     return detail.innerText()}
   const before=(text,...parts)=>{let at=-1;for(const p of parts){const next=text.indexOf(p,at+1);assert.ok(next>at,`"${p}" missing or out of order in:\n${text}`);at=next}}
   try{
@@ -382,6 +401,22 @@ async function journey(width,locale){
       await line.scrollIntoViewIfNeeded()
       assert(await line.evaluate(p=>p.clientWidth>0&&p.scrollWidth<=p.clientWidth+1&&p.scrollHeight<=p.clientHeight+1))
     }
+    for(const id of ['high','gated','gatedParking','gatedWalk']){
+      const text=await open(id)
+      assert.match(text,/Navigation suspended/)
+      assert.doesNotMatch(text,/Old free prose|Old itinerary|Old path text|Written directions|Indicações escritas|25 min|Preferred|Preferida|passo a passo|Turn-by-turn/)
+      assert(text.includes(en?'Reference only':'Apenas para consulta'))
+      if(id==='gated')assert.match(await detail.locator('.rx-parking').first().innerText(),/Reference only|Apenas para consulta/)
+      await detail.locator('.rx-reference summary').click()
+      assert.match(await detail.innerText(),/Old free prose/)
+    }
+    const mixed=await open('mixed')
+    assert(mixed.includes('Other sector walk')&&!mixed.includes(gatedWalk.name),mixed)
+    assert.match(await open('narrow'),/Local statement text/)
+    const locked=await open('locked')
+    assert.match(locked,/12-01.*02-15/)
+    assert.doesNotMatch(locked,/Local statement text/)
+    console.log('Passed inherited navigation and reference disclosure',width,locale)
     console.log('Passed mandatory and advisory practice, scoped withholding and partial details',width,locale)
     const associated=en?'Related climbing':'Locais de escalada relacionados'
     const gap=en?'Gap before destination':'Falta o troço final'
@@ -476,7 +511,8 @@ async function journey(width,locale){
     text=await open('area');before(text,there,'Baía','Parking Espinhaço',to+'Baía','Espinhaço','Parking Espinhaço','Acesso Força na Verga','Parking Pirolita')
     assert.equal(/^Approach$/m.test(text),false)
     // An older area snapshot without public visibility cannot supply directions.
-    text=await open('empty');before(text,there,en?'No verified directions to display':'Sem indicações verificadas para apresentar')
+    text=await open('empty');before(text,en?'Reference only':'Apenas para consulta',en?'No verified directions to display':'Sem indicações verificadas para apresentar')
+    assert.match(text,/Some access notices could not be checked|Não foi possível verificar todos os avisos/)
     assert.doesNotMatch(text,/Unverified area path|No parking or approach|Ainda sem estacionamento/)
     text=await open('p1');before(text,falcon,en?'Related climbing':'Locais de escalada relacionados','Espinhaço','Acesso Força na Verga','Baía',to+'Baía')
     text=await open('w2');before(text,'Parking Espinhaço','Espinhaço',en?'about 25 min':'cerca de 25 min',en?'1.1 km':'1,1 km','42 m',en?'Steep':'Íngreme',en?'Low':'Baixa')
