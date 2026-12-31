@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {dateRules,checkAccessDates} from './access-dates.mjs'
+import {traceFixture,checkTrace} from './walk-trace.mjs'
 
 // Issue a short-lived test identity in memory. All traffic stays on this test server.
 const {publicKey,privateKey}=generateKeyPairSync('ed25519')
@@ -42,6 +43,7 @@ const accessSector={id:'sector-fixture',name:'Sector fixture',kind:'SECTOR'}
 const accessRock={id:'cliff-fixture',name:'Cliff fixture',kind:'CLIFF'}
 const snapshot=(row,ancestors,details)=>({...item,...row,media:[],details,parentId:ancestors.at(-1)?.id??null,
   view:{record:{visibility:'PUBLIC'},ancestors,access:[],counts:{climbs:0},credits:[],children:[]}})
+api['/api/v1/explorer/offline-manifest'].items.push(...traceFixture(snapshot))
 const district={id:'district',name:'District',kind:'AREA'}
 const originalText='Other facts\n\nAccess: Earlier instructions\n\nContinuation\n\nAccess: Other arrival uncertain'
 const passageRule={kind:'SITE_PRACTICE',text:'Limited passage notice',sourceId:'fixture',
@@ -505,6 +507,14 @@ try{
   }
   await page.setViewportSize(priorViewport)
   console.log('Passed offline enlarged original, pair, map and documentary',field)
+  for(const width of [412,1440]){
+    await page.setViewportSize({width,height:900})
+    await page.goto(origin+'/?view=map&selected=trace-map')
+    assert.equal(await page.evaluate(()=>navigator.onLine),false,'The walking trace must come from the saved guide')
+    await checkTrace(page)
+  }
+  await page.setViewportSize(priorViewport)
+  console.log('Passed saved reference line and outer gaps',field)
   await page.goto(origin+'/?view=list&selected=gap-fixture')
   await page.locator('.rx-detail').getByText('Gaps at both ends',{exact:false}).first().waitFor()
   assert.match(await page.locator('.rx-detail').innerText(),/Gaps at both ends.*Closed.*19 m/)
