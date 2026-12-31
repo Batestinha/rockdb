@@ -80,6 +80,19 @@ api['/api/v1/explorer/offline-manifest'].items.push(savedFragment)
 const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
+// Neither exposure is referenced by another saved record. Both must survive
+// a disconnected reload, without downloading the historical provider render.
+const pair=['clean','ink'].map(tag=>{
+  const body=Buffer.concat([image,Buffer.from(tag)])
+  return {body,sha256:createHash('sha256').update(body).digest('hex')}
+})
+const lines=[{climbId:'saved-panel',label:'7',points:[{x:.2,y:.8},{x:.5,y:.3}]}]
+const savedPanel=snapshot({id:'saved-panel',name:'Saved exposure'},[accessSector,accessRock],{
+  guideLayers:[{direct:true,revisionId:'native',imageSha256:'8'.repeat(64),photoSha256:'9'.repeat(64),
+    selection:{basis:'7'.repeat(64),sheetId:'old',holderId:accessRock.id,members:[{id:'saved-panel',pinned:1,head:1}]},
+    lines,frames:[{clean:pair[0].sha256,original:pair[1].sha256,size:[1,1],lines}]}]})
+savedPanel.media=pair.map(({sha256})=>({id:'guide-frame:'+sha256,kind:'PHOTO',status:'READY',provider:'CATALOG',sha256}))
+api['/api/v1/explorer/offline-manifest'].items.push(savedPanel)
 const cleaned='c'.repeat(64),original='d'.repeat(64)
 const background={id:'bg',kind:'PHOTO',provider:'CATALOG',status:'READY',sha256:cleaned,
   preparation:{owner:'ROCKINGEST',schemaVersion:1,recipe:'topo-cleanup-v1',verificationId:'checked',outputSha256:cleaned,originalSha256:original,outcome:'CLEANED'}}
@@ -125,6 +138,7 @@ const server=createServer(async(req,res)=>{
     return reply({items:[child,{...child,id:'partner',name:'Left',description:'Exit left at the lip.'}],total:2})
   if(path==='/api/v1/explorer/items'&&req.url.includes('q=Stone'))return reply({items:[boulder]})
   if(path==='/api/v1/explorer/media/'+sheetHash)return reply(sheet,'image/png')
+  for(const entry of pair)if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
   if(api[path])return reply(api[path])
   if(path.endsWith('/devices/enroll')){
     let body=''
@@ -310,6 +324,14 @@ try{
   assert.equal(await archive.getAttribute('src'),'/api/v1/explorer/media/'+sha256)
   await page.waitForFunction(()=>document.querySelector('.rx-lightbox img')?.naturalWidth===1)
   console.log('Passed offline web map',field)
+  await page.goto(origin+'/?view=list&selected=saved-panel')
+  const gallery=page.locator('.rx-gallery:visible').first()
+  for(const [index,entry] of pair.entries()){
+    if(index)await gallery.getByText('Original',{exact:true}).click()
+    await page.waitForFunction(hash=>document.querySelector('.rx-gallery img[src$="'+hash+'"]')?.naturalWidth===1,entry.sha256)
+    assert.equal(await gallery.locator('.rx-guide-overlay').count(),1-index)
+  }
+  console.log('Passed offline direct pair',field)
   await page.goto(origin+'/?view=list&selected=gap-fixture')
   await page.locator('.rx-detail').getByText('Gaps at both ends',{exact:false}).first().waitFor()
   assert.match(await page.locator('.rx-detail').innerText(),/Gaps at both ends.*Closed.*19 m/)

@@ -536,6 +536,25 @@ async function galleryCheck(page,open,action){
     await page.reload()
     await gallery.locator('img[src$="'+published+'"]').waitFor()
     assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+    // A provider can retain the legacy drawing for provenance without
+    // publishing it as a camera upload. Both versions use one visible frame.
+    record.media=[...assets,source]
+    record.details.originalPhotoTopos=[]
+    Object.assign(record.details.guideLayers[0],{revisionId:'native',selection:{
+      basis:'7'.repeat(64),sheetId:link.documentId,holderId:route.parentId,
+      members:[{id:route.id,pinned:1,head:1}]}})
+    await page.reload()
+    for(const [control,sha] of [[null,high],['Original',ink],['Digital topo',high]]){
+      if(control)await gallery.getByText(control,{exact:true}).first().click()
+      const photo=gallery.locator('.rx-frame img[src$="'+sha+'"]').first()
+      await photo.waitFor()
+      await photo.scrollIntoViewIfNeeded()
+      assert(await photo.evaluate(img=>{
+        const f=img.closest('.rx-frame'),r=f.getBoundingClientRect()
+        return r.width>0&&r.width<=innerWidth&&f.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+      }))
+      assert.equal(await gallery.locator('.rx-guide-overlay').count(),sha===ink?0:1)
+    }
   }finally{
     access=developer
     await page.unroute(list)
@@ -751,7 +770,7 @@ const selected='?view=list&q=Silver&selected=route-one'
 let page
 try {
   const primary=[[1440,'en','light'],[320,'pt-PT','dark'],[390,'en','dark'],[768,'pt-PT','light']]
-  const matrix=process.env.WEB_MAP?[[412,'pt-PT','light'],[1440,'en','dark']]:process.env.PANEL?[1440,320,390,768].map(width=>[width,'en','light']):process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
+  const matrix=process.env.WEB_MAP?[[412,'pt-PT','light'],[1440,'en','dark']]:process.env.PANEL?[1440,412,320,390,768].map(width=>[width,'en','light']):process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
   for(const [width,locale,theme] of matrix){
     const illustrate=primary.some(([w,l,t])=>w===width && l===locale && t===theme)
     const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,colorScheme:theme,serviceWorkers:'block'})
