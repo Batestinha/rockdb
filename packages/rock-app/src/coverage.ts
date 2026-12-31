@@ -37,10 +37,13 @@ export function coverage(items:Area[],maps:Maps,recent=false) {
       if(media.status!=='READY'||!/^[a-f0-9]{64}$/.test(media.sha256))continue
       if(media.kind==='TOPO'&&(!media.publication || media.publication.revisionId!==media.revisionId ||
           media.publication.imageSha256!==media.sha256))continue
-      if(['TOPO','PHOTO','IMAGE'].includes(media.kind))urls.add('/api/v1/explorer/media/'+media.sha256)
+      if(['TOPO','PHOTO','IMAGE','SOURCE_MAP','GUIDE_DRAWING'].includes(media.kind))urls.add('/api/v1/explorer/media/'+media.sha256)
     }
   }
-  if(west>east)throw Error('No map location for this area')
+  if(urls.size>800)throw Error('Choose a smaller area')
+  // An unlocated selection can still have guide pages, climbs and notices.
+  // Never borrow a camera or a tile footprint from its ancestors.
+  if(west>east)return {urls,maps:{sources:[],geography:undefined}}
   const maxzoom=Math.min(17,source.maxzoom)
   // Automatic storage follows a visit. Keep tiles close to the opening
   // camera, even for an object with a large outline or shared approach.

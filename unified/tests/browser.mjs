@@ -215,7 +215,7 @@ async function originalTopoCheck(page,open,label){
     failed=false
     const maps=page.getByRole('button',{name:label('Original guide map','Mapa original do guia'),exact:true})
     const related=page.getByRole('button',{name:/Related guide pages|Páginas relacionadas do guia/})
-    const full={...bare,id:'sheet',kind:'SOURCE_MAP',source:{mapId:'own',page:9,printedPage:17,role:'PAGE'}}
+    const full={...bare,id:'sheet',kind:'SOURCE_MAP',attribution:'Archive edition 2020 — Northern coast and remote islands',source:{purpose:'HISTORICAL',mapId:'own',page:9,printedPage:17,role:'PAGE'}}
     const figure={...full,id:'crop',sha256:'e'.repeat(64),source:{...full.source,role:'FIGURE'}}
     const crop='**/api/v1/explorer/media/'+figure.sha256
     await page.route(crop,r=>r.fulfill({body:bytes,contentType:'image/png'}))
@@ -236,6 +236,7 @@ async function originalTopoCheck(page,open,label){
         await maps.click()
         const summary=page.locator('.rx-map-caption:visible')
         await summary.waitFor()
+        assert.ok((await summary.innerText()).includes(archived.attribution))
         assert.ok((await summary.innerText()).includes(caption))
         assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth))
         const frame=page.locator('.rx-lightbox:visible')
@@ -253,7 +254,22 @@ async function originalTopoCheck(page,open,label){
       await box.locator('img[src$="'+figure.sha256+'"]').waitFor()
       const choose=page.locator('.rx-ink-select select:visible')
       assert.match(await choose.innerText(),/PDF 9.*17/)
+      const chosen=page.locator('.rx-map-caption:visible')
+      const historical=label('Historical reference','Referência histórica')
+      for(const option of await choose.locator('option').allTextContents()){
+        assert.ok(option.includes(historical)&&option.includes(full.attribution))
+      }
+      const checkSelection=async()=>{
+        assert.equal(await chosen.innerText(),await choose.locator('option:checked').innerText())
+        assert.ok(await chosen.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth))
+        assert.ok(await choose.evaluate(el=>{
+          const b=el.getBoundingClientRect()
+          return document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)===el
+        }))
+      }
+      await checkSelection()
       await choose.selectOption('1')
+      await checkSelection()
       await box.locator('img[src$="'+full.sha256+'"]').waitFor()
       await page.waitForFunction(()=>document.querySelector('.rx-lightbox img')?.naturalWidth===10)
       await page.getByRole('button',{name:label('Close','Fechar'),exact:true}).last().click()
@@ -770,7 +786,7 @@ const selected='?view=list&q=Silver&selected=route-one'
 let page
 try {
   const primary=[[1440,'en','light'],[320,'pt-PT','dark'],[390,'en','dark'],[768,'pt-PT','light']]
-  const matrix=process.env.WEB_MAP?[[412,'pt-PT','light'],[1440,'en','dark']]:process.env.PANEL?[1440,412,320,390,768].map(width=>[width,'en','light']):process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
+  const matrix=process.env.WEB_MAP?[[320,'en','light'],[390,'pt-PT','dark'],[412,'pt-PT','light'],[1440,'en','dark']]:process.env.PANEL?[1440,412,320,390,768].map(width=>[width,'en','light']):process.env.MATRIX?[1440,320,390,768].flatMap(width=>['en','pt-PT'].flatMap(locale=>['light','dark'].map(theme=>[width,locale,theme]))):primary
   for(const [width,locale,theme] of matrix){
     const illustrate=primary.some(([w,l,t])=>w===width && l===locale && t===theme)
     const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,colorScheme:theme,serviceWorkers:'block'})
@@ -792,6 +808,21 @@ try {
     const action=name=>page.getByRole('button',{name,exact:true})
     if(process.env.WEB_MAP){
       await originalTopoCheck(page,open,label)
+      // A failure in a supplementary layer must leave Retry reachable.
+      const trails=url=>url.pathname==='/api/v1/explorer/trails'
+      await page.route(trails,r=>r.fulfill({status:503,body:''}))
+      await open('')
+      const warning=page.locator('.rx-map .rockexplorer-map-message').filter({has:page.locator('button')}).first()
+      const retry=warning.locator('button').first()
+      await retry.waitFor({timeout:10000})
+      assert(await retry.evaluate(b=>{
+        const r=b.getBoundingClientRect()
+        return [.25,.5,.75].every(x=>b.contains(document.elementFromPoint(r.left+x*r.width,r.top+r.height/2)))
+      }),'Map controls cover Retry')
+      await page.unroute(trails)
+      await retry.click()
+      await warning.waitFor({state:'hidden'})
+      console.log('Passed trail retry',width)
       await context.close()
       continue
     }

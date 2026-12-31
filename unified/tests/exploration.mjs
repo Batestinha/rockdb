@@ -817,7 +817,17 @@ async function branchJourney(width,locale,role){
     assert.equal(await page.locator('.rx-unknown-position').count(),0)
     assert.equal(await pin(kind).getAttribute('data-place-id'),'branch-'+kind)
     assert.equal(await pin(kind).getAttribute('data-display-anchor'),kind==='REGION'?'branch-AREA':null)
-    if(kind==='REGION')assert.equal(await pin(kind).locator(':scope > circle[stroke-dasharray]').count(),1)
+    if(kind==='REGION'){
+      const rings=await pin(kind).locator(':scope > g[stroke-dasharray] > circle').evaluateAll(nodes=>nodes.map(node=>{
+        const style=getComputedStyle(node)
+        return {dash:style.strokeDasharray,width:parseFloat(style.strokeWidth),color:style.stroke}
+      }))
+      assert.equal(rings.length,2)
+      assert.notEqual(rings[0].dash,'none')
+      assert.equal(rings[0].dash,rings[1].dash)
+      assert.notEqual(rings[0].color,rings[1].color)
+      assert.ok(rings[0].width>rings[1].width&&rings[1].width>0)
+    }
   }
   try{
     await page.goto(site)

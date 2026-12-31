@@ -61,8 +61,11 @@ pitchMembers[0].view.children=[{id:'p1',kind:'PITCH',name:'Unnamed climb · L1',
 const pitchRock=snapshot(pitchWall,[accessSector],{})
 pitchRock.view.children=pitchMembers.map(({id,name,kind})=>({id,name,kind}))
 api['/api/v1/explorer/offline-manifest'].items.push(pitchRock,...pitchMembers)
+// A shared photo digest would mask a missing original map in the saved pack.
+const mapImage=Buffer.concat([image,Buffer.from('distinct archived drawing')])
+const mapDigest=createHash('sha256').update(mapImage).digest('hex')
 const savedMap=snapshot({id:'archived-map',kind:'AREA',name:'Archived map'},[],{})
-savedMap.media=[{id:'map',kind:'SOURCE_MAP',status:'READY',sha256,attribution:'Archive fixture',
+savedMap.media=[{id:'map',kind:'SOURCE_MAP',status:'READY',sha256:mapDigest,attribution:'Archive fixture',
   source:{mapId:'web',role:'WEB',purpose:'HISTORICAL',web:{gallery:2,entry:5,variant:'original'}}}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedMap)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
@@ -106,6 +109,7 @@ const boulder={...item,id:'stone',kind:'BOULDER',name:'Stone',media:[topo(sha256
 const child={...item,id:'child',parentId:'stone',name:'Linked climb',media:[topo(sheetHash,cleaned),background]}
 const second={...item,id:'route-two',name:'Granite Corner'}
 const edition={id:'edition',state:'QUEUED',createdAt:'2026-03-04',progress:0,error:null,manifest:null}
+const unlocated={...item,id:'no-position',name:'Unlocated Boulder',kind:'BOULDER',hasProblems:true,geometry:null,extent:null,media:[]}
 let created=false,guideRequests=0,manifests=0
 let tile, saves=0
 const server=createServer(async(req,res)=>{
@@ -131,12 +135,21 @@ const server=createServer(async(req,res)=>{
     if(updates.at(-1).expectedRevision!==3){res.statusCode=409;return reply({error:'stale_revision',message:'The record is at revision 3'})}
     return reply({record:{...item,revision:4}})
   }
+  if(path==='/api/v1/explorer/detail'&&req.url.includes('id=large-area'))return reply({...item,id:'large-area'})
+  if(path==='/api/v1/explorer/offline-manifest'&&req.url.includes('within=large-area')){
+    res.statusCode=413
+    return reply({code:'scope_too_large'})
+  }
+  if(path==='/api/v1/explorer/detail'&&req.url.includes('id=no-position'))return reply(unlocated)
+  if(path==='/api/v1/explorer/offline-manifest'&&req.url.includes('within=no-position'))
+    return reply({items:[unlocated],revision:'unlocated-revision'})
   if(path==='/api/v1/explorer/offline-manifest')manifests++
   if(path==='/api/v1/explorer/detail'&&req.url.includes('id=child'))return reply(child)
   if(path==='/api/v1/explorer/detail'&&req.url.includes('id=stone'))return reply(boulder)
   if(path==='/api/v1/explorer/items'&&req.url.includes('parent=stone'))
     return reply({items:[child,{...child,id:'partner',name:'Left',description:'Exit left at the lip.'}],total:2})
   if(path==='/api/v1/explorer/items'&&req.url.includes('q=Stone'))return reply({items:[boulder]})
+  if(path==='/api/v1/explorer/media/'+mapDigest)return reply(mapImage,'image/png')
   if(path==='/api/v1/explorer/media/'+sheetHash)return reply(sheet,'image/png')
   for(const entry of pair)if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
   if(api[path])return reply(api[path])
@@ -321,7 +334,9 @@ try{
   const archive=page.locator('.rx-lightbox:visible img')
   await archive.waitFor()
   assert.match(await archive.getAttribute('alt'),/Historical reference · Gallery 2 · Entry 5 · Original/)
-  assert.equal(await archive.getAttribute('src'),'/api/v1/explorer/media/'+sha256)
+  assert.match(await page.locator('.rx-map-caption:visible').innerText(),/Historical reference .*Archive fixture/)
+  assert.equal(await archive.getAttribute('src'),'/api/v1/explorer/media/'+mapDigest)
+  assert.equal(await page.evaluate(async hash=>(await fetch('/api/v1/explorer/media/'+hash)).status,mapDigest),200)
   await page.waitForFunction(()=>document.querySelector('.rx-lightbox img')?.naturalWidth===1)
   console.log('Passed offline web map',field)
   await page.goto(origin+'/?view=list&selected=saved-panel')
@@ -404,6 +419,21 @@ try{
     await page.goto(origin+'/?view=list&selected=stone')
     await page.locator('.rx-gallery').getByText('Exit left at the lip.').waitFor()
     console.log('Passed offline access to cleaned topo and sibling descriptions')
+    await context.setOffline(false)
+    await page.goto(origin+'/?page=offline&view=list&selected=large-area')
+    await button('Save offline').click()
+    await page.getByText('This download is too large.',{exact:false}).waitFor()
+    await button('Change place').click()
+    await page.goto(origin+'/?page=offline&view=list&selected=no-position')
+    await button('Save offline').click()
+    const savedRow=page.locator('.rock-row').filter({hasText:'Unlocated Boulder'}).filter({hasText:'No offline basemap'})
+    await savedRow.first().waitFor()
+    await context.setOffline(true)
+    await page.reload()
+    await savedRow.first().waitFor()
+    await page.goto(origin+'/?view=list&selected=no-position')
+    await page.locator('.rx-detail h2').filter({hasText:'Unlocated Boulder'}).waitFor()
+    console.log('Passed explicit unlocated save and disconnected selection')
   }
   assert.deepEqual(problems,[])
   console.log('Passed encrypted save, offline reload, photo, tile, coverage limit, reconnect and queue replay')

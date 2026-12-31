@@ -378,6 +378,7 @@ async function journey(width,locale){
       assert(nav.includes(high.name)&&(!id.includes('Route')||nav.includes(lower.name)))
       assert(!text.includes('Obsolete directions'))
       const line=general.locator('p').filter({hasText:'Conservation notice'})
+      assert.ok((await line.innerText()).includes((en?'Catalogue reference':'Referência do catálogo')+' · Fixture guide'))
       await line.scrollIntoViewIfNeeded()
       assert(await line.evaluate(p=>p.clientWidth>0&&p.scrollWidth<=p.clientWidth+1&&p.scrollHeight<=p.clientHeight+1))
     }

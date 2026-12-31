@@ -1,7 +1,7 @@
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {browsePath} from '../explorer/visibility'
 import {isMachinePlace} from '@topomare/rockexplorer/climbing/explorer-browse'
-import {autoEnabled,prepareVisit} from './offline'
+import {autoEnabled,prepareVisit,PackTooLarge} from './offline'
 import { useDeviceList } from './device'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -26,6 +26,8 @@ const detail = (id: string) => '/v1/explorer/detail?id=' + encode(id)
 const json = (method: string, value: unknown) => ({ method, body: JSON.stringify(value) })
 
 function message(t: Translate, error: unknown) {
+  if (error instanceof PackTooLarge) return t('This download is too large. Choose a smaller place, such as a sector or a single climb.',
+    'A transferência é demasiado grande. Escolha um local mais pequeno, como um setor ou uma via.')
   const status = (error as { status?: number })?.status
   if (status === 409) return t('This item has changed. Refresh to see the latest version.',
     'Este item foi alterado. Atualize para ver a versão mais recente.')
@@ -1151,7 +1153,8 @@ function Offline(ctx: Context) {
     {packs && (packs.length ? <AdwaitaPreferencesGroup>
       {packs.map(pack => <div key={pack.id} className="rock-row">
         <div><strong>{pack.name}</strong>
-          <small> · {(pack.bytes/1048576).toFixed(1)} MB · {pack.automatic?t('Recent','Recente'):t('Kept offline','Mantido sem ligação')}</small></div>
+          <small> · {(pack.bytes/1048576).toFixed(1)} MB · {pack.automatic?t('Recent','Recente'):t('Kept offline','Mantido sem ligação')}
+            {pack.withoutBasemap&&t(' · No offline basemap',' · Sem mapa base offline')}</small></div>
         <Button destructive variant="text" disabled={action.busy} onClick={() => {
           if (confirm(t('Remove the saved copy from this device?', 'Remover a cópia guardada neste dispositivo?'))) {
             void action.run(async () => { await removePack(owner, pack.id); await refresh() })

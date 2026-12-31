@@ -6,7 +6,7 @@ const source={id:'base',revision:'v1',kind:'vector',role:'VECTOR_BASEMAP',minzoo
 const item={id:'cliff',geometry:{coordinates:[-9,38]}}
 test('a saved point has bounded coverage and uses only explicitly allowed sources',()=>{
   const plan=coverage([item],{sources:[{...source,id:'other',offlineAllowed:false},source]})
-  assert.deepEqual(plan.maps.geography.initialCamera.center,[-9,38])
+  assert.deepEqual(plan.maps.geography?.initialCamera.center,[-9,38])
   assert.ok(plan.urls.size>1&&plan.urls.size<200)
   assert.ok([...plan.urls].every(path=>path.startsWith('/api/v1/explorer/tiles/base/v1/')))
   assert.throws(()=>coverage([item],{sources:[{...source,offlineAllowed:false}]}))
@@ -37,4 +37,23 @@ test('a saved partial outline and its separately located label both receive tile
   const saved=coverage([{...area,...label}],{sources:[source]})
   for(const record of [area,label])for(const url of coverage([record],{sources:[source]}).urls)
     assert(saved.urls.has(url))
+})
+test('a saved guide includes original pages and drawings independently of photos',()=>{
+  const ready={status:'READY',kind:'SOURCE_MAP',sha256:'b'.repeat(64)}
+  const drawing={...ready,kind:'GUIDE_DRAWING',sha256:'c'.repeat(64)}
+  const plan=coverage([{...item,media:[ready,drawing,ready,
+    {...ready,status:'PENDING',sha256:'d'.repeat(64)},{...drawing,sha256:'malformed'}]}],{sources:[source]})
+  assert.deepEqual([...plan.urls].filter(u=>u.includes('/media/')),
+    [ready,drawing].map(m=>'/api/v1/explorer/media/'+m.sha256))
+})
+
+test('an unlocated guide saves its media without borrowing ancestor tiles or a camera',()=>{
+  const media={status:'READY',kind:'SOURCE_MAP',sha256:'c'.repeat(64)}
+  const plan=coverage([{id:'child',parentId:item.id,media:[media]},item],
+    {sources:[source],geography:{initialCamera:{center:[1,2]}}})
+  assert.deepEqual([...plan.urls],['/api/v1/explorer/media/'+media.sha256])
+  assert.deepEqual(plan.maps.sources,[])
+  assert.equal(plan.maps.geography,undefined)
+  const many=Array.from({length:801},(_,i)=>({...media,sha256:i.toString(16).padStart(64,'0')}))
+  assert.throws(()=>coverage([{id:'child',media:many}],{sources:[source]}),/smaller area/)
 })

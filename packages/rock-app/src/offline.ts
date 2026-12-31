@@ -1,11 +1,11 @@
 import {matchesProblemFilter} from '../explorer/visibility'
 import {browseList} from './offline-browse'
 import {photoTone,toneQuery} from '../explorer/photo-tone'
-import {linkedSheet,photos} from '../explorer/album'
+import {linkedSheet,photos,placeMapViews} from '../explorer/album'
 import type {Item} from '../explorer/records'
 import {legendPath,type Note} from '../explorer/legend'
 import {deviceAccount,deviceVault,readValue,writeValue} from './device'
-type SavedPack=BasePack & {place?:string;automatic?:boolean;editing?:boolean;galleryVersion?:number}
+type SavedPack=BasePack & {place?:string;automatic?:boolean;editing?:boolean;galleryVersion?:number;withoutBasemap?:boolean}
 import {closeField,devicePermit,openField,saveField} from './field'
 export {fieldDrafts,syncFieldDraft,discardFieldDraft} from './field'
 import {activateOffline,checkDevice,currentVault,deletePrefix,deviceNeedsPin,lockVault,record,records,saveRecord,unlockVault,vaultGet,vaultPut,type Device,type SavedPack as BasePack} from './vault'
@@ -151,15 +151,23 @@ async function download(url:string,signal:AbortSignal,remaining:number,source?:s
   return data
 }
 
+export class PackTooLarge extends Error {}
 export async function savePack(userId:string,selected:string,name:string,pin?:string,fieldEditing=false,visit?:Row){
   const automatic=!!visit
   return navigator.locks.request('rockdb-pack:'+userId,async()=>{
     checkUser(userId)
     if(!selected||!name.trim()||local)throw Error('Select an area')
     const previous=(await listPacks(userId)).filter(p=>p.place===selected)
-    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===4&&Date.now()-Date.parse(p.savedAt)<86400000)))return
+    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===5&&Date.now()-Date.parse(p.savedAt)<86400000)))return
     const vault=await deviceVault(userId,pin)
-    await buildPack(userId,selected,name,fieldEditing,visit,vault)
+    try{
+      await buildPack(userId,selected,name,fieldEditing,visit,vault)
+    }catch(error){
+      if(!automatic&&((error as {status?:number})?.status===413||
+          (error instanceof Error&&['Choose a smaller area','Response too large'].includes(error.message))))
+        throw new PackTooLarge('Offline selection exceeds storage or transfer limits')
+      throw error
+    }
     for(const old of previous)if(old.automatic||!old.editing||fieldEditing)await removePack(userId,old.id)
     const recent=(await listPacks(userId)).filter(p=>p.automatic).sort((a,b)=>b.savedAt.localeCompare(a.savedAt))
     let used=0
@@ -176,7 +184,7 @@ function visitPlan(row:Row,maps:Maps,recent:Row[]){
   const ordered=new Set<string>()
   const climbs=new Set<string>()
   for(const slide of photos(item)){
-    if(slide.kind!=='PHOTO'&&slide.kind!=='TOPO')continue
+    if(!['PHOTO','TOPO','SOURCE_MAP','GUIDE_DRAWING'].includes(slide.kind))continue
     if(slide.layer){
       // A render digest identifies the revision, but the displayed pixels
       // come from the approved sheet and the paired marked original.
@@ -197,6 +205,12 @@ function visitPlan(row:Row,maps:Maps,recent:Row[]){
         ordered.add('/api/v1/explorer/media/'+sheet.sha256)
       }
     }
+    if(ordered.size>=6)break
+  }
+  // Keep the compact gallery first. Use remaining recent-visit slots for
+  // the source pages that the map chooser can open behind a crop or join.
+  if(ordered.size<6)for(const view of placeMapViews(item)){
+    if(view.sha256)ordered.add('/api/v1/explorer/media/'+view.sha256)
     if(ordered.size>=6)break
   }
   const gallery=[...ordered]
@@ -292,7 +306,7 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
     verify()
     await vaultPut(vault,'snapshot:'+id,bytes)
     const total=items.length+stored
-    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:4}
+    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:5,withoutBasemap:!plan.maps.sources.length}
     await saveRecord('pack:'+id,pack)
   }catch(e){
     await deletePrefix(prefix+'asset:'+id+':')
