@@ -25,7 +25,8 @@ function filtered(row:SavedRow,p:URLSearchParams){
 }
 /** A saved area answers with the owner's own search, filters, order and counts by sector. */
 export function browseList<T extends SavedRow>(rows:T[],all:T[],p:URLSearchParams):{items:T[];matches?:number;unplaced?:number}{
-  const search=explorerSearch(p.get('q')??''),sort=p.get('sort')??'NAME'
+  const directPlaces=p.get('browse')==='true'&&(p.get('mode')??'FLAT')==='FLAT'&&p.get('outline')!=='true'&&!p.has('related')&&!p.has('group')
+  const search=explorerSearch(p.get('q')??'',{directPlaces}),sort=p.get('sort')??'NAME'
   const known=new Map(all.map(row=>[row.id,row]))
   const accepts=facetMatcher(Object.fromEntries(p),id=>known.get(id))
   const found=rows.flatMap(row=>{

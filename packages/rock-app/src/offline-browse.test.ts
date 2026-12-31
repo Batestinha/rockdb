@@ -12,6 +12,17 @@ test('a saved area searches as the server does',()=>{
   assert.deepEqual(ids('q=bloco+espinhaco'),['b']);assert.deepEqual(ids('q=nada'),[])
   assert.ok(ids('').includes('m'));assert.ok(!ids('browse=true').includes('m'));assert.deepEqual(ids('placeUnknown=true'),['c'])
 })
+test('flat browse finds saved child places by exact parent without expanding a whole branch',()=>{
+  const area={id:'area',kind:'AREA',name:'Vale do Céu'}
+  const child={...sector,parentId:area.id,path:[area,sector]}
+  const rows:SavedRow[]=[area,child,{...made,parentId:area.id,path:[area,made]},climb('p','Eco','6B'),
+    {...child,id:'missing',name:'Outra',path:[]},{...child,id:'other',name:'Outra',parentId:'elsewhere'}]
+  const find=(q:string)=>browseList(rows,rows,new URLSearchParams(q)).items.map(i=>i.id)
+  assert.deepEqual(find('mode=FLAT&browse=true&q=vale+do+ceu'),['area','s'])
+  assert.deepEqual(find('browse=true&q=vale'),['area'])
+  assert.deepEqual(find('browse=true&q=espinhaco'),['s'])
+  assert.deepEqual(find('q=vale+do+ceu'),['area'])
+})
 test('a saved area filters, sorts and counts by sector',()=>{
   assert.deepEqual(ids('discipline=BOULDERING&minimumGrade=6A&maximumGrade=6C'),['a','c'])
   assert.deepEqual(ids('discipline=BOULDERING&sort=QUALITY'),['b','a','c'])
