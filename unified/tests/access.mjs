@@ -126,6 +126,16 @@ const gapWalk={...walks[1],id:'gap',name:'Shared fragment',parkingId:null,spatia
 records[target]=make({id:target,name:'Target rock',kind:'CLIFF',visibility:'PUBLIC'},[area,ridge],[gapWalk])
 records.neighbour=make({id:'neighbour',name:'Other rock',kind:'CLIFF'},[area,ridge],[gapWalk])
 records.gap=make(gapWalk,[area],[],{geometry:line(1),details:{accessPlaces:[ridge]}},{walks:{gap:mappedWalk}})
+for (const [id,start,end,scope] of [
+  ['both','GAP','GAP','PARTIAL'],['startOnly','GAP','DESTINATION','PARTIAL'],
+  ['endOnly','TRAILHEAD','GAP','PARTIAL'],['whole','TRAILHEAD','DESTINATION','COMPLETE']
+]) {
+  const walk={...gapWalk,id,description:'',spatial:{evidenceIds:['rockingest:walk:v1','scope:'+scope,'start:'+start,'end:'+end,'access:WITHHELD']}}
+  const journey={reviewed:true,scope,start,end,status:'WITHHELD',navigation:false,blocked:true}
+  const accessNotices=[scope+' · '+start+' → '+end+' · WITHHELD · Directions withheld','Keep this notice'].map(text=>({placeId:id,placeKind:'APPROACH',placeName:walk.name,text}))
+  records[id]=make(walk,[area],[],{geometry:line(1),details:{journey,accessNotices}})
+  records[id+'Sector']=make({...ridge,id:id+'Sector'},[area],[{...walk,sectorId:id+'Sector'}])
+}
 records.closed=make({...parkings[0],id:'closed'},[],[{...walks[1],parkingId:'closed'}],{details:{accessPlaces:[ridge],
   information:{accessRules:[{id:'rockingest:withheld',kind:'CLOSURE',text:'Closed for testing'}]}}})
 const access={user:{id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'},development:false,actions:[],ingest:null}
@@ -381,6 +391,24 @@ async function journey(width,locale){
     const gapDetail=await detail.innerText()
     before(gapDetail,gap,en?'Directions withheld':'Indicações omitidas','27 m','Target rock')
     assert.doesNotMatch(gapDetail,/Turn-by-turn|passo a passo|Preferred|Preferida/)
+    for(const [id,message] of [
+      ['both',en?'Gaps at both ends':'Faltam os troços inicial e final'],
+      ['startOnly',en?'Gap at the start':'Falta o troço inicial'],['endOnly',gap],['whole',null]
+    ]){
+      const text=await open(id)
+      assert.doesNotMatch(text,/PARTIAL|WITHHELD|GAP|TRAILHEAD|Turn-by-turn|passo a passo/)
+      assert(text.includes('Keep this notice'))
+      assert(text.includes(en?'Directions withheld':'Indicações omitidas'))
+      const card=await open(id+'Sector')
+      if(message){
+        assert.equal(text.split(message).length,3,text)
+        assert(card.includes(message),card)
+        if(id!=='endOnly')assert(!text.includes(gap)&&!card.includes(gap))
+      }else{
+        assert.doesNotMatch(text+card,/Gaps? (at|before)|Faltam? os? troços?/)
+      }
+    }
+    console.log('Passed endpoint labels',width,locale)
     console.log('Passed partial target isolation',width,locale)
     const noWalk=en?'No approach recorded from here':'Sem aproximação registada a partir daqui'
     const unlinked=await open('unlinked')
