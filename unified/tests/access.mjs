@@ -194,14 +194,20 @@ async function mapJourney(width=1100,segments=false){
   await context.addInitScript(()=>Object.defineProperty(navigator,"onLine",{get:()=>true}))
   const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>issues.push(e.message))
   await page.route('**/*',serve)
-  let away=false
+  let away=false,arrivals=false
   const detail={p1:{...records.p1,geometry:{type:'Point',coordinates:at(0,0)}},east:{...records.w2,id:'east',name:'East walk',geometry:mapped[2].geometry}}
   const segment={id:'single',kind:'PATH_SEGMENT',name:'Standalone path'}
   detail.single=make(segment,[area],[],{geometry:{type:'LineString',coordinates:[at(-1.5,0),at(0,0.8),at(1.5,0)]},
     details:{accessNotices:[{placeId:segment.id,placeName:segment.name,placeKind:segment.kind,text:'Access · UNKNOWN'}]}})
   detail[area.id]=make(area,[],[],{},{children:[segment]})
+  const lot={...base,id:'standalone-lot',name:'Arrival fixture',kind:'PARKING'}
+  detail[lot.id]=make(lot,[area],[],{geometry:{type:'Point',coordinates:at(-1.5,0)},details:{arrivalEvidence:true,places:[]}})
+  const evidence=[detail[lot.id],{...detail.single,details:{arrivalEvidence:true}}].map(row=>({...row,view:undefined}))
   await page.route('**/api/v1/explorer/detail?*',r=>r.fulfill({json:detail[new URL(r.request().url()).searchParams.get('id')]}))
-  await page.route('**/api/v1/explorer/map?*',r=>r.fulfill({json:{items:mapped,offset:0,limit:5000,total:mapped.length,unlocated:0,revision:'1'}}))
+  await page.route('**/api/v1/explorer/map?*',r=>{
+    const items=arrivals?evidence:mapped
+    return r.fulfill({json:{items,offset:0,limit:5000,total:items.length,unlocated:0,revision:'1'}})
+  })
   await page.route('**/api/v2/explorer/maps',r=>r.fulfill({json:{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'},
     {id:'slope',role:'LIDAR_SLOPE',title:'Slope fixture',revision:'1',kind:'raster',minzoom:0,maxzoom:17,tileSize:256,attribution:'test'}],geography:{initialCamera:{center:away?[-9.2,38.9]:[-9.49,38.77],zoom:14}}}}))
   await page.route('**/api/v1/explorer/map-appearance',r=>r.fulfill({json:{schemaVersion:1,revision:1,containerColors:{REGION:'#004444',AREA:'#227755',SECTOR:'#447755'},updatedAt:'2026-03-01T10:00:00Z',updatedBy:null}}))
@@ -254,6 +260,40 @@ async function mapJourney(width=1100,segments=false){
       await page.waitForTimeout(400)
       assert.equal((await selectedPixels()).count,0)
       console.log('Passed standalone path and endpoints',width)
+
+      // An area with no sector or outline. Select the unlinked line by
+      // its actual pixels after a camera interaction, with the lot present.
+      arrivals=true
+      away=false
+      const canvas=page.locator('.rx-map canvas.maplibregl-canvas')
+      const findLine=async()=>{
+        for(let i=0;i<24;i++){
+          await page.waitForTimeout(300)
+          const {width:w,height:h,data}=PNG.sync.read(await canvas.screenshot())
+          const hits=[]
+          for(let y=60;y<h-90;y++)for(let x=45;x<w-45;x++){
+            const k=4*(y*w+x)
+            if(data[k]<5&&Math.abs(data[k+1]-105)<5&&Math.abs(data[k+2]-92)<5)hits.push({x,y})
+          }
+          if(hits.length>55)return hits[Math.floor(hits.length/2)]
+        }
+        throw Error('No independent evidence stroke at '+width)
+      }
+      await page.goto(site+'?view=map')
+      await canvas.waitFor()
+      const initial=await findLine()
+      await canvas.hover({position:initial})
+      await page.mouse.wheel(0,-120)
+      await page.waitForTimeout(700)
+      await canvas.click({position:await findLine()})
+      await page.getByText('Mapped path segment',{exact:true}).waitFor()
+      await checkLine()
+      assert.equal((await lines()).count,0)
+      await page.locator('.rockexplorer-parking-marker').filter({hasText:lot.name}).click()
+      await page.getByText('Area parking · no confirmed climbing destination',{exact:true}).waitFor()
+      assert.equal(await page.getByText('Related climbing',{exact:true}).count(),0)
+      console.log('Passed unlinked arrival discovery, zoom, hit and detail',width)
+      arrivals=false
     }
     for(const [id,elsewhere] of [['p1',false],['east',true]]){
       away=elsewhere

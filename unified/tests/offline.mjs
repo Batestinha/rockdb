@@ -86,7 +86,10 @@ savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',par
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
 api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
   id:'saved-line',kind:'PATH_SEGMENT',name:'Saved path',geometry:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]}
-},[],{}))
+},[],{arrivalEvidence:true}))
+api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
+  id:'saved-arrival',kind:'PARKING',name:'Saved arrival',geometry:{type:'Point',coordinates:[-9,38]}
+},[],{arrivalEvidence:true,places:[]}))
 const savedFragment=snapshot({id:'gap-fixture',kind:'APPROACH',name:'Partial walk'},[],{})
 savedFragment.view.record={...savedFragment.view.record,id:savedFragment.id,kind:'APPROACH',segmentIds:['leg'],
   spatial:{horizontalUncertaintyMetres:19,evidenceIds:['rockingest:walk:v1','scope:PARTIAL','start:GAP','end:GAP','access:CLOSED']}}
@@ -323,6 +326,10 @@ try{
   await page.getByText('Mapped path segment',{exact:true}).waitFor()
   await page.locator('.rx-detail').getByRole('button',{name:'Show on map'}).waitFor()
   console.log('Passed offline path segment',field)
+  await page.goto(origin+'/?view=list&selected=saved-arrival')
+  await page.getByText('Area parking · no confirmed climbing destination',{exact:true}).waitFor()
+  assert.equal(await page.getByText('Related climbing',{exact:true}).count(),0)
+  console.log('Passed offline unlinked arrival',field)
   await page.goto(origin+'/?view=list&selected=pitch-wall')
   const pitchRows=page.locator('.rx-detail .rx-row').filter({hasText:'Pitch'})
   await pitchRows.filter({hasText:'Saved ascent'}).first().waitFor()
