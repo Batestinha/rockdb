@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import {join} from 'node:path'
 
 import {sectorGuide,followCheck} from './sector-guide.mjs'
+import {assignedMaps,checkMapGroups} from './map-groups.mjs'
 
 const site='https://rockdb.invalid/'
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
@@ -310,6 +311,23 @@ async function originalTopoCheck(page,open,label){
       await related.click()
       await page.locator('.rt-pages img').first().waitFor()
       console.log('Passed assigned map and related guide pages',page.viewportSize().width)
+      const hashes=['4','5','6','7'].map(c=>c.repeat(64))
+      const paths=hashes.map(hash=>'**/api/v1/explorer/media/'+hash)
+      const previous=access
+      try{
+        for(const path of paths)await page.route(path,r=>r.fulfill({body:bytes,contentType:'image/png'}))
+        record={...route,...assignedMaps(hashes)}
+        for(const role of [viewer,developer]){
+          access=role
+          await open(selected)
+          await maps.click()
+          await checkMapGroups(page,record)
+          await page.getByRole('button',{name:label('Close','Fechar'),exact:true}).last().click()
+        }
+      }finally{
+        access=previous
+        for(const path of paths)await page.unroute(path)
+      }
     }finally{await page.unroute(crop)}
     record={...route,details:{...route.details,originals:[original]}}
     await open(selected)
