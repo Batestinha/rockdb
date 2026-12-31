@@ -131,6 +131,17 @@ savedFragment.description='Old walking instructions'
 savedFragment.details.journey={scope:'PARTIAL',start:'GAP',end:'GAP',status:'CLOSED',blocked:true,navigation:false,reviewed:true}
 savedFragment.details.accessNotices=[{placeId:savedFragment.id,placeName:savedFragment.name,placeKind:'APPROACH',text:'PARTIAL · GAP → GAP · CLOSED · Directions withheld'}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedFragment)
+// The parent retains the signed tags. The standalone snapshot has only
+// the typed journey and an independent notice, without generated wording.
+const partialParent=snapshot({id:'partial-parent',kind:'SECTOR',name:'Saved sector'},[],{})
+const sparse=snapshot({id:'sparse-walk',kind:'APPROACH',name:'Recorded portion'},[],{
+  journey:{...savedFragment.details.journey,status:'WITHHELD'},
+  accessNotices:[{placeId:'sparse-walk',placeKind:'APPROACH',placeName:'Recorded portion',text:'Keep this notice'}]
+})
+sparse.view.record={...sparse.view.record,id:sparse.id,kind:sparse.kind,segmentIds:['leg']}
+partialParent.view.access=[{...sparse.view.record,name:sparse.name,sectorId:partialParent.id,
+  description:'Long text '.repeat(100),spatial:{evidenceIds:['rockingest:walk:v1','scope:PARTIAL','start:GAP','end:GAP','access:WITHHELD']}}]
+api['/api/v1/explorer/offline-manifest'].items.push(partialParent,sparse)
 const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
@@ -418,7 +429,11 @@ try{
     for(const [state,label] of parkingCases){
       await page.goto(origin+'/?view=list&selected=park-'+state)
       const card=page.locator('.rx-detail .rx-parking')
-      await card.getByText(label,{exact:false}).first().waitFor()
+      if(state==='partial'){
+        // A signed gap supersedes the generic estimated-path label.
+        await card.getByText('Reference only · Do not use for navigation').first().waitFor()
+        assert(!(await card.innerText()).includes(label))
+      }else await card.getByText(label,{exact:false}).first().waitFor()
       const parking=await page.locator('.rx-detail').innerText()
       assert.match(parking,/Related climbing[\s\S]*Sector fixture/)
       assert.doesNotMatch(parking,/Where you can go|Other parking walk/)
@@ -512,6 +527,22 @@ try{
   await page.locator('.rx-detail .rx-reference summary').click()
   assert.match(await page.locator('.rx-detail').innerText(),/Old walking instructions/)
   console.log('Passed offline partial walk',field)
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:900})
+    await page.goto(origin+'/?view=list&selected=partial-parent')
+    const row=page.locator('.rx-detail .rx-walk-row').filter({hasText:'Recorded portion'})
+    assert.match(await row.innerText(),/Gaps at both ends.*Directions withheld/)
+    await row.click()
+    await page.locator('.rx-detail').getByText('Keep this notice',{exact:true}).waitFor()
+    const limits=page.locator('.rx-detail .rx-there .rx-connection-limits')
+    await limits.waitFor()
+    assert.match(await limits.innerText(),/Gaps at both ends.*Directions withheld/)
+    const text=await page.locator('.rx-detail').innerText()
+    assert.match(text,/Keep this notice/)
+    assert.doesNotMatch(text,/Mapped approach|Preferred|Turn-by-turn|PARTIAL|GAP|WITHHELD/)
+  }
+  await page.setViewportSize(priorViewport)
+  console.log('Passed offline walk card and sparse journey',field)
   await page.goto(origin+'/?view=list&selected=park-fixture')
   await page.locator('.rx-detail').getByText('Related climbing',{exact:true}).waitFor()
   if(field){
