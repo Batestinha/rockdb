@@ -48,18 +48,27 @@ const passageRule={kind:'SITE_PRACTICE',text:'Limited passage notice',sourceId:'
   evidenceIds:['c'.repeat(64),'d'.repeat(64)],
   id:'rockingest:passages:v1:district:branch:1:'+createHash('sha256').update(originalText).digest('hex')+':1,2'}
 api['/api/v1/explorer/offline-manifest'].items.push(
-  snapshot(district,[],{information:{accessRules:[passageRule]}}),
+  snapshot(district,[],{information:{accessRules:[passageRule]},noticeCitations:[{
+    recordId:district.id,ruleId:passageRule.id,authority:'Saved passage issuer',reference:'Notice 9',
+    url:'https://public.example/passage',observed:'2026-03-01',evidenceSha256:'b'.repeat(64),
+    ruleSha256:createHash('sha256').update(JSON.stringify(passageRule,Object.keys(passageRule).sort())).digest('hex')}]}),
   snapshot({id:'district-lot',name:'District lot',kind:'PARKING',description:'Independent arrival uncertain'},
     [district],{arrivalEvidence:true,accessPlaces:[]}),
   snapshot({id:'branch',name:'Branch',kind:'SECTOR',description:originalText},[district],{}))
 // A partial download can contain inherited notices without the area's own detail.
 const areaNotice=rule=>({placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',guide:'Archived guide',text:rule.text,rule})
+const savedPermit={id:'permission',kind:'PERMISSION',mandatory:true,text:'Saved permission'}
+const permitDigest=createHash('sha256').update(JSON.stringify(savedPermit,Object.keys(savedPermit).sort())).digest('hex')
 const accessNotices=[
   ...dateRules.map(areaNotice),
   areaNotice({kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Saved navigation withheld'}),
   {placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',text:'Old entrance via a restricted road.'},
-  areaNotice({id:'permission',kind:'PERMISSION',mandatory:true,text:'Saved permission'}),
-  areaNotice({id:'conservation',kind:'SITE_PRACTICE',mandatory:true,text:'Area practice',validUntil:'2030-10-10'}),
+  {...areaNotice(savedPermit),
+    citation:{recordId:'area-unsaved',ruleId:'permission',authority:'Fixture agency',reference:'Article 7',
+      url:'https://public.example/notice',observed:'2026-02-20',ruleSha256:permitDigest,evidenceSha256:'b'.repeat(64)}},
+  {...areaNotice({id:'conservation',kind:'SITE_PRACTICE',mandatory:true,text:'Area practice',validUntil:'2030-10-10'}),
+    citation:{recordId:'area-unsaved',ruleId:'conservation',authority:'Stale agency',reference:'Stale credit',
+      url:'https://public.example/stale',observed:'2026-02-20',ruleSha256:permitDigest,evidenceSha256:'b'.repeat(64)}},
   areaNotice({id:'recommendation',kind:'SITE_PRACTICE',mandatory:false,text:'Area advice'}),
   areaNotice({id:'rockingest:directions',kind:'SITE_PRACTICE',text:'Not a general restriction'})]
 api['/api/v1/explorer/offline-manifest'].items.push(
@@ -360,6 +369,10 @@ try{
   const saved=await page.locator('.rx-detail').innerText()
   for(const token of ['Saved area','Saved permission','Area practice','Mandatory','Area advice','Advisory','Archived guide','2030-10-10'])
     assert(saved.includes(token),token)
+  assert(!saved.includes('Stale agency'))
+  assert(saved.includes('Fixture agency')&&saved.includes('2026-02-20')&&saved.includes('No verified notice source'))
+  assert.equal(await page.locator('.rx-detail').getByRole('link',{name:'Article 7'}).getAttribute('href'),
+    'https://public.example/notice')
   assert(!saved.includes('Not a general restriction'))
   assert.match(saved,/Saved navigation withheld/)
   assert.doesNotMatch(saved,/Old entrance via a restricted road/)
@@ -376,6 +389,7 @@ try{
   const branch=page.locator('.rx-detail')
   await branch.getByText('Other arrival uncertain',{exact:false}).filter({visible:true}).first().waitFor()
   assert.match(await branch.innerText(),/Limited passage notice/)
+  assert.equal(await branch.getByRole('link',{name:'Notice 9'}).getAttribute('href'),'https://public.example/passage')
   assert.match(await branch.innerText(),/Other facts/)
   assert.doesNotMatch(await branch.innerText(),/Earlier instructions|Continuation/)
   await branch.locator('.rx-reference summary').click()
@@ -383,7 +397,7 @@ try{
   await page.goto(origin+'/?view=list&selected=district-lot')
   await branch.getByText('Area parking · no confirmed climbing destination',{exact:true}).waitFor()
   await branch.getByText('Independent arrival uncertain',{exact:true}).waitFor()
-  assert.doesNotMatch(await branch.innerText(),/Limited passage notice|Earlier instructions|Continuation/)
+  assert.doesNotMatch(await branch.innerText(),/Limited passage notice|Earlier instructions|Continuation|Saved passage issuer|Notice 9/)
   console.log('Passed offline scoped passages',field)
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
