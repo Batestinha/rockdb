@@ -64,7 +64,19 @@ const originalText='Rock note\n\nAccess: First lane\n\nContinue from the old sig
 const passageRule={kind:'SITE_PRACTICE',text:'First arrival historical',sourceId:'fixture',
   evidenceIds:['c'.repeat(64),'d'.repeat(64)],
   id:'rockingest:passages:v1:district:branch:1:'+createHash('sha256').update(originalText).digest('hex')+':1,2,3'}
-records.district=scoped(district,[],[practice,passageRule])
+const areaText='District facts\n\nAccess: Current district note\n\nAccess: Earlier district route\n\nEarlier continuation\n\nAccess: Earlier district restrictions'
+const areaRule={...passageRule,text:'District text notice',
+  id:'rockingest:passages:v1:district:district:1:'+createHash('sha256').update(areaText).digest('hex')+':2,3,4'}
+records.district=scoped(district,[],[practice,passageRule,areaRule],{accessNotices:[
+  {placeId:district.id,placeName:district.name,text:'Earlier district restrictions'}]})
+records.district.description=areaText
+records.district.view.children=[branch]
+records.district.view.access=[{...walks[3],id:'districtWalk',sectorId:branch.id,description:'Independent current approach'}]
+records.fallback=make({...branch,id:'fallback',name:'Fallback'},[district],[])
+const staleArea={...district,id:'staleDistrict'}
+records.staleDistrict=scoped(staleArea,[],[{...areaRule,
+  id:areaRule.id.replace(':district:district:',':staleDistrict:staleDistrict:')}])
+records.staleDistrict.description=areaText+'!'
 records.branch=make(branch,[district],[],{description:originalText,details:{accessNotices:[
   {placeId:district.id,placeKind:district.kind,placeName:district.name,text:passageRule.text,rule:passageRule},
   {placeId:branch.id,placeKind:branch.kind,placeName:branch.name,text:'Seasonal restrictions on first lane'}]}})
@@ -496,10 +508,30 @@ async function journey(width,locale){
     }
     assert(!(await open('gatedWalkNotice')).includes(localText))
     console.log('Passed held original, inherited excerpt and linked walk',width,locale)
+    const districtCurrent=await open('district')
+    await detail.locator('.rx-walk-row').getByText('Independent current approach',{exact:true}).waitFor()
+    for(const text of ['District facts','Current district note','District text notice','Conservation notice','First arrival historical'])
+      assert(districtCurrent.includes(text),districtCurrent)
+    assert.doesNotMatch(districtCurrent,/Earlier district|Earlier continuation/)
+    const reference=detail.locator('.rx-reference')
+    assert.equal(await reference.count(),1)
+    assert.equal(await reference.evaluate(el=>el.open),false)
+    await reference.locator('summary').click()
+    assert.equal(await reference.locator('p').textContent(),areaText)
+    assert.doesNotMatch(await detail.locator('.rx-there').innerText(),/Earlier district|Earlier continuation/)
+    await reference.locator('summary').click()
+    assert.doesNotMatch(await detail.innerText(),/Earlier district|Earlier continuation/)
+    const districtFallback=await open('fallback')
+    assert.match(districtFallback,/Current district note/)
+    assert.doesNotMatch(districtFallback,/Earlier district|Earlier continuation|First arrival historical|District text notice/)
+    const stale=await open('staleDistrict')
+    assert.match(stale,/Guide passage conflict|Conflito nos excertos/)
+    assert.doesNotMatch(stale,/Earlier district|Earlier continuation|Current district note/)
+    console.log('Passed independent AREA current, disclosure, stale and inherited views',width,locale)
     for(const id of ['inheritor','branch']){
       const current=await open(id)
       for(const token of ['Conservation notice','First arrival historical','Second lane uncertain'])assert(current.includes(token),current)
-      assert.doesNotMatch(current,/First lane|Continue from|Seasonal restrictions/)
+      assert.doesNotMatch(current,/First lane|Continue from|Seasonal restrictions|Earlier district|District text notice/)
     }
     assert((await detail.innerText()).includes('Rock note'))
     await detail.locator('.rx-reference summary').click()

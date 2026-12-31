@@ -47,8 +47,12 @@ const originalText='Other facts\n\nAccess: Earlier instructions\n\nContinuation\
 const passageRule={kind:'SITE_PRACTICE',text:'Limited passage notice',sourceId:'fixture',
   evidenceIds:['c'.repeat(64),'d'.repeat(64)],
   id:'rockingest:passages:v1:district:branch:1:'+createHash('sha256').update(originalText).digest('hex')+':1,2'}
+const areaText='District facts\n\nAccess: Current district note\n\nAccess: Earlier district route'
+const areaRule={...passageRule,text:'District text notice',
+  id:'rockingest:passages:v1:district:district:1:'+createHash('sha256').update(areaText).digest('hex')+':2'}
 api['/api/v1/explorer/offline-manifest'].items.push(
-  snapshot(district,[],{information:{accessRules:[passageRule]}}),
+  snapshot({...district,description:areaText},[],{information:{accessRules:[passageRule,areaRule]}}),
+  snapshot({id:'district-child',name:'Other sector',kind:'SECTOR',description:''},[district],{}),
   snapshot({id:'district-lot',name:'District lot',kind:'PARKING',description:'Independent arrival uncertain'},
     [district],{arrivalEvidence:true,accessPlaces:[]}),
   snapshot({id:'branch',name:'Branch',kind:'SECTOR',description:originalText},[district],{}))
@@ -372,18 +376,36 @@ try{
   await page.locator('.rx-detail .rx-excerpt summary').click()
   assert.match(await page.locator('.rx-detail').innerText(),/Old entrance via a restricted road/)
   console.log('Passed offline held excerpt without parent',field)
-  await page.goto(origin+'/?view=list&selected=branch')
   const branch=page.locator('.rx-detail')
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:900})
+    await page.goto(origin+'/?view=list&selected=district')
+    await branch.getByText('District text notice',{exact:false}).first().waitFor()
+    const current=await branch.innerText()
+    assert.match(current,/District facts/)
+    assert.match(current,/Current district note/)
+    assert.doesNotMatch(current,/Earlier district route/)
+    const disclosure=branch.locator('.rx-reference')
+    await disclosure.locator('summary').click()
+    assert.equal(await disclosure.locator('p').textContent(),areaText)
+    assert.doesNotMatch(await branch.locator('.rx-there').innerText(),/Earlier district route/)
+    await page.goto(origin+'/?view=list&selected=district-child')
+    await branch.locator('.rx-there').getByText('Current district note',{exact:false}).first().waitFor()
+    assert.doesNotMatch(await branch.innerText(),/Earlier district route|District text notice|Limited passage notice/)
+    console.log('Passed offline AREA current, disclosure and inherited fallback',width,field)
+  }
+  await page.setViewportSize(savedViewport)
+  await page.goto(origin+'/?view=list&selected=branch')
   await branch.getByText('Other arrival uncertain',{exact:false}).filter({visible:true}).first().waitFor()
   assert.match(await branch.innerText(),/Limited passage notice/)
   assert.match(await branch.innerText(),/Other facts/)
-  assert.doesNotMatch(await branch.innerText(),/Earlier instructions|Continuation/)
+  assert.doesNotMatch(await branch.innerText(),/Earlier instructions|Continuation|Earlier district route|District text notice/)
   await branch.locator('.rx-reference summary').click()
   assert((await branch.innerText()).includes(originalText))
   await page.goto(origin+'/?view=list&selected=district-lot')
   await branch.getByText('Area parking · no confirmed climbing destination',{exact:true}).waitFor()
   await branch.getByText('Independent arrival uncertain',{exact:true}).waitFor()
-  assert.doesNotMatch(await branch.innerText(),/Limited passage notice|Earlier instructions|Continuation/)
+  assert.doesNotMatch(await branch.innerText(),/Limited passage notice|Earlier instructions|Continuation|Earlier district route|District text notice/)
   console.log('Passed offline scoped passages',field)
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
