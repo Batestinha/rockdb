@@ -105,7 +105,7 @@ async function serve(r){
     return r.fulfill({status:201,json:{contract:'topomare.rockdev.leads.v1',leadId:one[1],replayed:false}})
   }
   // Places nobody has located yet: three sectors of one located area, read by the map's unknown-position pins.
-  if(path==='/api/v1/explorer/items'&&unlocated&&u.searchParams.get('mode')==='FLAT'&&u.searchParams.get('limit')==='500'){
+  if(path==='/api/v1/explorer/items'&&unlocated&&u.searchParams.get('mode')==='FLAT'&&u.searchParams.get('limit')==='1500'){
     const kind=u.searchParams.get('kind'),place=(id,extra)=>({id,kind,name:'Place '+id,parentId:null,lifecycle:'DEVELOPMENT_STARTED',details:{},media:[],...extra})
     const mix={BOULDERING:4,SPORT:8,TRAD:0,UNKNOWN:0}
     const items=kind==='AREA'?[place('serra',{geometry:{type:'Point',coordinates:[-9,38.02]},...(unlocated==='anchor'?{details:{approximate:true}}:{})}),
@@ -180,7 +180,7 @@ async function journey(width,locale){
     assert.equal(await pins.count(),0,'Sectors without a position wait for their parent to open')
     await canvas.focus()
     for(let i=0;i<4;i++){
-      await page.keyboard.press('Equal');await page.waitForTimeout(700)
+      await zoomSteps(page,'Equal',1)
       if(i===1)assert.equal(await pins.count(),0,'The point-only area is still closed at sector marker zoom')
     }
     await page.locator('.rx-unknown-group[data-count="3"]').waitFor()
@@ -189,13 +189,13 @@ async function journey(width,locale){
     assert.match(await pinGroup.getAttribute('aria-label'),en?/^Place serra · 3 places · Position unknown$/:/^Place serra · 3 locais · Posição desconhecida$/)
     await shot('unknown-group')
     await canvas.focus()
-    for(let i=0;i<3;i++){await page.keyboard.press('Equal');await page.waitForTimeout(700)}
+    await zoomSteps(page,'Equal',3)
     assert.equal(await pinGroup.getAttribute('data-count'),'3')
     assert.equal(await pins.count(),1)
     unlocated='rocks'
     await open('')
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
-    await canvas.focus();for(let step=0;step<5;step++){await page.keyboard.press('Equal');await page.waitForTimeout(950)}
+    await canvas.focus();await zoomSteps(page,'Equal',5)
     await page.locator('.rx-unknown-position[data-anchor="serra"]').first().waitFor()
     assert.equal(await pins.evaluateAll(nodes=>nodes.reduce((n,node)=>n+Number(node.dataset.count||1),0)),2)
     assert.equal(await page.locator('.rx-unknown-position:not([data-anchor="serra"])').count(),0)
@@ -208,7 +208,7 @@ async function journey(width,locale){
     await canvas.waitFor({state:'attached'});await page.waitForTimeout(1800)
     await canvas.focus()
     for(let i=0;i<4;i++){
-      await page.keyboard.press('Equal');await page.waitForTimeout(700)
+      await zoomSteps(page,'Equal',1)
       if(i===1)assert.equal(await pins.count(),0,'The point-only area is still closed at sector marker zoom')
     }
     const merged=page.locator('.rx-unknown-group[data-count="3"]')
