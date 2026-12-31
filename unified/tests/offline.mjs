@@ -1,4 +1,5 @@
 import {createServer} from 'node:http'
+import {assignedMaps,checkMapGroups} from './map-groups.mjs'
 import {createHash,generateKeyPairSync,sign} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -82,6 +83,8 @@ spread.details.guideVisuals=[{kind:'spread',maps:['current','retired'],pages:[9,
   sha:scans[3].sha256,inputs:[scans[1].sha256,scans[2].sha256]}]
 api['/api/v1/explorer/offline-manifest'].items.push(spread)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
+const mapsWithSharedPage={...item,id:'map-groups',name:'Shared page',...assignedMaps(scans.map(scan=>scan.sha256))}
+api['/api/v1/explorer/offline-manifest'].items.push(mapsWithSharedPage)
 savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
 api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
@@ -376,6 +379,14 @@ try{
   await page.waitForFunction(()=>document.querySelector('.rx-lightbox img')?.naturalWidth===1)
   assert.equal(await page.locator('[data-ui=modal-title]').innerText(),'Original guide map · Archived map')
   console.log('Passed offline web map',field)
+  const previousSize=page.viewportSize()
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:850})
+    await page.goto(origin+'/?view=list&selected=map-groups')
+    await button('Original guide map').first().click()
+    await checkMapGroups(page,mapsWithSharedPage)
+  }
+  await page.setViewportSize(previousSize)
   await page.goto(origin+'/?view=list&selected=spread')
   await button('Original guide map').first().click()
   const selector=page.locator('.rx-map-select select:visible')
