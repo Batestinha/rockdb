@@ -1,0 +1,9 @@
+# The release verifies both payload digests against align-readings.mjs
+# and compares the JS module with the active climbing owner.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+ARG BASE_IMAGE
+COPY --chown=0:0 record-information.js record-information.d.ts /app/node_modules/@topomare/rockexplorer/dist/climbing/
+LABEL org.opencontainers.image.revision=$SOURCE_COMMIT de.topomare.source.tree=$SOURCE_TREE de.topomare.unified.base=$BASE_IMAGE

@@ -112,3 +112,29 @@ it('binds guide panels only to a visible sheet in the selected ancestry and its 
   expect((await service.detail(id)).details.guidePanels).toEqual([
     {imageSha256:sha,box:row.info.box,imageSize:row.info.imageSize,links:[{id,number:1}]}])
 })
+
+it('retains the original illustration and independent source readings on ungraded unnamed routes across detail, list and export',async()=>{
+  const id=record.id,sha256='a'.repeat(64);
+  const plate={id:'guide-plate:'+sha256,assetId:'aaaaaaaa-aaaa-5aaa-aaaa-aaaaaaaaaaaa',
+    provider:'CATALOG',kind:'PHOTO',status:'READY',revision:1,problemIds:[id],sha256,byteSize:120,
+    mimeType:'image/jpeg',attribution:'Fixture'};
+  const route=ClimbingRecordSchema.parse({...record,kind:'ROUTE',name:'',printedLabel:'4',grade:null,
+    characteristics:[],media:[plate]});
+  const owner=new ClimbingExplorerIndex([{record:route,updatedAt:'2026-11-05T00:00:00.000Z'}],new Map(),'fixture');
+  const item=owner.item(id)!;
+  const readings=['TABLE','SCHEMATIC','PHOTO_CAPTION','HIGHLIGHT'].map((kind,i)=>({
+    id:'source-'+i,kind,sourceId:'guide',evidenceIds:['entry-'+i],text:'Reading '+i}));
+  const wire=(gradeReadings:unknown[])=>({...item,view:{...item.view,record:{...item.view!.record,
+    information:{schemaVersion:1,gradeReadings}}}});
+  const value=wire(readings);
+  const {service}=fixture(path=>path.endsWith('/evidence')?{id,revision:route.revision,facts:[]}:
+    path.endsWith('/snapshot')?{...owner.snapshot({}),items:[value]}:
+    path.endsWith('/explorer')?{...owner.page({}),items:[value]}:value);
+  for(const row of [await service.detail(id),...(await service.page({})).items,...(await service.snapshot({})).items]){
+    expect(row.view?.record).toMatchObject({name:'',printedLabel:'4',grade:null,information:{gradeReadings:readings}});
+    expect(row.view?.media).toMatchObject([plate]);
+  }
+  for(const invalid of [[{...readings[0],kind:'UNKNOWN'}],[readings[0],readings[0]],[{...readings[0],text:''}]]){
+    await expect(fixture(()=>wire(invalid)).service.detail(id)).rejects.toMatchObject({statusCode:503});
+  }
+});

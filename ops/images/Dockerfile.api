@@ -39,6 +39,8 @@ COPY vendor/rockexplorer vendor/rockexplorer
 COPY vendor/geography-client-*.tgz vendor/
 RUN node -e "const fs = require('node:fs'); const path = 'services/api/package.json'; const manifest = JSON.parse(fs.readFileSync(path)); delete manifest.devDependencies; fs.writeFileSync(path, JSON.stringify(manifest));" \
  && npm ci --omit=dev --omit=peer --workspace @topomare/rockdb-api --include-workspace-root=false
+COPY packages/contracts/align-readings.mjs packages/contracts/align-readings.mjs
+RUN node packages/contracts/align-readings.mjs
 COPY --from=build /workspace/packages/contracts/dist packages/contracts/dist
 RUN node -e "for (const name of ['fastify','pg','zod','sharp','@topomare/rockdb-contracts']) require.resolve(name); for (const name of ['react','antd','@topomare/rockdb-media']) { try { require.resolve(name); process.exit(1); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; } }"
 
