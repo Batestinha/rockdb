@@ -1,6 +1,6 @@
 // Editing inside Explore: a contextual tool opens beside the map (desktop) or as a bottom sheet (phone) and closing it,
 // by its button or by Back, returns to the same record, scroll position and map. Built application, synthetic records.
-import {chromium} from 'playwright-core'
+import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
@@ -18,8 +18,7 @@ function reliefTile(z,x){
 }
 
 const site='https://rockdb.invalid/'
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
-  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const browser=await openBrowser()
 const rockId='7231a908-3576-4355-adc5-738e72b549ab'
 const sector={id:'sector',kind:'SECTOR',name:'Ridge'}
 const rock={id:rockId,kind:'BOULDER',name:'Stone',parentId:'sector',revision:3,description:('A long description. '.repeat(40)+'\n').repeat(6),source:'ROCKEXPLORER',
@@ -46,6 +45,11 @@ async function serve(r){
     body:await readFile(join('dist',path==='/'?'index.html':decodeURIComponent(path)))})
   if(path.startsWith('/api/v1/explorer/tiles/relief/')){const [z,x]=path.split('/').slice(7).map(Number);return r.fulfill({contentType:'image/png',body:reliefTile(z,x)})}
   if(path.startsWith('/api/v1/explorer/tiles/'))return r.fulfill({status:204})
+  // Access verification reads the parent separately. Without a public sector
+  // the long description is collapsed, so there is no scroll position to restore.
+  if(path==='/api/v1/explorer/detail'&&u.searchParams.get('id')===sector.id)
+    return r.fulfill({json:{...sector,parentId:null,path:[sector],details:{},media:[],
+      view:{record:{visibility:'PUBLIC'},children:[],access:[],ancestors:[],credits:[]}}})
   if(path==='/development/api/v1/rockdev/climbing/records/'+rockId){
     if(r.request().method()==='GET')return r.fulfill({json:record})
     const body=r.request().postDataJSON();patches.push(body)
@@ -120,7 +124,9 @@ async function journey(width,locale){
     for(const name of [label('Photograph','Fotografar'),label('Add problem','Adicionar problema'),label('Reposition','Reposicionar')])
       await page.getByRole('menuitem',{name}).waitFor()
     await page.keyboard.press('Escape')
+    await page.locator('.rx-detail .rx-description').first().waitFor()
     await page.evaluate(()=>{window.original=document.querySelector('canvas.maplibregl-canvas');document.querySelector('.rx-pane .rx-scroll').scrollTop=180})
+    assert.equal(await page.locator('.rx-pane .rx-scroll').evaluate(el=>el.scrollTop),180)
     const depth=await page.evaluate(()=>history.length)
 
     await edit.click()
@@ -494,4 +500,4 @@ async function journey(width,locale){
 }
 try{
   for(const [width,locale] of [[1280,'en'],[390,'pt-PT'],[768,'en']])await journey(width,locale)
-}finally{await browser.close()}
+}finally{await closeBrowser(browser)}

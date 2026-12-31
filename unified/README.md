@@ -110,3 +110,8 @@ Keep maps, original page rasters, source comparisons and illustrations on their 
 Offline packs verify the original digest first. When capacity permits, the vault also stores the adjusted image after checking its source and separate content digest. Existing packs fall back to source until refreshed. New guidebook builds apply the same recipe to frozen photo inputs before print conversion. Existing guidebooks and authored layers stay unchanged.
 
 Deploy the API and pinned web client together. If the recipe changes, update the version in the gallery, API and service worker, refresh the worker and Explorer pins, and increment the automatic pack version. Neither raw asset routes nor source receipts should trade their original digest for a derivative digest.
+
+The browser suite shares one Chromium process per compatible group of tests.
+Each journey gets a new context. Contributions and offline checks retain their
+own launch options. Run `node --test tests/chromium.test.mjs` to exercise
+isolation and failure cleanup. Individual test files still run directly.

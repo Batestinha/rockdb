@@ -1,6 +1,6 @@
 // Parking first: the access journeys a climber takes, on the built application with synthetic records.
-import {chromium} from 'playwright-core'
 import {createHash} from 'node:crypto'
+import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 const formationOnly=process.env.FORMATION_ONLY==='1'
@@ -10,8 +10,7 @@ import {join} from 'node:path'
 import {dateRules,checkAccessDates} from './access-dates.mjs'
 
 const site='https://rockdb.invalid/'
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
-  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const browser=await openBrowser()
 const line=n=>({type:'LineString',coordinates:[[-9.49,38.77],[-9.48,38.77+n/1000]]})
 const spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}
 const metrics=(metres,seconds)=>({schemaVersion:1,distanceMetres:metres,toblerSeconds:seconds,steepnessStars:1,safetyStars:3,
@@ -741,8 +740,8 @@ if(process.env.SEGMENTS){
 }else if(formationOnly||historyOnly){
   for(const width of [412,1440])for(const locale of ['en','pt-PT'])await journey(width,locale)
 }else{
-  await Promise.all([journey(1440,'en'),journey(390,'pt-PT')])
-  await Promise.all([journey(320,'en'),journey(768,'pt-PT'),mapJourney()])
+  for(const [width,locale] of [[1440,'en'],[390,'pt-PT'],[320,'en'],[768,'pt-PT']])await journey(width,locale)
+  await mapJourney()
 }
-await browser.close()
+await closeBrowser(browser)
 assert.deepEqual(failures,[]);assert.deepEqual(issues,[])

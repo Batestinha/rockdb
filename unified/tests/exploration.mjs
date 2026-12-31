@@ -1,14 +1,13 @@
 // Progressive exploration in Explore: search areas and leads on the shared map, the two independent busted switches
 // (both off until someone turns them on), and the steps of exploring an area: finds that leave it open, searched
 // ground drawn on the map, completion, reopening and busting. Built application, synthetic records.
-import {chromium} from 'playwright-core'
+import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 
 const site='https://rockdb.invalid/'
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
-  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const browser=await openBrowser()
 const user={id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'}
 const all=['rockdev.view','rockdev.curate','rockdev.location.create','rockdev.location.transition']
 const developer={user,development:true,actions:all,ingest:null}
@@ -877,4 +876,4 @@ try{
     for(const [width,locale] of [[1280,'en'],[390,'pt-PT'],[320,'en']])await geographicJourney(width,locale)
     if(!process.env.GEOGRAPHY_ONLY)for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
   }
-}finally{await browser.close()}
+}finally{await closeBrowser(browser)}

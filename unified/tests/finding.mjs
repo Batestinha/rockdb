@@ -1,12 +1,11 @@
 // Finding a place: the opening list, sectors that match, and a sector with many climbs, on the built application with synthetic records.
-import {chromium} from 'playwright-core'
+import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 
 const site='https://rockdb.invalid/'
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
-  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const browser=await openBrowser()
 const row=(id,kind,name,path=[],details={},extra={})=>({id,kind,name,parentId:path.at(-1)?.id??null,revision:1,description:'',source:'ROCKEXPLORER',sourceId:id,subjectId:id,
   context:false,rootIds:[],provenance:{owner:'ROCKEXPLORER'},lifecycle:'DEVELOPMENT_ADVANCED',media:[],geometry:null,extent:null,path:[...path,{id,kind,name}],hasChildren:false,details,...extra})
 const roca=row('roca','REGION','Cabo da Roca'),region={id:'roca',kind:'REGION',name:'Cabo da Roca'},ridge={id:'ridge',kind:'SECTOR',name:'Vale de Poios'}
@@ -181,7 +180,6 @@ async function journey(width,locale){
     console.log('Passed finding journeys',width,locale)
   }catch(error){failures.push(`${width} ${locale}: ${error.message}`)}finally{await context.close()}
 }
-await Promise.all([journey(1440,'en'),journey(390,'pt-PT')])
-await Promise.all([journey(320,'en'),journey(768,'pt-PT')])
-await browser.close()
+for(const [width,locale] of [[1440,'en'],[390,'pt-PT'],[320,'en'],[768,'pt-PT']])await journey(width,locale)
+await closeBrowser(browser)
 assert.deepEqual(failures,[]);assert.deepEqual(issues,[])

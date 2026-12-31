@@ -1,5 +1,5 @@
 import {PNG} from 'pngjs'
-import {chromium} from 'playwright-core'
+import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
@@ -8,8 +8,7 @@ import {sectorGuide,followCheck} from './sector-guide.mjs'
 import {assignedMaps,checkMapGroups} from './map-groups.mjs'
 
 const site='https://rockdb.invalid/'
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
-  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const browser=await openBrowser()
 const issues=[]
 const calls=[]
 const route={id:'route-one',name:'Silver Fern',kind:'ROUTE',parentId:'cliff',geometry:{type:'Point',coordinates:[-9,38]},
@@ -1244,4 +1243,4 @@ try {
     if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,'failure.png')})
   }
   throw error
-} finally { await browser.close() }
+} finally { await closeBrowser(browser) }

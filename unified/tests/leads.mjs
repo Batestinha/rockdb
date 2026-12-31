@@ -6,7 +6,7 @@ import {createServer} from 'node:http'
 import {generateKeyPairSync,sign} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
-import {chromium} from 'playwright-core'
+import {openBrowser,closeBrowser} from './chromium.mjs'
 import assert from 'node:assert/strict'
 
 const {publicKey,privateKey}=generateKeyPairSync('ed25519')
@@ -193,8 +193,7 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
 const origin='http://127.0.0.1:'+server.address().port
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
-  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const browser=await openBrowser()
 
 async function journey(width,locale){
   reset()
@@ -500,4 +499,4 @@ async function journey(width,locale){
 }
 try{
   for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
-}finally{await browser.close();server.close()}
+}finally{await closeBrowser(browser);server.close()}

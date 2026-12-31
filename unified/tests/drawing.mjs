@@ -1,15 +1,14 @@
 // The photo canvas: Drawpile embedded over the selected photograph inside Explore. A stand-in editor frame speaks the
 // workflow bridge, so this proves the parent side: isolation, the verified manifest, scoped launches, verify-before-switch,
 // Back closing the drawing first, the refreshed gallery, and the own-tab editor where the page is not isolated.
-import {chromium} from 'playwright-core'
+import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 
 const site='https://rockdb.topomare.test/',editorOrigin='https://rockdevdraw.topomare.test',photos='https://rockdevphotos.topomare.test'
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
-  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const browser=await openBrowser()
 const rockId='7231a908-3576-4355-adc5-738e72b549ab',photoId='0b7c5e2a-91d4-4f6b-8a3e-5d2c1b0a9f8e'
 const A='a1111111-1111-4111-8111-111111111111',B='b2222222-2222-4222-8222-222222222222'
 const sector={id:'sector',kind:'SECTOR',name:'Ridge'}
@@ -255,4 +254,4 @@ async function journey(width,locale){
 }
 try{
   for(const [width,locale] of [[1280,'en'],[390,'pt-PT']])await journey(width,locale)
-}finally{await browser.close()}
+}finally{await closeBrowser(browser)}

@@ -6,7 +6,7 @@
 // Two walks: an administrator registers a geology file through all eight steps, pauses the dataset and installs a
 // second region; and, on a phone in Portuguese and dark mode, an unfinished registration of a file that does not say
 // its coordinate system is opened again and discarded.
-import {chromium} from 'playwright-core'
+import {openBrowser,closeBrowser} from './chromium.mjs'
 import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
@@ -14,8 +14,7 @@ import {join} from 'node:path'
 
 const site='https://rockdb.invalid/',api='/development/api/v1/rockdev/geography/catalogue'
 const recording=JSON.parse(await readFile(new URL('./fixtures/dataset-catalogue.json',import.meta.url),'utf8'))
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
-  args:['--disable-dev-shm-usage','--enable-unsafe-swiftshader','--disable-background-networking']})
+const browser=await openBrowser()
 const access={user:{id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'},development:true,actions:['rockdev.view','rockdev.admin'],ingest:null}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const issues=[],failures=[]
@@ -234,5 +233,5 @@ async function resume(){
 }
 await register()
 await resume()
-await browser.close()
+await closeBrowser(browser)
 assert.deepEqual(failures,[]);assert.deepEqual(issues,[])
