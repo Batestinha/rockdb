@@ -1,3 +1,4 @@
+import {connectFixture,setFixtureOffline} from './fixture-network.mjs'
 // Automatic offline contributions, end to end in a real browser against a stand-in service:
 // discover a boulder with no connection, photograph it, save it, reconnect — and it arrives exactly once, through a
 // lost answer and an interrupted upload. Then a withdrawn permission, reported in Activity and discarded on purpose.
@@ -130,6 +131,7 @@ try{
     return route.fulfill({status:200,body:''})
   })
   page=await context.newPage()
+  await connectFixture(page)
   const problems=[]
   page.on('pageerror',err=>problems.push(err.message))
   page.on('dialog',dialog=>dialog.accept())
@@ -152,7 +154,7 @@ try{
   assert.equal(enrolments.rockdev,1,'The device holds one offline permit')
 
   // No connection. The permissions come from the verified permit, not from a fixed list.
-  await context.setOffline(true)
+  await setFixtureOffline(page,true)
   await page.reload()
   await page.getByText('Offline · Showing saved data').waitFor()
   await page.goto(origin+'/?page=add&view=list&at=-9.1234,38.5678')
@@ -199,7 +201,7 @@ try{
   for(const [,shape] of stored)assert.equal(shape,'iv,data','Saved work and its photographs are stored encrypted')
 
   // Back online. Nobody presses anything: the first answer is lost, the first upload is cut, and it still arrives once.
-  await context.setOffline(false)
+  await setFixtureOffline(page,false)
   await activity.getByText('Sent',{exact:true}).waitFor({timeout:60000})
   await page.waitForFunction(()=>document.querySelectorAll('.rock-activity[data-state=DONE]').length===2,null,{timeout:90000})
   assert.equal(await activity.locator('.rock-activity[data-state=WAITING]').count(),0)
@@ -233,7 +235,7 @@ try{
   service.lose=0;service.cut=0
   const before=service.submissions.length
   await page.goto(origin+'/?page=activity')
-  await context.setOffline(true)
+  await setFixtureOffline(page,true)
   await page.reload()
   await page.goto(origin+'/?page=add&view=list&at=-9.2,38.6')
   await tool.getByRole('textbox',{name:'Name',exact:true}).fill('Second block')
@@ -241,7 +243,7 @@ try{
   await tool.getByText('Saved on this device',{exact:true}).waitFor()
   // Meanwhile the permission is withdrawn. On reconnect the service refuses; nothing is lost and nothing is retried blindly.
   service.revoke=true
-  await context.setOffline(false)
+  await setFixtureOffline(page,false)
   await saved.getByText('1 saved change needs your attention').waitFor({timeout:60000})
   await saved.click()
   await activity.getByText('Needs your attention',{exact:true}).waitFor()
@@ -260,14 +262,14 @@ try{
   assert.deepEqual(service.submissions.at(-1),service.submissions.at(-2))
   // A third one is refused for good and discarded on purpose, with its confirmation.
   service.revoke=true
-  await context.setOffline(true)
+  await setFixtureOffline(page,true)
   await page.reload()
   await page.goto(origin+'/?page=add&view=list&at=-9.3,38.7')
   await tool.getByRole('textbox',{name:'Name',exact:true}).fill('Third block')
   await tool.locator('input[type=file]').setInputFiles({name:'third.png',mimeType:'image/png',buffer:image})
   await tool.getByRole('button',{name:'Add',exact:true}).click()
   await tool.getByText('Saved on this device',{exact:true}).waitFor()
-  await context.setOffline(false)
+  await setFixtureOffline(page,false)
   await saved.getByText('1 saved change needs your attention').waitFor({timeout:60000})
   // The place exists only on this device, and the map says so where it was put: the boulder's own marker in a ring,
   // marked as needing attention. It is no record: a tap leads to Activity.

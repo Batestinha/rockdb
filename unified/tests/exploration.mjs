@@ -1,3 +1,4 @@
+import {connectFixture} from './fixture-network.mjs'
 // Progressive exploration in Explore: search areas and leads on the shared map, the two independent busted switches
 // (both off until someone turns them on), and the steps of exploring an area: finds that leave it open, searched
 // ground drawn on the map, completion, reopening and busting. Built application, synthetic records.
@@ -133,7 +134,8 @@ async function journey(width,locale){
   reset()
   const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
   await context.addCookies([{name:'topomare_csrf',value:'fixture',url:site}])
-  const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
+  const page=await context.newPage()
+  await connectFixture(page);page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
   await page.route('**/*',serve)
   const en=locale==='en',label=(a,b)=>en?a:b
   const action=name=>page.getByRole('button',{name,exact:true})
@@ -479,6 +481,7 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
   access=viewer
   const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,colorScheme:width===390?'dark':'light',serviceWorkers:'block'})
   const page=await context.newPage()
+  await connectFixture(page)
   const at={type:'Point',coordinates:[-9.15,38.7]}
   const roots=['REGION','CLIMBING_FACILITY'].map((kind,i)=>({kind,name:i?'Test gym':'Test region',id:'place-'+i,
     geometry:at,lifecycle:'DEVELOPMENT_STARTED',parentId:null,details:{matches:i?0:32,disciplineMix:{BOULDERING:i?1:24,SPORT:5,TRAD:3,UNKNOWN:1}},media:[]}))
@@ -777,6 +780,7 @@ async function branchJourney(width,locale,role){
   access=role
   const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
   const page=await context.newPage()
+  await connectFixture(page)
   page.setDefaultTimeout(18000)
   const point={type:'Point',coordinates:[-9,38.02]}
   const chain=[]

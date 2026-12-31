@@ -1,3 +1,4 @@
+import {connectFixture,setFixtureOffline} from './fixture-network.mjs'
 // Leads in Explore, end to end in a real browser against a stand-in service: the layers by kind, the list with its
 // filters and orders, the dossier and its nine parts, a finding that closes nothing, confirming a lead as a new place
 // or as a known one, reporting a lead from the map, and a lead saved in Library that opens — and takes a finding —
@@ -199,7 +200,8 @@ async function journey(width,locale){
   reset()
   const context=await browser.newContext({viewport:{width,height:860},hasTouch:width<768,locale})
   await context.addCookies([{name:'topomare_csrf',value:'fixture',url:origin}])
-  const page=await context.newPage();page.setDefaultTimeout(7000)
+  const page=await context.newPage()
+  await connectFixture(page);page.setDefaultTimeout(7000)
   const issues=[];page.on('pageerror',error=>issues.push(error.message))
   const en=locale==='en',label=(a,b)=>en?a:b
   const action=name=>page.getByRole('button',{name,exact:true})
@@ -452,7 +454,7 @@ async function journey(width,locale){
       await open('?page=library')
       await page.locator(`[data-saved-lead="${ids.far}"]`).waitFor()
       assert.match(await page.locator(`[data-saved-lead="${ids.far}"]`).innerText(),label(/Possible boulder[\s\S]*Evidence kept on this device/,/Possível bloco[\s\S]*Indícios guardados neste dispositivo/))
-      await context.setOffline(true)
+      await setFixtureOffline(page,true)
       await page.locator(`[data-saved-lead="${ids.far}"]`).getByRole('button',{name:label('Possible boulder','Possível bloco'),exact:true}).click()
       await tool.locator('[data-lead-resolution=OPEN]').waitFor()
       await tool.getByText(label('No connection. This is what this device has of the lead.','Sem ligação. Isto é o que este dispositivo tem da pista.')).waitFor()
@@ -467,7 +469,7 @@ async function journey(width,locale){
       await action(label('Save finding','Guardar registo')).click()
       await tool.getByText(label('Saved on this device. It will be sent when you are back online.','Guardado neste dispositivo. Será enviado quando voltar a ter ligação.')).waitFor()
       assert.equal(written('/findings').length,before)
-      await context.setOffline(false)
+      await setFixtureOffline(page,false)
       await page.evaluate(()=>window.dispatchEvent(new Event('online')))
       for(let turn=0;turn<40&&written('/findings').length===before;turn++)await page.waitForTimeout(250)
       const sent=written('/findings').slice(before)

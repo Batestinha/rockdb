@@ -1,3 +1,4 @@
+import {connectFixture} from './fixture-network.mjs'
 // Finding a place: the opening list, sectors that match, and a sector with many climbs, on the built application with synthetic records.
 import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
@@ -35,7 +36,8 @@ const access={user:{id:'72ce4bb0-6094-4e84-b0cd-b3b43e5d5562',displayName:'Alex'
 const issues=[],failures=[]
 async function journey(width,locale){
   const context=await browser.newContext({viewport:{width,height:900},locale,serviceWorkers:'block',colorScheme:width<500?'dark':'light'})
-  const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
+  const page=await context.newPage()
+  await connectFixture(page);page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
   const asked=[],en=locale==='en',list=page.locator('.rx-results')
   await page.route('**/*',async r=>{
     const u=new URL(r.request().url()),path=u.pathname,q=u.searchParams

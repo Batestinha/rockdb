@@ -1,3 +1,4 @@
+import {connectFixture,setFixtureOffline} from './fixture-network.mjs'
 import {createServer} from 'node:http'
 import {assignedMaps,checkMapGroups} from './map-groups.mjs'
 import {createHash,generateKeyPairSync,sign} from 'node:crypto'
@@ -245,6 +246,7 @@ try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),args:['--disable-background-networking']})
   const context=await browser.newContext({locale:'en',viewport:{width:980,height:850}})
   page=await context.newPage()
+  await connectFixture(page)
   const problems=[]
   page.on('pageerror',err=>problems.push(err.message))
   page.setDefaultTimeout(7500)
@@ -269,10 +271,10 @@ try{
   await button('Manage storage').click()
   await button('Remove').first().waitFor()
   assert.ok(tile)
-  await context.setOffline(true)
+  await setFixtureOffline(page,true)
   await page.goto(origin+'/?page=library&view=list')
   await button('Unsave Silver Fern').waitFor()
-  await context.setOffline(false)
+  await setFixtureOffline(page,false)
   await page.locator('[data-account-role=developer]').waitFor()
   // Fieldwork is retired for everyone: no such destination, online or offline.
   assert.equal(await page.getByRole('link',{name:'Fieldwork'}).count(),0)
@@ -332,7 +334,7 @@ try{
     await button('Remove').first().waitFor()
     assert.ok(tile)
   }
-  await context.setOffline(true)
+  await setFixtureOffline(page,true)
   await page.reload()
   await button('Remove').first().waitFor()
   const flags=await page.evaluate(async()=> (await document.fonts.load('28px "Twemoji Country Flags"','🇵🇹🇪🇸')).map(f=>f.status))
@@ -537,7 +539,7 @@ try{
   await button('Remove').first().waitFor()
   // New edits are sent by themselves: Storage no longer asks for each one, and shows nothing when no earlier drafts exist.
   if(field)assert.equal(await page.getByText('Earlier corrections').count(),0)
-  await context.setOffline(false)
+  await setFixtureOffline(page,false)
   await page.waitForFunction(id=>!JSON.parse(localStorage.getItem('rockdb-logbook-queue-v1:'+id)||'[]').length,user.id)
   assert.equal(saves,1)
   if(field){
@@ -571,14 +573,14 @@ try{
     await button('Unsave Stone').waitFor()
     await button('Manage storage').click()
     await button('Remove').nth(1).waitFor()
-    await context.setOffline(true)
+    await setFixtureOffline(page,true)
     await page.reload()
     await button('Remove').nth(1).waitFor()
     assert.equal(await page.evaluate(async hash=>(await fetch('/api/v1/explorer/media/'+hash)).status,sheetHash),200)
     await page.goto(origin+'/?view=list&selected=stone')
     await page.locator('.rx-gallery').getByText('Exit left at the lip.').waitFor()
     console.log('Passed offline access to cleaned topo and sibling descriptions')
-    await context.setOffline(false)
+    await setFixtureOffline(page,false)
     await page.goto(origin+'/?page=offline&view=list&selected=large-area')
     await button('Save offline').click()
     await page.getByText('This download is too large.',{exact:false}).waitFor()
@@ -587,7 +589,7 @@ try{
     await button('Save offline').click()
     const savedRow=page.locator('.rock-row').filter({hasText:'Unlocated Boulder'}).filter({hasText:'No offline basemap'})
     await savedRow.first().waitFor()
-    await context.setOffline(true)
+    await setFixtureOffline(page,true)
     await page.reload()
     await savedRow.first().waitFor()
     await page.goto(origin+'/?view=list&selected=no-position')
