@@ -68,6 +68,17 @@ const savedMap=snapshot({id:'archived-map',kind:'AREA',name:'Archived map'},[],{
 savedMap.media=[{id:'map',kind:'SOURCE_MAP',status:'READY',sha256:mapDigest,attribution:'Archive fixture',
   source:{mapId:'web',role:'WEB',purpose:'HISTORICAL',web:{gallery:2,entry:5,variant:'original'}}}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedMap)
+const spread=snapshot({id:'spread',kind:'AREA',name:'Saved spread'},[],{})
+const scans=['joined','first','second','obsolete'].map(id=>{
+  const body=Buffer.concat([image,Buffer.from(id)])
+  return {id,body,sha256:createHash('sha256').update(body).digest('hex')}
+})
+spread.media=scans.map(({id,sha256},i)=>({id,sha256,status:'READY',...(i===3?{kind:'PHOTO'}:{
+  kind:'SOURCE_MAP',source:{role:i===0?'FIGURE':'PAGE',mapId:'current',page:i===2?10:9,
+    ...(i===0?{joinedPages:[9,10]}:{})}})}))
+spread.details.guideVisuals=[{kind:'spread',maps:['current','retired'],pages:[9,10],
+  sha:scans[3].sha256,inputs:[scans[1].sha256,scans[2].sha256]}]
+api['/api/v1/explorer/offline-manifest'].items.push(spread)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
@@ -151,7 +162,7 @@ const server=createServer(async(req,res)=>{
   if(path==='/api/v1/explorer/items'&&req.url.includes('q=Stone'))return reply({items:[boulder]})
   if(path==='/api/v1/explorer/media/'+mapDigest)return reply(mapImage,'image/png')
   if(path==='/api/v1/explorer/media/'+sheetHash)return reply(sheet,'image/png')
-  for(const entry of pair)if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
+  for(const entry of [...pair,...scans])if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
   if(api[path])return reply(api[path])
   if(path.endsWith('/devices/enroll')){
     let body=''
@@ -339,6 +350,19 @@ try{
   assert.equal(await page.evaluate(async hash=>(await fetch('/api/v1/explorer/media/'+hash)).status,mapDigest),200)
   await page.waitForFunction(()=>document.querySelector('.rx-lightbox img')?.naturalWidth===1)
   console.log('Passed offline web map',field)
+  await page.goto(origin+'/?view=list&selected=spread')
+  await button('Original guide map').first().click()
+  const selector=page.locator('.rx-map-select select:visible')
+  assert.equal(await selector.locator('option').count(),3)
+  for(const [index,scan] of scans.slice(0,3).entries()){
+    await selector.selectOption(String(index))
+    await page.waitForFunction(hash=>document.querySelector('.rx-lightbox img[src$="'+hash+'"]')?.naturalWidth===1,scan.sha256)
+    assert.equal(await page.evaluate(async hash=>{
+      const bytes=await (await fetch('/api/v1/explorer/media/'+hash)).arrayBuffer()
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
+    },scan.sha256),scan.sha256)
+  }
+  console.log('Passed offline signed spread with exact leaves',field)
   await page.goto(origin+'/?view=list&selected=saved-panel')
   const gallery=page.locator('.rx-gallery:visible').first()
   for(const [index,entry] of pair.entries()){

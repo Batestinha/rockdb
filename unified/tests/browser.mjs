@@ -215,7 +215,7 @@ async function originalTopoCheck(page,open,label){
     failed=false
     const maps=page.getByRole('button',{name:label('Original guide map','Mapa original do guia'),exact:true})
     const related=page.getByRole('button',{name:/Related guide pages|Páginas relacionadas do guia/})
-    const full={...bare,id:'sheet',kind:'SOURCE_MAP',attribution:'Archive edition 2020 — Northern coast and remote islands',source:{purpose:'HISTORICAL',mapId:'own',page:9,printedPage:17,role:'PAGE'}}
+    const full={...bare,id:'sheet',kind:'SOURCE_MAP',attribution:'Archive edition 2020 — Northern coast and remote islands · HISTORICAL',source:{mapId:'own',page:9,printedPage:17,role:'PAGE'}}
     const figure={...full,id:'crop',sha256:'e'.repeat(64),source:{...full.source,role:'FIGURE'}}
     const crop='**/api/v1/explorer/media/'+figure.sha256
     await page.route(crop,r=>r.fulfill({body:bytes,contentType:'image/png'}))
@@ -247,6 +247,33 @@ async function originalTopoCheck(page,open,label){
         access=previous
         console.log('Passed web map',role.development,page.viewportSize().width)
       }
+      const right={...full,id:'leaf',sha256:'2'.repeat(64),source:{...full.source,page:10,printedPage:18}}
+      const stale={...bare,id:'derived',sha256:'3'.repeat(64)}
+      const joined={...figure,attribution:figure.attribution+' · PDF p. 9–10',
+        source:{...figure.source,joinedPages:[9,10]}}
+      const rightUrl='**/api/v1/explorer/media/'+right.sha256
+      await page.route(rightUrl,r=>r.fulfill({body:bytes,contentType:'image/png'}))
+      try{
+        const spread={kind:'spread',maps:['own','retired'],pages:[9,10],inputs:[full.sha256,right.sha256],sha:stale.sha256}
+        record={...route,kind:'AREA',details:{guideVisuals:[spread]},media:[right,joined,full,stale]}
+        await open(selected)
+        const compact=page.locator('.rx-gallery:visible').first()
+        await compact.locator('img[src$="'+joined.sha256+'"]').waitFor()
+        assert.match(await compact.innerText(),/PDF 9–10/)
+        await maps.click()
+        const control=page.locator('.rx-map-select select:visible')
+        assert.equal(await control.locator('option').count(),3)
+        for(const [index,m] of [joined,full,right].entries()){
+          await control.selectOption(String(index))
+          await page.locator('.rx-lightbox:visible img[src$="'+m.sha256+'"]').waitFor()
+          const caption=await page.locator('.rx-map-caption:visible').innerText()
+          assert.ok(caption.includes('PDF '+m.source.page)&&caption.includes(String(m.source.printedPage)))
+          assert.equal(caption.match(/PDF/g)?.length,1)
+          assert.ok(caption.includes(full.attribution))
+        }
+        await page.getByRole('button',{name:label('Close','Fechar'),exact:true}).last().click()
+        console.log('Passed signed spread and both leaves',page.viewportSize().width)
+      }finally{await page.unroute(rightUrl)}
       record={...route,kind:'AREA',details:{originals:[original]},media:[full,figure]}
       await open(selected)
       await maps.click()
@@ -255,9 +282,9 @@ async function originalTopoCheck(page,open,label){
       const choose=page.locator('.rx-ink-select select:visible')
       assert.match(await choose.innerText(),/PDF 9.*17/)
       const chosen=page.locator('.rx-map-caption:visible')
-      const historical=label('Historical reference','Referência histórica')
       for(const option of await choose.locator('option').allTextContents()){
-        assert.ok(option.includes(historical)&&option.includes(full.attribution))
+        assert.ok(option.includes(full.attribution))
+        assert.doesNotMatch(option,/Purpose not recorded|Finalidade por indicar/)
       }
       const checkSelection=async()=>{
         assert.equal(await chosen.innerText(),await choose.locator('option:checked').innerText())
