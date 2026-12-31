@@ -515,6 +515,9 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
       {...searches[0],id:'alentejo',name:'Alentejo search',location:alentejo})
     roots.push({...roots[0],id:'setubal',kind:'SEARCH_AREA',name:'Setubal search',geometry:setubal,details:{}})
   }
+  let unblock,started,formationReads=0
+  const requested=new Promise(resolve=>{started=resolve})
+  const delayed=new Promise(resolve=>{unblock=resolve})
   let opened=0
   page.setDefaultTimeout(20000)
   page.on('pageerror',error=>issues.push(error.message))
@@ -538,11 +541,20 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
       const items=branch.filter(row=>row.kind===u.searchParams.get('kind'))
       return r.fulfill({json:{...empty,items,total:items.length}})
     }
-    if(framed&&path==='/api/v1/explorer/map'){
+    if(framed&&(path==='/api/v1/explorer/map'||(path==='/api/v1/explorer/items'&&u.searchParams.get('mode')==='FLAT'&&u.searchParams.has('kind')))){
       const child={...roots[0],id:'below',kind:'AREA',name:'Test child',parentId:'ridge',
         geometry:{type:'Point',coordinates:[-1.5,40.34]},details:{}}
       child.path=[...roots[0].path,{id:child.id,kind:child.kind,name:child.name}]
-      return r.fulfill({json:{...empty,items:[roots[0],child],total:2}})
+      // A real bounds read skips unlocated parents. Stall the last kind
+      // until the missing parent can already be reached, then fail it once.
+      const kind=u.searchParams.get('kind')
+      if(kind==='BOULDER'&&++formationReads===1){
+        started()
+        await delayed
+        return r.fulfill({status:403,json:{}})
+      }
+      const items=path.endsWith('/map')?[child]:[roots[0],child].filter(row=>row.kind===kind)
+      return r.fulfill({json:{...empty,items,total:items.length}})
     }
     if(selection==='cascais' && path==='/api/v1/explorer/map')
       return r.fulfill({json:{...empty,items:[roots[0]],total:1}})
@@ -577,6 +589,16 @@ async function geographicJourney(width,locale,neighbours=false,selection=''){
         }
         if(framed){
           await visibleBranch()
+          await page.getByText('Loading places…',{exact:true}).waitFor()
+          await Promise.race([requested,page.waitForTimeout(5000).then(()=>{throw Error('Missing formation request')})])
+          assert.equal(formationReads,1)
+          unblock()
+          await page.getByText('Some places could not be loaded',{exact:true}).waitFor()
+          await visibleBranch()
+          await page.locator('.rx-map-status').getByRole('button',{name:'Retry'}).click()
+          await page.locator('.rx-inventory,.rx-map-status').first().waitFor({state:'hidden'})
+          await visibleBranch()
+          assert.ok(formationReads>=2)
           await page.locator('.rx-toolbar').getByRole('radio',{name:'List',exact:true}).click()
         }
         await page.locator('.rx-geography[data-geo-id="region:nuts:ES24"][aria-expanded="true"]').waitFor()
