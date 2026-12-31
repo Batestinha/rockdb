@@ -92,20 +92,21 @@ api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
 const parkingCases=[
   ['fixture','No approach recorded from here'],['retired','No approach recorded from here'],
   ['partial','Incomplete or estimated path'],['open','Mapped approach'],
-  ['unknown','Access unknown'],['withheld','Directions withheld']
+  ['unknown','Access unknown'],['withheld','Directions withheld'],['moved','Unverified for navigation']
 ]
 for(const [state] of parkingCases.slice(1)){
   const id='park-'+state
   const park=snapshot({id,kind:'PARKING',name:'Saved '+state},[],{accessPlaces:[accessSector]})
   const evidenceIds=['rockingest:walk:v1','basis:field-verified']
   const status=state==='unknown'||state==='withheld'?state.toUpperCase():'OPEN'
-  park.view.record={...park.view.record,id,kind:'PARKING',spatial:{evidenceIds:[...evidenceIds,'access:'+status]}}
+  if(state==='moved')park.geometry={type:'Point',coordinates:[-9.0001,38]}
+  park.view.record={...park.view.record,id,kind:'PARKING',spatial:{point:park.geometry,evidenceIds:[...evidenceIds,'access:'+status]}}
   park.view.access=[{id:'walk',kind:'APPROACH',name:'Saved connection',parkingId:id,sectorId:accessSector.id,
     stage:state==='retired'?'ARCHIVED':'DEVELOPMENT_ADVANCED',segmentIds:['leg'],characteristics:[],
     spatial:{evidenceIds:[...evidenceIds,'access:OPEN','start:PARKING',...(state==='partial'
       ?['scope:PARTIAL','end:GAP']:['scope:COMPLETE','end:DESTINATION'])]}}]
   // Deliberately stale actionable legs even for retired, partial and restricted records.
-  park.view.walks={walk:{legs:[{instruction:'FOLLOW',metres:250}]}}
+  park.view.walks={walk:{coordinates:[[-9,38],[-9,38.00225]],legs:[{from:0,to:1,instruction:'FOLLOW',metres:250}]}}
   api['/api/v1/explorer/offline-manifest'].items.push(park)
 }
 api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
@@ -402,6 +403,7 @@ try{
       if(state!=='open')assert.doesNotMatch(parking,/Mapped approach|Preferred|Written directions|Turn-by-turn/)
       if(['fixture','retired','withheld'].includes(state))assert.doesNotMatch(parking,/Saved connection/)
       if(state==='partial')assert.match(parking,/Gap before destination/)
+      if(state==='moved')assert.match(parking,/Saved connection/)
     }
   }
   await page.setViewportSize(parkingViewport)
