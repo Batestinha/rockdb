@@ -31,6 +31,29 @@ test('saved branches combine grade, quality and characteristics before counting'
   assert.deepEqual(read('&parent=s').items.map(i=>i.id),['rich'])
   assert.equal(read('&landing=2').items.length,0)
 })
+test('saved hierarchy counts climbs while keeping individual pitches searchable and selectable',()=>{
+  const wall={id:'w',kind:'CLIFF',name:'Wall',parentId:sector.id,path:[sector]}
+  const child={parentId:wall.id,path:[sector,wall]}
+  const routes=['a','b'].map(id=>({...child,id,kind:'ROUTE',name:'Repeat'}))
+  const pitches=['a','b','missing'].map(routeId=>({...child,id:'p-'+routeId,kind:'PITCH',
+    name:'Unnamed climb · L1',details:{climb:{routeId,rockId:wall.id}}}))
+  const rows:SavedRow[]=[sector,wall,...routes,...pitches]
+  const read=(query:string)=>browseList(rows,rows,new URLSearchParams(query))
+  for(const query of ['outline=true','outline=true&parent=s']){
+    const page=read(query)
+    assert.equal(page.matches,2)
+    assert.equal(page.items[0]?.details?.matches,2)
+  }
+  const expanded=read('outline=true&parent=w')
+  assert.equal(expanded.matches,2)
+  assert.deepEqual(expanded.items.map(i=>i.id).sort(),['a','b','p-a','p-b','p-missing'])
+  assert.equal(read('outline=true&q=L1').matches,3)
+  assert.deepEqual(read('q=L1').items.map(i=>i.id),['p-a','p-b','p-missing'])
+  const partial=[wall,...pitches]
+  const saved=browseList(partial,partial,new URLSearchParams('outline=true'))
+  assert.equal(saved.matches,0)
+  assert.ok(saved.items.some(row=>row.id==='w' && 'hasChildren' in row && row.hasChildren))
+})
 test('historical records remain in the pack outside active lists and recommendations',()=>{
   const past={...all.at(-1)!,id:'past',details:{routeHistory:{status:'DESTROYED'}}}
   const rows=[...all,past]
