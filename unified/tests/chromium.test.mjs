@@ -38,11 +38,16 @@ test('loopback fixture reports connectivity and blocks actual offline requests',
       await connectFixture(page)
       await page.goto('http://127.0.0.1:'+server.address().port)
       assert.equal(await page.evaluate(()=>navigator.onLine),true)
+      // A cached document can still load offline. Chromium must keep the
+      // requested connectivity indicator across document replacements.
+      await page.route('**/cached',r=>r.fulfill({contentType:'text/html',body:'cached'}))
       for(const offline of [true,false,true,false]){
         await setFixtureOffline(page,offline)
         assert.equal(await page.evaluate(()=>navigator.onLine),!offline)
         assert.equal(await page.evaluate(()=>fetch('/',{cache:'no-store'}).then(()=>true,()=>false)),!offline)
-        if(!offline)await page.reload()
+        await page.goto('http://127.0.0.1:'+server.address().port+'/cached')
+        assert.equal(await page.evaluate(()=>navigator.onLine),!offline)
+        assert.equal(await page.evaluate(()=>fetch('/',{cache:'no-store'}).then(()=>true,()=>false)),!offline)
       }
     }])
   }finally{server.close()}
