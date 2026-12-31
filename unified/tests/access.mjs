@@ -147,6 +147,16 @@ for(const id of ['s','block-child','face-child']){
   row.details.documentaryPhotos=[documentary]
 }
 records.unlinked=make({id:'unlinked',kind:'PARKING',name:'Other parking'},[],[walks[1],walks[3]],{details:{accessPlaces:[ridge]}})
+records.unlinked.view.access.push(...[{stage:'ARCHIVED'},{lifecycle:'ARCHIVED'},{obsolete:{reason:'retired'}},{sectorId:'bay'}]
+  .map((state,i)=>({...walks[1],id:'retired'+i,parkingId:'unlinked',...state})))
+records.outdated=make({...parkings[0],id:'outdated'},[area,ridge],[{...walks[1],parkingId:'outdated',sectorId:gated.id}],
+  {details:{accessPlaces:[gated]}})
+records.uncertain=make({...parkings[0],id:'uncertain',spatial:{evidenceIds:['rockingest:walk:v1','access:UNKNOWN']}},[],
+  [{...walks[1],parkingId:'uncertain',description:'Old path text'}],{details:{accessPlaces:[ridge]}})
+records.orphan=make({...walks[1],id:'orphan'},[area],[parkings[1],{...parkings[0],stage:'ARCHIVED'}],
+  {geometry:line(1),details:{accessPlaces:[bay,ridge]}},{walks:{orphan:mappedWalk}})
+records.inherited=make({id:'inherited',kind:'CLIFF',name:'Inherited access'},[area,ridge],
+  [parkings[0],{...walks[1],sectorId:bay.id}])
 records.partial=make({...parkings[1],id:'partial'},[],[{...walks[2],parkingId:'partial'}],{details:{accessPlaces:[ridge]}})
 const target='88888888-0000-4000-8000-000000000001'
 const gapWalk={...walks[1],id:'gap',name:'Shared fragment',parkingId:null,spatial:{horizontalUncertaintyMetres:27,
@@ -368,7 +378,7 @@ async function journey(width,locale){
     return detail.innerText()}
   const before=(text,...parts)=>{let at=-1;for(const p of parts){const next=text.indexOf(p,at+1);assert.ok(next>at,`"${p}" missing or out of order in:\n${text}`);at=next}}
   try{
-    const unknown=en?'Approaches without a linked car park':'Aproximações sem estacionamento associado',there=en?'Getting there':'Como chegar',to=en?'Approach to ':'Aproximação a '
+    const unknown=en?'Approaches without a linked car park':'Aproximações sem estacionamento associado',there=en?'Getting there':'Como chegar',approach=en?'Approach · ':'Aproximação · '
     for(const id of ['block-child','face-child','block','sibling-child','s']){
       await open(id)
       await detail.getByText('Conservation notice',{exact:false}).first().waitFor()
@@ -511,6 +521,20 @@ async function journey(width,locale){
     const unlinked=await open('unlinked')
     before(unlinked,associated,ridge.name,noWalk)
     assert.doesNotMatch(unlinked,/Acesso Força|1 minute|Where you can go|Onde pode ir/)
+    const unsafe=/Mapped approach|Aproximação no mapa|Preferred|Preferida|25 min|Written directions|Indicações escritas|Turn-by-turn|passo a passo|Old path text/
+    const uncertain=await open('uncertain')
+    before(uncertain,associated,ridge.name,en?'Access unknown':'Acesso desconhecido')
+    assert.doesNotMatch(uncertain,unsafe)
+    const orphan=await open('orphan')
+    before(orphan,en?'Unverified for navigation':'Não verificado para navegação',unknown,ridge.name)
+    assert.doesNotMatch(orphan,unsafe)
+    assert.doesNotMatch(orphan,/Parking Pirolita|Parking Espinhaço|Baía/)
+    const inherited=await open('inherited')
+    before(inherited,parkings[0].name,en?'no linked approach from here':'sem aproximação associada a partir daqui')
+    assert.doesNotMatch(inherited,/Acesso Força/)
+    const outdated=await open('outdated')
+    before(outdated,associated,gated.name,en?'Directions withheld':'Indicações omitidas')
+    assert.doesNotMatch(outdated,/Acesso Força/)
     before(await open('partial'),associated,ridge.name,en?'Incomplete or estimated path':'Trilho incompleto ou estimado')
     const withheld=await open('closed')
     before(withheld,associated,ridge.name,en?'Directions withheld':'Indicações omitidas')
@@ -561,26 +585,26 @@ async function journey(width,locale){
     console.log('Passed formation conditions',width,locale)
     let text=await open('cliff')
     before(text,en?'Restrictions':'Restrições','Espinhaço: ',falcon,'A fine wall.',there,'Cross the stream.','Parking Espinhaço','Acesso Força na Verga',en?'Preferred':'Preferida',
-      en?'25 min · 1.1 km':'25 min · 1,1 km',to+'Espinhaço','Parking Pirolita','Acesso Baieta C',unknown,to+'Espinhaço','1 minute from the parking.')
+      en?'25 min · 1.1 km':'25 min · 1,1 km',approach+'Espinhaço','Parking Pirolita','Acesso Baieta C',unknown,approach+'Espinhaço','1 minute from the parking.')
     assert.equal(text.includes('Access:'),false)
-    before(text,en?'Mapped approach':'Aproximação no mapa',en?'Written directions':'Indicações escritas',en?'Incomplete or estimated path':'Trilho incompleto ou estimado')
+    before(text,en?'Mapped approach':'Aproximação no mapa',en?'Guide description':'Descrição do guia',en?'Incomplete or estimated path':'Trilho incompleto ou estimado')
     text=await open('written')
     before(text,there,en?'Written directions':'Indicações escritas','Along the stream.')
     assert.doesNotMatch(text,/No parking or approach|Ainda sem estacionamento/)
     text=await open('ridge');before(text,falcon,'Main wall.',there,'Park by the last houses.','Parking Espinhaço');assert.equal(text.split(falcon).length,2)
     text=await open('saved');before(text,falcon,there,'Parking Espinhaço')
-    text=await open('area');before(text,there,'Baía','Parking Espinhaço',to+'Baía','Espinhaço','Parking Espinhaço','Acesso Força na Verga','Parking Pirolita')
+    text=await open('area');before(text,there,'Baía','Parking Espinhaço',approach+'Baía','Espinhaço','Parking Espinhaço','Acesso Força na Verga','Parking Pirolita')
     assert.equal(/^Approach$/m.test(text),false)
     // An older area snapshot without public visibility cannot supply directions.
     text=await open('empty');before(text,en?'Reference only':'Apenas para consulta',en?'No verified directions to display':'Sem indicações verificadas para apresentar')
     assert.match(text,/Some access notices could not be checked|Não foi possível verificar todos os avisos/)
     assert.doesNotMatch(text,/Unverified area path|No parking or approach|Ainda sem estacionamento/)
-    text=await open('p1');before(text,falcon,en?'Related climbing':'Locais de escalada relacionados','Espinhaço','Acesso Força na Verga','Baía',to+'Baía')
+    text=await open('p1');before(text,falcon,en?'Related climbing':'Locais de escalada relacionados','Espinhaço','Acesso Força na Verga','Baía',approach+'Baía')
     text=await open('w2');before(text,'Parking Espinhaço','Espinhaço',en?'about 25 min':'cerca de 25 min',en?'1.1 km':'1,1 km','42 m',en?'Steep':'Íngreme',en?'Low':'Baixa')
     assert.equal(/1061|★|Unlocated|Por localizar|Approximate|aproximada/.test(text),false,text)
     await page.locator('.rx-steps summary').click()
     assert.equal(await page.locator('.rx-steps li').count(),3)
-    text=await open('w4');before(text,to+'Espinhaço',en?'Written directions':'Indicações escritas',en?'No mapped path':'Sem trilho no mapa',unknown,'1 min')
+    text=await open('w4');before(text,approach+'Espinhaço',en?'Guide description':'Descrição do guia',en?'No mapped path':'Sem trilho no mapa',unknown,'1 min')
     assert.equal(await detail.locator('.rx-steps').count(),0)
     assert.doesNotMatch(text,/Show on map|Ver no mapa/)
     await open('cliff');await page.getByRole('button',{name:/^Parking Espinhaço/}).click()

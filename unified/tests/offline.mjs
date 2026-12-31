@@ -84,6 +84,25 @@ api['/api/v1/explorer/offline-manifest'].items.push(spread)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
+const parkingCases=[
+  ['fixture','No approach recorded from here'],['retired','No approach recorded from here'],
+  ['partial','Incomplete or estimated path'],['open','Mapped approach'],
+  ['unknown','Access unknown'],['withheld','Directions withheld']
+]
+for(const [state] of parkingCases.slice(1)){
+  const id='park-'+state
+  const park=snapshot({id,kind:'PARKING',name:'Saved '+state},[],{accessPlaces:[accessSector]})
+  const evidenceIds=['rockingest:walk:v1','basis:field-verified']
+  const status=state==='unknown'||state==='withheld'?state.toUpperCase():'OPEN'
+  park.view.record={...park.view.record,id,kind:'PARKING',spatial:{evidenceIds:[...evidenceIds,'access:'+status]}}
+  park.view.access=[{id:'walk',kind:'APPROACH',name:'Saved connection',parkingId:id,sectorId:accessSector.id,
+    stage:state==='retired'?'ARCHIVED':'DEVELOPMENT_ADVANCED',segmentIds:['leg'],characteristics:[],
+    spatial:{evidenceIds:[...evidenceIds,'access:OPEN','start:PARKING',...(state==='partial'
+      ?['scope:PARTIAL','end:GAP']:['scope:COMPLETE','end:DESTINATION'])]}}]
+  // Deliberately stale actionable legs even for retired, partial and restricted records.
+  park.view.walks={walk:{legs:[{instruction:'FOLLOW',metres:250}]}}
+  api['/api/v1/explorer/offline-manifest'].items.push(park)
+}
 api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
   id:'saved-line',kind:'PATH_SEGMENT',name:'Saved path',geometry:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]}
 },[],{arrivalEvidence:true}))
@@ -359,11 +378,22 @@ try{
   assert.doesNotMatch(await sequence.innerText(),/Grade unknown/)
   console.log('Passed offline source-only pitch',field)
   console.log('Passed offline pitch scope',field)
-  await page.goto(origin+'/?view=list&selected=park-fixture')
-  await page.locator('.rx-detail').getByText('Related climbing',{exact:true}).waitFor()
-  const parking=await page.locator('.rx-detail').innerText()
-  assert.match(parking,/No approach recorded from here/)
-  assert.doesNotMatch(parking,/Where you can go|Other parking walk/)
+  const parkingViewport=page.viewportSize()
+  for(const width of [412,1440]){
+    await page.setViewportSize({width,height:920})
+    for(const [state,label] of parkingCases){
+      await page.goto(origin+'/?view=list&selected=park-'+state)
+      const card=page.locator('.rx-detail .rx-parking')
+      await card.getByText(label,{exact:false}).first().waitFor()
+      const parking=await page.locator('.rx-detail').innerText()
+      assert.match(parking,/Related climbing[\s\S]*Sector fixture/)
+      assert.doesNotMatch(parking,/Where you can go|Other parking walk/)
+      if(state!=='open')assert.doesNotMatch(parking,/Mapped approach|Preferred|Written directions|Turn-by-turn/)
+      if(['fixture','retired','withheld'].includes(state))assert.doesNotMatch(parking,/Saved connection/)
+      if(state==='partial')assert.match(parking,/Gap before destination/)
+    }
+  }
+  await page.setViewportSize(parkingViewport)
   console.log('Passed offline parking association',field)
   await page.goto(origin+'/?view=list&selected=archived-map')
   await button('Original guide map').first().click()
