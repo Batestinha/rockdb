@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
+import {dateRules,checkAccessDates} from './access-dates.mjs'
 
 // Issue a short-lived test identity in memory. All traffic stays on this test server.
 const {publicKey,privateKey}=generateKeyPairSync('ed25519')
@@ -43,6 +44,7 @@ const snapshot=(row,ancestors,details)=>({...item,...row,media:[],details,parent
 // A partial download can contain inherited notices without the area's own detail.
 const areaNotice=rule=>({placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',guide:'Archived guide',text:rule.text,rule})
 const accessNotices=[
+  ...dateRules.map(areaNotice),
   areaNotice({kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Saved navigation withheld'}),
   {placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',text:'Old entrance via a restricted road.'},
   areaNotice({id:'permission',kind:'PERMISSION',mandatory:true,text:'Saved permission'}),
@@ -349,6 +351,12 @@ try{
   assert(!saved.includes('Not a general restriction'))
   assert.match(saved,/Saved navigation withheld/)
   assert.doesNotMatch(saved,/Old entrance via a restricted road/)
+  const savedViewport=page.viewportSize()
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:900})
+    await checkAccessDates(page.locator('.rx-detail'),true,'Saved area','Archived guide')
+  }
+  await page.setViewportSize(savedViewport)
   await page.locator('.rx-detail .rx-excerpt summary').click()
   assert.match(await page.locator('.rx-detail').innerText(),/Old entrance via a restricted road/)
   console.log('Passed offline held excerpt without parent',field)

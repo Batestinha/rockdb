@@ -6,6 +6,7 @@ const formationOnly=process.env.FORMATION_ONLY==='1'
 const historyOnly=process.env.HISTORY_ONLY==='1'
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 import {join} from 'node:path'
+import {dateRules,checkAccessDates} from './access-dates.mjs'
 
 const site='https://rockdb.invalid/'
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||join(process.env.HOME,'.local','bin','chromium'),headless:true,
@@ -56,6 +57,7 @@ const scoped=(record,parents,accessRules,details={})=>make(record,parents,[],{de
   {counts:{climbs:1,problems:1,routes:0,pitches:0},record:{...base,...record,visibility:'PUBLIC',sources:[{sourceId:'fixture',guide:'Fixture guide'}]}})
 records.a=scoped(a,[],[practice,{kind:'PERMISSION',text:'Permit notice',mandatory:true}])
 records.s=scoped(s,[a],[{...practice,id:'advice',text:'Local advice',mandatory:false}])
+records.dates=scoped({id:'dates',kind:'AREA',name:'Date fixture'},[],dateRules)
 const reserved={kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Navigation suspended'}
 const local={...practice,id:'recommended',text:'Separate advisory',mandatory:false}
 const permit={kind:'PERMISSION',id:'permit',text:'Documented permission',mandatory:true}
@@ -422,6 +424,8 @@ async function journey(width,locale){
       }
     }
     console.log('Passed initial scoped warning, sibling isolation and combined rules',width,locale)
+    await open('dates')
+    await checkAccessDates(detail,en,'Date fixture','Fixture guide')
     if(width===390||width===1440){
       const late='**/api/v1/explorer/detail?id=lower'
       let resume
