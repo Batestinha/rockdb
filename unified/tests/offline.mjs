@@ -113,6 +113,16 @@ const savedPanel=snapshot({id:'saved-panel',name:'Saved exposure'},[accessSector
     lines,frames:[{clean:pair[0].sha256,original:pair[1].sha256,size:[1,1],lines}]}]})
 savedPanel.media=pair.map(({sha256})=>({id:'guide-frame:'+sha256,kind:'PHOTO',status:'READY',provider:'CATALOG',sha256}))
 api['/api/v1/explorer/offline-manifest'].items.push(savedPanel)
+const savedPlate=snapshot({id:'saved-plate',name:'Saved illustration'},[accessSector,accessRock],{})
+const originals=['plate','documentary'].map(tag=>{
+  const body=Buffer.concat([image,Buffer.from(tag)])
+  return {body,sha256:createHash('sha256').update(body).digest('hex')}
+})
+savedPlate.view.record.printedLabel='B7'
+savedPlate.media=savedPlate.view.media=originals.map(({sha256},i)=>({
+  id:(i?'guide-photo:':'guide-plate:')+sha256,sha256,kind:'PHOTO',status:'READY',provider:'CATALOG',
+  ...(i?{documentaryPhoto:{sourceId:'archive'},attribution:'Documentary witness'}:{problemIds:[savedPlate.id]})}))
+api['/api/v1/explorer/offline-manifest'].items.push(savedPlate)
 const cleaned='c'.repeat(64),original='d'.repeat(64)
 const background={id:'bg',kind:'PHOTO',provider:'CATALOG',status:'READY',sha256:cleaned,
   preparation:{owner:'ROCKINGEST',schemaVersion:1,recipe:'topo-cleanup-v1',verificationId:'checked',outputSha256:cleaned,originalSha256:original,outcome:'CLEANED'}}
@@ -168,7 +178,7 @@ const server=createServer(async(req,res)=>{
   if(path==='/api/v1/explorer/items'&&req.url.includes('q=Stone'))return reply({items:[boulder]})
   if(path==='/api/v1/explorer/media/'+mapDigest)return reply(mapImage,'image/png')
   if(path==='/api/v1/explorer/media/'+sheetHash)return reply(sheet,'image/png')
-  for(const entry of [...pair,...scans])if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
+  for(const entry of [...pair,...scans,...originals])if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
   if(api[path])return reply(api[path])
   if(path.endsWith('/devices/enroll')){
     let body=''
@@ -364,6 +374,7 @@ try{
   assert.equal(await archive.getAttribute('src'),'/api/v1/explorer/media/'+mapDigest)
   assert.equal(await page.evaluate(async hash=>(await fetch('/api/v1/explorer/media/'+hash)).status,mapDigest),200)
   await page.waitForFunction(()=>document.querySelector('.rx-lightbox img')?.naturalWidth===1)
+  assert.equal(await page.locator('[data-ui=modal-title]').innerText(),'Original guide map · Archived map')
   console.log('Passed offline web map',field)
   await page.goto(origin+'/?view=list&selected=spread')
   await button('Original guide map').first().click()
@@ -380,12 +391,46 @@ try{
   console.log('Passed offline signed spread with exact leaves',field)
   await page.goto(origin+'/?view=list&selected=saved-panel')
   const gallery=page.locator('.rx-gallery:visible').first()
+  const dialog=page.getByRole('dialog')
+  async function enlarged(figure,entry,text,overlay){
+    const same='img[src$="'+entry.sha256+'"]'
+    // Both originals are square. Ignore the empty space around contained pixels.
+    const size=img=>img.evaluate(async el=>{
+      await el.decode()
+      return Math.min(el.clientWidth,el.clientHeight)
+    })
+    const before=await size(figure.locator(same))
+    await figure.getByRole('button',{name:'Enlarge',exact:true}).click()
+    const after=await size(dialog.locator('.rx-lightbox '+same))
+    const header=dialog.locator('[data-ui=modal-title]')
+    await header.getByText(text,{exact:true}).waitFor()
+    if(originals.includes(entry)){
+      assert.ok(after>before && before>0,JSON.stringify({before,after}))
+      console.log('Passed disconnected fit',page.viewportSize().width,before,after)
+    }
+    if(!overlay)assert.equal(await dialog.locator('.rx-guide-overlay').count(),0)
+    else assert.equal(await dialog.locator('g[data-selected=true]').count(),1)
+    if(text==='Documentary photo')assert.equal(await header.innerText(),text)
+    await dialog.getByRole('button',{name:'Close',exact:true}).click()
+    await dialog.waitFor({state:'hidden'})
+  }
   for(const [index,entry] of pair.entries()){
     if(index)await gallery.getByText('Original',{exact:true}).click()
     await page.waitForFunction(hash=>document.querySelector('.rx-gallery img[src$="'+hash+'"]')?.naturalWidth===1,entry.sha256)
     assert.equal(await gallery.locator('.rx-guide-overlay').count(),1-index)
+    await enlarged(gallery,entry,'7 · Saved exposure',!index)
   }
   console.log('Passed offline direct pair',field)
+  const priorViewport=page.viewportSize()
+  for(const size of [{width:390,height:844},{width:1440,height:900}]){
+    await page.setViewportSize(size)
+    await page.goto(origin+'/?view=list&selected=saved-plate')
+    await enlarged(gallery,originals[0],'B7 · Saved illustration',false)
+    await enlarged(page.locator('.rx-gallery:visible').filter({hasText:'Documentary witness'}),
+      originals[1],'Documentary photo',false)
+  }
+  await page.setViewportSize(priorViewport)
+  console.log('Passed offline enlarged original, pair, map and documentary',field)
   await page.goto(origin+'/?view=list&selected=gap-fixture')
   await page.locator('.rx-detail').getByText('Gaps at both ends',{exact:false}).first().waitFor()
   assert.match(await page.locator('.rx-detail').innerText(),/Gaps at both ends.*Closed.*19 m/)
