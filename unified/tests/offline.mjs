@@ -41,6 +41,16 @@ const accessSector={id:'sector-fixture',name:'Sector fixture',kind:'SECTOR'}
 const accessRock={id:'cliff-fixture',name:'Cliff fixture',kind:'CLIFF'}
 const snapshot=(row,ancestors,details)=>({...item,...row,media:[],details,parentId:ancestors.at(-1)?.id??null,
   view:{record:{visibility:'PUBLIC'},ancestors,access:[],counts:{climbs:0},credits:[],children:[]}})
+const district={id:'district',name:'District',kind:'AREA'}
+const originalText='Other facts\n\nAccess: Earlier instructions\n\nContinuation\n\nAccess: Other arrival uncertain'
+const passageRule={kind:'SITE_PRACTICE',text:'Limited passage notice',sourceId:'fixture',
+  evidenceIds:['c'.repeat(64),'d'.repeat(64)],
+  id:'rockingest:passages:v1:district:branch:1:'+createHash('sha256').update(originalText).digest('hex')+':1,2'}
+api['/api/v1/explorer/offline-manifest'].items.push(
+  snapshot(district,[],{information:{accessRules:[passageRule]}}),
+  snapshot({id:'district-lot',name:'District lot',kind:'PARKING',description:'Independent arrival uncertain'},
+    [district],{arrivalEvidence:true,accessPlaces:[]}),
+  snapshot({id:'branch',name:'Branch',kind:'SECTOR',description:originalText},[district],{}))
 // A partial download can contain inherited notices without the area's own detail.
 const areaNotice=rule=>({placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',guide:'Archived guide',text:rule.text,rule})
 const accessNotices=[
@@ -360,6 +370,19 @@ try{
   await page.locator('.rx-detail .rx-excerpt summary').click()
   assert.match(await page.locator('.rx-detail').innerText(),/Old entrance via a restricted road/)
   console.log('Passed offline held excerpt without parent',field)
+  await page.goto(origin+'/?view=list&selected=branch')
+  const branch=page.locator('.rx-detail')
+  await branch.getByText('Other arrival uncertain',{exact:false}).filter({visible:true}).first().waitFor()
+  assert.match(await branch.innerText(),/Limited passage notice/)
+  assert.match(await branch.innerText(),/Other facts/)
+  assert.doesNotMatch(await branch.innerText(),/Earlier instructions|Continuation/)
+  await branch.locator('.rx-reference summary').click()
+  assert((await branch.innerText()).includes(originalText))
+  await page.goto(origin+'/?view=list&selected=district-lot')
+  await branch.getByText('Area parking · no confirmed climbing destination',{exact:true}).waitFor()
+  await branch.getByText('Independent arrival uncertain',{exact:true}).waitFor()
+  assert.doesNotMatch(await branch.innerText(),/Limited passage notice|Earlier instructions|Continuation/)
+  console.log('Passed offline scoped passages',field)
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
   await page.goto(origin+'/?view=list&selected=saved-line')

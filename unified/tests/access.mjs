@@ -1,5 +1,6 @@
 // Parking first: the access journeys a climber takes, on the built application with synthetic records.
 import {chromium} from 'playwright-core'
+import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 const formationOnly=process.env.FORMATION_ONLY==='1'
@@ -58,6 +59,18 @@ const scoped=(record,parents,accessRules,details={})=>make(record,parents,[],{de
 records.a=scoped(a,[],[practice,{kind:'PERMISSION',text:'Permit notice',mandatory:true}])
 records.s=scoped(s,[a],[{...practice,id:'advice',text:'Local advice',mandatory:false}])
 records.dates=scoped({id:'dates',kind:'AREA',name:'Date fixture'},[],dateRules)
+const district={id:'district',name:'District',kind:'AREA'}
+const branch={id:'branch',name:'First branch',kind:'SECTOR'}
+const originalText='Rock note\n\nAccess: First lane\n\nContinue from the old sign.\n\nAccess: Seasonal restrictions on first lane\n\nAccess: Second lane uncertain'
+const passageRule={kind:'SITE_PRACTICE',text:'First arrival historical',sourceId:'fixture',
+  evidenceIds:['c'.repeat(64),'d'.repeat(64)],
+  id:'rockingest:passages:v1:district:branch:1:'+createHash('sha256').update(originalText).digest('hex')+':1,2,3'}
+records.district=scoped(district,[],[practice,passageRule])
+records.branch=make(branch,[district],[],{description:originalText,details:{accessNotices:[
+  {placeId:district.id,placeKind:district.kind,placeName:district.name,text:passageRule.text,rule:passageRule},
+  {placeId:branch.id,placeKind:branch.kind,placeName:branch.name,text:'Seasonal restrictions on first lane'}]}})
+records.branchSibling=make({...branch,id:'branchSibling'},[district],[],{description:originalText})
+records.inheritor=scoped({id:'inheritor',kind:'BOULDER',name:'Child'},[district,branch],[])
 const reserved={kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Navigation suspended'}
 const local={...practice,id:'recommended',text:'Separate advisory',mandatory:false}
 const permit={kind:'PERMISSION',id:'permit',text:'Documented permission',mandatory:true}
@@ -484,6 +497,20 @@ async function journey(width,locale){
     }
     assert(!(await open('gatedWalkNotice')).includes(localText))
     console.log('Passed held original, inherited excerpt and linked walk',width,locale)
+    for(const id of ['inheritor','branch']){
+      const current=await open(id)
+      for(const token of ['Conservation notice','First arrival historical','Second lane uncertain'])assert(current.includes(token),current)
+      assert.doesNotMatch(current,/First lane|Continue from|Seasonal restrictions/)
+    }
+    assert((await detail.innerText()).includes('Rock note'))
+    await detail.locator('.rx-reference summary').click()
+    assert((await detail.innerText()).includes(originalText))
+    await detail.locator('.rx-reference summary').click()
+    assert.doesNotMatch(await detail.innerText(),/Continue from/)
+    const adjacent=await open('branchSibling')
+    assert.match(adjacent,/First lane/)
+    assert.doesNotMatch(adjacent,/First arrival historical/)
+    console.log('Passed scoped passage disclosure and unaffected sibling',width,locale)
     const mixed=await open('mixed')
     assert(mixed.includes(falcon)&&!mixed.includes(localText),mixed)
     assert(mixed.includes('Other sector walk')&&!mixed.includes(gatedWalk.name),mixed)
