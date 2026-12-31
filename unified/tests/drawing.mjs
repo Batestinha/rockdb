@@ -1,3 +1,4 @@
+import {connectFixture} from './fixture-network.mjs'
 // The photo canvas: Drawpile embedded over the selected photograph inside Explore. A stand-in editor frame speaks the
 // workflow bridge, so this proves the parent side: isolation, the verified manifest, scoped launches, verify-before-switch,
 // Back closing the drawing first, the refreshed gallery, and the own-tab editor where the page is not isolated.
@@ -143,7 +144,8 @@ async function serve(r){
 async function journey(width,locale){
   const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block',ignoreHTTPSErrors:true})
   await context.addCookies([{name:'topomare_csrf',value:'fixture',url:site}])
-  const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>issues.push(e.message))
+  const page=await context.newPage()
+  await connectFixture(page);page.setDefaultTimeout(8000);page.on('pageerror',e=>issues.push(e.message))
   const log=[];page.on('console',m=>{if((m.type()==='error'||m.type()==='warning')&&!m.text().includes('WebGL'))log.push(m.text().slice(0,300))});page.on('response',q=>{if(q.status()>=400&&!q.url().includes('/enroll'))log.push(q.status()+' '+q.url().slice(0,140))});page.on('requestfailed',q=>log.push('failed '+q.url().slice(0,120)+' '+q.failure()?.errorText))
   await page.route('**/*',serve)
   const en=locale==='en',label=(a,b)=>en?a:b

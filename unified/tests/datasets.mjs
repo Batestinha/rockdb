@@ -1,3 +1,4 @@
+import {connectFixture} from './fixture-network.mjs'
 // Administration → Geographical datasets, on the built application.
 //
 // The stand-in for the dataset catalogue replays tests/fixtures/dataset-catalogue.json, a recording of the real
@@ -86,7 +87,8 @@ function catalogue(exchanges){
 async function open(width,height,locale,colorScheme,exchanges){
   const context=await browser.newContext({viewport:{width,height},locale,serviceWorkers:'block',colorScheme,hasTouch:width<500})
   await context.addCookies([{name:'topomare_csrf',value:'csrf-token',url:site}])
-  const page=await context.newPage();page.setDefaultTimeout(9000);page.on('pageerror',e=>issues.push(e.message));page.on('dialog',d=>d.accept())
+  const page=await context.newPage()
+  await connectFixture(page);page.setDefaultTimeout(9000);page.on('pageerror',e=>issues.push(e.message));page.on('dialog',d=>d.accept())
   const service=catalogue(exchanges);await page.route('**/*',service.serve)
   const fits=async where=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1||
     [...document.querySelectorAll('.rd *')].some(n=>n.getBoundingClientRect().right>document.documentElement.clientWidth+1)),false,'Wider than the screen at '+where)

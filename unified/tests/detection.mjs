@@ -1,3 +1,4 @@
+import {connectFixture} from './fixture-network.mjs'
 // Analysis in Explore and Administration, in a real browser against a stand-in service: an outline drawn on the map
 // shows which data and detectors apply and how far their work has come, puts waiting work first without creating any,
 // and becomes a search area; the map shows analysis cell by cell; an administrator pauses, limits, cancels and
@@ -194,7 +195,8 @@ async function journey(width,locale){
   reset(developer)
   const context=await browser.newContext({viewport:{width,height:860},hasTouch:width<768,locale})
   await context.addCookies([{name:'topomare_csrf',value:'fixture',url:origin}])
-  const page=await context.newPage();page.setDefaultTimeout(7000)
+  const page=await context.newPage()
+  await connectFixture(page);page.setDefaultTimeout(7000)
   const issues=[];page.on('pageerror',error=>issues.push(error.message))
   const en=locale==='en',label=(a,b)=>en?a:b
   const action=name=>page.getByRole('button',{name,exact:true})

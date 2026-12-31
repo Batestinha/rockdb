@@ -1,3 +1,4 @@
+import {connectFixture} from './fixture-network.mjs'
 // Editing inside Explore: a contextual tool opens beside the map (desktop) or as a bottom sheet (phone) and closing it,
 // by its button or by Back, returns to the same record, scroll position and map. Built application, synthetic records.
 import {openBrowser,closeBrowser} from './chromium.mjs'
@@ -96,7 +97,8 @@ async function serve(r){
 async function journey(width,locale){
   const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
   await context.addCookies([{name:'topomare_csrf',value:'fixture',url:site}])
-  const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
+  const page=await context.newPage()
+  await connectFixture(page);page.setDefaultTimeout(6000);page.on('pageerror',e=>issues.push(e.message))
   await page.route('**/*',serve)
   const en=locale==='en',label=(a,b)=>en?a:b
   const action=name=>page.getByRole('button',{name,exact:true})
