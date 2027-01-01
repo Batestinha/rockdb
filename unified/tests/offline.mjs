@@ -483,7 +483,7 @@ try{
       console.log('Passed disconnected fit',page.viewportSize().width,before,after)
     }
     if(!overlay)assert.equal(await dialog.locator('.rx-guide-overlay').count(),0)
-    else assert.equal(await dialog.locator('g[data-selected=true]').count(),1)
+    else await dialog.locator('.rx-guide-overlay g[data-selected=true]').waitFor()
     if(text==='Documentary photo')assert.equal(await header.innerText(),text)
     await dialog.getByRole('button',{name:'Close',exact:true}).click()
     await dialog.waitFor({state:'hidden'})
@@ -491,9 +491,13 @@ try{
   for(const [index,entry] of pair.entries()){
     if(index)await gallery.getByText('Original',{exact:true}).click()
     await page.waitForFunction(hash=>document.querySelector('.rx-gallery img[src$="'+hash+'"]')?.naturalWidth===1,entry.sha256)
+    if(!index)await gallery.locator('.rx-guide-overlay g[data-selected=true]').waitFor()
     assert.equal(await gallery.locator('.rx-guide-overlay').count(),1-index)
     await enlarged(gallery,entry,'7 · Saved exposure',!index)
   }
+  await gallery.getByText('Digital topo',{exact:true}).click()
+  await gallery.locator('.rx-guide-overlay [data-label="7"]').waitFor()
+  assert.equal(await gallery.locator('.rx-frame img').evaluate(i=>i.currentSrc),origin+'/api/v1/explorer/media/'+pair[0].sha256)
   console.log('Passed offline direct pair',field)
   const priorViewport=page.viewportSize()
   for(const size of [{width:390,height:844},{width:1440,height:900}]){
