@@ -72,6 +72,7 @@ async function cliffPlateCheck(page,open,label){
     const title=page.locator('.rx-detail:visible h2').first()
     await title.filter({hasText:'X10'}).waitFor()
     assert.equal((await title.innerText()).split('X10').length,2)
+    await gallery.locator('img[src$="'+images[1].sha256+'"]').waitFor()
     const enlarge=gallery.getByRole('button',{name:label('Enlarge','Ampliar'),exact:true})
     const modal=page.getByRole('dialog')
     const heading=modal.locator('[data-ui=modal-title]')
@@ -127,6 +128,28 @@ async function cliffPlateCheck(page,open,label){
     assert.equal(await heading.innerText(),label('Marked illustration','Ilustração marcada'))
     await page.keyboard.press('Escape')
     await modal.waitFor({state:'hidden'})
+    // A trace adds a digital version after publication. A click from the
+    // original must still land on that original in the new route drawer.
+    const printed=links[1], clean='9'.repeat(64)
+    const frame={...images[1],id:'guide-frame:'+clean,sha256:clean,revisionId:'trace'}
+    const trace={contract:'rockexplorer.trace.v2',version:'trace',origin:printed.id,original:printed.sha256,clean,
+      size:[300,200],lines:[{climbId:'r',label:'X10',points:[{x:.5,y:.9},{x:.5,y:.2}]}]}
+    for(const record of [cliff,records.r]){
+      record.media=record.view.media=[printed,frame]
+      record.details={ownerTraces:[trace],gradeValue:null}
+    }
+    await open(selected)
+    const digital=gallery.locator('img[src$="'+clean+'"]')
+    await digital.waitFor()
+    await gallery.getByText('Original',{exact:true}).click()
+    const original=gallery.locator('img[src$="'+printed.sha256+'"]')
+    await original.waitFor()
+    await marks.filter({hasText:'X10'}).click()
+    await gallery.locator('button[aria-current=true] .rx-num').filter({hasText:'X10'}).waitFor()
+    await original.waitFor()
+    assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+    await gallery.getByText(label('Digital topo','Croqui digital'),{exact:true}).click()
+    await digital.waitFor()
     console.log('Passed enlarged original, selected mark and keyboard',width,inline,fitted)
   }finally{await page.unroute(detail);await page.unroute(media)}
 }
