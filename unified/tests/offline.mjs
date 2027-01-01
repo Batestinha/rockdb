@@ -2,6 +2,7 @@ import {connectFixture,setFixtureOffline} from './fixture-network.mjs'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {assignedMaps,checkMapGroups} from './map-groups.mjs'
+import {withCatalogueCrop,checkCatalogueCrop} from './crop-views.mjs'
 import {createHash,generateKeyPairSync,sign} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -131,6 +132,12 @@ spread.media=scans.map(({id,sha256},i)=>({id,sha256,status:'READY',...(i===3?{ki
 spread.details.guideVisuals=[{kind:'spread',maps:['current','retired'],pages:[9,10],
   sha:scans[3].sha256,inputs:[scans[1].sha256,scans[2].sha256]}]
 api['/api/v1/explorer/offline-manifest'].items.push(spread)
+const crops=['figure','page','alternate'].map(id=>{
+  const body=Buffer.concat([image,Buffer.from(id)])
+  return {body,sha256:createHash('sha256').update(body).digest('hex')}
+})
+const paired={...item,id:'paired',name:'Saved figure',...withCatalogueCrop([...crops,...scans].map(m=>m.sha256))}
+api['/api/v1/explorer/offline-manifest'].items.push(paired)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 const mapsWithSharedPage={...item,id:'map-groups',name:'Shared page',...assignedMaps(scans.map(scan=>scan.sha256))}
 api['/api/v1/explorer/offline-manifest'].items.push(mapsWithSharedPage)
@@ -285,7 +292,7 @@ const server=createServer(async(req,res)=>{
     return reply({...api[path],items:[sharedPark]})
   if(path==='/api/v1/explorer/media/'+mapDigest)return reply(mapImage,'image/png')
   if(path==='/api/v1/explorer/media/'+sheetHash)return reply(sheet,'image/png')
-  for(const entry of [...pair,...scans,...originals])if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
+  for(const entry of [...pair,...scans,...originals,...crops])if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
   if(api[path])return reply(api[path])
   if(path.endsWith('/devices/enroll')){
     let body=''
@@ -626,6 +633,9 @@ try{
   const previousSize=page.viewportSize()
   for(const width of [390,1440]){
     await page.setViewportSize({width,height:850})
+    await page.goto(origin+'/?view=list&selected=paired')
+    await button('Original guide map').first().click()
+    await checkCatalogueCrop(page,paired)
     await page.goto(origin+'/?view=list&selected=map-groups')
     await button('Original guide map').first().click()
     await checkMapGroups(page,mapsWithSharedPage)
