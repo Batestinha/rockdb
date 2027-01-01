@@ -10,6 +10,7 @@ import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {dateRules,checkAccessDates} from './access-dates.mjs'
 import {traceFixture,checkTrace} from './walk-trace.mjs'
+import {walkOrigins,checkWalkOrigins} from './walk-origins.mjs'
 
 // Issue a short-lived test identity in memory. All traffic stays on this test server.
 const {publicKey,privateKey}=generateKeyPairSync('ed25519')
@@ -46,6 +47,7 @@ const accessRock={id:'cliff-fixture',name:'Cliff fixture',kind:'CLIFF'}
 const snapshot=(row,ancestors,details)=>({...item,...row,media:[],details,parentId:ancestors.at(-1)?.id??null,
   view:{record:{visibility:'PUBLIC'},ancestors,access:[],counts:{climbs:0},credits:[],children:[]}})
 api['/api/v1/explorer/offline-manifest'].items.push(...traceFixture(snapshot))
+api['/api/v1/explorer/offline-manifest'].items.push(...walkOrigins(snapshot))
 const district={id:'district',name:'District',kind:'AREA'}
 const originalText='Other facts\n\nAccess: Earlier instructions\n\nContinuation\n\nAccess: Other arrival uncertain'
 const passageRule={kind:'SITE_PRACTICE',text:'Limited passage notice',sourceId:'fixture',
@@ -611,6 +613,12 @@ try{
   await checkRelated(true)
   for(const width of [412,1440]){
     await page.setViewportSize({width,height:920})
+    const detail=page.locator('.rx-detail')
+    await checkWalkOrigins(detail,async id=>{
+      await page.goto(origin+'/?view=list&selected='+id)
+      await detail.locator('.rx-there').first().waitFor()
+      await detail.locator('.rx-there [role=status]').first().waitFor({state:'hidden'})
+    },true)
     for(const [state,label] of parkingCases){
       await page.goto(origin+'/?view=list&selected=park-'+state)
       const card=page.locator('.rx-detail .rx-parking')
