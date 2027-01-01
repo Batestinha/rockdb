@@ -372,6 +372,32 @@ async function originalTopoCheck(page,open,label){
         access=previous
         console.log('Passed web map',role.development,page.viewportSize().width)
       }
+      const diagram={...figure,source:{...full.source,mapId:'lines',order:2,page:10,printedPage:19}}
+      const pair=[full,diagram]
+      const artworkPurposes=pair.map(({id,source,sha256},i)=>({
+        mapId:source.mapId,id,hash:sha256,purpose:i?'ROUTE_DIAGRAM':'ACCESS_DRAWING'}))
+      const names=[label('Access illustration','Ilustração de acesso'),label('Route diagram','Esquema de vias')]
+      for(const role of [viewer,developer]){
+        const previous=access
+        access=role
+        record={...route,kind:'SECTOR',media:pair,details:{artworkPurposes}}
+        await open(selected)
+        for(const [i,name] of names.entries()){
+          const card=page.locator('.rx-gallery:visible').filter({has:page.getByText(name,{exact:true})})
+          await card.locator('img[src$="'+pair[i].sha256+'"]').waitFor()
+          if(i)assert.doesNotMatch(await card.innerText(),/Paths shown|caminhos assinalados|Guide map|Mapa do guia/)
+        }
+        await page.getByRole('button',{name:label('Original guide artwork','Ilustrações originais do guia'),exact:true}).click()
+        const select=page.locator('.rx-map-select select:visible')
+        for(const [i,name] of names.entries()){
+          await select.selectOption(String(i))
+          await page.locator('.rx-lightbox:visible img[src$="'+pair[i].sha256+'"]').waitFor()
+          assert.ok((await page.locator('.rx-map-caption:visible').innerText()).includes(name))
+        }
+        await page.getByRole('button',{name:label('Close','Fechar'),exact:true}).last().click()
+        access=previous
+      }
+      console.log('Passed independent artwork roles',page.viewportSize().width)
       const right={...full,id:'leaf',sha256:'2'.repeat(64),source:{...full.source,page:10,printedPage:18}}
       const stale={...bare,id:'derived',sha256:'3'.repeat(64)}
       const joined={...figure,attribution:figure.attribution+' · PDF p. 9–10',

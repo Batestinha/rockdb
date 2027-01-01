@@ -159,6 +159,11 @@ const crops=['figure','page','alternate'].map(id=>{
 })
 const paired={...item,id:'paired',name:'Saved figure',...withCatalogueCrop([...crops,...scans].map(m=>m.sha256),'paired')}
 api['/api/v1/explorer/offline-manifest'].items.push(paired)
+const artwork=snapshot({id:'artwork',kind:'SECTOR',name:'Saved artwork'},[],{})
+artwork.media=spread.media.slice(1,3).map((m,i)=>({...m,source:{...m.source,mapId:m.id,order:i}}))
+artwork.details.artworkPurposes=artwork.media.map(({id,sha256},i)=>({
+  id,mapId:id,hash:sha256,purpose:i?'ROUTE_DIAGRAM':'HISTORICAL'}))
+api['/api/v1/explorer/offline-manifest'].items.push(artwork)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 const mapsWithSharedPage={...item,id:'map-groups',name:'Shared page',...assignedMaps(scans.map(scan=>scan.sha256))}
 api['/api/v1/explorer/offline-manifest'].items.push(mapsWithSharedPage)
@@ -722,6 +727,16 @@ try{
     await page.goto(origin+'/?view=list&selected=paired')
     await button('Original guide map').first().click()
     await checkCatalogueCrop(page,paired)
+    await page.goto(origin+'/?view=list&selected=artwork')
+    await page.locator('.rx-gallery:visible').getByText('Route diagram',{exact:true}).waitFor()
+    await button('Original guide artwork').first().click()
+    for(const [i,name] of ['Historical reference','Route diagram'].entries()){
+      await page.locator('.rx-map-select select:visible').selectOption(String(i))
+      await page.waitForFunction(hash=>document.querySelector('.rx-lightbox img[src$="'+hash+'"]')?.naturalWidth===1,artwork.media[i].sha256)
+      assert.ok((await page.locator('.rx-map-caption:visible').innerText()).includes(name))
+      const notice=await page.locator('.rx-media-dialog:visible p.rx-dim').innerText()
+      assert.match(notice,i?/identifying climbing lines/:/Current access and safety are unverified/)
+    }
     await page.goto(origin+'/?view=list&selected=map-groups')
     await button('Original guide map').first().click()
     await checkMapGroups(page,mapsWithSharedPage)
