@@ -13,7 +13,7 @@ import Explorer from '@rock/explorer'
 import { Topos, originalPreview } from './Topos'
 import Community, { ProblemPanel } from './Community'
 import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
-import { hasOfflineMap, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
+import { hasOfflineMap, hasSavedDetail, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
 import { addContribution, contributionsAccount, useContributions, waitingContributions } from './contributions'
 import { Activity } from './Activity'
 import { allowed, canReviewMaps, isSpecialist, legacyFieldwork, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
@@ -218,7 +218,8 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const library = useMemo<Library>(() => ({
     find: id => findLibraryItem(owner, id), save: (item, reads) => saveLibraryItem(owner, item, reads), remove: id => removeLibraryItem(owner, id)
   }), [owner])
-  const context: Context = { ...route, lang, t, access, navigate, request, back, contribute: addContribution, library, waiting: waitingContributions }
+  const context: Context = { ...route, lang, t, access, navigate, request, back, contribute: addContribution, library, waiting: waitingContributions,
+    ...(disconnected ? {hasSavedDetail:(id:string,kind:string)=>hasSavedDetail(owner,id,kind)} : {}) }
   // Saved work belongs to the signed-in account; it is sent only from a live session.
   useEffect(() => { contributionsAccount(access.user.id, !disconnected) }, [access.user.id, disconnected])
   useEffect(() => () => contributionsAccount(), [])
