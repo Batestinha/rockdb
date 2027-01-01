@@ -16,15 +16,17 @@ export function catalogAccess(items:readonly ExplorerItemV1[],selection:AccessSe
     unverifiedRanges:readConnectorRanges(item.details.unverifiedRanges,item.geometry.coordinates.length),
     // The owner's terminal stops short of the sector (core 2.5.1): the shared map labels it "Termina a N m do setor".
     ...(typeof item.details.endsShortMetres==='number'&&Number.isFinite(item.details.endsShortMetres)?{endsShortMetres:item.details.endsShortMetres}:{}),
-    preferred:item.details.preferred===true,obsolete:isObsolete(item.details.obsolete),properties:{...item.details,notes:item.description},
+    preferred:item.details.parkingStartBlocked!==true&&item.details.preferred===true,obsolete:isObsolete(item.details.obsolete),properties:{...item.details,notes:item.description},
     // Its name is an unverified reading (core 2.6.1): the shared map labels it "<name> · Não verificado".
     ...(item.details.unverifiedName===true?{unverifiedName:true}:{}),
     ownerSectorIds:[...ids(item.details.sectors).map(id=>identity(item,id)),...(item.parentId?[item.parentId]:[])],
+    parkingStartBlocked:item.details.parkingStartBlocked===true,
     parkingId:typeof item.details.parkingId==='string'?identity(item,item.details.parkingId):undefined,
   }]:[]);
   // A walk without a name of its own is labelled "Aproximação desde <parking>" by the shared map (core 2.8.2).
   const parkingNames=new Map(items.flatMap(item=>item.kind==='PARKING'&&item.name?[[item.id,item.name] as const]:[]));
-  for(const line of lines){const parkingName=line.parkingId?parkingNames.get(line.parkingId):undefined;if(parkingName)Object.assign(line,{parkingName});}
+  // Keep the stored link for selection while suppressing inferred "Approach from" labels.
+  for(const line of lines){const parkingName=line.parkingId&&!line.parkingStartBlocked?parkingNames.get(line.parkingId):undefined;if(parkingName)Object.assign(line,{parkingName});}
   const parkingOwners=new Map<string,Set<string>>();
   for(const line of lines)if(line.parkingId){const owners=parkingOwners.get(line.parkingId)??new Set<string>();
     line.ownerSectorIds.forEach(id=>owners.add(id));parkingOwners.set(line.parkingId,owners);}

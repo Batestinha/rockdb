@@ -27,6 +27,14 @@ describe('catalog access ownership adapter',()=>{
   expect(lines.find(line=>line.id===key('unnamed'))?.parkingName).toBe('parking');
   expect(lines.find(line=>line.id===key('lost'))).not.toHaveProperty('parkingName');
  });
+ it('keeps restricted endpoints selectable without suggesting a start or a preferred walk',()=>{
+  const restricted={...path,name:'Approach',details:{...path.details,parkingStartBlocked:true}};
+  const access=catalogAccess([parking,restricted],{id:key('parking'),kind:'PARKING'});
+  expect(access.parkings.map(p=>p.id)).toEqual([key('parking')]);
+  expect(access.lines[0]?.parkingId).toBe(key('parking'));
+  expect(access.lines[0]?.preferred).toBe(false);
+  expect(access.lines[0]).not.toHaveProperty('parkingName');
+ });
  it('passes an unverified approach or parking name to the shared map (core 2.6.1)',()=>{
   const marked=item('marked','APPROACH',{sectors:['s1'],parkingId:'parking',unverifiedName:true}),named={...parking,details:{...parking.details,unverifiedName:true}};
   const access=catalogAccess([named,marked],{id:key('s1'),kind:'SECTOR'});
