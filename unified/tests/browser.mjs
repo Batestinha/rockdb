@@ -588,9 +588,35 @@ async function galleryCheck(page,open,action){
         view:{children:[route,neighbour],ancestors:[],access:[],counts:{climbs:2},media:[printed,background],record:{}}}
       const path='**/api/v1/explorer/detail?id=wall'
       await page.route(path,r=>r.fulfill({json:holder}))
-      await open('?view=list&selected=wall')
-      await gallery.locator('img[src$="'+high+'"]').waitFor()
+      // Hold the real lazy image in the viewport. The legend and Original
+      // remain usable, but neither a prior use of this digest nor switching
+      // back from Original may unlock the SVG.
+      const artwork='**/api/v1/explorer/media/'+high
+      const digital=gallery.locator('.rx-frame img[src$="'+high+'"]')
+      let release
+      const held=new Promise(resolve=>{release=resolve})
+      await page.route(artwork,async r=>{await held;await r.fulfill({contentType:'image/png',body:bytes})})
+      try{
+        await page.goto(site+'?view=list&selected=wall',{waitUntil:'domcontentloaded'})
+        const pending=async()=>{
+          await gallery.locator('.rx-frame').scrollIntoViewIfNeeded()
+          assert.deepEqual(await digital.evaluate(i=>[i.loading,i.naturalWidth,i.naturalHeight]),['lazy',0,0])
+          assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+          assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['5','6'])
+          await gallery.getByText('Loading topo…',{exact:true}).waitFor()
+        }
+        await pending()
+        await gallery.getByText('Original',{exact:true}).click()
+        await gallery.locator('img[src$="'+raw+'"]').evaluate(i=>i.decode())
+        assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+        await gallery.getByText('Digital topo',{exact:true}).click()
+        await pending()
+      }finally{
+        release()
+        await page.unroute(artwork)
+      }
       await gallery.locator('.rx-guide-overlay').waitFor()
+      assert.equal(await digital.evaluate(i=>i.complete && i.naturalWidth>0 && i.naturalHeight>0),true)
       assert.equal(await gallery.count(),1)
       assert.equal(await gallery.locator('g[data-selected] polyline').count(),6)
       assert.deepEqual(await gallery.locator('.rx-num').allTextContents(),['5','6'])
@@ -611,6 +637,13 @@ async function galleryCheck(page,open,action){
       assert.equal(await gallery.count(),1)
       assert.equal(downloads,0)
       await page.unroute(unavailable)
+      await page.route(artwork,r=>r.fulfill({contentType:'image/png',body:'invalid'}))
+      await page.reload()
+      await page.locator('.rx-missing').getByText('Retry',{exact:true}).waitFor()
+      assert.equal(await gallery.locator('.rx-guide-overlay').count(),0)
+      await page.unroute(artwork)
+      await page.locator('.rx-missing').getByText('Retry',{exact:true}).click()
+      await gallery.locator('.rx-guide-overlay').waitFor()
       await page.unroute(path)
       await open('?view=list&selected='+route.id)
     }
@@ -673,6 +706,7 @@ async function galleryCheck(page,open,action){
       const photo=gallery.locator('.rx-frame img[src$="'+sha+'"]').first()
       await photo.waitFor()
       await photo.scrollIntoViewIfNeeded()
+      if(sha===high)await gallery.locator('.rx-guide-overlay').waitFor()
       assert(await photo.evaluate(img=>{
         const f=img.closest('.rx-frame'),r=f.getBoundingClientRect()
         return r.width>0&&r.width<=innerWidth&&f.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
