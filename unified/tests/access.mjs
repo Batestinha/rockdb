@@ -608,6 +608,11 @@ async function journey(width,locale){
       if(message){
         assert.equal(text.split(message).length,3,text)
         assert(card.includes(message),card)
+        const limits=detail.locator('.rx-walk-row .rx-connection-limits')
+        assert((await limits.innerText()).includes(message))
+        assert(await limits.evaluate(el=>!el.closest('.rx-clamp')&&el.clientHeight>0&&
+          el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1))
+        assert.doesNotMatch(card+text,/Preferred|Preferida|Mapped approach|Aproximação no mapa|Incomplete or estimated|incompleto ou estimado/)
         if(id!=='endOnly')assert(!text.includes(gap)&&!card.includes(gap))
       }else{
         assert.doesNotMatch(text+card,/Gaps? (at|before)|Faltam? os? troços?/)
