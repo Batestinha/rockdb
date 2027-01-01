@@ -19,6 +19,8 @@ export interface Context {
  navigate:(page:Page,changes?:Record<string,string|null>,replace?:boolean)=>void
  back:()=>void
  request:<T>(path:string,init?:RequestInit)=>Promise<T>
+ /** Present only while reading saved data. Checks an exact detail in the unlocked session. */
+ hasSavedDetail?:(id:string,kind:string)=>boolean
  /** Save work on this device and let it be delivered by itself. Absent where nothing can be saved (no account). */
  contribute?:(input:ContributionRequest)=>Promise<ContributionResult>
  /** Library on this device. Absent where nothing can be saved (no account). */

@@ -118,6 +118,13 @@ const mapsWithSharedPage={...item,id:'map-groups',name:'Shared page',...assigned
 api['/api/v1/explorer/offline-manifest'].items.push(mapsWithSharedPage)
 savedPark.view.access=[{id:'other',kind:'APPROACH',name:'Other parking walk',parkingId:'different',sectorId:accessSector.id}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedPark)
+// Only the association is saved for one sector. A namesake must not unlock it.
+const outside={id:'outside',kind:'SECTOR',name:'Other sector'}
+const sharedPark=snapshot({id:'shared-park',name:'Shared parking',kind:'PARKING'},[],{
+  accessPlaces:[outside,accessSector],accessNotices:[{placeId:'shared-park',placeKind:'PARKING',placeName:'Shared parking',text:'Parking restriction fixture'}]})
+api['/api/v1/explorer/offline-manifest'].items.push(sharedPark,snapshot({...outside,id:'namesake'},[],{}))
+const onlinePlaces=[sharedPark,...[outside,accessSector].map(place=>
+  snapshot({...place,description:'Online detail for '+place.name},[],{}))]
 const parkingCases=[
   ['fixture','No approach recorded from here'],['retired','No approach recorded from here'],
   ['partial','Incomplete or estimated path'],['open','Mapped approach'],
@@ -228,11 +235,18 @@ const server=createServer(async(req,res)=>{
   if(path==='/api/v1/explorer/offline-manifest'&&req.url.includes('within=no-position'))
     return reply({items:[unlocated],revision:'unlocated-revision'})
   if(path==='/api/v1/explorer/offline-manifest')manifests++
+  if(path==='/api/v1/explorer/detail'){
+    const id=new URL(req.url,'http://127.0.0.1').searchParams.get('id')
+    const place=onlinePlaces.find(row=>row.id===id)
+    if(place)return reply(place)
+  }
   if(path==='/api/v1/explorer/detail'&&req.url.includes('id=child'))return reply(child)
   if(path==='/api/v1/explorer/detail'&&req.url.includes('id=stone'))return reply(boulder)
   if(path==='/api/v1/explorer/items'&&req.url.includes('parent=stone'))
     return reply({items:[child,{...child,id:'partner',name:'Left',description:'Exit left at the lip.'}],total:2})
   if(path==='/api/v1/explorer/items'&&req.url.includes('q=Stone'))return reply({items:[boulder]})
+  if(path==='/api/v1/explorer/items'&&new URL(req.url,'http://127.0.0.1').searchParams.get('q')===sharedPark.name)
+    return reply({...api[path],items:[sharedPark]})
   if(path==='/api/v1/explorer/media/'+mapDigest)return reply(mapImage,'image/png')
   if(path==='/api/v1/explorer/media/'+sheetHash)return reply(sheet,'image/png')
   for(const entry of [...pair,...scans,...originals])if(path==='/api/v1/explorer/media/'+entry.sha256)return reply(entry.body,'image/png')
@@ -477,6 +491,46 @@ try{
   console.log('Passed offline source-only pitch',field)
   console.log('Passed offline pitch scope',field)
   const parkingViewport=page.viewportSize()
+  async function checkRelated(offline){
+    for(const width of [390,1280]){
+      await page.setViewportSize({width,height:width===390?844:900})
+      for(const target of [outside,accessSector]){
+        await page.goto(origin+'/?view=list&search=1')
+        assert.equal(await page.evaluate(()=>!navigator.onLine),offline)
+        const search=page.locator('.rx-search input')
+        await search.fill(sharedPark.name)
+        await search.press('Enter')
+        await page.waitForFunction(name=>new URL(location.href).searchParams.get('q')===name,sharedPark.name)
+        await page.locator('.rx-results button.rx-row').filter({hasText:sharedPark.name}).click()
+        const detail=page.locator('.rx-detail')
+        const row=detail.locator('.rx-parking button.rx-row').filter({hasText:target.name})
+        await row.scrollIntoViewIfNeeded()
+        assert.equal(new URL(page.url()).searchParams.get('selected'),sharedPark.id)
+        assert.equal(await row.evaluate(b=>b.scrollWidth<=b.clientWidth+1),true)
+        if(offline&&target===outside){
+          assert(await row.isDisabled())
+          assert.match(await row.innerText(),/Details unavailable offline/)
+          assert.equal(await row.locator('.rx-next').count(),0)
+          const before=page.url(),box=await row.boundingBox()
+          const point={x:box.x+box.width/2,y:box.y+box.height/2}
+          assert(await row.evaluate((button,{x,y})=>button.contains(document.elementFromPoint(x,y)),point))
+          await page.mouse.click(point.x,point.y)
+          assert.equal(page.url(),before)
+          assert.match(await detail.innerText(),/Shared parking[\s\S]*Parking restriction fixture[\s\S]*Other sector[\s\S]*No approach recorded from here/)
+        }else{
+          assert(await row.isEnabled())
+          assert.doesNotMatch(await row.innerText(),/unavailable offline/)
+          await row.click()
+          await detail.locator('h2').filter({hasText:target.name}).waitFor()
+          await detail.getByText(offline?'Saved scope practice':'Online detail for '+target.name,{exact:false}).first().waitFor()
+          assert.equal(new URL(page.url()).searchParams.get('selected'),target.id)
+        }
+      }
+    }
+    await page.setViewportSize(parkingViewport)
+    console.log('Passed related place clicks', {offline,field})
+  }
+  await checkRelated(true)
   for(const width of [412,1440]){
     await page.setViewportSize({width,height:920})
     for(const [state,label] of parkingCases){
@@ -657,7 +711,11 @@ try{
     await page.goto(origin+'/?view=list&selected=no-position')
     await page.locator('.rx-detail h2').filter({hasText:'Unlocated Boulder'}).waitFor()
     console.log('Passed explicit unlocated save and disconnected selection')
+    await setFixtureOffline(page,false)
   }
+  // Both vaults are reconnected. Opening the outside target earlier could
+  // retain it as a recent visit and invalidate the missing-detail check.
+  await checkRelated(false)
   assert.deepEqual(problems,[])
   console.log('Passed encrypted save, offline reload, photo, tile, coverage limit, reconnect and queue replay')
 }catch(error){

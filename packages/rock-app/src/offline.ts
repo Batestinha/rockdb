@@ -19,7 +19,7 @@ type Row={extent?:{coordinates:unknown};hasProblems?:boolean;id:string;name:stri
 type Snapshot={items:Row[];revision:string;maps:unknown}
 let local:Access|undefined
 let user:Access['user']|undefined
-let snapshot:Snapshot|undefined
+let snapshot:(Snapshot & {byId:ReadonlyMap<string,Row>})|undefined
 let permitTimer:number|undefined
 // Reuse the current gallery's public descriptions when preparing an automatic
 // visit. Never turn partial list rows into complete saved or editable records.
@@ -68,8 +68,8 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
   setAccount({id:device.userId,displayName:device.displayName})
   const recent=await readValue<Row[]>(vault,'recent:v1')??[]
   for(const row of recent)if(!rows.has(row.id))rows.set(row.id,row)
-  snapshot={items:[...rows.values()],revision:data?.revision??'local',maps:{...(data?.maps as Maps),offlinePack:selected?.id}}
   if(!user||user.id!==device.userId||currentVault()!==vault)throw Error('Device locked')
+  snapshot={items:[...rows.values()],byId:rows,revision:data?.revision??'local',maps:{...(data?.maps as Maps),offlinePack:selected?.id}}
   queueAccount(user.id)
   let development=false
   // What may be done offline comes from the device's verified permit. Editing a record also needs that record
@@ -315,6 +315,13 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
     throw e
   }
 }
+// One index for both navigation and availability, including other unlocked packs
+// and recent details. Embedded access summaries are not standalone details.
+export function hasSavedDetail(owner:string,id:string,kind:string){
+  if(!local||local.user.id!==owner||currentVault()?.device.userId!==owner)return false
+  const row=snapshot?.byId.get(id)
+  return !!row&&row.kind===kind
+}
 export function offlineRead(path:string){
   if(!local||!snapshot || currentVault()?.device.userId!==local.user.id)throw Error('Unlock a saved area')
   const {pathname,searchParams:p}=new URL(path,location.origin)
@@ -323,7 +330,8 @@ export function offlineRead(path:string){
     return snapshot.maps
   }
   if(pathname==='/v1/explorer/detail'){
-    const found=snapshot.items.find(item=>item.id===p.get('id'))
+    const id=p.get('id')
+    const found=id&&snapshot.byId.get(id)
     if(!found)throw Error('Outside the saved area')
     return found
   }
