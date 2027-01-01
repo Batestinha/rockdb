@@ -121,6 +121,8 @@ const pitchMembers=[
   snapshot({id:'owner',name:'Saved ascent'},[accessSector,pitchWall],{route:{pitchIds:['p1','missing'],pitchSequenceComplete:false}}),
   ...['owner','not-saved'].map((routeId,i)=>snapshot({id:'p'+(i+1),name:'Unnamed climb · L1',kind:'PITCH'},
     [accessSector,pitchWall],{nameKnown:false,climb:{routeId,rockId:pitchWall.id}}))]
+pitchMembers[0].details.routeContext={discipline:'DWS',classifications:['Traverse'],noUnconditionalGrade:true,
+  options:[{condition:'Variant A',system:'French',value:'6b',basis:'EXACT'}]}
 pitchMembers[1].details.information={gradeReadings:[{kind:'TABLE',text:'IV+?',sourceDate:'2011'}]}
 pitchMembers[0].view.children=[{id:'p1',kind:'PITCH',name:'Unnamed climb · L1',grade:null}]
 const pitchRock=snapshot(pitchWall,[accessSector],{})
@@ -613,6 +615,10 @@ try{
   assert.match(await sequence.innerText(),/IV\+\? Table · 2011/)
   assert.match(await sequence.innerText(),/Pitch unavailable/)
   assert.doesNotMatch(await sequence.innerText(),/Grade unknown/)
+  const heading=page.locator('.rx-detail > div > .rx-route-facts').first()
+  assert.match(await heading.innerText(),/Deep-water solo/)
+  assert.match(await heading.innerText(),/Variant A · French 6b/)
+  assert.equal(await page.locator('.rx-detail h2 .rx-grade').count(),0)
   console.log('Passed offline source-only pitch',field)
   console.log('Passed offline pitch scope',field)
   await page.goto(origin+'/?view=list&selected=saved-variant')

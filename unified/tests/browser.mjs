@@ -207,6 +207,27 @@ async function problemGradeCheck(page,open,label){
   }finally{await page.unroute(detail)}
 }
 
+async function conditionalCheck(page,open,label){
+  const detail='**/api/v1/explorer/detail?*'
+  const routeContext={discipline:'DWS',classifications:['Traverse'],noUnconditionalGrade:true,options:[
+    {condition:'Start A',system:'French',value:'6a',basis:'BASELINE'},
+    {condition:'Start B',system:'French',value:'6c',basis:'EXACT'}]}
+  const item={...route,details:{routeContext,gradeValue:null,information:{gradeReadings:[{kind:'TABLE',text:'Original notation'}]}}}
+  await page.route(detail,r=>r.fulfill({json:item}))
+  try{
+    await open(selected)
+    const panel=page.locator('.rx-detail:visible')
+    const facts=panel.locator(':scope > div > .rx-route-facts')
+    await facts.getByText(label('Deep-water solo','Psicobloc'),{exact:true}).waitFor()
+    const text=await facts.innerText()
+    for(const reading of ['Traverse','Start A · French 6a','Start B · French 6c'])assert.ok(text.includes(reading),text)
+    assert.equal(await panel.locator('h2 .rx-grade').count(),0)
+    const box=await facts.boundingBox()
+    assert.ok(box && box.y>=0 && box.y+box.height<=page.viewportSize().height)
+    assert.ok((await panel.innerText()).includes('Original notation'))
+  }finally{await page.unroute(detail)}
+}
+
 async function pitchCheck(page,open,label){
   const detail='**/api/v1/explorer/detail?*'
   const children=[{id:'p1',kind:'PITCH',name:'Lower',grade:null,roped:{protectionStyle:'TRAD',lengthMetres:17}},
@@ -1113,6 +1134,7 @@ try {
     if(illustrate)await segmentCheck(page,open,label)
     if(illustrate)await cliffPlateCheck(page,open,label)
     if(illustrate)await problemGradeCheck(page,open,label)
+    if(illustrate)await conditionalCheck(page,open,label)
     if(illustrate)await pitchCheck(page,open,label)
     if(illustrate)await originalTopoCheck(page,open,label)
     const fieldOnly={...developer,actions:developer.actions.filter(a=>a!=='rockdev.osm.review')}
