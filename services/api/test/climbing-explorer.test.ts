@@ -95,6 +95,45 @@ it('presents a crop and keeps distinct maps even when their PDF page numbers coi
   expect((await service.page({})).items[0]!.media.map(m=>m.id)).toEqual(['b','c']);
 });
 
+it('keeps a reclassified joined asset and both exact originals through list, detail and saved reads',async()=>{
+  const id=record.id;
+  const sheet=(letter:string,page:number,mapId='assembly')=>({
+    id:letter,assetId:letter,sha256:letter.repeat(64),kind:'SOURCE_MAP',provider:'CATALOG',status:'READY',
+    revision:1,problemIds:[],byteSize:120,mimeType:'image/jpeg',attribution:'Guide',
+    source:{sourceId:id,sourceDocumentId:id,mapId,page,printedPage:page+10,role:'PAGE',crop:null,order:0}
+  });
+  const left=sheet('a',4),right=sheet('b',5),prior=sheet('c',4,'retired');
+  const figure={...prior,id:'guide-figure:'+prior.sha256,source:{...left.source,role:'FIGURE',joinedPages:[4,5],
+    joins:[{pages:[4,5],reason:'One drawing',evidence:'Fixture seam'}]}};
+  const other=sheet('d',4,'other');
+  const sector=ClimbingRecordSchema.parse({...record,kind:'SECTOR',grade:null,characteristics:[],
+    media:[right,figure,left,other]});
+  const owner=new ClimbingExplorerIndex([{record:sector,updatedAt:'2026-11-05T00:00:00.000Z'}],new Map(),'joined');
+  const item=owner.item(id)!;
+  const page={...owner.page({}),items:[item]};
+  const client={explorerPage:async()=>page,explorerDetail:async()=>item,evidence:async()=>({revision:item.revision,facts:[]}),
+    explorerSnapshot:async()=>page,explorerExportPage:async()=>page} as unknown as ClimbingClient;
+  const spread={place_id:id,originals:[left.sha256,right.sha256],asset_id:'auto',sha256:'f'.repeat(64),size:80,
+    info:{kind:'spread',maps:['retired','other'],pages:[4,5]}};
+  const crop={place_id:id,source_sha256:left.sha256,asset_id:'crop',sha256:'e'.repeat(64),size:60,
+    covered:[right.sha256],crop:[0,0,.5,1]};
+  // An unrelated map on the same PDF page can retain its crop. Neither
+  // its legacy coverage list nor an old recipe output owns the assembly.
+  const independent={...crop,source_sha256:other.sha256,asset_id:'independent',sha256:'1'.repeat(64),
+    covered:[figure.sha256,left.sha256,right.sha256]};
+  const duplicate={...independent,asset_id:'duplicate',sha256:prior.sha256,covered:[]};
+  const pool={query:vi.fn(async(sql:string)=>({rows:sql.includes('guide_visuals')?[spread]:[crop,independent,duplicate]}))};
+  const service=new ClimbingExplorer(client,credential,pool as unknown as Pick<DatabasePool,'query'>);
+  for(const out of [await service.detail(id),(await service.page({})).items[0]!,
+    (await service.snapshot({})).items[0]!,(await service.exportPage({})).items[0]!]){
+    expect(out.media.slice(0,item.media.length)).toEqual(item.media);
+    expect(out.media.slice(item.media.length)).toMatchObject([
+      {id:independent.asset_id,sha256:independent.sha256,source:{role:'FIGURE',mapId:'other'}}
+    ]);
+    expect(out.details.guideVisuals).toBeUndefined();
+  }
+});
+
 it('binds guide panels only to a visible sheet in the selected ancestry and its approved line numbers',async()=>{
   const id=record.id,sha='a'.repeat(64),photo='b'.repeat(64),sector='sector'
   const publication={contract:'rocksuite.topo-publication.v2',renderer:'rocksuite.topo-renderer.v2',viewId:'view',
