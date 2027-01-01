@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {assignedMaps,checkMapGroups} from './map-groups.mjs'
 import {withCatalogueCrop,checkCatalogueCrop} from './crop-views.mjs'
+import {chooserPlaces,checkMapChooser} from './map-chooser.mjs'
 import {createHash,generateKeyPairSync,sign} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -65,6 +66,9 @@ const areaText='District facts\n\nAccess: Current district note\n\nAccess: Earli
 const areaRule={...passageRule,text:'District text notice',
   id:'rockingest:passages:v1:district:district:1:'+createHash('sha256').update(areaText).digest('hex')+':2'}
 const savedPlaces=api['/api/v1/explorer/offline-manifest'].items
+for(const row of chooserPlaces()){
+  savedPlaces.push(snapshot(row,row.path.slice(0,-1),row.details))
+}
 const savedDistrict=savedPlaces.find(place=>place.id===district.id)
 savedDistrict.description=areaText
 savedDistrict.details.information.accessRules.push(areaRule)
@@ -676,6 +680,7 @@ try{
     await page.goto(origin+'/?view=list&selected=map-groups')
     await button('Original guide map').first().click()
     await checkMapGroups(page,mapsWithSharedPage)
+    await checkMapChooser(page,origin+'/')
   }
   await page.setViewportSize(previousSize)
   await page.goto(origin+'/?view=list&selected=spread')
