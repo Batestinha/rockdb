@@ -1,3 +1,4 @@
+import {reviewedDistrict} from '@topomare/rockexplorer/climbing/explorer-administration'
 import {facetMatcher,facets,qualityOrder} from '@topomare/rockexplorer/climbing/explorer-filters'
 import {treeLevel} from '@topomare/rockexplorer/climbing/explorer-tree'
 import {byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,placeNotKnown} from '@topomare/rockexplorer/climbing/explorer-browse'
@@ -6,7 +7,19 @@ import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades'
 
 export interface SavedRow {
   id:string; kind:string; name:string; parentId?:string|null; description?:string; source?:string; hasProblems?:boolean
-  path?:{id:string;name:string;kind:string}[]; details?:Record<string,unknown>
+  provenance?:{aliases?:string[]}; path?:{id:string;name:string;kind:string}[]; details?:Record<string,unknown>
+}
+// Saved rows already carry the nearest signed decision. Resolve literal
+// record paths first, including existing aliases with district-like IDs.
+export function withinSaved(rows:SavedRow[],within:string|null){
+  if(!within)return ()=>true
+  const root=rows.find(row=>row.id===within)??rows.find(row=>{
+    const aliases=row.provenance?.aliases
+    return Array.isArray(aliases)&&aliases.includes(within)
+  })
+  if(!root&&/^(country|region):/.test(within))return (row:SavedRow)=>reviewedDistrict(row,within)===true
+  const id=root?.id??within
+  return (row:SavedRow)=>row.id===id||!!row.path?.some(n=>n.id===id)
 }
 const roped=(kind:string)=>['ROUTE','PITCH'].includes(kind)
 function rank(row:SavedRow){

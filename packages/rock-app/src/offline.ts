@@ -1,5 +1,5 @@
 import {matchesProblemFilter} from '../explorer/visibility'
-import {browseList} from './offline-browse'
+import {browseList,withinSaved} from './offline-browse'
 import {photoTone,toneQuery} from '../explorer/photo-tone'
 import {linkedSheet,photos,placeMapViews} from '../explorer/album'
 import type {Item} from '../explorer/records'
@@ -341,12 +341,13 @@ export function offlineRead(path:string){
   }
   if(!['/v1/explorer/items','/v1/explorer/map'].includes(pathname))throw Error('Reconnect to use this feature')
   const hideEmpty=p.get('hideEmptyBoulders')==='true'
+  const included=withinSaved(snapshot.items,p.get('within'))
   const rows=snapshot.items.filter(item=>
     (!hideEmpty||matchesProblemFilter(item))&&
     (!p.get('kind')||item.kind===p.get('kind'))&&
     (p.get('outline')==='true'||!p.get('parent')||item.parentId===p.get('parent'))&&
     (!p.get('related')||item.parentId===p.get('related'))&&
-    (!p.get('within')||item.path?.some(n=>n.id===p.get('within'))))
+    included(item))
   const offset=Number(p.get('offset'))||0,limit=Number(p.get('limit'))||100
   const {items,...counts}=browseList(rows,snapshot.items,p)
   return {contract:'rockdb.explorer-page.v1',schemaVersion:1,items:items.slice(offset,offset+limit),offset,limit,total:items.length,

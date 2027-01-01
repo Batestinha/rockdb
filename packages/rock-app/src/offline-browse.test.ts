@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {browseList,type SavedRow} from './offline-browse.ts'
+import {browseList,withinSaved,type SavedRow} from './offline-browse.ts'
 const sector={id:'s',kind:'SECTOR',name:'Espinhaço'},made={id:'m',kind:'SECTOR',name:'Arca · sector'}
 const climb=(id:string,name:string,gradeValue:string,above=sector,more={}):SavedRow=>({id,kind:'PROBLEM',name,parentId:above.id,path:[above],details:{gradeValue,...more}})
 const all:SavedRow[]=[climb('a','3000 lagos','6B'),climb('b','Bloco','7A',sector,{characteristics:[{key:'QUALITY',value:{stars:3}}]}),climb('c','Arca','6B',made),
@@ -36,4 +36,21 @@ test('historical records remain in the pack outside active lists and recommendat
   const rows=[...all,past]
   assert.deepEqual(browseList(rows,rows,new URLSearchParams('discipline=ROPED&sort=QUALITY')).items.map(r=>r.id),['r'])
   assert.equal(rows.at(-1),past)
+})
+
+test('saved district reads keep mixed coverage, unknown exceptions and canonical ancestry',()=>{
+  const members=[{country:'country:FR',region:null},{country:'country:DE',region:'region:nuts:DE11'}]
+  const root={id:'root',kind:'REGION',name:'Root',details:{administrative:{recordId:'root',request:'one',members}}}
+  const area={id:'area',kind:'AREA',name:'Area',path:[root],parentId:'root',details:root.details}
+  const exception={...area,id:'exception',details:{administrative:{recordId:'exception',request:'two',members:[]}}}
+  const rows=[root,area,exception]
+  for(const key of ['country:FR','country:DE','region:nuts:DE11']){
+    assert.deepEqual(rows.filter(withinSaved(rows,key)),[root,area])
+  }
+  assert.deepEqual(rows.filter(withinSaved(rows,'root')),rows)
+  const literal={...sector,id:'country:FR'}
+  assert.deepEqual([...rows,literal].filter(withinSaved([...rows,literal],literal.id)),[literal])
+  const outline=browseList<SavedRow>(rows,rows,new URLSearchParams('outline=true'))
+  assert.equal(outline.items.length,1)
+  assert.deepEqual((outline.items[0]!.details?.administrativeScopes as {recordId:string}[]).map(s=>s.recordId),['root','exception'])
 })
