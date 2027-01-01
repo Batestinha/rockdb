@@ -90,7 +90,7 @@ const staleArea={...district,id:'staleDistrict'}
 records.staleDistrict=scoped(staleArea,[],[{...areaRule,
   id:areaRule.id.replace(':district:district:',':staleDistrict:staleDistrict:')}])
 records.staleDistrict.description=areaText+'!'
-const reserved={kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Navigation suspended'}
+const reserved={kind:'SITE_PRACTICE',sourceId:'fixture',id:'rockingest:withheld',text:'Navigation suspended'}
 const local={...practice,id:'recommended',text:'Separate advisory',mandatory:false}
 const permit={kind:'PERMISSION',id:'permit',text:'Documented permission',mandatory:true}
 const conservation={...practice,sourceId:'fixture',sourceDate:'Edition 3',reason:'Separate basis',validFrom:'2020-02-20'}
@@ -100,7 +100,10 @@ const rules=[permit,conservation,local,reserved]
 const credit={ruleId:conservation.id,recordId:high.id,authority:'Public fixture',reference:'Notice 4',
   observed:'2026-03-01',url:'https://public.example/page?entry_id=2',ruleSha256:createHash('sha256')
     .update(JSON.stringify(conservation,Object.keys(conservation).sort())).digest('hex'),evidenceSha256:'d'.repeat(64)}
-records.high=scoped(high,[],rules,{noticeCitations:[credit]})
+const roadCredit={...credit,evidenceSha256:'c'.repeat(64),ruleId:reserved.id,reference:'Road order',url:'https://public.example/road',
+  ruleSha256:createHash('sha256').update(JSON.stringify(reserved,Object.keys(reserved).sort())).digest('hex'),
+  supporting:[{authority:'Arrival office',reference:'Access update',url:'https://public.example/arrival',observed:'2026-03-03'}]}
+records.high=scoped(high,[],rules,{noticeCitations:[credit,roadCredit]})
 records.lower=scoped(lower,[high],[reserved])
 const observationUrls=Array.from({length:5},(_,i)=>'https://sources.example/'+('long-path-'.repeat(3))+i)
 const observations=n=>['Rockingest observations',...observationUrls.slice(0,n).map((u,i)=>'2026-03-0'+(i+1)+' '+u)].join(' · ')
@@ -513,7 +516,16 @@ async function journey(width,locale){
       const alerts=detail.locator('[data-ui=alert]')
       const general=alerts.filter({hasText:'Documented permission'})
       assert(!(await general.innerText()).includes('Navigation suspended'))
-      const nav=await alerts.filter({hasText:'Navigation suspended'}).innerText()
+      const withheld=alerts.filter({hasText:'Navigation suspended'})
+      const nav=await withheld.innerText()
+      for(const source of [roadCredit,...roadCredit.supporting]){
+        const ref=withheld.getByRole('link',{name:source.reference,exact:true})
+        assert.equal(await ref.getAttribute('href'),source.url)
+        assert.equal(await ref.getAttribute('rel'),'noopener noreferrer')
+        assert(nav.includes(source.authority)&&nav.includes(source.observed))
+      }
+      assert.equal(nav.split('Access update').length,2)
+      assert(nav.includes('Fixture guide'))
       assert(nav.includes(high.name)&&(!id.includes('Route')||nav.includes(lower.name)))
       assert(!text.includes('Obsolete directions'))
       const line=general.locator('p').filter({hasText:'Conservation notice'})
