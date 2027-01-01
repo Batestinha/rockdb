@@ -208,14 +208,23 @@ const gapWalk={...walks[1],id:'gap',name:'Shared fragment',parkingId:null,spatia
 records[target]=make({id:target,name:'Target rock',kind:'CLIFF',visibility:'PUBLIC'},[area,ridge],[gapWalk])
 records.neighbour=make({id:'neighbour',name:'Other rock',kind:'CLIFF'},[area,ridge],[gapWalk])
 records.gap=make(gapWalk,[area],[],{geometry:line(1),details:{accessPlaces:[ridge]}},{walks:{gap:mappedWalk}})
+const sectionIds=['UNKNOWN','OPEN','CLOSED','WITHHELD'].map((status,i)=>{
+  const id='88888888-0000-4000-8000-00000000001'+i
+  records[id]=make({id,kind:'PATH_SEGMENT',name:'Recorded part',
+    spatial:{evidenceIds:['rockingest:walk:v1','basis:documented','access:'+status]}},[area],[])
+  return id
+})
 for (const [id,start,end,scope] of [
   ['both','GAP','GAP','PARTIAL'],['startOnly','GAP','DESTINATION','PARTIAL'],
   ['endOnly','TRAILHEAD','GAP','PARTIAL'],['whole','TRAILHEAD','DESTINATION','COMPLETE']
 ]) {
-  const walk={...gapWalk,id,description:'',spatial:{evidenceIds:['rockingest:walk:v1','scope:'+scope,'start:'+start,'end:'+end,'access:WITHHELD']}}
+  const walk={...gapWalk,id,description:'',segmentIds:id==='both'?sectionIds:[sectionIds[0]],
+    spatial:{evidenceIds:['rockingest:walk:v1','basis:documented','shared:'+sectionIds[0],'reverse:'+sectionIds[0],'scope:'+scope,'start:'+start,'end:'+end,'access:WITHHELD']}}
   const journey={reviewed:true,scope,start,end,status:'WITHHELD',navigation:false,blocked:true}
   const accessNotices=[scope+' · '+start+' → '+end+' · WITHHELD · Directions withheld','Keep this notice'].map(text=>({placeId:id,placeKind:'APPROACH',placeName:walk.name,text}))
-  records[id]=make(walk,[area],[],{geometry:line(1),details:{journey,accessNotices}})
+  const geometry={type:'LineString',coordinates:[[-9,38],[-9,38.0006],[-9,38.000075]]}
+  records[id]=make(walk,[area],[],{geometry,details:{journey,accessNotices}},
+    {walks:{[id]:{legs:[{instruction:'UNVERIFIED',metres:999}]}}})
   records[id+'Sector']=make({...ridge,id:id+'Sector'},[area],[{...walk,sectorId:id+'Sector'}])
 }
 records.closed=make({...parkings[0],id:'closed'},[],[{...walks[1],parkingId:'closed'}],{details:{accessPlaces:[ridge],
@@ -250,7 +259,8 @@ async function mapJourney(width=1100,segments=false){
   await page.route('**/*',serve)
   let away=false,arrivals=false
   const detail={p1:{...records.p1,geometry:{type:'Point',coordinates:at(0,0)}},east:{...records.w2,id:'east',name:'East walk',geometry:mapped[2].geometry}}
-  const segment={id:'single',kind:'PATH_SEGMENT',name:'Standalone path'}
+  const segment={id:'single',kind:'PATH_SEGMENT',name:'Standalone path',
+    spatial:{evidenceIds:['rockingest:walk:v1','basis:documented','access:UNKNOWN']}}
   detail.single=make(segment,[area],[],{geometry:{type:'LineString',coordinates:[at(-1.5,0),at(0,0.8),at(1.5,0)]},
     details:{accessNotices:[{placeId:segment.id,placeName:segment.name,placeKind:segment.kind,text:'Access · UNKNOWN'}]}})
   detail[area.id]=make(area,[],[],{},{children:[segment]})
@@ -299,7 +309,7 @@ async function mapJourney(width=1100,segments=false){
       await page.locator('.rx-detail').getByText('Path segments',{exact:false}).first().waitFor()
       await page.locator('.rx-detail .rx-row').filter({hasText:segment.name}).click()
       await page.getByText('Mapped path segment',{exact:true}).waitFor()
-      await page.locator('.rx-detail').getByText('Access · UNKNOWN',{exact:true}).waitFor()
+      await page.locator('.rx-detail').getByText('Access unknown',{exact:true}).waitFor()
       await button('Show on map').click()
       await checkLine()
       await button('Map settings').click()
@@ -604,6 +614,23 @@ async function journey(width,locale){
       assert.doesNotMatch(text,/PARTIAL|WITHHELD|GAP|TRAILHEAD|Turn-by-turn|passo a passo/)
       assert(text.includes('Keep this notice'))
       assert(text.includes(en?'Directions withheld':'Indicações omitidas'))
+      assert.doesNotMatch(text,/Incomplete or estimated|incompleto ou estimado|999 m/)
+      const evidence=detail.locator('.rx-walk-sections')
+      assert.match(await evidence.innerText(),/Recorded line · 125 m · Documented|Linha registada · 125 m · Documentado/)
+      if(id==='both'){
+        const legs=evidence.locator('li')
+        await legs.filter({hasText:/Access unknown|Acesso desconhecido/}).waitFor()
+        assert.equal(await legs.count(),3)
+        assert.match(await legs.first().innerText(),/Shared section.*Reversed order.*Documented.*Access unknown|Troço partilhado.*Ordem inversa.*Documentado.*Acesso desconhecido/)
+        await legs.nth(1).filter({hasText:/Reported open|Indicado como aberto/}).waitFor()
+        await legs.nth(2).filter({hasText:/Closed|Encerrado/}).waitFor()
+        assert.match(await evidence.innerText(),/No linked parking.*No recorded connection|Sem estacionamento associado.*Sem ligação registada/)
+        await evidence.getByRole('button',{name:en?'More sections':'Mais troços'}).click()
+        await legs.filter({hasText:/Directions withheld|Indicações omitidas/}).waitFor()
+        assert.equal(await evidence.locator('ol').getAttribute('start'),'4')
+        await evidence.getByRole('button',{name:en?'Previous sections':'Troços anteriores'}).click()
+        await legs.first().filter({hasText:/Access unknown|Acesso desconhecido/}).waitFor()
+      }
       const card=await open(id+'Sector')
       if(message){
         assert.equal(text.split(message).length,3,text)

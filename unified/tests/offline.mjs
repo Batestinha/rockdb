@@ -166,9 +166,16 @@ api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
 api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
   id:'saved-arrival',kind:'PARKING',name:'Saved arrival',geometry:{type:'Point',coordinates:[-9,38]}
 },[],{arrivalEvidence:true,places:[]}))
-const savedFragment=snapshot({id:'gap-fixture',kind:'APPROACH',name:'Partial walk'},[],{})
-savedFragment.view.record={...savedFragment.view.record,id:savedFragment.id,kind:'APPROACH',segmentIds:['leg'],
-  spatial:{horizontalUncertaintyMetres:19,evidenceIds:['rockingest:walk:v1','scope:PARTIAL','start:GAP','end:GAP','access:CLOSED']}}
+const savedLeg='88888888-0000-4000-8000-000000000024'
+const leg=snapshot({id:savedLeg,kind:'PATH_SEGMENT',name:'Saved section'},[],{})
+leg.view.record={...leg.view.record,id:savedLeg,kind:leg.kind,
+  spatial:{evidenceIds:['rockingest:walk:v1','basis:documented','access:UNKNOWN']}}
+api['/api/v1/explorer/offline-manifest'].items.push(leg)
+const savedFragment=snapshot({id:'gap-fixture',kind:'APPROACH',name:'Partial walk',
+  geometry:{type:'LineString',coordinates:[[-9,38],[-9,38.0006],[-9,38.000075]]}},[],{})
+savedFragment.view.record={...savedFragment.view.record,id:savedFragment.id,kind:'APPROACH',parkingId:null,
+  segmentIds:[savedLeg,'88888888-0000-4000-8000-000000000025'],
+  spatial:{horizontalUncertaintyMetres:19,evidenceIds:['rockingest:walk:v1','basis:documented','shared:'+savedLeg,'reverse:'+savedLeg,'scope:PARTIAL','start:GAP','end:GAP','access:CLOSED']}}
 savedFragment.description='Old walking instructions'
 savedFragment.details.journey={scope:'PARTIAL',start:'GAP',end:'GAP',status:'CLOSED',blocked:true,navigation:false,reviewed:true}
 savedFragment.details.accessNotices=[{placeId:savedFragment.id,placeName:savedFragment.name,placeKind:'APPROACH',text:'PARTIAL · GAP → GAP · CLOSED · Directions withheld'}]
@@ -679,6 +686,11 @@ try{
   console.log('Passed offline enlarged original, pair, map and documentary',field)
   await page.goto(origin+'/?view=list&selected=gap-fixture')
   await page.locator('.rx-detail').getByText('Gaps at both ends',{exact:false}).first().waitFor()
+  const sections=page.locator('.rx-detail .rx-walk-sections')
+  await sections.locator('li').first().filter({hasText:'Access unknown'}).waitFor()
+  await sections.locator('li').nth(1).filter({hasText:'Section unavailable'}).waitFor()
+  assert.match(await sections.innerText(),/Recorded line · 125 m · Documented/)
+  assert.match(await sections.innerText(),/Shared section · Reversed order · Documented · Access unknown/)
   assert.match(await page.locator('.rx-detail').innerText(),/Gaps at both ends.*Closed.*19 m/)
   assert.doesNotMatch(await page.locator('.rx-detail').innerText(),/PARTIAL|GAP|CLOSED/)
   assert.match(await page.locator('.rx-detail').innerText(),/Gaps at both ends.*Closed.*Directions withheld/)
