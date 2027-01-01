@@ -396,7 +396,7 @@ async function originalTopoCheck(page,open,label){
       try{
         for(const path of paths)await page.route(path,r=>r.fulfill({body:bytes,contentType:'image/png'}))
         for(const [fixture,check] of [[assignedMaps,checkMapGroups],[withCatalogueCrop,checkCatalogueCrop]]){
-          record={...route,...fixture(hashes)}
+          record={...route,...fixture(hashes,route.id)}
           for(const role of [viewer,developer]){
             access=role
             await open(selected)

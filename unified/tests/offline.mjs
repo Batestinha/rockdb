@@ -154,7 +154,7 @@ const crops=['figure','page','alternate'].map(id=>{
   const body=Buffer.concat([image,Buffer.from(id)])
   return {body,sha256:createHash('sha256').update(body).digest('hex')}
 })
-const paired={...item,id:'paired',name:'Saved figure',...withCatalogueCrop([...crops,...scans].map(m=>m.sha256))}
+const paired={...item,id:'paired',name:'Saved figure',...withCatalogueCrop([...crops,...scans].map(m=>m.sha256),'paired')}
 api['/api/v1/explorer/offline-manifest'].items.push(paired)
 const savedPark=snapshot({id:'park-fixture',kind:'PARKING',name:'Saved parking'},[],{accessPlaces:[accessSector]})
 const mapsWithSharedPage={...item,id:'map-groups',name:'Shared page',...assignedMaps(scans.map(scan=>scan.sha256))}

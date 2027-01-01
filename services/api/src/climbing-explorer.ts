@@ -8,6 +8,14 @@ import type {DatabasePool} from './database.js';
 import {ProjectionError} from './rockdev-projection-service.js';
 
 const hash=z.string().regex(/^[a-f0-9]{64}$/);
+// A legacy covered-digest recipe cannot hide an exact current owner
+// presentation. This only retains media already returned by the public owner.
+const rendition=z.object({pageId:z.string(),assetId:z.string(),hash,crop:z.array(z.number()).length(4)});
+const displayGroups=z.array(z.object({
+  recordId:z.string(),revision:z.number().int().positive(),mapId:z.string(),finding:hash,
+  references:z.array(z.object({id:z.string(),assetId:z.string(),hash})).min(1).max(64),
+  display:z.object({preferredFigure:z.string().nullable(),rendition:rendition.nullable()}).optional()
+}));
 const bound=z.number().int().nonnegative();
 const Panel=z.object({
   original:hash,box:z.tuple([bound,bound,bound,bound]),imageSize:z.tuple([bound,bound]),
@@ -111,6 +119,20 @@ export class ClimbingExplorer{
     for(const place of mapPlaces){
       const suppressed=new Set<string>();
       const joined=joinedByPlace.get(place)!;
+      const decisions=displayGroups.safeParse(place.details.mapPresentations);
+      const retained=new Set<string>();
+      const renditions=new Map<string,z.infer<typeof rendition>>();
+      if(decisions.success)for(const d of decisions.data){
+        if(d.recordId!==place.id||d.revision>place.revision)continue;
+        const group=place.media.filter(m=>m.kind==='SOURCE_MAP'&&m.status==='READY'&&m.source?.mapId===d.mapId);
+        if(group.length!==d.references.length||!d.references.every(ref=>
+          group.some(m=>m.id===ref.id&&m.assetId===ref.assetId&&m.sha256===ref.hash)))continue;
+        for(const ref of d.references)retained.add(ref.id);
+        const crop=d.display?.rendition;
+        if(crop&&group.some(m=>m.id===crop.pageId&&m.source?.role==='PAGE')&&
+          group.some(m=>m.id===d.display?.preferredFigure&&m.source?.role==='FIGURE'&&!m.source.joinedPages))
+          renditions.set(crop.pageId,crop);
+      }
       const visuals=place.details.guideVisuals as {kind:string;sha:string}[]|undefined;
       for(const row of views.rows){
         if(row.place_id!==place.id)continue;
@@ -120,18 +142,24 @@ export class ClimbingExplorer{
         if(!source&&!visuals?.some(v=>v.kind==='spread'&&v.sha===row.source_sha256))continue;
         if(row.asset_id){
           if(!source||!('source' in source)||!source.source||source.source.role!=='PAGE')continue;
+          // A different recipe can cover the output digest as well as the
+          // originals. Protect only the exact rendition of this retained PAGE.
+          const crop=renditions.get(source.id);
+          if(crop&&retained.has(source.id)&&crop.assetId===row.asset_id&&crop.hash===row.sha256&&
+            JSON.stringify(crop.crop)===JSON.stringify(row.crop))retained.add(crop.assetId);
           place.media.push({...source,id:row.asset_id,assetId:row.asset_id,provider:'CATALOG',revisionId:null,
             sha256:row.sha256,byteSize:row.size,mimeType:'image/jpeg',
             source:{...source.source,role:'FIGURE',crop:row.crop}});
         }
         for(const h of row.covered)suppressed.add(h);
       }
+      if(!suppressed.size)continue;
       // Only remove duplicate map references from this view, never other kinds
       // sharing the same bytes or independent maps with the same page number.
       for(let i=place.media.length-1;i>=0;i--){
         const m=place.media[i]!;
         if(m.sha256&&joined.has(m.sha256))continue;
-        if(m.kind==='SOURCE_MAP'&&m.sha256&&suppressed.has(m.sha256))place.media.splice(i,1);
+        if(m.kind==='SOURCE_MAP'&&m.sha256&&suppressed.has(m.sha256)&&!retained.has(m.id))place.media.splice(i,1);
       }
     }
     return visible;
