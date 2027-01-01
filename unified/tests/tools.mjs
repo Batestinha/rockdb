@@ -126,12 +126,36 @@ async function journey(width,locale){
     for(const name of [label('Photograph','Fotografar'),label('Add problem','Adicionar problema'),label('Reposition','Reposicionar')])
       await page.getByRole('menuitem',{name}).waitFor()
     await page.keyboard.press('Escape')
-    await page.locator('.rx-detail .rx-description').first().waitFor()
+    const description=page.locator('.rx-detail .rx-description').first()
+    const scroll=page.locator('.rx-pane .rx-scroll')
+    const layout=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    // Locator.click scrolls a partially visible button into view. That scroll
+    // can reach the pane before or after it hides, changing the offset under test.
+    const editAtOffset=async()=>{
+      const {x,y}=await edit.evaluate(button=>{
+        const pane=button.closest('.rx-pane .rx-scroll')
+        const b=button.getBoundingClientRect(),p=pane.getBoundingClientRect()
+        const left=Math.max(b.left,p.left,0),right=Math.min(b.right,p.right,innerWidth)
+        const top=Math.max(b.top,p.top,0),bottom=Math.min(b.bottom,p.bottom,innerHeight)
+        const x=(left+right)/2,y=(top+bottom)/2
+        if(right<=left||bottom<=top||!button.contains(document.elementFromPoint(x,y)))
+          throw Error('Edit must be reachable at scrollTop '+pane.scrollTop)
+        window.editDown=null
+        document.addEventListener('pointerdown',event=>{
+          window.editDown={hit:button.contains(event.target),offset:pane.scrollTop}
+        },{capture:true,once:true})
+        return {x,y}
+      })
+      await page.mouse.click(x,y)
+      assert.deepEqual(await page.evaluate(()=>window.editDown),{hit:true,offset:180})
+    }
+    await description.waitFor()
     await page.evaluate(()=>{window.original=document.querySelector('canvas.maplibregl-canvas');document.querySelector('.rx-pane .rx-scroll').scrollTop=180})
-    assert.equal(await page.locator('.rx-pane .rx-scroll').evaluate(el=>el.scrollTop),180)
+    await layout()
+    assert.equal(await scroll.evaluate(el=>el.scrollTop),180)
     const depth=await page.evaluate(()=>history.length)
 
-    await edit.click()
+    await editAtOffset()
     await tool.waitFor()
     assert.equal(param('page'),'edit');assert.equal(param('selected'),rockId)
     assert.equal(await tool.getAttribute('aria-label'),label('Edit','Editar'))
@@ -174,21 +198,42 @@ async function journey(width,locale){
     await page.goBack()
     await page.waitForTimeout(150)
     assert.equal(param('page'),'edit');assert.equal(await name.inputValue(),'Stone East')
-    await action(label('Save','Guardar')).click()
-    await tool.getByText(label('Saved','Guardado'),{exact:true}).waitFor()
-    assert.deepEqual(patches.at(-1).patch,{name:'Stone East'});assert.equal(patches.at(-1).expectedRevision,3)
-    await action(label('Close tool','Fechar ferramenta')).click()
-    await tool.waitFor({state:'detached'})
+    // Hold the refreshed parent through tool close. The description must stay
+    // hidden during verification, even when that temporarily clamps scrollTop.
+    const parent=url=>url.pathname==='/api/v1/explorer/detail'&&url.searchParams.get('id')===sector.id
+    const parentRead=message=>parent(new URL(message.url()))
+    const gate=Promise.withResolvers()
+    const delay=async route=>{await gate.promise;await route.fallback()}
+    await page.route(parent,delay)
+    try{
+      await Promise.all([page.waitForRequest(parentRead),action(label('Save','Guardar')).click()])
+      await tool.getByText(label('Saved','Guardado'),{exact:true}).waitFor()
+      assert.deepEqual(patches.at(-1).patch,{name:'Stone East'});assert.equal(patches.at(-1).expectedRevision,3)
+      await action(label('Close tool','Fechar ferramenta')).click()
+      await tool.waitFor({state:'detached'})
+      assert.equal(param('page'),null);assert.equal(param('selected'),rockId)
+      await page.locator('.rx-detail h2').waitFor()
+      await layout()
+      assert.equal(await description.count(),0)
+    }finally{
+      gate.resolve()
+      await page.unroute(parent,delay)
+    }
     // Same record, same scroll position, same map, and the history entry was unwound rather than stacked.
-    assert.equal(param('page'),null);assert.equal(param('selected'),rockId)
-    await page.locator('.rx-detail h2').waitFor()
-    assert.equal(await page.evaluate(()=>document.querySelector('.rx-pane .rx-scroll').scrollTop),180)
+    await description.waitFor()
+    await layout()
+    assert.equal(await scroll.evaluate(el=>el.scrollTop),180)
     assert.equal(await page.evaluate(()=>window.original===document.querySelector('canvas.maplibregl-canvas')),true)
     assert.equal(await page.evaluate(()=>history.length),depth+1)
 
-    // Back unwinds the tool before it leaves the record.
-    await edit.click();await tool.waitFor()
+    // Also cover a refresh that finishes before Back unwinds the tool.
+    await editAtOffset();await tool.waitFor()
+    await Promise.all([page.waitForResponse(parentRead),page.evaluate(()=>window.dispatchEvent(new Event('rockdb:records-changed')))])
+    await description.waitFor({state:'attached'})
     await page.goBack();await tool.waitFor({state:'detached'})
+    await description.waitFor()
+    await layout()
+    assert.equal(await scroll.evaluate(el=>el.scrollTop),180)
     assert.equal(param('selected'),rockId)
     // Escape closes a tool the same way.
     await edit.click();await name.waitFor();await name.press('Escape');await tool.waitFor({state:'detached'})

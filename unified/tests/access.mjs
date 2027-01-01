@@ -64,9 +64,13 @@ const originalText='Rock note\n\nAccess: First lane\n\nContinue from the old sig
 const passageRule={kind:'SITE_PRACTICE',text:'First arrival historical',sourceId:'fixture',
   evidenceIds:['c'.repeat(64),'d'.repeat(64)],
   id:'rockingest:passages:v1:district:branch:1:'+createHash('sha256').update(originalText).digest('hex')+':1,2,3'}
-records.district=scoped(district,[],[practice,passageRule])
+const passageCredit={recordId:district.id,ruleId:passageRule.id,authority:'Passage issuer',reference:'Notice 9',
+  url:'https://public.example/passage',observed:'2026-03-01',evidenceSha256:'b'.repeat(64),
+  ruleSha256:createHash('sha256').update(JSON.stringify(passageRule,Object.keys(passageRule).sort())).digest('hex')}
+records.district=scoped(district,[],[practice,passageRule],{noticeCitations:[passageCredit]})
 records.branch=make(branch,[district],[],{description:originalText,details:{accessNotices:[
-  {placeId:district.id,placeKind:district.kind,placeName:district.name,text:passageRule.text,rule:passageRule},
+  {placeId:district.id,placeKind:district.kind,placeName:district.name,text:passageRule.text,rule:passageRule,
+    citation:{...passageCredit,authority:'Superseded issuer',url:'https://public.example/old'}},
   {placeId:branch.id,placeKind:branch.kind,placeName:branch.name,text:'Seasonal restrictions on first lane'}]}})
 records.branchSibling=make({...branch,id:'branchSibling'},[district],[],{description:originalText})
 records.inheritor=scoped({id:'inheritor',kind:'BOULDER',name:'Child'},[district,branch],[])
@@ -92,8 +96,19 @@ const conservation={...practice,sourceId:'fixture',sourceDate:'Edition 3',reason
 const high={id:'high',kind:'AREA',name:'High region'}
 const lower={id:'lower',kind:'SECTOR',name:'Lower sector'}
 const rules=[permit,conservation,local,reserved]
-records.high=scoped(high,[],rules)
+const credit={ruleId:conservation.id,recordId:high.id,authority:'Public fixture',reference:'Notice 4',
+  observed:'2026-03-01',url:'https://public.example/page?entry_id=2',ruleSha256:createHash('sha256')
+    .update(JSON.stringify(conservation,Object.keys(conservation).sort())).digest('hex'),evidenceSha256:'d'.repeat(64)}
+records.high=scoped(high,[],rules,{noticeCitations:[credit]})
 records.lower=scoped(lower,[high],[reserved])
+const observationUrls=Array.from({length:5},(_,i)=>'https://sources.example/'+('long-path-'.repeat(3))+i)
+const observations=n=>['Rockingest observations',...observationUrls.slice(0,n).map((u,i)=>'2026-03-0'+(i+1)+' '+u)].join(' · ')
+const original='a'.repeat(64)
+const factualRule={id:'rockingest:advisory:'+original,kind:'SITE_PRACTICE',mandatory:false,sourceId:'fixture',
+  text:'Factual fixture',sourceDate:'Edition 2',reason:observations(2),
+  evidenceIds:[createHash('sha256').update(JSON.stringify([original,'facts'])).digest('hex'),original]}
+records.facts=scoped({id:'facts',name:'Facts',kind:'SECTOR'},[high],[factualRule])
+records.facts.view.record.sources[0].guide=observations(5)
 records.testRoute=scoped({id:'testRoute',name:'Direct visit',kind:'ROUTE'},[high,lower],[],{
   accessNotices:[...rules.slice(0,3).map(rule=>({placeId:high.id,placeName:high.name,placeKind:high.kind,text:rule.text,rule})),
     {placeId:lower.id,placeName:lower.name,text:reserved.text}]})
@@ -488,9 +503,23 @@ async function journey(width,locale){
       assert(!text.includes('Obsolete directions'))
       const line=general.locator('p').filter({hasText:'Conservation notice'})
       assert.ok((await line.innerText()).includes((en?'Catalogue reference':'Referência do catálogo')+' · Fixture guide'))
+      const link=line.getByRole('link',{name:credit.reference})
+      assert.equal(await link.getAttribute('href'),credit.url)
+      assert.equal(await link.getAttribute('rel'),'noopener noreferrer')
+      assert(text.includes(credit.observed)&&text.includes(credit.authority))
+      assert(text.includes(en?'No verified notice source':'Sem fonte verificada para o aviso'))
       await line.scrollIntoViewIfNeeded()
       assert(await line.evaluate(p=>p.clientWidth>0&&p.scrollWidth<=p.clientWidth+1&&p.scrollHeight<=p.clientHeight+1))
     }
+    await open('facts')
+    await detail.getByText('Edition 3',{exact:false}).first().waitFor()
+    const factualLine=detail.locator('[data-ui=alert] p').filter({hasText:'Factual fixture'})
+    assert.deepEqual(await factualLine.locator('a').evaluateAll(as=>as.map(a=>a.href)),observationUrls)
+    assert.equal(await factualLine.locator('small a').count(),3)
+    const creditText=await factualLine.innerText()
+    assert(!creditText.includes('https://')&&creditText.includes('2026-03-05')&&creditText.includes('2026-03-02'))
+    assert(await factualLine.evaluate(p=>p.scrollWidth<=p.clientWidth+1))
+    for(const text of ['Documented permission','Navigation suspended'])assert((await detail.innerText()).includes(text))
     for(const id of ['high','gated','gatedParking','gatedWalk']){
       const text=await open(id)
       assert.match(text,/Navigation suspended/)
@@ -535,7 +564,10 @@ async function journey(width,locale){
       const current=await open(id)
       assert.doesNotMatch(current,/Earlier district|District text notice/)
       for(const token of ['Conservation notice','First arrival historical','Second lane uncertain'])assert(current.includes(token),current)
-      assert.doesNotMatch(current,/First lane|Continue from|Seasonal restrictions/)
+      assert.doesNotMatch(current,/First lane|Continue from|Seasonal restrictions|Superseded issuer/)
+      const line=detail.locator('p').filter({hasText:passageRule.text})
+      assert((await line.innerText()).includes(en?'Selected guide passages withheld':'Excertos do guia suspensos'))
+      assert.equal(await line.getByRole('link',{name:passageCredit.reference}).getAttribute('href'),passageCredit.url)
     }
     assert((await detail.innerText()).includes('Rock note'))
     await detail.locator('.rx-reference summary').click()
@@ -544,7 +576,7 @@ async function journey(width,locale){
     assert.doesNotMatch(await detail.innerText(),/Continue from/)
     const adjacent=await open('branchSibling')
     assert.match(adjacent,/First lane/)
-    assert.doesNotMatch(adjacent,/First arrival historical/)
+    assert.doesNotMatch(adjacent,/First arrival historical|Passage issuer|Notice 9/)
     console.log('Passed scoped passage disclosure and unaffected sibling',width,locale)
     const mixed=await open('mixed')
     assert(mixed.includes(falcon)&&!mixed.includes(localText),mixed)
