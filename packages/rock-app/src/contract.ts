@@ -1,5 +1,5 @@
 import {createContext, type ReactNode} from 'react'
-export type Page = 'library'|'projects'|'statistics'|'surveys'|'review'|'explore'|'logbook'|'collections'|'guidebooks'|'topos'|'offline'|'work'|'discovery'|'paths'|'osm'|'admin'|'edit'|'add'|'draw'|'ingest'|'log'|'preferences'|'photos'|'position'|'mywork'|'lead'|'ground'|'area'|'activity'|'terrain'
+export type Page = 'library'|'projects'|'statistics'|'surveys'|'review'|'explore'|'logbook'|'collections'|'guidebooks'|'topos'|'offline'|'work'|'discovery'|'paths'|'osm'|'admin'|'edit'|'add'|'draw'|'ingest'|'ai-routing'|'log'|'preferences'|'photos'|'position'|'mywork'|'lead'|'ground'|'area'|'activity'|'terrain'
 export interface Access {
  user: {id:string;displayName:string}
  development: boolean

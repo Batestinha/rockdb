@@ -28,6 +28,7 @@ import { workspaceRole, AccountBadge } from './WorkspaceRole'
 const Development = lazy(() => import('@rock/development'))
 const Projects = lazy(() => import('./Projects'))
 const Reader = lazy(() => import('@rock/reader'))
+const AiRouting = lazy(() => import('./AiRouting'))
 
 const destinations: Record<Page, [string, string, LucideIcon?]> = {
   library: ['Library', 'Biblioteca', FolderHeart],
@@ -46,6 +47,7 @@ const destinations: Record<Page, [string, string, LucideIcon?]> = {
   paths: ['Paths', 'Trilhos', RouteIcon],
   osm: ['OpenStreetMap', 'OpenStreetMap', Map],
   ingest: ['Ingest', 'Ingestão', Layers],
+  'ai-routing': ['AI Routing', 'Encaminhamento de IA', RouteIcon],
   admin: ['Admin', 'Administração', ShieldCheck],
   log: ['Log a climb', 'Registar escalada'],
   edit: ['Edit', 'Editar'],
@@ -261,7 +263,7 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
       <Development key={JSON.stringify([access.actions, access.ingest])} {...context} development />
     </Suspense>
   } : undefined
-  const Tool = page==='work'?Projects:page==='ingest'?Reader:Development
+  const Tool = page==='work'?Projects:page==='ingest'?Reader:page==='ai-routing'?AiRouting:Development
   const toolScroll = useRef<HTMLDivElement>(null)
   // Reset scroll when opening another record or stage.
   const toolPage = activeTool?.page
