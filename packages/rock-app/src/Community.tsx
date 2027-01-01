@@ -103,7 +103,7 @@ interface RecordItem {
   name: string
   kind: string
   path?: { id: string; name: string; kind: string }[]
-  details?: { routeHistory?:unknown; disciplineMix?: unknown; grade?: string; gradeValue?: string; route?: { pitchIds?: string[] } }
+  details?: { routeHistory?:unknown; disciplineMix?: unknown; grade?: string; gradeValue?: string; route?: { pitchIds?: string[]; variantStatus?: string } }
 }
 
 function RecordName({ ctx, id, remove }: { ctx: Context; id: string; remove?: () => void }) {
@@ -512,11 +512,12 @@ export function ProblemPanel({ctx,id,visibleDescription}:{ctx:Context;id:string;
 function LogForm({ ctx, climb, previous, done }: { done?:(queued:boolean)=>void; ctx: Context; climb: RecordItem; previous?: Entry | undefined }) {
   const { t, request, navigate } = ctx
   const [id] = useState(() => previous?.id ?? crypto.randomUUID())
-  const [kind, setKind] = useState(previous?.kind ?? 'ASCENT')
+  const project = climb.kind==='ROUTE' && climb.details?.route?.variantStatus==='PROJECT'
+  const [kind, setKind] = useState(previous?.kind ?? (project?'ATTEMPT':'ASCENT'))
   const [style, setStyle] = useState(previous?.style ?? (climb.kind === 'PROBLEM' ? 'SEND' : 'REDPOINT'))
   const [visibility, setVisibility] = useState(previous?.visibility ?? 'PRIVATE')
   const [role, setRole] = useState(previous?.role ?? '')
-  const [completion, setCompletion] = useState(previous?.completion ?? 'COMPLETE')
+  const [completion, setCompletion] = useState(previous?.completion ?? (project?'PARTIAL':'COMPLETE'))
   const [gradeFeel, setGradeFeel] = useState(previous?.gradeFeel ?? '')
   const [stars, setStars] = useState(previous?.stars?.toString() ?? '')
   const [countPrivateVote, setCountPrivateVote] = useState(previous?.countPrivateVote ?? false)

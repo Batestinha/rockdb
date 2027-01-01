@@ -132,6 +132,13 @@ const savedMap=snapshot({id:'archived-map',kind:'AREA',name:'Archived map'},[],{
 savedMap.media=[{id:'map',kind:'SOURCE_MAP',status:'READY',sha256:mapDigest,attribution:'Archive fixture',
   source:{mapId:'web',role:'WEB',purpose:'HISTORICAL',web:{gallery:2,entry:5,variant:'original'}}}]
 api['/api/v1/explorer/offline-manifest'].items.push(savedMap)
+const mainRoute={id:'saved-main',kind:'ROUTE',name:'Saved main',printedLabel:'7'}
+const alternate={id:'saved-variant',kind:'ROUTE',name:'Saved alternate',printedLabel:'6'}
+api['/api/v1/explorer/offline-manifest'].items.push(
+  snapshot(mainRoute,[accessSector,pitchWall],{routeVariants:[alternate]}),
+  snapshot(alternate,[accessSector,pitchWall],{variantBase:mainRoute,printedLabel:'6',
+    route:{pitchIds:[],variantOfId:mainRoute.id,variantStatus:'PROJECT'},
+    information:{gradeReadings:[{kind:'TABLE',text:'Proj. (7?)'}]}}))
 const spread=snapshot({id:'spread',kind:'AREA',name:'Saved spread'},[],{})
 const scans=['joined','first','second','obsolete'].map(id=>{
   const body=Buffer.concat([image,Buffer.from(id)])
@@ -592,6 +599,17 @@ try{
   assert.doesNotMatch(await sequence.innerText(),/Grade unknown/)
   console.log('Passed offline source-only pitch',field)
   console.log('Passed offline pitch scope',field)
+  await page.goto(origin+'/?view=list&selected=saved-variant')
+  const alternateTitle=page.locator('.rx-detail h2').filter({hasText:'Saved alternate'}).first()
+  await alternateTitle.waitFor()
+  assert.match(await alternateTitle.innerText(),/6\s+Saved alternate/)
+  assert.equal(await alternateTitle.locator('.rx-grade').count(),0)
+  await page.locator('.rx-detail').getByText('Project',{exact:true}).first().waitFor()
+  await page.locator('.rx-detail').getByText('Proj. (7?)',{exact:false}).first().waitFor()
+  await page.locator('.rx-detail .rx-pitch-owner').filter({hasText:'Variant of · 7 · Saved main'}).click()
+  await page.locator('.rx-detail .rx-pitch-owner').filter({hasText:'Variant · 6 · Saved alternate'}).click()
+  await alternateTitle.waitFor()
+  console.log('Passed offline project variant round trip',field)
   const parkingViewport=page.viewportSize()
   async function checkRelated(offline){
     for(const width of [390,1280]){
