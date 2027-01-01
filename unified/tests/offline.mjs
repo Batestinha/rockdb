@@ -68,9 +68,14 @@ savedPlaces.push(snapshot({id:'district-child',name:'Other sector',kind:'SECTOR'
 const areaNotice=rule=>({placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',guide:'Archived guide',text:rule.text,rule})
 const savedPermit={id:'permission',kind:'PERMISSION',mandatory:true,text:'Saved permission'}
 const permitDigest=createHash('sha256').update(JSON.stringify(savedPermit,Object.keys(savedPermit).sort())).digest('hex')
+const withheldRule={kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Saved navigation withheld'}
 const accessNotices=[
   ...dateRules.map(areaNotice),
-  areaNotice({kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Saved navigation withheld'}),
+  {...areaNotice(withheldRule),citation:{recordId:'area-unsaved',ruleId:withheldRule.id,
+    authority:'Road agency',reference:'Road order',url:'https://public.example/road',observed:'2026-03-01',
+    ruleSha256:createHash('sha256').update(JSON.stringify(withheldRule,Object.keys(withheldRule).sort())).digest('hex'),
+    evidenceSha256:'c'.repeat(64),supporting:[{authority:'Arrival office',reference:'Access update',
+      url:'https://public.example/arrival',observed:'2026-03-03'}]}},
   {placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',text:'Old entrance via a restricted road.'},
   {...areaNotice(savedPermit),
     citation:{recordId:'area-unsaved',ruleId:'permission',authority:'Fixture agency',reference:'Article 7',
@@ -404,6 +409,10 @@ try{
     'https://public.example/notice')
   assert(!saved.includes('Not a general restriction'))
   assert.match(saved,/Saved navigation withheld/)
+  for(const token of ['Road agency','2026-03-01','Arrival office','2026-03-03'])assert(saved.includes(token))
+  for(const [name,path] of [['Road order','road'],['Access update','arrival']])
+    assert.equal(await page.locator('.rx-detail').getByRole('link',{name,exact:true}).getAttribute('href'),
+      'https://public.example/'+path)
   assert.doesNotMatch(saved,/Old entrance via a restricted road/)
   const savedViewport=page.viewportSize()
   for(const width of [390,1440]){
