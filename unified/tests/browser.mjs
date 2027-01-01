@@ -1,3 +1,4 @@
+import {segmentItem,checkSegmentGallery} from './segment-topo.mjs'
 import {PNG} from 'pngjs'
 import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
@@ -41,6 +42,29 @@ async function historyCheck(page,open,label){
     for(const name of [label('Log ascent','Registar ascensão'),label('Show on map','Ver no mapa')])
       assert.equal(await page.locator('article').getByRole('button',{name,exact:true}).count(),0)
   }finally{await page.unroute(path)}
+}
+
+async function segmentCheck(page,open,label){
+  const detail='**/api/v1/explorer/detail?*',media='**/api/v1/explorer/media/**'
+  const fixture={...route,view:{children:[],counts:{climbs:0},access:[],ancestors:[]}}
+  const pitch=segmentItem(fixture,'3'.repeat(64)),line=segmentItem(fixture,'3'.repeat(64),'ROUTE')
+  for(const item of [pitch,line]){
+    const first=segmentItem(fixture,'2'.repeat(64),item.kind)
+    item.media.unshift(first.media[0])
+    item.details.segmentFrames.unshift({...first.details.segmentFrames[0],version:'first-photo'})
+  }
+  await page.route(detail,r=>r.fulfill({json:new URL(r.request().url()).searchParams.get('id')===pitch.id?pitch:line}))
+  const bytes=PNG.sync.write(new PNG({width:1,height:1}))
+  await page.route(media,r=>r.fulfill({body:bytes,contentType:'image/png'}))
+  try{
+    await open('?view=list&selected='+line.id)
+    await page.locator('.rx-segments[data-version="first-photo"]').first().waitFor()
+    await page.locator('.rx-gallery:visible').first().getByRole('button',{name:label('Next image','Imagem seguinte')}).click()
+    await page.locator('.rx-segments[data-version="fixture-v2"]').first().waitFor()
+    await page.locator('.rx-segments [data-binding=entry-pitch]').first().click()
+    await page.locator('.rx-gallery [data-path=upper][data-selected=false]').first().waitFor()
+    await checkSegmentGallery(page,label)
+  }finally{await page.unroute(detail);await page.unroute(media)}
 }
 
 async function cliffPlateCheck(page,open,label){
@@ -1086,6 +1110,7 @@ try {
     // Fieldwork alone qualifies as development even on Explore. Map review
     // also qualifies for the reviewer badge, independently of guide access.
     if(illustrate)await historyCheck(page,open,label)
+    if(illustrate)await segmentCheck(page,open,label)
     if(illustrate)await cliffPlateCheck(page,open,label)
     if(illustrate)await problemGradeCheck(page,open,label)
     if(illustrate)await pitchCheck(page,open,label)
