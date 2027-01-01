@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import {openBrowser,closeBrowser} from './chromium.mjs'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
+import {traceFixture,checkTrace} from './walk-trace.mjs'
 const formationOnly=process.env.FORMATION_ONLY==='1'
 const historyOnly=process.env.HISTORY_ONLY==='1'
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
@@ -264,6 +265,7 @@ async function mapJourney(width=1100,segments=false){
   detail.single=make(segment,[area],[],{geometry:{type:'LineString',coordinates:[at(-1.5,0),at(0,0.8),at(1.5,0)]},
     details:{accessNotices:[{placeId:segment.id,placeName:segment.name,placeKind:segment.kind,text:'Access · UNKNOWN'}]}})
   detail[area.id]=make(area,[],[],{},{children:[segment]})
+  for(const row of traceFixture((record,parents,details)=>make(record,parents,[],{geometry:record.geometry,details})))detail[row.id]=row
   const lot={...base,id:'standalone-lot',name:'Arrival fixture',kind:'PARKING'}
   detail[lot.id]=make(lot,[area],[],{geometry:{type:'Point',coordinates:at(-1.5,0)},details:{arrivalEvidence:true,places:[]}})
   const evidence=[detail[lot.id],{...detail.single,details:{arrivalEvidence:true}}].map(row=>({...row,view:undefined}))
@@ -368,7 +370,10 @@ async function mapJourney(width=1100,segments=false){
       assert.ok(seen.count>=60,id+' drew no walk '+JSON.stringify(seen))
       if(id==='p1')assert.ok(seen.min>seen.width/2-25,'A walk from another parking is drawn '+JSON.stringify(seen))
     }
-    console.log('Passed map access')
+    // Absent from the viewport page. The selected detail is the only authorized line.
+    await page.goto(site+'?view=map&selected=trace-map')
+    await checkTrace(page)
+    console.log('Passed map access and selected reference line',width)
   }catch(error){console.error(page.url(),(await page.locator('body').innerText()).slice(0,520));failures.push('map: '+error.stack)}finally{await context.close()}
 }
 async function rockSearch(width){
