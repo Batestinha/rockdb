@@ -64,11 +64,19 @@ const originalText='Rock note\n\nAccess: First lane\n\nContinue from the old sig
 const passageRule={kind:'SITE_PRACTICE',text:'First arrival historical',sourceId:'fixture',
   evidenceIds:['c'.repeat(64),'d'.repeat(64)],
   id:'rockingest:passages:v1:district:branch:1:'+createHash('sha256').update(originalText).digest('hex')+':1,2,3'}
+records.district=scoped(district,[],[practice,passageRule])
+records.branch=make(branch,[district],[],{description:originalText,details:{accessNotices:[
+  {placeId:district.id,placeKind:district.kind,placeName:district.name,text:passageRule.text,rule:passageRule},
+  {placeId:branch.id,placeKind:branch.kind,placeName:branch.name,text:'Seasonal restrictions on first lane'}]}})
+records.branchSibling=make({...branch,id:'branchSibling'},[district],[],{description:originalText})
+records.inheritor=scoped({id:'inheritor',kind:'BOULDER',name:'Child'},[district,branch],[])
+// Add the area decision alongside the existing child rule and its evidence.
 const areaText='District facts\n\nAccess: Current district note\n\nAccess: Earlier district route\n\nEarlier continuation\n\nAccess: Earlier district restrictions'
 const areaRule={...passageRule,text:'District text notice',
   id:'rockingest:passages:v1:district:district:1:'+createHash('sha256').update(areaText).digest('hex')+':2,3,4'}
-records.district=scoped(district,[],[practice,passageRule,areaRule],{accessNotices:[
-  {placeId:district.id,placeName:district.name,text:'Earlier district restrictions'}]})
+records.district.details.information.accessRules.push(areaRule)
+records.district.details.accessNotices=[
+  {placeId:district.id,placeName:district.name,text:'Earlier district restrictions'}]
 records.district.description=areaText
 records.district.view.children=[branch]
 records.district.view.access=[{...walks[3],id:'districtWalk',sectorId:branch.id,description:'Independent current approach'}]
@@ -77,11 +85,6 @@ const staleArea={...district,id:'staleDistrict'}
 records.staleDistrict=scoped(staleArea,[],[{...areaRule,
   id:areaRule.id.replace(':district:district:',':staleDistrict:staleDistrict:')}])
 records.staleDistrict.description=areaText+'!'
-records.branch=make(branch,[district],[],{description:originalText,details:{accessNotices:[
-  {placeId:district.id,placeKind:district.kind,placeName:district.name,text:passageRule.text,rule:passageRule},
-  {placeId:branch.id,placeKind:branch.kind,placeName:branch.name,text:'Seasonal restrictions on first lane'}]}})
-records.branchSibling=make({...branch,id:'branchSibling'},[district],[],{description:originalText})
-records.inheritor=scoped({id:'inheritor',kind:'BOULDER',name:'Child'},[district,branch],[])
 const reserved={kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Navigation suspended'}
 const local={...practice,id:'recommended',text:'Separate advisory',mandatory:false}
 const permit={kind:'PERMISSION',id:'permit',text:'Documented permission',mandatory:true}
@@ -530,8 +533,9 @@ async function journey(width,locale){
     console.log('Passed independent AREA current, disclosure, stale and inherited views',width,locale)
     for(const id of ['inheritor','branch']){
       const current=await open(id)
+      assert.doesNotMatch(current,/Earlier district|District text notice/)
       for(const token of ['Conservation notice','First arrival historical','Second lane uncertain'])assert(current.includes(token),current)
-      assert.doesNotMatch(current,/First lane|Continue from|Seasonal restrictions|Earlier district|District text notice/)
+      assert.doesNotMatch(current,/First lane|Continue from|Seasonal restrictions/)
     }
     assert((await detail.innerText()).includes('Rock note'))
     await detail.locator('.rx-reference summary').click()
