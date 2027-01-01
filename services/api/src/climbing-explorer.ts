@@ -15,6 +15,20 @@ const Panel=z.object({
   duplicates:z.array(hash).optional(),
 });
 
+// A role correction can keep the asset and digest while changing the reference
+// and map. Digest-only catalogue recipes cannot distinguish those revisions.
+function joinedMapHashes(place:ExplorerItemV1){
+  const groups=new Set<string>(),hashes=new Set<string>();
+  for(const m of place.media){
+    if(m.kind==='SOURCE_MAP'&&m.status==='READY'&&m.source?.role==='FIGURE'&&m.source.joinedPages)
+      groups.add(m.source.mapId);
+  }
+  if(groups.size)for(const m of place.media){
+    if(m.kind==='SOURCE_MAP'&&m.source&&groups.has(m.source.mapId)&&m.sha256)hashes.add(m.sha256);
+  }
+  return hashes;
+}
+
 export const DETAIL_ATTEMPTS=3,DETAIL_BACKOFF_MS=250;
 /** Compatibility transport for the viewer. The owner resolves identities,
  * hierarchy, evidence and geometry; only community annotations live here. */
@@ -60,6 +74,7 @@ export class ClimbingExplorer{
     }
     const places=visible.filter(i=>['SECTOR','AREA','REGION'].includes(i.kind)&&i.media.length);
     if(!places.length)return visible;
+    const joinedByPlace=new Map(places.map(place=>[place,joinedMapHashes(place)]));
     // The returned owner projection supplies the complete allow-list, even in an offline snapshot.
     const rows=await this.community.query(`SELECT v.place_id,v.originals,v.info,a.asset_id,a.sha256,octet_length(a.bytes) AS size
       FROM catalog.guide_visuals v JOIN catalog.climb_assets a USING(asset_id)
@@ -67,8 +82,10 @@ export class ClimbingExplorer{
     for(const place of places){
       const originals=new Map(place.media.filter(m=>m.status==='READY').map(m=>[m.sha256,m]));
       const additions=[];
+      const joined=joinedByPlace.get(place)!;
       for(const row of rows.rows){
         if(row.place_id!==place.id||!row.originals.every((h:string)=>originals.has(h)))continue;
+        if(row.info.kind==='spread'&&(joined.has(row.sha256)||row.originals.some((h:string)=>joined.has(h))))continue;
         const source=originals.get(row.originals[0])!;
         const publication='publication' in source?source.publication:undefined;
         if(row.info.kind==='panel'&&(!publication||
@@ -93,9 +110,11 @@ export class ClimbingExplorer{
       WHERE v.place_id=ANY($1::text[])`,[mapPlaces.map(p=>p.id)]);
     for(const place of mapPlaces){
       const suppressed=new Set<string>();
+      const joined=joinedByPlace.get(place)!;
       const visuals=place.details.guideVisuals as {kind:string;sha:string}[]|undefined;
       for(const row of views.rows){
         if(row.place_id!==place.id)continue;
+        if(joined.has(row.source_sha256)||joined.has(row.sha256))continue;
         const source=place.media.find(m=>m.kind==='SOURCE_MAP'&&m.status==='READY'&&m.sha256===row.source_sha256);
         // Only a currently visible original or an authorized spread can replace another view.
         if(!source&&!visuals?.some(v=>v.kind==='spread'&&v.sha===row.source_sha256))continue;
@@ -111,6 +130,7 @@ export class ClimbingExplorer{
       // sharing the same bytes or independent maps with the same page number.
       for(let i=place.media.length-1;i>=0;i--){
         const m=place.media[i]!;
+        if(m.sha256&&joined.has(m.sha256))continue;
         if(m.kind==='SOURCE_MAP'&&m.sha256&&suppressed.has(m.sha256))place.media.splice(i,1);
       }
     }
