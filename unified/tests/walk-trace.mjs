@@ -29,6 +29,15 @@ export async function checkTrace(page) {
   await key.waitFor()
   assert.match(await key.innerText(),/Documented line · Gaps at both ends · Directions withheld/)
   assert(await key.evaluate(e=>e.scrollWidth<=e.clientWidth && e.getBoundingClientRect().bottom<=innerHeight+1))
+  // Pointer-transparent keys still hide pixels. Check the actual rectangles
+  // even when a horizontal test line would miss the overlapping label.
+  await canvas.waitFor()
+  const mapBox=await canvas.boundingBox()
+  for(const label of await page.locator('.rx-unknown-key,.rx-inventory,.rx-waiting-key').all()){
+    const box=await label.boundingBox()
+    assert(box && box.y>=mapBox.y+mapBox.height-1 && box.y+box.height<=page.viewportSize().height+1,
+      JSON.stringify({label:await label.innerText(),box,mapBox}))
+  }
   const detail=page.locator('.rx-detail')
   await detail.getByText('Directions withheld',{exact:false}).first().waitFor()
   assert.doesNotMatch(await detail.innerText(),/Turn-by-turn|Mapped approach|PARTIAL|WITHHELD|GAP|Turn left/)

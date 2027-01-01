@@ -370,8 +370,27 @@ async function mapJourney(width=1100,segments=false){
       assert.ok(seen.count>=60,id+' drew no walk '+JSON.stringify(seen))
       if(id==='p1')assert.ok(seen.min>seen.width/2-25,'A walk from another parking is drawn '+JSON.stringify(seen))
     }
+    // The viewport sector has an unpositioned parent. Its key can appear
+    // after fitting the walk, while the remaining inventory is still loading.
+    const sibling={id:'located-sector',kind:'SECTOR',name:'Located sector'}
+    const inventory=[make(area,[],[]),mapped[0],make(sibling,[area],[],{geometry:{type:'Point',coordinates:at(8,3)}})]
+    const formations=Promise.withResolvers()
+    await page.route('**/api/v1/explorer/items?*',async r=>{
+      const q=new URL(r.request().url()).searchParams
+      if(q.has('browse')||!q.has('kind'))return r.fallback()
+      if(q.get('kind')==='CLIFF')await formations.promise
+      const items=inventory.filter(row=>row.kind===q.get('kind'))
+      return r.fulfill({json:{items,offset:0,limit:1500,total:items.length,unlocated:0,revision:'1'}})
+    })
     // Absent from the viewport page. The selected detail is the only authorized line.
-    await page.goto(site+'?view=map&selected=trace-map')
+    try {
+      await page.goto(site+'?view=map&selected=trace-map')
+      await page.locator('.rx-unknown-key').waitFor()
+      await page.locator('.rx-inventory').waitFor()
+      await checkTrace(page)
+    } finally {formations.resolve()}
+    await page.locator('.rx-inventory').waitFor({state:'hidden'})
+    await page.locator('.rx-unknown-key').waitFor()
     await checkTrace(page)
     console.log('Passed map access and selected reference line',width)
   }catch(error){console.error(page.url(),(await page.locator('body').innerText()).slice(0,520));failures.push('map: '+error.stack)}finally{await context.close()}
