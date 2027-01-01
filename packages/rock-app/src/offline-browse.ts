@@ -1,5 +1,5 @@
 import {facetMatcher,facets,qualityOrder} from '@topomare/rockexplorer/climbing/explorer-filters'
-import {treeLevel} from '@topomare/rockexplorer/climbing/explorer-tree'
+import {includePath,treeLevel} from '@topomare/rockexplorer/climbing/explorer-tree'
 import {byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,placeNotKnown} from '@topomare/rockexplorer/climbing/explorer-browse'
 import {gradeRank} from '@topomare/rockexplorer/climbing/grade-normalize'
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades'
@@ -29,14 +29,14 @@ export function browseList<T extends SavedRow>(rows:T[],all:T[],p:URLSearchParam
   const known=new Map(all.map(row=>[row.id,row]))
   const accepts=facetMatcher(Object.fromEntries(p),id=>known.get(id))
   const found=rows.flatMap(row=>{
-    if(row.details?.routeHistory)return []
+    if(row.details?.routeHistory||!includePath(row,!!search,p.get('kind')??undefined))return []
     if(p.get('browse')==='true'&&isMachinePlace(row)||p.get('placeUnknown')==='true'&&!placeNotKnown(row)||!filtered(row,p)||!accepts(row)||p.has('source')&&row.source!==p.get('source'))return []
     const place=search?search(row,row.description??''):0
     return place===null?[]:[{row,rank:place}]
   })
   if(p.get('outline')==='true'){
     const filtered=['q','source','kind','discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches','bounds','facilityClimbing','facilityBoard',...facets].some(key=>p.has(key))
-    return treeLevel(found.map(f=>f.row),id=>known.get(id),{kind:p.get('kind')??undefined,parent:p.get('parent'),within:p.get('within'),filtered,hideEmpty:p.get('hideEmptyBoulders')==='true'})
+    return treeLevel(found.map(f=>f.row),id=>known.get(id),{search:!!search,kind:p.get('kind')??undefined,parent:p.get('parent'),within:p.get('within'),filtered,hideEmpty:p.get('hideEmptyBoulders')==='true'})
   }
   if(p.get('group')==='SECTOR'){
     const {groups,matches,unplaced}=matchesBySector(found.map(f=>f.row),p.get('kind')??undefined)
