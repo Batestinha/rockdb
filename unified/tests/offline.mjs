@@ -64,6 +64,22 @@ const savedDistrict=savedPlaces.find(place=>place.id===district.id)
 savedDistrict.description=areaText
 savedDistrict.details.information.accessRules.push(areaRule)
 savedPlaces.push(snapshot({id:'district-child',name:'Other sector',kind:'SECTOR',description:''},[district],{}))
+// Older packs omitted the navigation decision from the inherited list.
+// The direct area detail still contains the original rule.
+const localArea={id:'local-area',name:'Local area',kind:'AREA'}
+const localRules=['PERMISSION','CAPACITY_LIMIT','SITE_PRACTICE'].map((kind,i)=>({
+  kind,id:'local-rule-'+i,text:'Local restriction '+i
+}))
+const localHold={kind:'SITE_PRACTICE',id:'rockingest:withheld',text:'Local navigation suspension'}
+const localParking=snapshot({id:'local-parking',kind:'PARKING',name:'Local parking',description:'Access: Earlier instructions'},
+  [localArea],{
+    accessPlaces:[{id:'unsaved-sector',kind:'SECTOR',name:'Nearby sector'}],
+    accessNotices:localRules.map(rule=>({placeId:localArea.id,placeKind:localArea.kind,placeName:localArea.name,text:rule.text,rule}))
+  })
+// A loaded sector belonging to a different area also leaves coverage incomplete.
+const otherParking={...localParking,id:'other-parking',name:'Other parking',
+  details:{...localParking.details,accessPlaces:[{id:'district-child',name:'Other sector',kind:'SECTOR'}]}}
+savedPlaces.push(snapshot(localArea,[],{information:{accessRules:[...localRules,localHold]}}),localParking,otherParking)
 // A partial download can contain inherited notices without the area's own detail.
 const areaNotice=rule=>({placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',guide:'Archived guide',text:rule.text,rule})
 const savedPermit={id:'permission',kind:'PERMISSION',mandatory:true,text:'Saved permission'}
@@ -447,6 +463,31 @@ try{
   await branch.getByText('Independent arrival uncertain',{exact:true}).waitFor()
   assert.doesNotMatch(await branch.innerText(),/Limited passage notice|Earlier instructions|Continuation|Saved passage issuer|Notice 9/)
   console.log('Passed offline scoped passages',field)
+  for(const width of [390,1280]){
+    await page.setViewportSize({width,height:920})
+    await page.goto(origin+'/?view=list&selected='+localParking.id)
+    const detail=page.locator('.rx-detail')
+    await detail.locator('h2').filter({hasText:localParking.name}).waitFor()
+    const retry=detail.getByRole('button',{name:'Retry access check'})
+    for(const again of [false,true]){
+      if(again)await retry.click()
+      await retry.waitFor()
+      const text=await detail.innerText()
+      assert.match(text,/Some access notices could not be checked/)
+      assert.match(text,/Area · Local area · Directions withheld/)
+      for(const rule of [...localRules,localHold])assert.equal(text.split(rule.text).length,2,rule.id)
+      assert.match(text,/Guide text · Reference only/)
+      assert.match(text,/Nearby sector[\s\S]*No approach recorded from here/)
+      assert.doesNotMatch(text,/Earlier instructions|Written directions|Mapped approach/)
+    }
+    await page.goto(origin+'/?view=list&selected='+otherParking.id)
+    await detail.locator('h2').filter({hasText:otherParking.name}).waitFor()
+    await detail.getByText('Some access notices could not be checked.',{exact:true}).waitFor()
+    assert.match(await detail.innerText(),/Area · Local area · Directions withheld/)
+    assert.equal(await retry.count(),0)
+  }
+  await page.setViewportSize(savedViewport)
+  console.log('Passed saved area navigation notice with unavailable destination',field)
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
   await page.goto(origin+'/?view=list&selected=saved-line')
