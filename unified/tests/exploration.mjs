@@ -1,4 +1,5 @@
 import {connectFixture} from './fixture-network.mjs'
+import {chooserPlaces,checkMapChooser} from './map-chooser.mjs'
 // Progressive exploration in Explore: search areas and leads on the shared map, the two independent busted switches
 // (both off until someone turns them on), and the steps of exploring an area: finds that leave it open, searched
 // ground drawn on the map, completion, reopening and busting. Built application, synthetic records.
@@ -783,7 +784,7 @@ async function branchJourney(width,locale,role){
   await connectFixture(page)
   page.setDefaultTimeout(18000)
   const point={type:'Point',coordinates:[-9,38.02]}
-  const chain=[]
+  let chain=[]
   for(const kind of ['REGION','AREA','SECTOR','BOULDER']){
     const row={id:'branch-'+kind,kind,name:'Test '+kind,parentId:chain.at(-1)?.id??null,
       lifecycle:'DEVELOPMENT_STARTED',geometry:chain.length?point:null,extent:null,
@@ -863,6 +864,9 @@ async function branchJourney(width,locale,role){
     assert.equal(await pin('REGION').count(),0)
     assert.deepEqual(issues,[])
     console.log('Passed unlocated parent journey',width,locale,role.development)
+    chain=chooserPlaces()
+    await checkMapChooser(page,site,width<768)
+    assert.deepEqual(issues,[])
   }catch(error){
     console.error('Branch markers',await page.locator('[data-pin]').evaluateAll(nodes=>nodes.map(n=>n.dataset.pin)),issues.slice(0,4))
     throw error
