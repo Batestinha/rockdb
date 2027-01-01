@@ -5,8 +5,9 @@ import type {MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy
 import {useAdministrativePlaces} from '@topomare/rockexplorer/map/administrative-places';
 import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas';
 import {getPreferences} from './workspace-preferences.js';
-import {explorerSourceAssessments,explorerItemVerification,filterMapItems,geographicSelectionGeometry,hierarchyPlaces} from './explorer-hierarchy.js';
+import {explorerSourceAssessments,explorerItemVerification,filterMapItems,geographicSelectionGeometry,hierarchyPlaces,borderMembers} from './explorer-hierarchy.js';
 import {hierarchyContext,containerFootprintStyle} from '@topomare/rockexplorer/map/container-footprints';
+import {groupBorderIndex,withGroupExtents,shownGroupBorders} from '@topomare/rockexplorer/map/group-borders';
 import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useContainerColors} from './use-container-colors.js';
 import type {ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
@@ -75,7 +76,7 @@ export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,se
   const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
-export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,pointConsumer,contextActions,toolbarExtension,layerExtension,discoveryLegend,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
+export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,pointConsumer,contextActions,toolbarExtension,layerExtension,discoveryLegend,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,groupMembers,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
   /** Marker emphasis in the guide is independent of the selected sector's camera. */
   previewId?:string|undefined;
   /** Unified Explore supplies its foreground GPS source. Standalone maps retain manual location. */
@@ -89,7 +90,10 @@ export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,po
   augmentStyle?:(style:StyleSpecification)=>StyleSpecification;relief?:boolean;
   onReady?:(map:import('maplibre-gl').Map)=>void;
   accessActive?:boolean;accessCameraRequest?:{placeId:string;key:string}|undefined;
-  routeRequest?:{coordinate:[number,number];id:string}|undefined;highlightedPlaceGeometry?:GeoJSON.Geometry|undefined;highlightedPlaceKind?:string|undefined;closeInspectionRevision?:number;items:ExplorerItemV1[];accessItems?:readonly ExplorerItemV1[];manifest:MapManifest|null;selected:ExplorerItemV1|null;
+  routeRequest?:{coordinate:[number,number];id:string}|undefined;highlightedPlaceGeometry?:GeoJSON.Geometry|undefined;highlightedPlaceKind?:string|undefined;closeInspectionRevision?:number;items:ExplorerItemV1[];
+  /** Everything known of the groups on the map: every region, area, sector, cliff and boulder of the catalogue or of the saved
+   * guide, not only what is in view. The borders of groups are made from it; without it none is drawn. */groupMembers?:readonly ExplorerItemV1[]|undefined;
+  accessItems?:readonly ExplorerItemV1[];manifest:MapManifest|null;selected:ExplorerItemV1|null;
   /** What frames a selected record with no geometry of its own: a climb's rock (2.8.2), or the nearest located ancestor of a
    * record nothing places (2.9.0). The camera frames it; the selection stays the record. */selectionRock?:ExplorerItemV1|null|undefined;selectionId?:string|undefined;selectionRevision?:number|undefined;onSelect:(id:string)=>void;onBounds:(bounds:number[])=>void;
   appearance:MapAppearance;onAppearance:(a:MapAppearance)=>void;initialCamera?:{lng:number;lat:number;zoom:number};onCamera:(camera:{lng:number;lat:number;zoom:number})=>void;offline?:boolean;active?:boolean;
@@ -121,7 +125,10 @@ export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,po
   const style=useMemo(()=>augmentStyle?augmentStyle(baseStyle):baseStyle,[baseStyle,augmentStyle]);
   const renderRevision=useMemo(()=>({appearance,retry:thematic.retry,trails:authored.features}),[appearance,thematic.retry,authored.features]);
   const shownItems=useMemo(()=>filterMapItems(items,appearance),[items,appearance.hiddenKinds,appearance.hiddenStages]);
-  const roots=useMemo(()=>hierarchyPlaces(shownItems),[shownItems]);
+  // A sector's border is what its rocks cover, an area's what its sectors cover, a region's what its areas cover. Hiding a
+  // kind on the map does not change a border: it is read from all members.
+  const borderIndex=useMemo(()=>groupMembers?groupBorderIndex(borderMembers(groupMembers)):undefined,[groupMembers]);
+  const roots=useMemo(()=>{const drawn=hierarchyPlaces(shownItems);return borderIndex?withGroupExtents(drawn,borderIndex):drawn;},[shownItems,borderIndex]);
   const located=useAdministrativePlaces(roots,getPreferences().language==='pt'?'pt':'en');
   const places=unifiedGeography?roots:located;
   const administrative=useMemo(()=>new Map(places.flatMap(place=>{
@@ -136,8 +143,11 @@ export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,po
   const containerContext=useMemo(()=>hierarchyContext(places,selectionId,new Set(places.map(p=>p.placeId)),mapZoom,
     hierarchyViewport),[places,selectionId,mapZoom,hierarchyViewport]);
   const accessPlace=accessActive&&selected?.kind==='SECTOR'&&selected.lifecycle!=='ARCHIVED'?hierarchyPlaces([selected])[0]:undefined;
-  const footprints=accessPlace&&!containerContext.footprints.some(entry=>entry.place.placeId===accessPlace.placeId)
-    ?[...containerContext.footprints,{place:accessPlace,active:true,interactive:false}]:containerContext.footprints;
+  const accessPlaceId=accessPlace?.placeId;
+  const footprints=useMemo(()=>accessPlace&&!containerContext.footprints.some(entry=>entry.place.placeId===accessPlace.placeId)
+    ?[...containerContext.footprints,{place:accessPlace,active:true,interactive:false}]:containerContext.footprints,[containerContext,accessPlaceId]);
+  // Only a group somebody chose is tinted a little stronger; browsing by zoom leaves every open group equal.
+  const borders=useMemo(()=>borderIndex?shownGroupBorders(footprints,borderIndex,Boolean(containerContext.expansion)||Boolean(accessPlaceId)):[],[footprints,borderIndex,containerContext,accessPlaceId]);
   useEffect(()=>{if(routeRequest)route.routeTo(routeRequest.coordinate);},[routeRequest?.id]);
   const accessRecords=useMemo(()=>[...new Map([...items,...accessItems].map(item=>[item.id,item])).values()],[items,accessItems]);
   const selectionNode=useMemo(()=>{
@@ -203,7 +213,7 @@ export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,po
     {inspecting||measuring&&!points.length?<Alert className="map-tool-hint" tone="info" title={t(inspecting?'Click the map to inspect a point.':'Click the map to start measuring.')} action={<Button size="small" onClick={()=>{setMeasuring(false);setInspecting(false);}}>{t('Cancel')}</Button>} />:null}
   </>;
   if(!manifest)return <div role="status">Loading map coverage…</div>;
-  return <div className="explorer-map-shell"><MapView onStyleReady={onReady} canvasClassName="rx-canvas" accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={emphasis} cameraSelectionKey={selectionId??null} selectionRevision={selectionRevision} selectedGeometry={selected?.id===selectionId?geographicSelectionGeometry(selected)??(selectionRock&&['BOULDER','CLIFF'].includes(selectionRock.kind)?geographicSelectionGeometry(selectionRock):undefined):undefined} active={active}
+  return <div className="explorer-map-shell"><MapView onStyleReady={onReady} canvasClassName="rx-canvas" accessRequest={accessRequest} hierarchyPlaces={places} hierarchyExpansion={containerContext.expansion} access={access} footprints={footprints} borders={borders} containerColors={containerColors} selectionNode={selectionNode} style={style} features={features} featuresAt={featuresAt} selectedId={emphasis} cameraSelectionKey={selectionId??null} selectionRevision={selectionRevision} selectedGeometry={selected?.id===selectionId?geographicSelectionGeometry(selected)??(selectionRock&&['BOULDER','CLIFF'].includes(selectionRock.kind)?geographicSelectionGeometry(selectionRock):undefined):undefined} active={active}
     onSelect={onSelect} onZoom={setMapZoom} onBounds={(b,view)=>{setMapBounds(b);setHierarchyViewport(view);onBounds(b);}} offline={offline} geographicSelection={geographicZoom??geographicSelection}
     initialCamera={initialCamera?{center:[initialCamera.lng,initialCamera.lat],zoom:initialCamera.zoom,bearing:0,pitch:0}:undefined} onCamera={c=>{setMapZoom(c.zoom);onCamera({lng:c.center[0],lat:c.center[1],zoom:c.zoom});}}
     locationSource={location.source} locationStatus={location.status} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})} onLocate={location.locate} {...(trackedLocation?{locationFollowing:trackedLocation.following}:{})} onLocationOff={stopFollowing??(()=>manual.toggle(false))}

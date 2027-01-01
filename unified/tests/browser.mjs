@@ -813,14 +813,22 @@ async function serve(r){
   return r.fulfill({status:404,json:{error:'No fixture'}})
 }
 // Keep the next viewport pending long enough to inspect both rendered layers.
-// This sector stays open on both sides of the zoom, with its west edge in view.
+// The sector has no outline of its own: its tint is worked out from its stones. One stands at the camera
+// center, the others at the corners of the ground the sector covers, so it stays open on both sides of the zoom.
 async function zoomContinuity(page,open,action,toggle,development) {
-  const shape=[[-9.05,37.95],[-8.28,37.95],[-8.28,38.3],[-9.05,38.3],[-9.05,37.95]]
-  const sector={...route,kind:'SECTOR',id:'sector',name:'Ridge',parentId:null,path:[],details:{},
-    extent:{type:'Polygon',coordinates:[shape]}}
+  const sector={...route,kind:'SECTOR',id:'sector',name:'Ridge',parentId:null,path:[],details:{},extent:null}
   const boulder={...route,kind:'BOULDER',lifecycle:'DEVELOPMENT_STARTED',hasProblems:true,id:'rock',name:'Stone',parentId:'sector',path:[],details:{}}
+  const corners=[[-9.05,37.95],[-8.28,37.95],[-8.28,38.3],[-9.05,38.3]].map((coordinates,i)=>(
+    {...boulder,id:'corner-'+i,name:'Corner '+i,geometry:{type:'Point',coordinates}}))
   const fixture={...pageData,items:[sector,boulder],total:2}
   const api=url=>url.pathname==='/api/v1/explorer/map'
+  // The tint is made from everything the sector holds, which the map reads kind by kind.
+  const inventory=url=>url.pathname==='/api/v1/explorer/items'&&url.searchParams.get('mode')==='FLAT'&&url.searchParams.has('kind')
+  await page.route(inventory,r=>{
+    const kind=new URL(r.request().url()).searchParams.get('kind')
+    const items=kind==='SECTOR'?[sector]:kind==='BOULDER'?[boulder,...corners]:[]
+    return r.fulfill({json:{...pageData,items,total:items.length}})
+  })
   let hold=false
   const gate=Promise.withResolvers()
   await page.route(api,async r=>{
@@ -829,19 +837,34 @@ async function zoomContinuity(page,open,action,toggle,development) {
     return r.fulfill({json:hold && development ? {...pageData,total:0,items:[]} : fixture})
   })
   const canvas=page.locator('.rx-map canvas.maplibregl-canvas')
+  // What the map draws for the sector at one pixel of the row through the camera center, read through Explore's
+  // own observer: the tint is a fill and nothing else, whatever the basemap under it looks like.
+  const drawn=dx=>canvas.evaluate((node,dx)=>{
+    const box=node.getBoundingClientRect(),detail={x:Math.round(box.left+box.width/2+dx),y:Math.round(box.top+box.height/2)}
+    node.dispatchEvent(new CustomEvent('rockexplorer:boundaries',{detail}))
+    const hits=(detail.result?.hits??[]).filter(hit=>hit.role==='climbing-footprint'&&!hit.nearby)
+    return {error:detail.result?.error??null,tint:hits.some(hit=>hit.type==='fill'&&hit.layer.endsWith('-wash')),
+      line:hits.some(hit=>hit.type!=='fill'),color:hits[0]?.color??null}
+  },dx)
   const sample=async()=>{
     const {width,height,data}=PNG.sync.read(await canvas.screenshot({timeout:5000}))
-    let marker=0,border=0,west=0
-    // The stone is at the camera center. The west edge moves from 73 to
-    // 146 pixels left of center, in the fixture's green sector color.
-    for(let y=-50;y<50;y++)for(let x=-180;x<22;x++){
+    let marker=0
+    for(let y=-22;y<22;y++)for(let x=-22;x<22;x++){
       const i=4*((Math.floor(height/2)+y)*width+Math.floor(width/2)+x)
-      if(Math.abs(x)<22&&Math.abs(y)<22&&Math.min(data[i],data[i+1],data[i+2])<145)marker++
-      if(x<-45&&data[i]<95&&data[i+1]>100&&data[i+2]<110){border++;west+=x}
+      if(Math.min(data[i],data[i+1],data[i+2])<145)marker++
     }
-    return {marker,border,edgeX:border?Math.round(west/border):null}
+    // The tint's west edge: the last pixel of the row, walking west from the stone, that is still tinted.
+    let edgeX=null,border=0,line=false,color=null
+    for(let dx=-30;dx>=-Math.floor(width/2)+4;dx-=6){
+      const hit=await drawn(dx)
+      if(hit.error==='obstructed')continue
+      if(hit.error)return {marker,border:0,edgeX:null,line:false,color:null,error:hit.error}
+      if(!hit.tint)break
+      edgeX=dx;border++;line||=hit.line;color??=hit.color
+    }
+    return {marker,border,edgeX,line,color}
   }
-  const visible=frame=>frame.marker>40 && frame.border>60
+  const visible=frame=>frame.marker>40 && frame.border>3
   const settle=async expected=>{
     const deadline=Date.now()+6000
     do{
@@ -862,6 +885,9 @@ async function zoomContinuity(page,open,action,toggle,development) {
     assert.equal(await action('Add place').count(),development?1:0)
     await action('Fit results').waitFor()
     const before=await settle(visible)
+    // A soft tint in the sector's shared colour, and no line of any kind around it.
+    assert.equal(before.line,false,'The sector is drawn with a line')
+    assert.equal(before.color,'#447755')
     await action('Map legend').click()
     const stages=page.locator('[data-legend-section=lifecycle]')
     const stageHeader=stages.getByRole('button',{name:'Marker badges & rings',exact:true})
@@ -876,8 +902,8 @@ async function zoomContinuity(page,open,action,toggle,development) {
     await next
     await page.waitForTimeout(600)
     const during=await sample()
-    assert.ok(visible(during),'Zoom dropped a marker or sector border while loading')
-    assert.ok(during.edgeX<before.edgeX-60,"Sector border did not follow the zoom")
+    assert.ok(visible(during),'Zoom dropped a marker or the sector tint while loading')
+    assert.ok(during.edgeX<before.edgeX-60,"Sector tint did not follow the zoom")
     const response=page.waitForResponse(r=>api(new URL(r.url())))
     gate.resolve()
     await response
@@ -886,6 +912,7 @@ async function zoomContinuity(page,open,action,toggle,development) {
   }finally{
     gate.resolve()
     await page.unroute(api)
+    await page.unroute(inventory)
   }
 }
 
