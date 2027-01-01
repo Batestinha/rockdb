@@ -30,6 +30,22 @@ test('ancestor extents do not inflate coverage and excessive selections fail bef
   assert.throws(()=>coverage([country],{sources:[source]}),/smaller area/)
   assert.doesNotThrow(()=>coverage([{...item,parentId:country.id},country],{sources:[source]}))
 })
+test('a standalone line contributes every bend to both direct and area downloads under the same tile cap',()=>{
+  const region={id:'region',extent:{coordinates:[[-120,25],[45,60]]}}
+  const area={id:'area',parentId:region.id}
+  const points=[[-9,38],[-9.012,38.012],[-9.005,38.002]]
+  const path={id:'path',parentId:area.id,geometry:{type:'LineString',coordinates:points}}
+  const maps={sources:[source]}
+  const direct=coverage([path,area,region],maps)
+  const enclosing=coverage([area,region,path],maps)
+  assert.deepEqual(enclosing.urls,direct.urls)
+  for(const coordinates of points){
+    for(const url of coverage([{id:'pin',geometry:{coordinates}}],maps).urls)assert.ok(direct.urls.has(url))
+  }
+  const distant={id:'far',geometry:{coordinates:[12,43]}}
+  assert.throws(()=>coverage([area,path,distant],maps),/smaller area/)
+  assert.throws(()=>coverage([path,area],{sources:[{...source,offlineAllowed:false}]}),/unavailable/)
+})
 
 test('recent views retain the opening zoom and at most four local tile grids',()=>{
   const large={id:'area',extent:{coordinates:[[-120,25],[45,60]]}}
