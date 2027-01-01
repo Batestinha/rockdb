@@ -209,9 +209,13 @@ function visitPlan(row:Row,maps:Maps,recent:Row[]){
   }
   // Keep the compact gallery first. Use remaining recent-visit slots for
   // the source pages that the map chooser can open behind a crop or join.
-  if(ordered.size<6)for(const view of placeMapViews(item)){
-    if(view.sha256)ordered.add('/api/v1/explorer/media/'+view.sha256)
-    if(ordered.size>=6)break
+  if(ordered.size<6){
+    const views=placeMapViews(item)
+    // Alternate catalogue crops must never displace a signed sheet.
+    for(const view of [...views,...views.map(v=>v.catalogueCrop)]){
+      if(view?.sha256)ordered.add('/api/v1/explorer/media/'+view.sha256)
+      if(ordered.size>=6)break
+    }
   }
   const gallery=[...ordered]
   const urls=new Set<string>()
