@@ -267,16 +267,25 @@ async function mapJourney(width=1100,segments=false){
   const detail={p1:{...records.p1,geometry:{type:'Point',coordinates:at(0,0)}},east:{...records.w2,id:'east',name:'East walk',geometry:mapped[2].geometry}}
   const segment={id:'single',kind:'PATH_SEGMENT',name:'Standalone path',
     spatial:{evidenceIds:['rockingest:walk:v1','basis:documented','access:UNKNOWN']}}
-  detail.single=make(segment,[area],[],{geometry:{type:'LineString',coordinates:[at(-1.5,0),at(0,0.8),at(1.5,0)]},
-    details:{accessNotices:[{placeId:segment.id,placeName:segment.name,placeKind:segment.kind,text:'Access · UNKNOWN'}]}})
+  const geometry={type:'LineString',coordinates:[at(-1.5,0),at(0,0.8),at(1.5,0)]}
+  detail.single=make({...segment,line:geometry},[area],[],{geometry,
+    details:{certainty:'UNKNOWN',approximate:true,accessNotices:[{placeId:segment.id,placeName:segment.name,placeKind:segment.kind,text:'Access · UNKNOWN'}]}},
+    {located:false}) // Pre-line location flag in a saved owner view.
+  detail.missing=make({...segment,id:'missing',name:'Unmapped',spatial:{...spatial,point:{type:'Point',coordinates:at(1,1)}}},[area],[],{},{located:true})
   detail[area.id]=make(area,[],[],{},{children:[segment]})
   for(const row of traceFixture((record,parents,details)=>make(record,parents,[],{geometry:record.geometry,details})))detail[row.id]=row
   const lot={...base,id:'standalone-lot',name:'Arrival fixture',kind:'PARKING'}
   detail[lot.id]=make(lot,[area],[],{geometry:{type:'Point',coordinates:at(-1.5,0)},details:{arrivalEvidence:true,places:[]}})
   const evidence=[detail[lot.id],{...detail.single,details:{arrivalEvidence:true}}].map(row=>({...row,view:undefined}))
   await page.route('**/api/v1/explorer/detail?*',r=>r.fulfill({json:detail[new URL(r.request().url()).searchParams.get('id')]}))
+  const match={...detail.single,view:undefined}
+  await page.route('**/api/v1/explorer/items?*',r=>{
+    const items=new URL(r.request().url()).searchParams.get('q')===segment.name?[match]:[]
+    return r.fulfill({json:{items,offset:0,limit:36,total:items.length,unlocated:0,revision:'1'}})
+  })
   await page.route('**/api/v1/explorer/map?*',r=>{
-    const items=arrivals?evidence:mapped
+    const query=new URL(r.request().url()).searchParams
+    const items=query.get('q')===segment.name?[match]:arrivals?evidence:mapped
     return r.fulfill({json:{items,offset:0,limit:5000,total:items.length,unlocated:0,revision:'1'}})
   })
   await page.route('**/api/v2/explorer/maps',r=>r.fulfill({json:{sources:[{id:'vector',role:'VECTOR_BASEMAP',title:'Outdoors',revision:'1',kind:'vector',minzoom:0,maxzoom:17,tileSize:512,attribution:'test',vectorSchema:'PROTOMAPS'},
@@ -312,11 +321,16 @@ async function mapJourney(width=1100,segments=false){
     if(segments){
       away=true
       const button=name=>page.getByRole('button',{name,exact:true})
+      await page.goto(site+'?view=list&selected=missing')
+      await page.getByText('Recorded line unavailable',{exact:true}).waitFor()
+      assert.equal(await button('Show on map').count(),0)
       await page.goto(site+'?view=list&selected='+area.id)
       await page.locator('.rx-detail').getByText('Path segments',{exact:false}).first().waitFor()
       await page.locator('.rx-detail .rx-row').filter({hasText:segment.name}).click()
       await page.getByText('Mapped path segment',{exact:true}).waitFor()
       await page.locator('.rx-detail').getByText('Access unknown',{exact:true}).waitFor()
+      await page.locator('.rx-detail').getByText('Line accuracy unknown',{exact:true}).waitFor()
+      assert.doesNotMatch(await page.locator('.rx-detail').innerText(),/Unlocated|Location unknown/)
       await button('Show on map').click()
       await checkLine()
       await button('Map settings').click()
@@ -365,6 +379,16 @@ async function mapJourney(width=1100,segments=false){
       assert.equal(await page.getByText('Related climbing',{exact:true}).count(),0)
       console.log('Passed unlinked arrival discovery, zoom, hit and detail',width)
       arrivals=false
+      // An ordinary search match without arrivalEvidence also has its
+      // own dashed stroke. Hit that feature to open the full owner view.
+      await page.goto(site+'?view=map&q='+encodeURIComponent(segment.name))
+      await page.locator('.rx-results .rx-row').filter({hasText:segment.name}).getByText(/Line accuracy unknown/).waitFor()
+      await canvas.waitFor()
+      await canvas.click({position:await findLine()})
+      await page.getByText('Mapped path segment',{exact:true}).waitFor()
+      await checkLine()
+      assert.equal((await lines()).count,0)
+      console.log('Passed search stroke selection without an approach',width)
     }
     for(const [id,elsewhere] of [['p1',false],['east',true]]){
       away=elsewhere

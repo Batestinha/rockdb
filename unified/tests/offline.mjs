@@ -177,9 +177,16 @@ for(const [state] of parkingCases.slice(1)){
   park.view.walks={walk:{coordinates:[[-9,38],[-9,38.00225]],legs:[{from:0,to:1,instruction:'FOLLOW',metres:250}]}}
   api['/api/v1/explorer/offline-manifest'].items.push(park)
 }
-api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
-  id:'saved-line',kind:'PATH_SEGMENT',name:'Saved path',geometry:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]}
-},[],{arrivalEvidence:true}))
+const savedLine=snapshot({
+  id:'saved-line',kind:'PATH_SEGMENT',name:'Saved path',geometry:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]},
+  description:'Historical path evidence'
+},[],{approximate:true,certainty:'ESTIMATED',horizontalUncertaintyMetres:12,
+  information:{accessRules:[{id:'closed-path',kind:'CLOSURE',text:'Path closed'}]}})
+savedLine.path=[{id:savedLine.id,name:savedLine.name,kind:savedLine.kind}]
+savedLine.view.located=false
+savedLine.view.record={...savedLine.view.record,id:savedLine.id,kind:savedLine.kind,revision:savedLine.revision,
+  line:savedLine.geometry,information:savedLine.details.information}
+api['/api/v1/explorer/offline-manifest'].items.push(savedLine)
 api['/api/v1/explorer/offline-manifest'].items.push(snapshot({
   id:'saved-arrival',kind:'PARKING',name:'Saved arrival',geometry:{type:'Point',coordinates:[-9,38]}
 },[],{arrivalEvidence:true,places:[]}))
@@ -543,9 +550,20 @@ try{
   console.log('Passed saved area navigation notice with unavailable destination',field)
   console.log('Passed saved area practices without parent detail',field)
   console.log('Passed offline inherited formation access',field)
-  await page.goto(origin+'/?view=list&selected=saved-line')
+  await page.goto(origin+'/?view=list&kind=PATH_SEGMENT')
+  const savedRow=page.locator('.rx-results .rx-row').filter({hasText:'Saved path'})
+  await savedRow.getByText(/Estimated line.*Horizontal uncertainty 12 m/).waitFor()
+  await page.goto(origin+'/?view=list&show=tree&within=saved-line&q=Saved+path')
+  await savedRow.click()
   await page.getByText('Mapped path segment',{exact:true}).waitFor()
-  await page.locator('.rx-detail').getByRole('button',{name:'Show on map'}).waitFor()
+  await branch.getByText(/Path closed/).first().waitFor()
+  assert.doesNotMatch(await branch.innerText(),/Unlocated|Getting there|Turn left|Turn right/)
+  await branch.locator('.rx-reference summary').click()
+  assert.match(await branch.innerText(),/Historical path evidence/)
+  await branch.getByRole('button',{name:'Show on map'}).click()
+  await page.locator('.rx-map .rx-path-end').nth(1).waitFor()
+  assert.equal(await page.evaluate(()=>navigator.onLine),false)
+  assert.equal(await page.locator('.rx-map .rx-path-end').count(),2)
   console.log('Passed offline path segment',field)
   await page.goto(origin+'/?view=list&selected=saved-arrival')
   await page.getByText('Area parking · no confirmed climbing destination',{exact:true}).waitFor()

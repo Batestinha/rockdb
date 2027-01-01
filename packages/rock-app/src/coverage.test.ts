@@ -4,6 +4,14 @@ import {coverage} from './coverage.ts'
 
 const source={id:'base',revision:'v1',kind:'vector',role:'VECTOR_BASEMAP',minzoom:0,maxzoom:18,offlineAllowed:true}
 const item={id:'cliff',geometry:{coordinates:[-9,38]}}
+test('a saved line covers its interior bend and both ends independently of the parent',()=>{
+  const coordinates=[[-9,38],[-9.00390625,38.0078125],[-9.0078125,38]]
+  const path={id:'path',parentId:'region',geometry:{coordinates}}
+  const plan=coverage([path,{id:'region',geometry:{coordinates:[10,20]}}],{sources:[source]})
+  for(const point of coordinates)for(const url of coverage([{id:'probe',geometry:{coordinates:point}}],{sources:[source]}).urls)
+    assert.ok(plan.urls.has(url))
+  assert.deepEqual(plan.maps.geography?.initialCamera.center,[-9.00390625,38.00390625])
+})
 test('a saved point has bounded coverage and uses only explicitly allowed sources',()=>{
   const plan=coverage([item],{sources:[{...source,id:'other',offlineAllowed:false},source]})
   assert.deepEqual(plan.maps.geography?.initialCamera.center,[-9,38])

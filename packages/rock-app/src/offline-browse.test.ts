@@ -7,6 +7,18 @@ const all:SavedRow[]=[climb('a','3000 lagos','6B'),climb('b','Bloco','7A',sector
   {...sector,description:''},made,{id:'r',kind:'ROUTE',name:'Via',parentId:'x',path:[{id:'x',kind:'SECTOR',name:'Longe'}],details:{gradeValue:'6a'}}]
 all[0]!.description='No Espinhaço'
 const ids=(q:string)=>browseList(all,all,new URLSearchParams(q)).items.map(i=>i.id)
+test('a saved segment can be found explicitly without becoming an independent arrival',()=>{
+  const trace={id:'trace',kind:'PATH_SEGMENT',name:'Old track',parentId:sector.id,path:[sector],
+    geometry:{type:'LineString',coordinates:[[0,1],[2,3]]},details:{certainty:'UNKNOWN'}}
+  const arrival={...trace,id:'arrival',name:'Arrival',details:{arrivalEvidence:true}}
+  const rows=[trace,arrival]
+  const read=(query:string)=>browseList(rows,[sector,...rows],new URLSearchParams(query)).items
+  assert.deepEqual(read(''),[arrival])
+  assert.deepEqual(read('q=old+track'),[trace])
+  assert.deepEqual(read('outline=true&q=old+track&parent=s').map(r=>r.id),['trace'])
+  assert.deepEqual(read('outline=true&kind=PATH_SEGMENT&parent=s').map(r=>r.id),['arrival','trace'])
+  assert.deepEqual(read('outline=true&parent=s').map(r=>r.id),['arrival'])
+})
 test('a saved area searches as the server does',()=>{
   assert.deepEqual(ids('q=espinhaco'),['s','a']);assert.deepEqual(ids('q=ESPINHA%C3%87O'),['s','a'])
   assert.deepEqual(ids('q=bloco+espinhaco'),['b']);assert.deepEqual(ids('q=nada'),[])
