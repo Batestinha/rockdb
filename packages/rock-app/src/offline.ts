@@ -12,10 +12,10 @@ import {activateOffline,checkDevice,currentVault,deletePrefix,deviceNeedsPin,loc
 import {queueAccount} from './queue'
 import type {Access} from './contract'
 import {network,send} from './transport'
-import {coverage,type Maps} from './coverage'
+import {coverage,currentFormation,savedMaps,type Maps} from './coverage'
 import {digest} from './vault'
 
-type Row={extent?:{coordinates:unknown};hasProblems?:boolean;id:string;name:string;kind:string;parentId?:string;description?:string;geometry?:{type:string;coordinates:number[]};path?:{id:string;name:string;kind:string}[];details?:Record<string,unknown>}
+type Row={revision?:number;extent?:{coordinates:unknown};hasProblems?:boolean;id:string;name:string;kind:string;parentId?:string;description?:string;geometry?:{type:string;coordinates:number[]};path?:{id:string;name:string;kind:string}[];details?:Record<string,unknown>}
 type Snapshot={items:Row[];revision:string;maps:unknown}
 let local:Access|undefined
 let user:Access['user']|undefined
@@ -49,6 +49,10 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
   const packs=(await records<SavedPack>('pack:')).filter(p=>p.complete&&p.deviceId===id&&p.userId===device.userId)
   packs.sort((a,b)=>b.savedAt.localeCompare(a.savedAt))
   const rows=new Map<string,Row>()
+  const include=(row:Row)=>{
+    const saved=rows.get(row.id)
+    rows.set(row.id,saved?currentFormation(saved,row):row)
+  }
   const valid:SavedPack[]=[]
   let data:Snapshot|undefined
   for(const pack of packs){
@@ -59,7 +63,7 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
       if(!Array.isArray(part.items))continue
       valid.push(pack)
       if(!data||pack.id===packId||(!(data.maps as Maps)?.sources?.length&&(part.maps as Maps)?.sources?.length))data=part
-      for(const row of part.items)if(!rows.has(row.id))rows.set(row.id,row)
+      for(const row of part.items)include(row)
     }catch{continue}
   }
   if(currentVault()!==vault)throw Error('Unavailable')
@@ -67,9 +71,10 @@ export async function openOffline(id:string,pin?:string,packId?:string):Promise<
   if(selected&&navigator.serviceWorker?.controller)await activateOffline(vault,selected.id,valid.map(p=>p.id))
   setAccount({id:device.userId,displayName:device.displayName})
   const recent=await readValue<Row[]>(vault,'recent:v1')??[]
-  for(const row of recent)if(!rows.has(row.id))rows.set(row.id,row)
+  for(const row of recent)include(row)
   if(!user||user.id!==device.userId||currentVault()!==vault)throw Error('Device locked')
-  snapshot={items:[...rows.values()],byId:rows,revision:data?.revision??'local',maps:{...(data?.maps as Maps),offlinePack:selected?.id}}
+  const maps=data?savedMaps(data.items,rows,data.maps as Maps):undefined
+  snapshot={items:[...rows.values()],byId:rows,revision:data?.revision??'local',maps:{...maps,offlinePack:selected?.id}}
   queueAccount(user.id)
   let development=false
   // What may be done offline comes from the device's verified permit. Editing a record also needs that record
@@ -237,20 +242,24 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
   const automatic=!!visit
   const [detail,data,maps]=await Promise.all([
     visit??network<Row>('/v1/explorer/detail?'+new URLSearchParams({id:selected})),
-    visit?{items:[],revision:String((visit as {revision?:unknown}).revision??'local')}:
+    visit?{items:[],revision:String(visit.revision??'local')}:
       network<Snapshot>('/v1/explorer/offline-manifest?'+new URLSearchParams({within:selected})),
     network<Maps>('/v2/explorer/maps')
   ])
   if(!Array.isArray(data.items)||detail.id!==selected)throw Error('Invalid area')
   const id=crypto.randomUUID(), savedAt=new Date().toISOString()
-  const items=[detail,...data.items.filter(row=>row.id!==selected)]
-  const localPlan=visit?visitPlan(visit,maps,await readValue<Row[]>(vault,'recent:v1')??[]):undefined
+  // Detail and manifest are parallel reads and can straddle a correction.
+  const recent=visit?await readValue<Row[]>(vault,'recent:v1')??[]:[]
+  const head=currentFormation(detail,(visit?recent:data.items).find(row=>row.id===selected))
+  const items=[head,...data.items.filter(row=>row.id!==selected)]
+  const localPlan=visit?visitPlan(head,maps,recent):undefined
   if(localPlan){
-    if(localPlan.savedClimbNotes.length)items[0]=Object.assign({},detail,{savedClimbNotes:localPlan.savedClimbNotes})
+    if(localPlan.savedClimbNotes.length)items[0]=Object.assign({},head,{savedClimbNotes:localPlan.savedClimbNotes})
     items.push(...localPlan.children)
   }
   const plan=localPlan??coverage(items,maps)
-  const bytes=new TextEncoder().encode(JSON.stringify({items,revision:data.revision,maps:plan.maps,savedAt}))
+  const revision=visit?String(head.revision??'local'):data.revision
+  const bytes=new TextEncoder().encode(JSON.stringify({items,revision,maps:plan.maps,savedAt}))
   const verify=()=>{
     if(currentVault()!==vault||user?.id!==userId)throw Error('Device locked')
   }
@@ -310,7 +319,7 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
     verify()
     await vaultPut(vault,'snapshot:'+id,bytes)
     const total=items.length+stored
-    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:6,withoutBasemap:!plan.maps.sources.length}
+    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:revision,place:selected,automatic,editing:fieldEditing,galleryVersion:6,withoutBasemap:!plan.maps.sources.length}
     await saveRecord('pack:'+id,pack)
   }catch(e){
     await deletePrefix(prefix+'asset:'+id+':')
@@ -362,7 +371,8 @@ export async function rememberPlace(owner:string,item:Row){
   await navigator.locks.request('rockdb-recent:'+owner,async()=>{
     const vault=await deviceVault(owner)
     const recent=await readValue<Row[]>(vault,'recent:v1')??[]
-    await writeValue(vault,'recent:v1',[item,...recent.filter(r=>r.id!==item.id)].slice(0,60))
+    const head=currentFormation(item,recent.find(r=>r.id===item.id))
+    await writeValue(vault,'recent:v1',[head,...recent.filter(r=>r.id!==item.id)].slice(0,60))
   })
 }
 export async function prepareVisit(owner:string,id:string){

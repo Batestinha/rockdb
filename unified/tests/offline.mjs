@@ -283,7 +283,7 @@ const boulder={...item,id:'stone',kind:'BOULDER',name:'Stone',media:[topo(sha256
 const child={...item,id:'child',parentId:'stone',name:'Linked climb',media:[topo(sheetHash,cleaned),background]}
 const second={...item,id:'route-two',name:'Granite Corner'}
 const edition={id:'edition',state:'QUEUED',createdAt:'2026-03-04',progress:0,error:null,manifest:null}
-const unlocated={...item,id:'no-position',name:'Unlocated Boulder',kind:'BOULDER',hasProblems:true,geometry:null,extent:null,media:[]}
+const unlocated={...item,id:'no-position',name:'Unlocated Boulder',kind:'BOULDER',hasProblems:true,geometry:null,extent:null,media:[],revision:2}
 let created=false,guideRequests=0,manifests=0
 let tile, saves=0
 // Hold the install's bare shell fetch through Guidebooks even on a fast
@@ -318,7 +318,9 @@ const server=createServer(async(req,res)=>{
     res.statusCode=413
     return reply({code:'scope_too_large'})
   }
-  if(path==='/api/v1/explorer/detail'&&req.url.includes('id=no-position'))return reply(unlocated)
+  // A stale detail must not override the withdrawal in the refreshed manifest.
+  if(path==='/api/v1/explorer/detail'&&req.url.includes('id=no-position'))
+    return reply({...unlocated,revision:1,geometry:item.geometry})
   if(path==='/api/v1/explorer/offline-manifest'&&req.url.includes('within=no-position'))
     return reply({items:[unlocated],revision:'unlocated-revision'})
   if(path==='/api/v1/explorer/offline-manifest')manifests++
@@ -914,6 +916,7 @@ try{
     await savedRow.first().waitFor()
     await page.goto(origin+'/?view=list&selected=no-position')
     await page.locator('.rx-detail h2').filter({hasText:'Unlocated Boulder'}).waitFor()
+    await page.locator('.rx-detail').getByText('Position unknown',{exact:true}).waitFor()
     console.log('Passed explicit unlocated save and disconnected selection')
     await setFixtureOffline(page,false)
   }

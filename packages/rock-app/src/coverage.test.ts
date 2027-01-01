@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {coverage} from './coverage.ts'
+import {coverage,currentFormation,savedMaps} from './coverage.ts'
 
 const source={id:'base',revision:'v1',kind:'vector',role:'VECTOR_BASEMAP',minzoom:0,maxzoom:18,offlineAllowed:true}
 const item={id:'cliff',geometry:{coordinates:[-9,38]}}
@@ -11,6 +11,29 @@ test('a saved line covers its interior bend and both ends independently of the p
   for(const point of coordinates)for(const url of coverage([{id:'probe',geometry:{coordinates:point}}],{sources:[source]}).urls)
     assert.ok(plan.urls.has(url))
   assert.deepEqual(plan.maps.geography?.initialCamera.center,[-9.00390625,38.00390625])
+})
+for(const kind of ['BOULDER','CLIFF'])test(kind+' withdrawal survives overlapping saves and late detail responses',()=>{
+  type Formation={id:string;kind:string;revision?:number;geometry?:{coordinates:number[]};extent?:{coordinates:number[][]}}
+  const old:Formation={...item,kind,revision:2,extent:{coordinates:[[-9,38],[-8,39]]}}
+  const unknown:Formation={id:old.id,kind,revision:3}
+  const placed:Formation={...unknown,revision:4,geometry:{coordinates:[10,20]}}
+  for(const pair of [[old,unknown],[unknown,old],[{...old,revision:undefined},unknown]] as const){
+    const selected=currentFormation(pair[0],pair[1])
+    assert.equal(selected,unknown)
+    assert.equal(coverage([selected],{sources:[source]}).urls.size,0)
+  }
+  const maps={sources:[source],geography:{initialCamera:{center:[-9,38],zoom:14},id:'profile'}}
+  const current=new Map([[unknown.id,unknown]])
+  assert.deepEqual(savedMaps([old],current,maps).geography,{id:'profile'})
+  const sibling={...placed,id:'sibling'}
+  assert.deepEqual(savedMaps([old,sibling],current,maps).geography?.initialCamera,{center:[10,20],zoom:14})
+  assert.equal(savedMaps([sibling],current,maps),maps)
+  assert.deepEqual(maps.geography.initialCamera.center,[-9,38])
+  assert.equal(currentFormation(unknown,placed),placed)
+  assert.equal(currentFormation(placed,unknown),placed)
+  assert.equal(currentFormation(old,{...unknown,id:'sibling'}),old)
+  assert.equal(currentFormation(old,{...unknown,revision:NaN}),old)
+  assert.equal(currentFormation(unknown,{...unknown}),unknown)
 })
 test('a saved point has bounded coverage and uses only explicitly allowed sources',()=>{
   const plan=coverage([item],{sources:[{...source,id:'other',offlineAllowed:false},source]})
