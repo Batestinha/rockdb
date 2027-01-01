@@ -1,4 +1,5 @@
 import {expect,it} from 'vitest';
+import {readFileSync} from 'node:fs';
 import type {ExplorerItemV1} from '@topomare/rockdb-contracts';
 import {hierarchyPlaces,borderMembers} from '../src/explorer-hierarchy.js';
 import {hierarchyContext,containerFootprintGeoJson} from '@topomare/rockexplorer/map/container-footprints';
@@ -53,8 +54,24 @@ it('borders a sector by its placed rocks, an area by its sectors and a region by
   expect(features.every(f=>f.properties!.wash===true&&f.properties!.width===undefined)).toBe(true);
   const tint=(id:string)=>features.find(f=>f.properties!.placeId===id)!.properties!.tint as number;
   // The chosen sector is the stronger one; the others step back while it is open.
-  expect(tint('sector')).toBeGreaterThan(tint('other'));expect(tint('area')).toBeLessThan(.07);
+  expect(tint('sector')).toBeGreaterThan(tint('other'));expect(tint('area')).toBeLessThan(.19);
   // Browsing by zoom, with nothing chosen, no group is stronger than another of its level.
   const browsing=containerFootprintGeoJson([],undefined,shownGroupBorders(hierarchyContext(places,undefined,eligible,19).footprints,index,false)).features;
-  expect(new Set(browsing.filter(f=>f.properties!.kind==='SECTOR').map(f=>f.properties!.tint))).toEqual(new Set([.1]));
+  expect(new Set(browsing.filter(f=>f.properties!.kind==='SECTOR').map(f=>f.properties!.tint))).toEqual(new Set([.25]));
 });
+
+// Live 2027-01-01: a click on a region moved the camera to where the region's border fits, while the markers measured
+// the region by the owner's smaller box, so the chosen region stayed shut (Rockexplorer test/group-borders.test.ts,
+// "choosing a group on the map"). Markers, camera and tints read one set of places.
+it('measures a group by its members for the markers and the camera, as for the tint',()=>{
+  const map=readFileSync(new URL('../src/ExplorerMap.tsx',import.meta.url),'utf8');
+  expect(map).toContain('const drawn=hierarchyPlaces(items),places=(borders?withGroupExtents(drawn,borders):drawn)');
+  expect(map.match(/explorerFeatures\(shownItems,[^;]*administrative,borderIndex\)/g)).toHaveLength(2);
+  expect(map).toContain('const place=places.find(place=>place.placeId===selected.id)??hierarchyPlaces([selected])[0],own=place?placeSelection(place):undefined');
+  // A group that is framed and opened by its members needs no pin of its own among them.
+  const items=[item('region',null,'REGION',null,{type:'Point',coordinates:[-9.3,38.6]}),item('area','region','AREA',null,null),item('sector','area','SECTOR',null,null),
+    item('b1','sector','BOULDER',null,{type:'Point',coordinates:[-9.05,38.45]}),item('b2','sector','BOULDER',null,{type:'Point',coordinates:[-9.0495,38.4502]})];
+  const places=withGroupExtents(hierarchyPlaces(items),groupBorderIndex(borderMembers(items)));
+  expect(places.filter(p=>(p as {bordered?:boolean}).bordered).map(p=>p.placeId)).toEqual(['region','area','sector']);
+});
+

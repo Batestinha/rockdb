@@ -7,7 +7,7 @@ import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administ
 import {getPreferences} from './workspace-preferences.js';
 import {explorerSourceAssessments,explorerItemVerification,filterMapItems,geographicSelectionGeometry,hierarchyPlaces,borderMembers} from './explorer-hierarchy.js';
 import {hierarchyContext,containerFootprintStyle} from '@topomare/rockexplorer/map/container-footprints';
-import {groupBorderIndex,withGroupExtents,shownGroupBorders} from '@topomare/rockexplorer/map/group-borders';
+import {groupBorderIndex,withGroupExtents,shownGroupBorders,type GroupBorderIndex} from '@topomare/rockexplorer/map/group-borders';
 import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useContainerColors} from './use-container-colors.js';
 import type {ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
@@ -40,7 +40,7 @@ import '@topomare/rockexplorer/styles.css';
 
 import {t} from './i18n.js';
 export {t as mapText};
-export {missingAncestorIds,withMatchedAncestors,hierarchyPlaces,filterMapItems} from './explorer-hierarchy.js';
+export {missingAncestorIds,withMatchedAncestors,hierarchyPlaces,filterMapItems,borderMembers} from './explorer-hierarchy.js';
 export type {ExplorerItemV1};
 import {createExplorerNavigationProvider,inspectionProvider,loadToolCapabilities} from './explorer-tools.js';
 import {loadFerrostar} from './ferrostar-loader.js';
@@ -71,9 +71,12 @@ export function selectedMapSources(manifest:MapManifest,a:MapAppearance){return 
   s.role==='IMAGERY_BASEMAP'&&a.imagery||s.role==='GEOLOGY_OVERLAY'&&a.geology||s.role==='THEMATIC_OVERLAY'&&a.overlays?.[s.id]?.visible); }
 const EMPTY_KINDS:readonly string[]=[];
 export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true,
-  administrative?:ReadonlyMap<string,AdministrativeAssignment>):GeoJSON.FeatureCollection{
+  administrative?:ReadonlyMap<string,AdministrativeAssignment>,
+  /** The borders of the groups (groupBorderIndex): a group opens, frames and is tinted by what it holds. The markers
+   * must measure a group by the same box as the selection camera, which stops exactly where the group opens. */
+  borders?:GroupBorderIndex):GeoJSON.FeatureCollection{
   // Far zooms collapse into regions, then countries (Rockexplorer marker-collapse step 5).
-  const places=hierarchyPlaces(items).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
+  const drawn=hierarchyPlaces(items),places=(borders?withGroupExtents(drawn,borders):drawn).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
 export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,pointConsumer,contextActions,toolbarExtension,layerExtension,discoveryLegend,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,groupMembers,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
@@ -137,8 +140,8 @@ export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,po
   const emphasis=previewId??selectionId;
   const stopFollowing=trackedLocation?.stopFollowing;
   useEffect(()=>{stopFollowing?.();},[selectionId,selectionRevision,active,route.navigating,stopFollowing]);
-  const features=useMemo(()=>{return explorerFeatures(shownItems,appearance.access,6,emphasis,undefined,true,administrative);},[shownItems,appearance.access,emphasis,administrative]);
-  const featuresAt=useCallback((zoom:number,bounds:{west:number;south:number;east:number;north:number})=>{return explorerFeatures(shownItems,appearance.access,zoom,emphasis,bounds,true,administrative);},[shownItems,appearance.access,emphasis,administrative]);
+  const features=useMemo(()=>{return explorerFeatures(shownItems,appearance.access,6,emphasis,undefined,true,administrative,borderIndex);},[shownItems,appearance.access,emphasis,administrative,borderIndex]);
+  const featuresAt=useCallback((zoom:number,bounds:{west:number;south:number;east:number;north:number})=>{return explorerFeatures(shownItems,appearance.access,zoom,emphasis,bounds,true,administrative,borderIndex);},[shownItems,appearance.access,emphasis,administrative,borderIndex]);
   const sources=useMemo(()=>manifest?presentationSources(manifest):[],[manifest]),rasters:ExplorerRasterLayer[]=manifest?explorerRasters(manifest,!offline,appearance.geologyRockTypes&&appearance.geologyRockTypes.length<ROCK_TYPE_LEAVES.length?appearance.geologyRockTypes:undefined):[];
   const containerContext=useMemo(()=>hierarchyContext(places,selectionId,new Set(places.map(p=>p.placeId)),mapZoom,
     hierarchyViewport),[places,selectionId,mapZoom,hierarchyViewport]);
@@ -152,18 +155,20 @@ export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,po
   const accessRecords=useMemo(()=>[...new Map([...items,...accessItems].map(item=>[item.id,item])).values()],[items,accessItems]);
   const selectionNode=useMemo(()=>{
     if(!selected||selected.lifecycle==='ARCHIVED'||selected.id!==selectionId)return undefined;
-    // Rockexplorer frames the owner's opening box, the same one its opening rule uses; RockDB adds nothing.
-    const place=hierarchyPlaces([selected])[0],own=place?placeSelection(place):undefined;if(own)return own;
+    // Rockexplorer frames the place's opening box, the same one its opening rule uses; RockDB adds nothing. A group is
+    // framed as the map holds it (with the extent of its members): the record alone knows only the owner's box, and a
+    // camera framed on that one stops where the markers, measured by the other, have not opened the group yet.
+    const place=places.find(place=>place.placeId===selected.id)??hierarchyPlaces([selected])[0],own=place?placeSelection(place):undefined;if(own)return own;
     // Nothing places it (core 2.9.0): its nearest located container frames the camera by that container's own opening rule.
     // The map's selection stays the record itself, so the container is not shown as selected and no pin is drawn.
     const frame=selectionRock&&['REGION','AREA','SECTOR','SEARCH_AREA'].includes(selectionRock.kind)?hierarchyPlaces([selectionRock])[0]:undefined;
     return frame?placeSelection(frame):undefined;
-  },[selected,selectionId,selectionRock]);
+  },[selected,selectionId,selectionRock,places]);
   const accessRequest=useMemo(()=>{
     if(!accessCameraRequest||accessCameraRequest.placeId!==selectionId)return undefined;
-    const place=selected&&selected.id===selectionId?hierarchyPlaces([selected])[0]:undefined;
+    const place=selected&&selected.id===selectionId?places.find(place=>place.placeId===selected.id)??hierarchyPlaces([selected])[0]:undefined;
     return {...accessCameraRequest,place};
-  },[accessCameraRequest,selectionId,selected]);
+  },[accessCameraRequest,selectionId,selected,places]);
   const access=useMemo<ExplorerAccess>(()=>{const data=catalogAccess(accessRecords,accessActive&&selectionId?{id:selectionId,kind:selected?.kind??''}:undefined,containerContext.accessSectorIds,containerContext.parkingPlaceIds);
     // The walks' technical passages (core 2.8.1) are drawn with their walks: hidden when the access layer is off (11-21: they
     // were computed and then dropped here, so no marker reached the map).
