@@ -1,5 +1,6 @@
 import {connectFixture,setFixtureOffline} from './fixture-network.mjs'
 import {createServer} from 'node:http'
+import {once} from 'node:events'
 import {assignedMaps,checkMapGroups} from './map-groups.mjs'
 import {createHash,generateKeyPairSync,sign} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
@@ -52,6 +53,14 @@ api['/api/v1/explorer/offline-manifest'].items.push(
   snapshot({id:'district-lot',name:'District lot',kind:'PARKING',description:'Independent arrival uncertain'},
     [district],{arrivalEvidence:true,accessPlaces:[]}),
   snapshot({id:'branch',name:'Branch',kind:'SECTOR',description:originalText},[district],{}))
+const areaText='District facts\n\nAccess: Current district note\n\nAccess: Earlier district route'
+const areaRule={...passageRule,text:'District text notice',
+  id:'rockingest:passages:v1:district:district:1:'+createHash('sha256').update(areaText).digest('hex')+':2'}
+const savedPlaces=api['/api/v1/explorer/offline-manifest'].items
+const savedDistrict=savedPlaces.find(place=>place.id===district.id)
+savedDistrict.description=areaText
+savedDistrict.details.information.accessRules.push(areaRule)
+savedPlaces.push(snapshot({id:'district-child',name:'Other sector',kind:'SECTOR',description:''},[district],{}))
 // A partial download can contain inherited notices without the area's own detail.
 const areaNotice=rule=>({placeId:'area-unsaved',placeKind:'AREA',placeName:'Saved area',guide:'Archived guide',text:rule.text,rule})
 const accessNotices=[
@@ -174,6 +183,10 @@ const edition={id:'edition',state:'QUEUED',createdAt:'2026-03-04',progress:0,err
 const unlocated={...item,id:'no-position',name:'Unlocated Boulder',kind:'BOULDER',hasProblems:true,geometry:null,extent:null,media:[]}
 let created=false,guideRequests=0,manifests=0
 let tile, saves=0
+// Hold the install's bare shell fetch through Guidebooks even on a fast
+// machine. FIELD starts directly in Library with a normal install.
+const shell=Promise.withResolvers()
+let shellPending=false
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://127.0.0.1').pathname
   function reply(body,type='application/json'){res.setHeader('content-type',type);res.end(type==='application/json'?JSON.stringify(body):body)}
@@ -234,6 +247,11 @@ const server=createServer(async(req,res)=>{
     return reply(await readFile(join('dist',decodeURIComponent(path))),'application/octet-stream')
   }
   if(path==='/'||/^\/(assets\/)?[a-zA-Z0-9._-]+$/.test(path)){
+    if(!field&&req.url==='/'&&req.headers['sec-fetch-dest']==='empty'&&!shellPending){
+      shellPending=true
+      server.emit('shellPending')
+      await shell.promise
+    }
     try{return reply(await readFile(join('dist',path==='/'?'index.html':path)),
       path==='/'?'text/html':path.endsWith('.css')?'text/css':path.endsWith('.js')?'application/javascript':'application/octet-stream')}catch{}
   }
@@ -263,8 +281,17 @@ try{
     await button('Create guidebook').waitFor()
     assert.equal(guideRequests,1)
     console.log('Passed single guide request when queued edition becomes ready')
+    // clients.claim() can attach to the departing document and miss the
+    // incoming one. An active registration alone does not imply control.
+    if(!shellPending)await once(server,'shellPending',{signal:AbortSignal.timeout(7500)})
+    assert(await page.evaluate(async()=>!navigator.serviceWorker.controller&&
+      !!(await navigator.serviceWorker.getRegistration())?.installing),'Expected a pending first install')
+    shell.resolve()
+    await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+    console.log('Passed first-install control before leaving Guidebooks')
   }
-  await page.goto(origin+'/?page=library&view=list&selected=route-one')
+  const library=await page.goto(origin+'/?page=library&view=list&selected=route-one')
+  if(!field)assert(library?.fromServiceWorker(),'Library navigation missed worker control')
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
   await button('Silver Fern').first().click()
   await button('Unsave Silver Fern').waitFor()
@@ -335,7 +362,9 @@ try{
     assert.ok(tile)
   }
   await setFixtureOffline(page,true)
-  await page.reload()
+  const reload=await page.reload()
+  assert(reload?.fromServiceWorker(),'Expected the disconnected reload from the saved shell')
+  assert(await page.evaluate(()=>!!navigator.serviceWorker.controller),'Disconnected document lost worker control')
   await button('Remove').first().waitFor()
   const flags=await page.evaluate(async()=> (await document.fonts.load('28px "Twemoji Country Flags"','🇵🇹🇪🇸')).map(f=>f.status))
   assert.deepEqual(flags,['loaded'])
@@ -372,16 +401,35 @@ try{
   await page.locator('.rx-detail .rx-excerpt summary').click()
   assert.match(await page.locator('.rx-detail').innerText(),/Old entrance via a restricted road/)
   console.log('Passed offline held excerpt without parent',field)
-  await page.goto(origin+'/?view=list&selected=branch')
   const branch=page.locator('.rx-detail')
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:900})
+    await page.goto(origin+'/?view=list&selected=district')
+    await branch.getByText('District text notice',{exact:false}).first().waitFor()
+    const current=await branch.innerText()
+    assert.match(current,/District facts/)
+    assert.match(current,/Current district note/)
+    assert.doesNotMatch(current,/Earlier district route/)
+    const disclosure=branch.locator('.rx-reference')
+    await disclosure.locator('summary').click()
+    assert.equal(await disclosure.locator('p').textContent(),areaText)
+    assert.doesNotMatch(await branch.locator('.rx-there').innerText(),/Earlier district route/)
+    await page.goto(origin+'/?view=list&selected=district-child')
+    await branch.locator('.rx-there').getByText('Current district note',{exact:false}).first().waitFor()
+    assert.doesNotMatch(await branch.innerText(),/Earlier district route|District text notice|Limited passage notice/)
+    console.log('Passed offline AREA current, disclosure and inherited fallback',width,field)
+  }
+  await page.setViewportSize(savedViewport)
+  await page.goto(origin+'/?view=list&selected=branch')
   await branch.getByText('Other arrival uncertain',{exact:false}).filter({visible:true}).first().waitFor()
   assert.match(await branch.innerText(),/Limited passage notice/)
   assert.match(await branch.innerText(),/Other facts/)
-  assert.doesNotMatch(await branch.innerText(),/Earlier instructions|Continuation/)
+  assert.doesNotMatch(await branch.innerText(),/Earlier instructions|Continuation|Earlier district route|District text notice/)
   await branch.locator('.rx-reference summary').click()
   assert((await branch.innerText()).includes(originalText))
   await page.goto(origin+'/?view=list&selected=district-lot')
   await branch.getByText('Area parking · no confirmed climbing destination',{exact:true}).waitFor()
+  assert.doesNotMatch(await branch.innerText(),/Earlier district route|District text notice/)
   await branch.getByText('Independent arrival uncertain',{exact:true}).waitFor()
   assert.doesNotMatch(await branch.innerText(),/Limited passage notice|Earlier instructions|Continuation/)
   console.log('Passed offline scoped passages',field)
@@ -601,4 +649,4 @@ try{
 }catch(error){
   if(page)console.error((await page.locator('body').innerText()).slice(0,400))
   throw error
-}finally{await browser?.close();server.closeAllConnections();server.close()}
+}finally{shell.resolve();await browser?.close();server.closeAllConnections();server.close()}
