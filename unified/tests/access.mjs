@@ -9,6 +9,7 @@ const historyOnly=process.env.HISTORY_ONLY==='1'
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 import {join} from 'node:path'
 import {dateRules,checkAccessDates} from './access-dates.mjs'
+import {walkOrigins,checkWalkOrigins} from './walk-origins.mjs'
 
 const site='https://rockdb.invalid/'
 const browser=await openBrowser()
@@ -206,6 +207,7 @@ records.orphan=make({...walks[1],id:'orphan'},[area],[parkings[1],{...parkings[0
 records.inherited=make({id:'inherited',kind:'CLIFF',name:'Inherited access'},[area,ridge],
   [parkings[0],{...walks[1],sectorId:bay.id}])
 records.partial=make({...parkings[1],id:'partial'},[],[{...walks[2],parkingId:'partial'}],{details:{accessPlaces:[ridge]}})
+for(const card of walkOrigins((row,parents,details)=>make(row,parents,[],{details})))records[card.id]=card
 const target='88888888-0000-4000-8000-000000000001'
 const gapWalk={...walks[1],id:'gap',name:'Shared fragment',parkingId:null,spatial:{horizontalUncertaintyMetres:27,
   evidenceIds:['rockingest:walk:v1','scope:PARTIAL','end:GAP','access:WITHHELD','toward:'+target+':1']}}
@@ -440,7 +442,8 @@ async function journey(width,locale){
     return detail.innerText()}
   const before=(text,...parts)=>{let at=-1;for(const p of parts){const next=text.indexOf(p,at+1);assert.ok(next>at,`"${p}" missing or out of order in:\n${text}`);at=next}}
   try{
-    const unknown=en?'Approaches without a linked car park':'Aproximações sem estacionamento associado',there=en?'Getting there':'Como chegar',approach=en?'Approach · ':'Aproximação · '
+    const unlinkedWalk=en?'No car park linked to this approach':'Sem estacionamento associado a esta aproximação',there=en?'Getting there':'Como chegar',approach=en?'Approach · ':'Aproximação · '
+    await checkWalkOrigins(detail,open,en)
     for(const id of ['block-child','face-child','block','sibling-child','s']){
       await open(id)
       await detail.getByText('Conservation notice',{exact:false}).first().waitFor()
@@ -673,7 +676,7 @@ async function journey(width,locale){
     before(uncertain,associated,ridge.name,en?'Access unknown':'Acesso desconhecido')
     assert.doesNotMatch(uncertain,unsafe)
     const orphan=await open('orphan')
-    before(orphan,en?'Unverified for navigation':'Não verificado para navegação',unknown,ridge.name)
+    before(orphan,en?'Unverified for navigation':'Não verificado para navegação',en?'Linked parking details unavailable':'Dados do estacionamento associado indisponíveis',ridge.name)
     assert.doesNotMatch(orphan,unsafe)
     assert.doesNotMatch(orphan,/Parking Pirolita|Parking Espinhaço|Baía/)
     const inherited=await open('inherited')
@@ -732,7 +735,7 @@ async function journey(width,locale){
     console.log('Passed formation conditions',width,locale)
     let text=await open('cliff')
     before(text,en?'Restrictions':'Restrições','Espinhaço: ',falcon,'A fine wall.',there,'Cross the stream.','Parking Espinhaço','Acesso Força na Verga',en?'Preferred':'Preferida',
-      en?'25 min · 1.1 km':'25 min · 1,1 km',approach+'Espinhaço','Parking Pirolita','Acesso Baieta C',unknown,approach+'Espinhaço','1 minute from the parking.')
+      en?'25 min · 1.1 km':'25 min · 1,1 km',approach+'Espinhaço','Parking Pirolita','Acesso Baieta C',unlinkedWalk,approach+'Espinhaço','1 minute from the parking.')
     assert.equal(text.includes('Access:'),false)
     before(text,en?'Mapped approach':'Aproximação no mapa',en?'Guide description':'Descrição do guia',en?'Incomplete or estimated path':'Trilho incompleto ou estimado')
     text=await open('written')
@@ -751,7 +754,7 @@ async function journey(width,locale){
     assert.equal(/1061|★|Unlocated|Por localizar|Approximate|aproximada/.test(text),false,text)
     await page.locator('.rx-steps summary').click()
     assert.equal(await page.locator('.rx-steps li').count(),3)
-    text=await open('w4');before(text,approach+'Espinhaço',en?'Guide description':'Descrição do guia',en?'No mapped path':'Sem trilho no mapa',unknown,'1 min')
+    text=await open('w4');before(text,approach+'Espinhaço',en?'Guide description':'Descrição do guia',en?'No mapped path':'Sem trilho no mapa',unlinkedWalk,'1 min')
     assert.equal(await detail.locator('.rx-steps').count(),0)
     assert.doesNotMatch(text,/Show on map|Ver no mapa/)
     await open('cliff');await page.getByRole('button',{name:/^Parking Espinhaço/}).click()
