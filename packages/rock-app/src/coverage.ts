@@ -2,20 +2,21 @@ interface Source {
   id:string; revision:string; role:string; kind:string; offlineAllowed:boolean
   minzoom:number; maxzoom:number; vectorSchema?:string
 }
+// A pack's save time can be later than the owner observation it contains.
+// Prefer one complete revision, never merge old geometry into a new detail.
+export function currentFormation<T extends {id:string;kind:string;revision?:number}>(preferred:T,other?:T):T {
+  if(!other||preferred.id!==other.id||preferred.kind!==other.kind||
+      !['BOULDER','CLIFF'].includes(preferred.kind))return preferred
+  const revision=(row:T)=>typeof row.revision==='number'&&Number.isSafeInteger(row.revision)&&row.revision>=0?row.revision:-1
+  return revision(other)>revision(preferred)?other:preferred
+}
 export interface Maps { sources:Source[]; geography?:Record<string,unknown> }
 interface Area {
   id:string; parentId?:string
   extent?:{coordinates:unknown}; geometry?:{coordinates:unknown}
   media?:{kind:string;status:string;sha256:string;revisionId?:string;publication?:{imageSha256:string;revisionId:string}}[]
 }
-export function coverage(items:Area[],maps:Maps,recent=false) {
-  const sources=maps.sources.filter(s=>s.offlineAllowed===true&&s.kind==='vector'&&s.role==='VECTOR_BASEMAP')
-    .sort((a,b)=>Number(b.vectorSchema==='PROTOMAPS')-Number(a.vectorSchema==='PROTOMAPS'))
-  const source=sources[0]
-  if(!source || ![source.id,source.revision].every(s=>/^[\w.-]{1,240}$/.test(s)&&s!=='.'&&s!=='..') ||
-     !Number.isInteger(source.minzoom)||!Number.isInteger(source.maxzoom)||source.minzoom<0||
-     source.maxzoom<source.minzoom||source.minzoom>17)throw Error('Offline basemap unavailable')
-  const urls=new Set<string>()
+function bounds(items:Area[]) {
   const parents=new Set<string>()
   const rows=new Map(items.map(item=>[item.id,item]))
   let parent=items[0]?.parentId
@@ -33,6 +34,33 @@ export function coverage(items:Area[],maps:Maps,recent=false) {
       include(item.extent?.coordinates)
       include(item.geometry?.coordinates)
     }
+  }
+  return {west,east,south,north}
+}
+
+// A different pack or recent detail can supersede the point used to
+// center this pack. Recompute just its camera, without fetching tiles.
+export function savedMaps<T extends Area & {kind:string;revision?:number}>(
+  items:T[], current:ReadonlyMap<string,T>, maps:Maps
+):Maps {
+  if(!maps?.geography?.initialCamera)return maps
+  const rows=items.map(row=>currentFormation(row,current.get(row.id)))
+  if(!rows.some((row,i)=>row!==items[i] && (items[i]?.geometry||items[i]?.extent)))return maps
+  const {west,east,south,north}=bounds(rows)
+  const {initialCamera,...rest}=maps.geography
+  if(west>east)return {...maps,geography:rest}
+  return {...maps,geography:{...rest,initialCamera:{...initialCamera as object,center:[(west+east)/2,(north+south)/2]}}}
+}
+
+export function coverage(items:Area[],maps:Maps,recent=false) {
+  const sources=maps.sources.filter(s=>s.offlineAllowed===true&&s.kind==='vector'&&s.role==='VECTOR_BASEMAP')
+    .sort((a,b)=>Number(b.vectorSchema==='PROTOMAPS')-Number(a.vectorSchema==='PROTOMAPS'))
+  const source=sources[0]
+  if(!source || ![source.id,source.revision].every(s=>/^[\w.-]{1,240}$/.test(s)&&s!=='.'&&s!=='..') ||
+     !Number.isInteger(source.minzoom)||!Number.isInteger(source.maxzoom)||source.minzoom<0||
+     source.maxzoom<source.minzoom||source.minzoom>17)throw Error('Offline basemap unavailable')
+  const urls=new Set<string>()
+  for(const item of items){
     for(const media of item.media??[]){
       if(media.status!=='READY'||!/^[a-f0-9]{64}$/.test(media.sha256))continue
       if(media.kind==='TOPO'&&(!media.publication || media.publication.revisionId!==media.revisionId ||
@@ -41,6 +69,7 @@ export function coverage(items:Area[],maps:Maps,recent=false) {
     }
   }
   if(urls.size>800)throw Error('Choose a smaller area')
+  let {west,east,south,north}=bounds(items)
   // An unlocated selection can still have guide pages, climbs and notices.
   // Never borrow a camera or a tile footprint from its ancestors.
   if(west>east)return {urls,maps:{sources:[],geography:undefined}}
