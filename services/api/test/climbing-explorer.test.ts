@@ -90,6 +90,15 @@ it('presents a crop and keeps distinct maps even when their PDF page numbers coi
   const out=(await service.page({})).items[0]!;
   expect(out.media.map(m=>m.id)).toEqual(['a','c',id]);
   expect(out.media[2]).toMatchObject({source:{mapId:'a',role:'FIGURE',crop:rule.crop}});
+  const artworkPurposes=[{mapId:'b',id:'b',hash:'b'.repeat(64),purpose:'ROUTE_DIAGRAM'}];
+  const classified=fixture(()=>({...page,items:[{...page.items[0],kind:'SECTOR',media,details:{artworkPurposes}}]}));
+  const recipe={place_id:id,originals:media.slice(0,2).map(m=>m.sha256),info:{kind:'spread'}};
+  vi.mocked(classified.pool.query).mockResolvedValueOnce({rows:[recipe]} as never)
+    .mockResolvedValueOnce({rows:[rule,{...rule,source_sha256:artworkPurposes[0]!.hash,covered:[media[2]!.sha256]}]} as never);
+  const kept=(await classified.service.page({})).items[0]!;
+  expect(kept.media.map(m=>m.id)).toEqual(['a','b','c',id]);
+  expect(kept.details.artworkPurposes).toEqual(artworkPurposes);
+  expect(kept.details.guideVisuals).toBeUndefined();
   media.shift();
   vi.mocked(pool.query).mockResolvedValueOnce({rows:[]} as never).mockResolvedValueOnce({rows:[rule]} as never);
   expect((await service.page({})).items[0]!.media.map(m=>m.id)).toEqual(['b','c']);
@@ -180,7 +189,13 @@ it('retains the exact signed catalogue rendition beside both originals across le
     expect(out.media.slice(3)).toMatchObject([{id:rendition.assetId,sha256:rendition.hash,attribution:page.attribution}]);
     expect(out.details.mapPresentations).toEqual(item.details.mapPresentations);
   }
+  item.details.artworkPurposes=references.map(({id,hash})=>({id,hash,mapId:'single',purpose:'ROUTE_DIAGRAM'}));
+  const classified=await service.exportPage({});
+  expect(classified.items[0]!.media.map(m=>m.id)).toEqual([figure.id,page.id,separate.id,rendition.assetId]);
+  expect(classified.items[0]!.details.artworkPurposes).toEqual(item.details.artworkPurposes);
   crop.crop=[0,0,1,.7];
+  expect((await service.detail(id)).media).toEqual(item.media);
+  delete item.details.artworkPurposes;
   expect((await service.detail(id)).media).toEqual(item.media);
 });
 

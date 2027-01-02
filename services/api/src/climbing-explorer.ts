@@ -37,6 +37,14 @@ function joinedMapHashes(place:ExplorerItemV1){
   return hashes;
 }
 
+// A legacy recipe can only address a digest. It cannot safely replace,
+// combine or suppress an owner-classified occurrence of those bytes.
+function classifiedHashes(place:ExplorerItemV1){
+  const refs=place.details.artworkPurposes
+  return new Set<string>(Array.isArray(refs)?refs.flatMap(ref=>
+    ref&&typeof ref.hash==='string'?[ref.hash]:[]):[])
+}
+
 export const DETAIL_ATTEMPTS=3,DETAIL_BACKOFF_MS=250;
 /** Compatibility transport for the viewer. The owner resolves identities,
  * hierarchy, evidence and geometry; only community annotations live here. */
@@ -88,12 +96,14 @@ export class ClimbingExplorer{
       FROM catalog.guide_visuals v JOIN catalog.climb_assets a USING(asset_id)
       WHERE v.place_id=ANY($1::text[]) ORDER BY v.place_id,v.asset_id`,[places.map(i=>i.id)]);
     for(const place of places){
+      const classified=classifiedHashes(place);
       const originals=new Map(place.media.filter(m=>m.status==='READY').map(m=>[m.sha256,m]));
       const additions=[];
       const joined=joinedByPlace.get(place)!;
       for(const row of rows.rows){
         if(row.place_id!==place.id||!row.originals.every((h:string)=>originals.has(h)))continue;
-        if(row.info.kind==='spread'&&(joined.has(row.sha256)||row.originals.some((h:string)=>joined.has(h))))continue;
+        if(row.info.kind==='spread'&&(joined.has(row.sha256)||classified.has(row.sha256)||
+          row.originals.some((h:string)=>joined.has(h)||classified.has(h))))continue;
         const source=originals.get(row.originals[0])!;
         const publication='publication' in source?source.publication:undefined;
         if(row.info.kind==='panel'&&(!publication||
@@ -117,6 +127,7 @@ export class ClimbingExplorer{
       FROM catalog.guide_map_views v LEFT JOIN catalog.climb_assets a USING(asset_id)
       WHERE v.place_id=ANY($1::text[])`,[mapPlaces.map(p=>p.id)]);
     for(const place of mapPlaces){
+      const classified=classifiedHashes(place);
       const suppressed=new Set<string>();
       const joined=joinedByPlace.get(place)!;
       const decisions=displayGroups.safeParse(place.details.mapPresentations);
@@ -138,6 +149,10 @@ export class ClimbingExplorer{
         if(row.place_id!==place.id)continue;
         if(joined.has(row.source_sha256)||joined.has(row.sha256))continue;
         const source=place.media.find(m=>m.kind==='SOURCE_MAP'&&m.status==='READY'&&m.sha256===row.source_sha256);
+        // A signed alternate is still available, but a digest recipe cannot
+        // suppress anything on behalf of a classified original.
+        const artwork=classified.has(row.source_sha256);
+        if(classified.has(row.sha256)||artwork&&!row.asset_id)continue;
         // Only a currently visible original or an authorized spread can replace another view.
         if(!source&&!visuals?.some(v=>v.kind==='spread'&&v.sha===row.source_sha256))continue;
         if(row.asset_id){
@@ -147,11 +162,12 @@ export class ClimbingExplorer{
           const crop=renditions.get(source.id);
           if(crop&&retained.has(source.id)&&crop.assetId===row.asset_id&&crop.hash===row.sha256&&
             JSON.stringify(crop.crop)===JSON.stringify(row.crop))retained.add(crop.assetId);
+          else if(artwork)continue;
           place.media.push({...source,id:row.asset_id,assetId:row.asset_id,provider:'CATALOG',revisionId:null,
             sha256:row.sha256,byteSize:row.size,mimeType:'image/jpeg',
             source:{...source.source,role:'FIGURE',crop:row.crop}});
         }
-        for(const h of row.covered)suppressed.add(h);
+        if(!artwork)for(const h of row.covered)if(!classified.has(h))suppressed.add(h);
       }
       if(!suppressed.size)continue;
       // Only remove duplicate map references from this view, never other kinds
