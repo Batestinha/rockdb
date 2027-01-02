@@ -689,8 +689,8 @@ function Panel({ data: d, send, t, lang, tab, name, selected, go }: Props) {
         <Group
           title={name(task)}
           description={t(
-            'Qualified subscriptions first, then local models, then budgeted APIs. An empty selection allows all accounts.',
-            'Primeiro as subscrições qualificadas, depois os modelos locais e as API com orçamento. Sem seleção, todas as contas são permitidas.',
+            'Subscriptions first, then local models, then budgeted APIs. An empty selection allows all accounts.',
+            'Primeiro as subscrições, depois os modelos locais e as API com orçamento. Sem seleção, todas as contas são permitidas.',
           )}
         >
           <div key={task} className="rs-grid">
@@ -932,8 +932,8 @@ function AccountSettings({
       ...changes,
     })
   const subscription = a.kind === 'subscription'
-  // One OpenAI sign-in can serve several jobs at once. Claude takes one at a time.
-  const shared = a.endpoint === 'openai-login'
+  // A sign-in the router keeps can serve several jobs at once. A bridge takes one at a time.
+  const shared = a.endpoint === 'openai-login' || a.endpoint === 'anthropic-login'
   const dirty = a.limit !== limit || slots !== a.slots
   return (
     <>
@@ -992,7 +992,7 @@ function AccountSettings({
           <span className="rs-copy">
             {t('Use Account', 'Usar conta')}
             <small>
-              {t('Allow qualified models to handle requests.', 'Permitir pedidos aos modelos qualificados.')}
+              {t('Allow its enabled models to handle requests.', 'Permitir pedidos aos modelos ativados.')}
             </small>
           </span>
           <Switch
@@ -1227,8 +1227,8 @@ function Models({
       <Group
         title={t('Available models', 'Modelos disponíveis')}
         description={t(
-          'Check access and discover models. Subscription suggestions still require qualification.',
-          'Verifica o acesso e procura modelos. As sugestões de subscrição precisam de qualificação.',
+          'Check access and discover models. Enabled models are used right away.',
+          'Verifica o acesso e procura modelos. Os modelos ativados são usados de imediato.',
         )}
       >
         <Button
