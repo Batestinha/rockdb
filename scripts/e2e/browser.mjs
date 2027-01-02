@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
-import {credential,totp,ORIGIN,sha256,scrub} from './core.mjs';
+import {credential,totp,ORIGIN,ISSUER,sha256,scrub} from './core.mjs';
 const usedOtpWindows=new Map();
 export const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
 export async function poll(fn,message,{timeout=45000,interval=200}={}){
@@ -11,11 +11,22 @@ export async function poll(fn,message,{timeout=45000,interval=200}={}){
 export async function login(page,directory,role){
   let stage='credential-validation';try{
   let c=await credential(directory,role);await page.goto(ORIGIN,{waitUntil:'domcontentloaded'});
-  stage='password-form';
+  stage='rockdb-sign-in';
+  const signIn=page.getByRole('button',{name:/^(Sign in|Iniciar sessão)$/i});
+  const link=page.locator('a[href*="/platform-api/v1/auth/login"]').first();
+  const issuer=new URL(ISSUER);
   await poll(async()=>{
-    if(await page.locator('#username').isVisible())return true;
-    const link=page.locator('a[href*="/platform-api/v1/auth/login"]').first();if(await link.isVisible())await link.click();return false;
+    const here=new URL(page.url());
+    if(here.origin===issuer.origin)return true;
+    if(here.origin!==ORIGIN)return false;
+    const entry=await signIn.isVisible()?signIn:link;
+    if(await entry.isVisible())await entry.click();
+    return false;
   },'Login form unavailable');
+  stage='password-form';
+  const here=new URL(page.url());
+  assert.equal(here.origin,issuer.origin);
+  assert(here.pathname.startsWith(issuer.pathname+'/'));
   await page.locator('#username').fill(c.username);await page.locator('#password').fill(c.password);await page.locator('#kc-login').click();
   stage='mfa-selection';
   await page.locator('#topomare-mfa-select-form').waitFor();await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();
