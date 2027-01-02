@@ -851,6 +851,15 @@ async function branchJourney(width,locale,role){
     else await page.mouse.click(x,y)
     await page.waitForURL(url=>url.searchParams.get('selected')==='branch-REGION')
     assert.deepEqual(issues,[])
+    // Choosing a group on the map opens it there and then: what it holds shows in place of its own marker, with no
+    // further step, and stays so when the panel has opened and the map has settled (user, 2027-01-01).
+    const member=pin('AREA').or(pin('SECTOR')).or(pin('BOULDER')).first()
+    await member.waitFor({state:'attached'})
+    await page.waitForFunction(()=>!document.querySelector('[data-map-markers] [data-pin^="rock-art:REGION:"]'))
+    await page.waitForTimeout(1500)
+    assert.equal(await pin('REGION').count(),0)
+    assert.ok(await member.count()>0)
+    console.log('Chosen group opened',width,previousZoom,await zoom())
     const detail=page.locator('.rx-detail')
     await detail.getByText(locale==='en'?/map frames this group/:/mapa enquadra o conjunto/).waitFor()
     assert.equal(await detail.locator('a[href^="geo:"]').count(),0)
