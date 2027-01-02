@@ -158,7 +158,7 @@ export async function savePack(userId:string,selected:string,name:string,pin?:st
     checkUser(userId)
     if(!selected||!name.trim()||local)throw Error('Select an area')
     const previous=(await listPacks(userId)).filter(p=>p.place===selected)
-    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===5&&Date.now()-Date.parse(p.savedAt)<86400000)))return
+    if(automatic&&previous.some(p=>!p.automatic||(p.galleryVersion===6&&Date.now()-Date.parse(p.savedAt)<86400000)))return
     const vault=await deviceVault(userId,pin)
     try{
       await buildPack(userId,selected,name,fieldEditing,visit,vault)
@@ -310,7 +310,7 @@ async function buildPack(userId:string,selected:string,name:string,fieldEditing:
     verify()
     await vaultPut(vault,'snapshot:'+id,bytes)
     const total=items.length+stored
-    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:5,withoutBasemap:!plan.maps.sources.length}
+    const pack:SavedPack={id,name,userId,deviceId:vault.device.id,complete:true,savedAt,bytes:size,total,done:total,fingerprint:data.revision,place:selected,automatic,editing:fieldEditing,galleryVersion:6,withoutBasemap:!plan.maps.sources.length}
     await saveRecord('pack:'+id,pack)
   }catch(e){
     await deletePrefix(prefix+'asset:'+id+':')

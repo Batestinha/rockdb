@@ -1,3 +1,4 @@
+import {segmentItem,checkSegmentGallery} from './segment-topo.mjs'
 import {connectFixture,setFixtureOffline} from './fixture-network.mjs'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
@@ -256,6 +257,7 @@ const savedPanel=snapshot({id:'saved-panel',name:'Saved exposure'},[accessSector
     lines,frames:[{clean:pair[0].sha256,original:pair[1].sha256,size:[1,1],lines}]}]})
 savedPanel.media=pair.map(({sha256})=>({id:'guide-frame:'+sha256,kind:'PHOTO',status:'READY',provider:'CATALOG',sha256}))
 api['/api/v1/explorer/offline-manifest'].items.push(savedPanel)
+savedPlaces.push(segmentItem(snapshot({},[accessSector,accessRock],{}),sha256))
 const savedPlate=snapshot({id:'saved-plate',name:'Saved illustration'},[accessSector,accessRock],{})
 const originals=['plate','documentary'].map(tag=>{
   const body=Buffer.concat([image,Buffer.from(tag)])
@@ -772,6 +774,10 @@ try{
   const priorViewport=page.viewportSize()
   for(const size of [{width:390,height:844},{width:1440,height:900}]){
     await page.setViewportSize(size)
+    await page.goto(origin+'/?view=list&selected=entry-pitch')
+    await checkSegmentGallery(page,en=>en)
+    assert(await page.locator('.rx-segments [data-binding=entry-route]').isDisabled())
+    assert(await page.locator('.rx-segments [data-binding=entry-pitch]').isEnabled())
     await page.goto(origin+'/?view=list&selected=saved-plate')
     await enlarged(gallery,originals[0],'B7 · Saved illustration',false)
     await enlarged(page.locator('.rx-gallery:visible').filter({hasText:'Documentary witness'}),
