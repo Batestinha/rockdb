@@ -35,6 +35,19 @@ test('flat browse finds saved child places by exact parent without expanding a w
   assert.deepEqual(find('browse=true&q=espinhaco'),['s'])
   assert.deepEqual(find('q=vale+do+ceu'),['area'])
 })
+test('ordinary saved search finds a standalone line without making it an arrival in the tree',()=>{
+  const area={id:'area',kind:'AREA',name:'Saved area'}
+  const line={type:'LineString',coordinates:[[0,0],[0.2,0.3],[1,0]]}
+  const path={id:'segment',kind:'PATH_SEGMENT',name:'Hill track',parentId:area.id,path:[area],geometry:line,
+    details:{accessNotices:[{placeId:area.id,text:'Notice'}]},view:{record:{line,parkingId:null,
+      spatial:{horizontalUncertaintyMetres:15,evidenceIds:['access:WITHHELD']}}}}
+  const rows=[area,path]
+  const expected=structuredClone(path)
+  const search=browseList(rows,rows,new URLSearchParams('mode=FLAT&q=hill+track'))
+  assert.deepEqual(search.items,[expected])
+  const tree=browseList(rows,rows,new URLSearchParams('mode=TREE&outline=true&parent=area'))
+  assert.deepEqual(tree.items,[])
+})
 test('a saved area filters, sorts and counts by sector',()=>{
   assert.deepEqual(ids('discipline=BOULDERING&minimumGrade=6A&maximumGrade=6C'),['a','c'])
   assert.deepEqual(ids('discipline=BOULDERING&sort=QUALITY'),['b','a','c'])
