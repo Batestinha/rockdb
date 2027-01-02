@@ -8,7 +8,7 @@ import { exploreTools, isExploreTool, type Access, type Context, type Page } fro
 export const legacyFieldwork = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ROCKDB_LEGACY_FIELDWORK === 'true'
 export const primary: readonly Page[] = legacyFieldwork ? ['explore', 'logbook', 'library', 'work', 'review'] : ['explore', 'logbook', 'library', 'review']
 const retired: readonly Page[] = legacyFieldwork ? [] : ['work', 'discovery', 'surveys']
-const specialist: readonly Page[] = ['work','discovery','surveys','osm','review','ingest','admin','activity',...exploreTools]
+const specialist: readonly Page[] = ['work','discovery','surveys','osm','review','ingest','ai-routing','admin','activity',...exploreTools]
 const pages: readonly Page[] = [...primary, ...specialist, 'preferences','offline','collections','guidebooks','topos','log','projects','statistics']
 const readerParams = ['stage', 'item', 'filter', 'offset']
 const legacy = new Map<string, Page>([
@@ -38,6 +38,7 @@ export function allowed(page: Page, access: Access) {
   if (!isSpecialist(page) || page === 'activity') return true
   if (!access.development) return false
   if (page === 'review') return !!access.ingest?.view || canReviewMaps(access)
+  if (page === 'ai-routing') return access.ingest?.configure === true
   if (page === 'ingest') return access.ingest?.view === true
   if (page === 'admin') return access.actions.includes('rockdev.admin')
   if (page === 'draw') return access.actions.includes('rockdev.topo.draw')
@@ -142,7 +143,7 @@ export function workspace(page: Page, access: Access): Page | undefined {
   if (['log','projects','statistics'].includes(page)) return 'logbook'
   if (page === 'collections' || page === 'guidebooks' || page === 'topos') return 'library'
   // Approving map contributions is review work; proposing them is a tool over the map.
-  if (page === 'ingest' || (page === 'osm' && canReviewMaps(access))) return 'review'
+  if (page === 'ai-routing' || page === 'ingest' || (page === 'osm' && canReviewMaps(access))) return 'review'
   if (['admin','offline','preferences','activity'].includes(page)) return
   // Tools open over Explore; their geographical context is the workspace.
   if (isExploreTool(page)) return 'explore'

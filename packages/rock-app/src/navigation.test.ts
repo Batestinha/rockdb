@@ -236,3 +236,12 @@ test('links to retired Fieldwork, Discovery and Surveys land where that work hap
   assert.equal(routeTo(resolveRoute('?view=map', developer), developer, 'work').page, 'mywork')
   assert.equal(primary.includes('work'), false)
 })
+
+test('AI routing requires the Ingest configuration permission even for administrators',()=>{
+  const config={...editor,ingest:{...editor.ingest!,configure:true}}
+  assert.equal(allowed('ai-routing',editor),false)
+  assert.equal(allowed('ai-routing',config),true)
+  assert.equal(workspace('ai-routing',config),'review')
+  assert.notEqual(resolveRoute(new URLSearchParams('page=ai-routing'),editor).page,'ai-routing')
+  assert.equal(resolveRoute(new URLSearchParams('page=ai-routing'),config).page,'ai-routing')
+})

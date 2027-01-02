@@ -30,6 +30,7 @@ export function Review(ctx:Context){
     {access.ingest?.view && <AdwaitaPreferencesGroup title="Rockingest">
       <div className="rock-row"><Button variant="text" icon={<Files/>}
         onClick={()=>navigate('ingest')}>{t('Ingest','Ingestão')}</Button></div>
+      {access.ingest.configure && <div className="rock-row"><Button variant="text" onClick={()=>navigate('ai-routing')}>{t('AI Routing','Encaminhamento de IA')}</Button></div>}
     </AdwaitaPreferencesGroup>}
     {maps && <AdwaitaPreferencesGroup title="OpenStreetMap">
       <div className="rock-row"><Button icon={<Map/>} onClick={()=>navigate('osm')}>{t('Map contributions','Contribuições para o mapa')}</Button></div>
