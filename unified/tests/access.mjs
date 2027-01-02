@@ -222,11 +222,15 @@ const sectionIds=['UNKNOWN','OPEN','CLOSED','WITHHELD'].map((status,i)=>{
 })
 for (const [id,start,end,scope] of [
   ['both','GAP','GAP','PARTIAL'],['startOnly','GAP','DESTINATION','PARTIAL'],
-  ['endOnly','TRAILHEAD','GAP','PARTIAL'],['whole','TRAILHEAD','DESTINATION','COMPLETE']
+  ['endOnly','TRAILHEAD','GAP','PARTIAL'],['whole','TRAILHEAD','DESTINATION','COMPLETE'],
+  ['junction','NETWORK_JUNCTION','NETWORK_JUNCTION','PARTIAL'],['junctionGap','NETWORK_JUNCTION','GAP','PARTIAL']
 ]) {
   const walk={...gapWalk,id,description:'',segmentIds:id==='both'?sectionIds:[sectionIds[0]],
     spatial:{evidenceIds:['rockingest:walk:v1','basis:documented','shared:'+sectionIds[0],'reverse:'+sectionIds[0],'scope:'+scope,'start:'+start,'end:'+end,'access:WITHHELD']}}
   const journey={reviewed:true,scope,start,end,status:'WITHHELD',navigation:false,blocked:true}
+  if(start==='NETWORK_JUNCTION')journey.startJunction={assessment:'a'.repeat(64)}
+  if(end==='NETWORK_JUNCTION')journey.endJunction={assessment:'b'.repeat(64),
+    segment:{id:'88888888-0000-4000-8000-000000000002',revision:1,vertex:3,shared:true,current:true,name:'Crossing path'}}
   const accessNotices=[scope+' · '+start+' → '+end+' · WITHHELD · Directions withheld','Keep this notice'].map(text=>({placeId:id,placeKind:'APPROACH',placeName:walk.name,text}))
   const geometry={type:'LineString',coordinates:[[-9,38],[-9,38.0006],[-9,38.000075]]}
   records[id]=make(walk,[area],[],{geometry,details:{journey,accessNotices}},
@@ -707,6 +711,16 @@ async function journey(width,locale){
       }else{
         assert.doesNotMatch(text+card,/Gaps? (at|before)|Faltam? os? troços?/)
       }
+    }
+    for(const id of ['junction','junctionGap']){
+      const text=await open(id),card=await open(id+'Sector')
+      for(const value of [text,card]){
+        assert(value.includes(en?'Starts at a network junction':'Início num cruzamento de caminhos'),value)
+        assert(value.includes(id==='junctionGap'?gap:en?'Ends at a network junction':'Fim num cruzamento de caminhos'),value)
+        assert(value.includes(en?'Directions withheld':'Indicações omitidas'),value)
+        assert.doesNotMatch(value,/NETWORK_JUNCTION|TRAILHEAD|Turn-by-turn|passo a passo|Preferred|Preferida/)
+      }
+      if(id==='junction')assert(text.includes('Crossing path')&&!text.includes(gap),text)
     }
     console.log('Passed endpoint labels',width,locale)
     console.log('Passed partial target isolation',width,locale)

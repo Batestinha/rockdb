@@ -226,6 +226,18 @@ sparse.view.record={...sparse.view.record,id:sparse.id,kind:sparse.kind,segmentI
 partialParent.view.access=[{...sparse.view.record,name:sparse.name,sectorId:partialParent.id,
   description:'Long text '.repeat(100),spatial:{evidenceIds:['rockingest:walk:v1','scope:PARTIAL','start:GAP','end:GAP','access:WITHHELD']}}]
 api['/api/v1/explorer/offline-manifest'].items.push(partialParent,sparse)
+const savedJunction=structuredClone(savedFragment)
+savedJunction.id=savedJunction.view.record.id='junction-fixture'
+savedJunction.geometry.coordinates.reverse() // End at vertex zero of saved-line.
+savedJunction.view.record.spatial.evidenceIds=['rockingest:walk:v1','scope:PARTIAL','start:NETWORK_JUNCTION',
+  'end:NETWORK_JUNCTION','access:WITHHELD']
+savedJunction.details.journey={...savedFragment.details.journey,start:'NETWORK_JUNCTION',end:'NETWORK_JUNCTION',
+  status:'WITHHELD',startJunction:{assessment:'a'.repeat(64)},endJunction:{assessment:'b'.repeat(64),
+    segment:{id:'saved-line',revision:1,vertex:0,shared:true,current:true,name:'Saved path'}}}
+savedJunction.details.accessNotices=[{placeId:savedJunction.id,placeName:savedJunction.name,placeKind:'APPROACH',
+  text:'PARTIAL · NETWORK_JUNCTION → NETWORK_JUNCTION · WITHHELD · Directions withheld'}]
+savedJunction.view.walks={[savedJunction.id]:{legs:[{instruction:'FOLLOW',metres:250}]}}
+api['/api/v1/explorer/offline-manifest'].items.push(savedJunction)
 const adjusted=Buffer.concat([image,Buffer.from('adjusted photo')])
 const sheet=Buffer.concat([image,Buffer.from('test sheet')])
 const sheetHash=createHash('sha256').update(sheet).digest('hex')
@@ -795,6 +807,11 @@ try{
     const text=await page.locator('.rx-detail').innerText()
     assert.match(text,/Keep this notice/)
     assert.doesNotMatch(text,/Mapped approach|Preferred|Turn-by-turn|PARTIAL|GAP|WITHHELD/)
+    await page.goto(origin+'/?view=list&selected=junction-fixture')
+    await page.locator('.rx-detail').getByText('Starts at a network junction',{exact:false}).first().waitFor()
+    const junctionText=await page.locator('.rx-detail').innerText()
+    assert.match(junctionText,/Ends at a network junction.*Saved path.*Directions withheld/)
+    assert.doesNotMatch(junctionText,/NETWORK_JUNCTION|Gaps at|Trailhead|Old walking instructions|Turn-by-turn|Preferred/)
   }
   await page.setViewportSize(priorViewport)
   console.log('Passed offline walk card and sparse journey',field)
