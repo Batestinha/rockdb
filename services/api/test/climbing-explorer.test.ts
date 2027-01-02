@@ -134,6 +134,56 @@ it('keeps a reclassified joined asset and both exact originals through list, det
   }
 });
 
+it('keeps the signed original beside a legacy coverage recipe only on its exact record and asset',async()=>{
+  const page=index.page({}),id=record.id;
+  const media=['a','b'].map(letter=>({id:letter,assetId:letter,provider:'CATALOG',kind:'SOURCE_MAP',
+    sha256:letter.repeat(64),byteSize:120,mimeType:'image/jpeg',status:'READY',revisionId:null,attribution:'Guide',
+    source:{sourceId:id,sourceDocumentId:id,mapId:letter,page:5,role:'PAGE',crop:null,order:1}}));
+  const rule={place_id:id,source_sha256:'a'.repeat(64),covered:['b'.repeat(64)]};
+  const reference={id:'b',assetId:'b',hash:'b'.repeat(64)};
+  const decision={recordId:id,revision:1,mapId:'b',finding:'f'.repeat(64),references:[reference]};
+  for(const d of [decision,{...decision,recordId:'other'},{...decision,mapId:'a'},
+    {...decision,references:[{...reference,hash:'c'.repeat(64)}]}]){
+    const details={mapPresentations:[d]};
+    const {service,pool}=fixture(()=>({...page,items:[{...page.items[0],kind:'SECTOR',media,details}]}));
+    vi.mocked(pool.query).mockResolvedValueOnce({rows:[]} as never).mockResolvedValueOnce({rows:[rule]} as never);
+    expect((await service.page({})).items[0]!.media.map(m=>m.id)).toEqual(d===decision?['a','b']:['a']);
+  }
+});
+
+it('retains the exact signed catalogue rendition beside both originals across legacy coverage on every read',async()=>{
+  const id=record.id;
+  const sheet=(letter:string,mapId:string)=>({
+    id:letter,assetId:letter,sha256:letter.repeat(64),kind:'SOURCE_MAP',provider:'CATALOG',status:'READY',
+    revision:1,problemIds:[],byteSize:120,mimeType:'image/jpeg',attribution:'Page credit',
+    source:{sourceId:id,sourceDocumentId:id,mapId,page:4,role:'PAGE',crop:null,order:0}
+  });
+  const page=sheet('a','single'),separate=sheet('b','other');
+  const figure={...sheet('c','single'),attribution:'Figure credit',source:{...page.source,role:'FIGURE',crop:[0,0,1,.5]}};
+  const sector=ClimbingRecordSchema.parse({...record,kind:'SECTOR',grade:null,characteristics:[],media:[figure,page,separate]});
+  const item=new ClimbingExplorerIndex([{record:sector,updatedAt:'2026-11-05T00:00:00.000Z'}],new Map(),'maps').item(id)!;
+  const references=[figure,page].map(m=>({id:m.id,assetId:m.assetId,hash:m.sha256,revision:1,source:m.source}));
+  const rendition={pageId:page.id,assetId:'alternate',hash:'d'.repeat(64),crop:[0,0,1,.6]};
+  const display={preferredFigure:figure.id,rendition,folios:[{pageId:page.id,printedPage:9}]};
+  item.details.mapPresentations=[{recordId:id,revision:2,mapId:'single',finding:'f'.repeat(64),references,display}];
+  const list={...index.page({}),items:[item]};
+  const client={explorerPage:async()=>list,explorerDetail:async()=>item,evidence:async()=>({revision:item.revision,facts:[]}),
+    explorerSnapshot:async()=>list,explorerExportPage:async()=>list} as unknown as ClimbingClient;
+  const crop={place_id:id,source_sha256:page.sha256,asset_id:rendition.assetId,sha256:rendition.hash,size:80,
+    crop:rendition.crop,covered:[]};
+  const old={place_id:id,source_sha256:separate.sha256,covered:[page.sha256,figure.sha256,rendition.hash]};
+  const pool={query:vi.fn(async(sql:string)=>({rows:sql.includes('guide_visuals')?[]:[old,crop]}))};
+  const service=new ClimbingExplorer(client,credential,pool as unknown as Pick<DatabasePool,'query'>);
+  for(const out of [await service.detail(id),(await service.page({})).items[0]!,
+    (await service.snapshot({})).items[0]!,(await service.exportPage({})).items[0]!]){
+    expect(out.media.slice(0,3)).toEqual(item.media);
+    expect(out.media.slice(3)).toMatchObject([{id:rendition.assetId,sha256:rendition.hash,attribution:page.attribution}]);
+    expect(out.details.mapPresentations).toEqual(item.details.mapPresentations);
+  }
+  crop.crop=[0,0,1,.7];
+  expect((await service.detail(id)).media).toEqual(item.media);
+});
+
 it('binds guide panels only to a visible sheet in the selected ancestry and its approved line numbers',async()=>{
   const id=record.id,sha='a'.repeat(64),photo='b'.repeat(64),sector='sector'
   const publication={contract:'rocksuite.topo-publication.v2',renderer:'rocksuite.topo-renderer.v2',viewId:'view',
