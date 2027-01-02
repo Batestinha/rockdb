@@ -14,8 +14,21 @@ const output = await build({
 import {createRoot} from 'react-dom/client'
 import App from './packages/rock-app/src/AiRouting'
 import './packages/ui/src/styles.css'
+import './packages/ui/src/palettes/workspace.css'
+import './packages/rock-app/src/shell.css'
 const pt=location.search==='?pt'
-createRoot(document.querySelector('main')).render(<App lang={pt?'pt-PT':'en'} t={(en,other)=>pt?other:en} access={{ingest:{configure:true}}}/>)
+import {useState} from 'react'
+import {AdwaitaHeaderBar,AdwaitaWindowTitle,Button} from '@topomare/ui'
+import {ArrowLeft,RefreshCw} from 'lucide-react'
+import {aiTitle,aiView} from './packages/rock-app/src/ai-pages'
+function Fixture(){
+ const [stack,setStack]=useState([new URLSearchParams()])
+ const params=stack.at(-1),t=(en,other)=>pt?other:en
+ const navigate=(page,fields,replace)=>setStack(old=>[...(replace?old.slice(0,-1):old),new URLSearchParams(Object.entries(fields).filter(([,v])=>v!=null))])
+ return <><AdwaitaHeaderBar start={<Button aria-label="Back" variant="text" icon={<ArrowLeft size={18}/>} onClick={()=>setStack(old=>old.length>1?old.slice(0,-1):old)} />} title={<AdwaitaWindowTitle title={aiTitle(aiView(params),t)}/>} end={<Button aria-label="Refresh" icon={<RefreshCw size={17}/>} form="ai-refresh" type="submit" variant="text"/>}/>
+ <div className="rock-scroll"><App lang={pt?'pt-PT':'en'} t={t} params={params} navigate={navigate} access={{ingest:{configure:true}}}/></div></>
+}
+createRoot(document.querySelector('main')).render(<Fixture/>)
 `,
   },
   write: false,
@@ -87,7 +100,13 @@ try {
     page.on('pageerror', (err) => errors.push(err.message))
     await page.route('**/*', (route) => {
       if (route.request().isNavigationRequest())
-        return route.fulfill({ contentType: 'text/html', body: '<main></main>' })
+        return route.fulfill({
+          contentType: 'text/html',
+          body:
+            '<!doctype html><html data-theme="' +
+            (pt ? 'dark' : 'light') +
+            '"><style>*{box-sizing:border-box}body{margin:0}</style><main></main></html>',
+        })
       if (!route.request().url().endsWith('/platform-api/v1/rockdb/ai-routing')) return route.abort()
       const op = route.request().postDataJSON().action
       actions.push(op)
@@ -127,32 +146,53 @@ try {
     await page.goto('https://rock.invalid/' + (pt ? '?pt' : ''))
     await page.addStyleTag({ content: css })
     await page.addScriptTag({ content: app })
-    await page.getByText(pt ? 'Guardar definições' : 'Save settings').waitFor()
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    const back = async () => button('Back').click()
+    await button('Test Codex').waitFor()
+    const fits = async () =>
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
     for (const text of pt
-      ? ['Contas', 'Modelos', 'Avaliações', 'Consumo', 'Encaminhamento']
-      : ['Accounts', 'Models', 'Benchmarks', 'Usage', 'Routing']) {
-      await page.getByRole('button', { name: text, exact: true }).click()
-      assert.deepEqual(errors, [])
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
-        true,
-        text,
-      )
+      ? ['Modo e limites', 'Avaliações', 'Consumo', 'Processos', 'Histórico de configuração']
+      : ['Mode and Limits', 'Benchmarks', 'Usage', 'Workers', 'Configuration History']) {
+      await button(text).click()
+      await fits()
+      if (text === (pt ? 'Modo e limites' : 'Mode and Limits')) {
+        const input = page.getByRole('spinbutton').first()
+        await input.waitFor()
+        assert.ok(await input.evaluate((el) => el.offsetWidth < el.closest('label').offsetWidth * 0.5))
+        await input.fill('1')
+        assert.equal(await button(pt ? 'Aplicar' : 'Apply').isEnabled(), true)
+        await input.fill('0')
+        assert.equal(await button(pt ? 'Aplicar' : 'Apply').isEnabled(), false)
+      }
+      await back()
     }
-    await page.getByRole('button', { name: pt ? 'Simular' : 'Preview', exact: true }).click()
+    await button('Test Codex').click()
+    assert.equal(await page.getByRole('switch').count(), 1)
+    await button(pt ? 'Modelos' : 'Models').click()
+    await page.getByText(/test-model/).waitFor()
+    await back()
+    await back()
+    await button(pt ? 'Regras por tarefa' : 'Task Rules').click()
+    await button(pt ? 'Simular' : 'Preview').click()
     await page.getByText(/chosen-model/).waitFor()
     assert.deepEqual(actions, ['state', 'preview'])
-    await page.getByRole('button', { name: pt ? 'Guardar política' : 'Save policy', exact: true }).click()
-    await page.waitForFunction(() => document.querySelector('[aria-busy="false"]'))
-    await page.getByRole('button', { name: pt ? 'Contas' : 'Accounts', exact: true }).click()
+    assert.equal(await button(pt ? 'Aplicar' : 'Apply').isEnabled(), false)
+    await page.getByRole('checkbox').first().check()
+    await button(pt ? 'Aplicar' : 'Apply').click()
+    await page.waitForFunction(() => document.querySelector('.rs-ai[aria-busy="false"]'))
+    await back()
+    await button(pt ? 'Adicionar conta…' : 'Add Account…').click()
     await page.getByLabel(pt ? 'Nome da conta' : 'Account name').fill('Example')
     await page.getByLabel(pt ? 'Chave de API' : 'API key').fill('not-a-secret')
-    await page.getByRole('button', { name: pt ? 'Ligar' : 'Connect', exact: true }).click()
+    await page.getByRole('button', { name: pt ? 'Adicionar' : 'Add', exact: true }).click()
     await page.waitForFunction(() => document.querySelector('[aria-busy="false"]'))
     assert.deepEqual(actions, ['state', 'preview', 'policy', 'state', 'connect', 'state'])
     assert.deepEqual(errors, [])
-    const sign = page.getByRole('button', { name: pt ? 'Iniciar sessão' : 'Sign in', exact: true })
-    const link = page.getByRole('link', { name: pt ? 'Abrir fornecedor' : 'Open provider' })
+    await back()
+    await button('Subscription').click()
+    const sign = page.getByRole('button', { name: pt ? 'Iniciar sessão' : 'Sign In', exact: true })
+    const link = page.getByRole('link', { name: pt ? 'Abrir fornecedor' : 'Open Provider' })
     await sign.click()
     await page
       .getByText(pt ? 'A preparar a ligação para iniciar sessão…' : 'Preparing the sign-in link…')
@@ -174,7 +214,10 @@ try {
     assert.equal(logins, 1)
     assert.equal(checks, 2)
     assert.equal(submitted, pt)
-    await sign.click()
+    await page.getByRole('button', { name: pt ? 'Modelos' : 'Models', exact: true }).waitFor()
+    await page
+      .getByRole('button', { name: pt ? 'Voltar a iniciar sessão' : 'Sign In Again', exact: true })
+      .click()
     await page.getByText(/Sign-in failed|sessão falhou/).waitFor()
     await sign.click()
     await page.getByText(/Settings changed|definições mudaram/).waitFor()

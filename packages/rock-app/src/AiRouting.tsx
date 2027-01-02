@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AdwaitaPreferencesGroup as Group, Button, ComboBox, Input } from '@topomare/ui'
-import { RefreshCw, ArrowUp, ArrowDown, Route, ShieldCheck } from 'lucide-react'
+import {
+  AdwaitaPreferencesGroup as Group,
+  Button,
+  ComboBox,
+  Input,
+  Switch,
+  AdwaitaBanner,
+} from '@topomare/ui'
+import { RefreshCw, ShieldCheck, ChevronRight, Copy, Check } from 'lucide-react'
+import { type AiView, aiView, aiTitle } from './ai-pages'
 import type { Context } from './contract'
 import { decode, platformRequest } from './transport'
 import './ai-routing.css'
@@ -56,6 +64,7 @@ type State = {
   rev: number
   tasks: string[]
   benchReady: boolean
+  savedLogins?: string[]
   config: Limits & { accounts: Account[]; policies: Record<string, Policy> }
   targets: { id: string; provider: string; kind: string }[]
   grades: Grade[]
@@ -88,13 +97,12 @@ type State = {
 }
 type Login = { url?: string; code?: string; needsCode?: boolean; state: string }
 type Send = <T>(action: string, fields?: Record<string, unknown>, refresh?: boolean) => Promise<T | undefined>
-const tabs = ['Overview', 'Accounts', 'Models', 'Routing', 'Benchmarks', 'Usage']
 const levels = ['low', 'medium', 'high']
 const names: Record<string, string> = {
   Overview: 'Resumo',
   Accounts: 'Contas',
   Models: 'Modelos',
-  Routing: 'Encaminhamento',
+  Routing: 'Regras',
   Benchmarks: 'Avaliações',
   Usage: 'Consumo',
   low: 'Baixo',
@@ -156,6 +164,37 @@ const names: Record<string, string> = {
   handoff: 'Transição',
 }
 const money = (value: number) => '$' + (value / 1e6).toFixed(6).replace(/0{1,4}$/, '')
+function Row({
+  endpoint,
+  title,
+  subtitle,
+  value,
+  open,
+}: {
+  title: string
+  endpoint?: string
+  subtitle?: string
+  value?: string
+  open: () => void
+}) {
+  return (
+    <button
+      type="button"
+      className="rs-row"
+      data-endpoint={endpoint}
+      onClick={open}
+      aria-label={title}
+      aria-description={[subtitle, value].filter(Boolean).join(' · ') || undefined}
+    >
+      <span className="rs-copy">
+        <span>{title}</span>
+        {subtitle && <small>{subtitle}</small>}
+      </span>
+      {value && <span className="rs-value">{value}</span>}
+      <ChevronRight size={16} aria-hidden />
+    </button>
+  )
+}
 function Amount({
   label,
   value,
@@ -168,8 +207,8 @@ function Amount({
   scale?: number
 }) {
   return (
-    <label>
-      {label}
+    <label className="rs-row">
+      <span className="rs-copy">{label}</span>
       <Input
         aria-label={label}
         type="number"
@@ -187,7 +226,9 @@ function Choice({
   values,
   onChange,
   name,
+  disabled,
 }: {
+  disabled?: boolean
   label: string
   value: string
   values: string[]
@@ -195,9 +236,10 @@ function Choice({
   name: (v: string) => string
 }) {
   return (
-    <label>
-      {label}
+    <label className="rs-row">
+      <span className="rs-copy">{label}</span>
       <ComboBox<string>
+        disabled={disabled}
         aria-label={label}
         value={value}
         onChange={onChange}
@@ -215,11 +257,21 @@ async function request<T>(body: object, signal?: AbortSignal) {
   if ([401, 403].includes(res.status)) window.dispatchEvent(new Event('rockdb:reauthorize'))
   return decode<T>(res)
 }
-export default function AiRouting({ t, lang, access }: Context) {
+export default function AiRouting({ t, lang, access, params, navigate }: Context) {
+  const [refreshKey, refresh] = useState(0)
   const [data, setData] = useState<State>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState('Overview')
+  const tab = aiView(params)
+  const selected = params.get('aiAccount')
+  const go = (view: AiView, account?: string, replace = false) =>
+    navigate('ai-routing', { aiView: view, aiAccount: account ?? null }, replace)
+  const heading = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true })
+    if (heading.current?.parentElement) heading.current.parentElement.scrollTop = 0
+    setError('')
+  }, [tab, selected])
   const name = useCallback(
     (key: string) => t(key.charAt(0).toUpperCase() + key.slice(1), names[key] ?? key),
     [t],
@@ -229,7 +281,15 @@ export default function AiRouting({ t, lang, access }: Context) {
     setError('')
     try {
       const answer = await request<T>({ action, rev: data?.rev, ...fields })
-      if (refresh) setData(action === 'state' ? (answer as State) : await request<State>({ action: 'state' }))
+      if (refresh) {
+        const next = action === 'state' ? (answer as State) : await request<State>({ action: 'state' })
+        const created =
+          action === 'connect'
+            ? next.config.accounts.find((a) => !data?.config.accounts.some((old) => old.id === a.id))
+            : undefined
+        if (created) go('account', created.id, true)
+        setData(next)
+      }
       return answer
     } catch (e) {
       if ([401, 403].includes((e as { status: number }).status)) setData(undefined)
@@ -250,31 +310,42 @@ export default function AiRouting({ t, lang, access }: Context) {
   }, [access.ingest?.configure])
   if (!access.ingest?.configure) return null
   return (
-    <div className="rock-page rs-ai" aria-busy={busy}>
-      <div className="rs-bar">
-        <h2>
-          <Route size={21} /> {t('AI Routing', 'Encaminhamento de IA')}
-        </h2>
-        <Button disabled={busy} icon={<RefreshCw />} onClick={() => send('state')}>
-          {t('Refresh', 'Atualizar')}
-        </Button>
-      </div>
-      <div className="rock-actions">
-        {tabs.map((x) => (
-          <Button
-            variant={tab === x ? 'primary' : 'text'}
-            key={x}
-            aria-pressed={tab === x}
-            onClick={() => setTab(x)}
-          >
-            {name(x)}
-          </Button>
-        ))}
-      </div>
-      {error && <p role="alert">{error}</p>}
+    <div
+      className="rock-page rs-ai"
+      role="group"
+      aria-busy={busy}
+      tabIndex={-1}
+      ref={heading}
+      aria-label={aiTitle(tab, t)}
+    >
+      <form
+        hidden
+        id="ai-refresh"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (busy) return
+          if (
+            heading.current?.querySelector('[data-unsaved=true]') &&
+            !confirm(t('Discard unsaved changes?', 'Descartar alterações por guardar?'))
+          )
+            return
+          void send<State>('state').then((next) => {
+            if (next) refresh((n) => n + 1)
+          })
+        }}
+      />
+      {error && (
+        <AdwaitaBanner>
+          <span role="alert">{error}</span>
+        </AdwaitaBanner>
+      )}
+      {!data && busy && <p role="status">{t('Loading settings…', 'A carregar definições…')}</p>}
       {data && (
         <fieldset disabled={busy} className="rs-stack">
-          <Panel key={tab + data.rev} {...{ t, lang, data, send, tab, name }} />
+          <Panel
+            key={JSON.stringify([tab, selected, data.rev, refreshKey])}
+            {...{ t, lang, data, send, tab, name, selected, go }}
+          />
         </fieldset>
       )}
     </div>
@@ -283,37 +354,29 @@ export default function AiRouting({ t, lang, access }: Context) {
 type Props = Pick<Context, 't' | 'lang'> & {
   data: State
   send: Send
-  tab: string
+  tab: AiView
   name: (x: string) => string
+  selected: string | null
+  go: (view: AiView, account?: string) => void
 }
-function Panel({ data: d, send, t, lang, tab, name }: Props) {
+function Panel({ data: d, send, t, lang, tab, name, selected, go }: Props) {
   const c = d.config,
     accounts = c.accounts
-  const [id, select] = useState(accounts[0].id),
-    [task, choose] = useState(d.tasks[0])
+  const account = accounts.find((a) => a.id === selected)
+  const [task, choose] = useState(d.tasks[0])
   const [settings, set] = useState<Limits>({
     limit: c.limit,
     mode: c.mode,
     benchLimit: c.benchLimit,
     benchCalls: c.benchCalls,
   })
-  const [endpoint, target] = useState(d.targets[0].id),
+  const [endpoint, target] = useState(d.targets[0]?.id ?? ''),
     [query, filter] = useState('')
   const [policy, setPolicy] = useState(c.policies[task])
+  const changedPolicy = JSON.stringify(policy) !== JSON.stringify(c.policies[task])
   const [preview, show] = useState<Candidate[]>(),
     [tokens, estimate] = useState(4096)
   const label = (id: string) => accounts.find((a) => a.id === id)?.label ?? id
-  const account = accounts.find((a) => a.id === id)!
-  const date = (n: number) => new Date(n).toLocaleString(lang)
-  const accountPicker = (
-    <Choice
-      label={t('Account', 'Conta')}
-      values={accounts.map((a) => a.id)}
-      value={id}
-      onChange={select}
-      name={label}
-    />
-  )
   const taskPicker = (
     <Choice
       label={t('Task', 'Tarefa')}
@@ -321,6 +384,11 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
       values={d.tasks}
       name={name}
       onChange={(v) => {
+        if (
+          changedPolicy &&
+          !confirm(t('Discard changes to this rule?', 'Descartar alterações a esta regra?'))
+        )
+          return
         choose(v)
         setPolicy(c.policies[v])
         show(undefined)
@@ -338,22 +406,96 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
     />
   )
   const contains = (s: string) => s.toLowerCase().includes(query.toLowerCase())
-  if (tab === 'Overview')
+  if (tab === 'home') {
+    const total = d.usage.reduce((sum, r) => sum + r.cost, 0)
     return (
       <>
-        <div className="rs-grid">
-          {[
-            [t('Mode', 'Modo'), name(c.mode)],
-            [t('Active requests', 'Pedidos ativos'), d.usage.reduce((n, r) => n + r.active, 0)],
-            [t('Month to date', 'Este mês'), money(d.usage.reduce((n, r) => n + r.cost, 0))],
-            [t('On hold', 'Em espera'), d.pauses.length],
-          ].map(([k, v]) => (
-            <div className="rs-stat" key={k}>
-              {k}
-              <strong>{v}</strong>
-            </div>
-          ))}
-        </div>
+        <Group
+          title={t('Accounts', 'Contas')}
+          description={t(
+            'Accounts are listed in priority order.',
+            'As contas estão por ordem de prioridade.',
+          )}
+        >
+          {accounts.map((a) => {
+            const subtitle =
+              providerName(a.provider) +
+              ' · ' +
+              (a.endpoint === 'native'
+                ? t('Managed on host', 'Gerida no servidor')
+                : a.kind === 'subscription'
+                  ? t('Subscription', 'Subscrição')
+                  : a.kind === 'api'
+                    ? 'API'
+                    : t('Local', 'Local'))
+            const state = !a.enabled
+              ? t('Disabled', 'Inativa')
+              : a.endpoint === 'native'
+                ? a.models[0]?.model
+                : a.kind === 'subscription'
+                  ? d.savedLogins?.includes(a.id)
+                    ? t('Connected', 'Ligada')
+                    : t('Sign In Required', 'Iniciar sessão')
+                  : undefined
+            return (
+              <Row
+                key={a.id}
+                endpoint={a.endpoint}
+                title={a.label}
+                subtitle={subtitle}
+                value={state}
+                open={() => go('account', a.id)}
+              />
+            )
+          })}
+          <button type="button" className="rs-row rs-add" onClick={() => go('add')}>
+            {aiTitle('add', t)}…
+          </button>
+        </Group>
+        <Group title={t('Routing', 'Encaminhamento')}>
+          <Row
+            title={aiTitle('mode', t)}
+            value={name(c.mode)}
+            subtitle={
+              c.mode === 'shadow'
+                ? t(
+                    'Codex handles all requests. The router records its choices.',
+                    'O Codex trata de todos os pedidos. O sistema regista as suas escolhas.',
+                  )
+                : c.mode === 'vision'
+                  ? t('Only image tasks are routed.', 'Só as imagens são encaminhadas.')
+                  : t('Routing is active for all tasks.', 'Todas as tarefas são encaminhadas.')
+            }
+            open={() => go('mode')}
+          />
+          <Row
+            title={aiTitle('rules', t)}
+            subtitle={t(
+              'Choose models and preview routing for each task.',
+              'Escolhe os modelos e simula o encaminhamento de cada tarefa.',
+            )}
+            open={() => go('rules')}
+          />
+          <Row
+            title={aiTitle('benchmarks', t)}
+            value={d.benchReady ? undefined : t('Test Pack Required', 'Testes necessários')}
+            open={() => go('benchmarks')}
+          />
+        </Group>
+        <Group title={t('Activity', 'Atividade')}>
+          <Row
+            title={aiTitle('usage', t)}
+            value={money(total)}
+            subtitle={t('This month in UTC', 'Este mês em UTC')}
+            open={() => go('usage')}
+          />
+          <Row
+            title={aiTitle('workers', t)}
+            value={d.pauses.length ? String(d.pauses.length) + t(' on hold', ' em espera') : undefined}
+            open={() => go('workers')}
+          />
+          <Row title={aiTitle('history', t)} open={() => go('history')} />
+        </Group>
         {d.usage.reduce((sum, r) => sum + r.cost, 0) >= c.limit * 0.8 && c.limit > 0 && (
           <p role="alert">
             {t(
@@ -362,181 +504,248 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
             )}
           </p>
         )}
+      </>
+    )
+  }
+  if (tab === 'mode') {
+    const dirty =
+      settings.mode !== c.mode ||
+      settings.limit !== c.limit ||
+      settings.benchLimit !== c.benchLimit ||
+      settings.benchCalls !== c.benchCalls
+    return (
+      <>
+        <Group title={t('Routing Mode', 'Modo de encaminhamento')}>
+          {[
+            [
+              'shadow',
+              t('Record choices and keep using Codex.', 'Registar as escolhas e continuar a usar o Codex.'),
+            ],
+            ['vision', t('Route image tasks only.', 'Encaminhar apenas tarefas de imagem.')],
+            [
+              'live',
+              t(
+                'Route image tasks and the resident engineer.',
+                'Encaminhar as imagens e o engenheiro residente.',
+              ),
+            ],
+          ].map(([mode, note]) => (
+            <label className="rs-row" key={mode}>
+              <input
+                type="radio"
+                name="ai-mode"
+                checked={settings.mode === mode}
+                onChange={() => set({ ...settings, mode })}
+              />
+              <span className="rs-copy">
+                {name(mode)}
+                <small>{note}</small>
+              </span>
+            </label>
+          ))}
+        </Group>
         <Group
-          title={t('Operation and budgets', 'Operação e orçamentos')}
+          title={t('Monthly Limits', 'Limites mensais')}
           description={t(
-            'Shadow records choices only. Vision routes image tasks. Live also routes the engineer. Zero blocks paid calls.',
-            'A simulação regista escolhas. A visão encaminha imagens. A produção inclui o engenheiro. Zero bloqueia pedidos pagos.',
+            'Set a limit to zero to block that type of spending or request.',
+            'Um limite de zero bloqueia esse tipo de gasto ou pedido.',
           )}
         >
-          <div className="rs-grid">
-            <Choice
-              label={t('Mode', 'Modo')}
-              values={['shadow', 'vision', 'live']}
-              value={settings.mode}
-              onChange={(mode) => set({ ...settings, mode })}
-              name={name}
-            />
-            <Amount
-              label={dollars}
-              value={settings.limit}
-              scale={1e6}
-              onChange={(limit) => set({ ...settings, limit })}
-            />
-            <Amount
-              label={t('Benchmark USD per month', 'Avaliações em USD por mês')}
-              value={settings.benchLimit}
-              scale={1e6}
-              onChange={(benchLimit) => set({ ...settings, benchLimit })}
-            />
-            <Amount
-              label={t('Benchmark calls per month', 'Pedidos de avaliação por mês')}
-              value={settings.benchCalls}
-              onChange={(benchCalls) => set({ ...settings, benchCalls })}
-            />
-          </div>
-          <Button onClick={() => send('settings', { ...settings })}>
-            {t('Save settings', 'Guardar definições')}
-          </Button>
+          <Amount
+            label={t('API spend (USD)', 'Gastos de API (USD)')}
+            value={settings.limit}
+            scale={1e6}
+            onChange={(limit) => set({ ...settings, limit })}
+          />
+          <Amount
+            label={t('Benchmark spend (USD)', 'Avaliações (USD)')}
+            value={settings.benchLimit}
+            scale={1e6}
+            onChange={(benchLimit) => set({ ...settings, benchLimit })}
+          />
+          <Amount
+            label={t('Benchmark calls', 'Pedidos de avaliação')}
+            value={settings.benchCalls}
+            onChange={(benchCalls) => set({ ...settings, benchCalls })}
+          />
         </Group>
-        <Group title={t('Worker activity and holds', 'Atividade e esperas')}>
-          {d.availability?.map((r) => (
-            <p key={r.task}>
-              {name(r.task)} · {name(r.state)} · {date(r.at)}
-            </p>
-          ))}
-          {d.pauses.map((x) => (
+        <Button
+          className="rs-apply"
+          variant="primary"
+          disabled={!dirty}
+          data-unsaved={dirty}
+          onClick={() => send('settings', { ...settings })}
+        >
+          {t('Apply', 'Aplicar')}
+        </Button>
+      </>
+    )
+  }
+  if (tab === 'workers')
+    return (
+      <Group title={t('Worker activity and holds', 'Atividade e esperas')}>
+        {d.availability?.map((r) => (
+          <p key={r.task}>
+            {name(r.task)} · {name(r.state)} · {date(r.at)}
+          </p>
+        ))}
+        {d.pauses.map((x) => (
+          <p key={x.id}>
+            {label(x.id.split('/')[0])} · {name(x.reason)} ·{' '}
+            {x.until > 8e15 ? t('Sign in again', 'Volta a iniciar sessão') : date(x.until)}
+            {x.id === 'resident-codex' && x.reason === 'auth' && (
+              <Button
+                onClick={() => {
+                  if (
+                    confirm(
+                      t(
+                        'Confirm that the resident Codex sign-in has been restored on the host.',
+                        'Confirma que a sessão do Codex residente foi restabelecida no servidor.',
+                      ),
+                    )
+                  )
+                    void send('resumeNative', { account: x.id, confirmed: true })
+                }}
+              >
+                {t('Resume after sign-in', 'Retomar após início de sessão')}
+              </Button>
+            )}
+          </p>
+        ))}
+        {d.attempts
+          .filter((x) => x.status === 'running')
+          .map((x) => (
             <p key={x.id}>
-              {label(x.id.split('/')[0])} · {name(x.reason)} ·{' '}
-              {x.until > 8e15 ? t('Sign in again', 'Volta a iniciar sessão') : date(x.until)}
-              {x.id === 'resident-codex' && x.reason === 'auth' && (
+              {date(x.at)} · {name(x.task)} · {label(x.account)} · {x.model}
+              {Date.now() - x.at > 3600000 && (
                 <Button
                   onClick={() => {
                     if (
                       confirm(
                         t(
-                          'Confirm that the resident Codex sign-in has been restored on the host.',
-                          'Confirma que a sessão do Codex residente foi restabelecida no servidor.',
+                          'Confirm that the worker has stopped and all receipts have been reconciled.',
+                          'Confirma que o processo parou e que todos os comprovativos foram verificados.',
                         ),
                       )
                     )
-                      void send('resumeNative', { account: x.id, confirmed: true })
+                      void send('release', { account: x.account, lease: x.id, reconciled: true })
                   }}
                 >
-                  {t('Resume after sign-in', 'Retomar após início de sessão')}
+                  {t('Release stalled reservation', 'Libertar reserva bloqueada')}
                 </Button>
               )}
             </p>
           ))}
-          {d.attempts
-            .filter((x) => x.status === 'running')
-            .map((x) => (
-              <p key={x.id}>
-                {date(x.at)} · {name(x.task)} · {label(x.account)} · {x.model}
-                {Date.now() - x.at > 3600000 && (
-                  <Button
-                    onClick={() => {
-                      if (
-                        confirm(
-                          t(
-                            'Confirm that the worker has stopped and all receipts have been reconciled.',
-                            'Confirma que o processo parou e que todos os comprovativos foram verificados.',
-                          ),
-                        )
-                      )
-                        void send('release', { account: x.account, lease: x.id, reconciled: true })
-                    }}
-                  >
-                    {t('Release stalled reservation', 'Libertar reserva bloqueada')}
-                  </Button>
-                )}
-              </p>
-            ))}
-          {!d.pauses.length && !d.attempts.some((x) => x.status === 'running') && (
-            <p>{t('No active requests or holds.', 'Sem pedidos ativos ou esperas.')}</p>
-          )}
-        </Group>
-        <Group title={t('Configuration history', 'Histórico de configuração')}>
-          {d.history.map((r) => (
-            <div className="rs-bar" key={r.id}>
-              <span>
-                #{r.id} · {date(r.at)} · {name(r.action)} · {r.actor}
-              </span>
-              {r.id !== d.rev && (
-                <Button
-                  onClick={() => {
-                    if (confirm(t('Restore revision ', 'Repor a revisão ') + r.id + '?'))
-                      void send('rollback', { to: r.id })
-                  }}
-                >
-                  {t('Restore', 'Repor')}
-                </Button>
-              )}
-            </div>
-          ))}
-        </Group>
-      </>
+        {!d.pauses.length && !d.attempts.some((x) => x.status === 'running') && (
+          <p>{t('No active requests or holds.', 'Sem pedidos ativos ou esperas.')}</p>
+        )}
+      </Group>
     )
-  if (tab === 'Accounts')
+  if (tab === 'history')
     return (
-      <>
-        <Group
-          title={t('Connect account', 'Ligar conta')}
-          description={t(
-            'Connected accounts may receive private guide images, source excerpts and handoff context. Keys cannot be retrieved.',
-            'As contas ligadas podem receber imagens privadas dos guias, excertos e contexto de transição. Não podes consultar as chaves guardadas.',
-          )}
-        >
-          <form
-            className="rs-stack"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const f = new FormData(e.currentTarget)
-              void send('connect', { endpoint, label: f.get('label'), secret: f.get('secret') || undefined })
-            }}
-          >
-            <Choice
-              label={t('Provider', 'Fornecedor')}
-              values={d.targets.map((x) => x.id)}
-              value={endpoint}
-              onChange={target}
-              name={(v) => v + ' · ' + name(d.targets.find((x) => x.id === v)!.kind)}
-            />
-            <label>
-              {t('Account name', 'Nome da conta')}
-              <Input name="label" required maxLength={70} />
-            </label>
-            {d.targets.find((x) => x.id === endpoint)?.kind !== 'subscription' && (
-              <label>
-                {t('API key', 'Chave de API')}
-                <Input
-                  key={endpoint}
-                  name="secret"
-                  type="password"
-                  autoComplete="new-password"
-                  required={d.targets.find((x) => x.id === endpoint)?.kind === 'api'}
-                />
-              </label>
+      <Group>
+        {d.history.map((r) => (
+          <div className="rs-bar" key={r.id}>
+            <span>
+              #{r.id} · {date(r.at)} · {name(r.action)} · {r.actor}
+            </span>
+            {r.id !== d.rev && (
+              <Button
+                onClick={() => {
+                  if (confirm(t('Restore revision ', 'Repor a revisão ') + r.id + '?'))
+                    void send('rollback', { to: r.id })
+                }}
+              >
+                {t('Restore', 'Repor')}
+              </Button>
             )}
-            <Button type="submit">{t('Connect', 'Ligar')}</Button>
-          </form>
-        </Group>
-        {accounts.map((a, i) => (
-          <AccountSettings key={a.id} rev={d.rev} {...{ a, i, t, send, count: accounts.length, dollars }} />
+          </div>
         ))}
-      </>
+      </Group>
     )
-  if (tab === 'Models')
+  if (tab === 'add' && !endpoint)
+    return <p>{t('No providers available.', 'Sem fornecedores disponíveis.')}</p>
+  if (tab === 'add')
+    return (
+      <Group
+        title={t('Provider Details', 'Dados do fornecedor')}
+        description={t(
+          'Connected accounts may receive private guide images, source excerpts and handoff context. Keys cannot be retrieved.',
+          'As contas ligadas podem receber imagens privadas dos guias, excertos e contexto de transição. Não podes consultar as chaves guardadas.',
+        )}
+      >
+        <form
+          className="rs-stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const f = new FormData(e.currentTarget)
+            void send('connect', {
+              endpoint,
+              label: f.get('label'),
+              secret: f.get('secret') || undefined,
+            })
+          }}
+        >
+          <Choice
+            label={t('Provider', 'Fornecedor')}
+            values={d.targets.map((x) => x.id)}
+            value={endpoint}
+            onChange={target}
+            name={(v) => {
+              const target = d.targets.find((x) => x.id === v)!
+              return (
+                providerName(target.provider || v) +
+                ' · ' +
+                (target.kind === 'api'
+                  ? 'API'
+                  : target.kind === 'subscription'
+                    ? t('Subscription', 'Subscrição')
+                    : t('Local', 'Local')) +
+                (v === target.provider || v === target.provider + '-login' ? '' : ' · ' + v)
+              )
+            }}
+          />
+          <label>
+            {t('Account name', 'Nome da conta')}
+            <Input name="label" required maxLength={70} />
+          </label>
+          {d.targets.find((x) => x.id === endpoint)?.kind !== 'subscription' && (
+            <label>
+              {t('API key', 'Chave de API')}
+              <Input
+                key={endpoint}
+                name="secret"
+                type="password"
+                autoComplete="new-password"
+                required={d.targets.find((x) => x.id === endpoint)?.kind === 'api'}
+              />
+            </label>
+          )}
+          <Button variant="primary" type="submit">
+            {t('Add', 'Adicionar')}
+          </Button>
+        </form>
+      </Group>
+    )
+  if (tab === 'account' || tab === 'models') {
+    if (!account) return <p role="alert">{t('Account unavailable.', 'Conta indisponível.')}</p>
+    if (tab === 'models') return <Models key={account.id} {...{ t, send, account, name }} />
+    return (
+      <AccountSettings
+        a={account}
+        i={accounts.indexOf(account)}
+        count={accounts.length}
+        rev={d.rev}
+        saved={d.savedLogins?.includes(account.id)}
+        onModels={() => go('models', account.id)}
+        {...{ t, send, dollars }}
+      />
+    )
+  }
+  if (tab === 'rules')
     return (
       <>
-        {accountPicker}
-        <Models key={id} {...{ t, send, account, name }} />
-      </>
-    )
-  if (tab === 'Routing')
-    return (
-      <>
-        {taskPicker}
+        <Group>{taskPicker}</Group>
         <Group
           title={name(task)}
           description={t(
@@ -580,7 +789,7 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
               onChange={(limit) => setPolicy({ ...policy, limit })}
             />
           </div>
-          <div className="rock-actions">
+          <div className="rs-choices">
             {accounts.map((a) => (
               <label key={a.id}>
                 <input
@@ -599,8 +808,13 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
               </label>
             ))}
           </div>
-          <Button onClick={() => send('policy', { task, policy })}>
-            {t('Save policy', 'Guardar política')}
+          <Button
+            variant="primary"
+            disabled={!changedPolicy}
+            data-unsaved={changedPolicy}
+            onClick={() => send('policy', { task, policy })}
+          >
+            {t('Apply', 'Aplicar')}
           </Button>
         </Group>
         <Group
@@ -644,10 +858,10 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
         </Group>
       </>
     )
-  if (tab === 'Benchmarks')
+  if (tab === 'benchmarks')
     return (
       <>
-        {taskPicker}
+        <Group>{taskPicker}</Group>
         {search}
         <Group
           title={t('Qualification', 'Qualificação')}
@@ -699,6 +913,7 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
     <>
       {search}
       <Group title={t('This month in UTC', 'Este mês em UTC')}>
+        {!d.usage.length && <p>{t('No routed usage this month.', 'Sem consumo encaminhado este mês.')}</p>}
         {d.usage
           .filter((r) => contains(label(r.account) + name(r.task)))
           .map((r, i) => (
@@ -714,6 +929,7 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
           ))}
       </Group>
       <Group title={t('Recent calls', 'Pedidos recentes')}>
+        {!d.attempts.length && <p>{t('No recent calls.', 'Sem pedidos recentes.')}</p>}
         {d.attempts
           .filter((r) => contains(label(r.account) + name(r.task) + r.model))
           .map((r) => (
@@ -733,94 +949,172 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
     </>
   )
 }
+function providerName(id: string) {
+  const names: Record<string, string> = {
+    openai: 'OpenAI',
+    anthropic: 'Anthropic',
+    openrouter: 'OpenRouter',
+    google: 'Google',
+    xai: 'xAI',
+  }
+  return names[id] ?? id.charAt(0).toUpperCase() + id.slice(1)
+}
 function AccountSettings({
-  rev,
   a,
   i,
-  t,
-  send,
   count,
+  t,
+  rev,
+  saved,
+  send,
+  onModels,
   dollars,
 }: {
-  rev: number
   a: Account
   i: number
   count: number
   t: Context['t']
+  rev: number
+  saved?: boolean
   send: Send
+  onModels: () => void
   dollars: string
 }) {
   const [limit, cap] = useState(a.limit),
     [slots, size] = useState(a.slots)
-  const save = (order = i, enabled = a.enabled) =>
-    send('account', { account: a.id, enabled, slots, limit, order })
+  const save = (changes: Partial<Pick<Account, 'enabled' | 'limit' | 'slots'>> & { order?: number }) =>
+    send('account', {
+      account: a.id,
+      enabled: a.enabled,
+      slots: a.slots,
+      limit: a.limit,
+      order: i,
+      ...changes,
+    })
+  const native = a.endpoint === 'native'
+  const subscription = a.kind === 'subscription' && !native
+  const dirty = a.limit !== limit || slots !== a.slots
   return (
-    <Group title={a.label} description={a.provider + ' · ' + a.endpoint}>
-      <div className="rs-bar">
-        <strong>
-          #{i + 1} {a.enabled ? t('Enabled', 'Ativa') : t('Disabled', 'Inativa')}
-        </strong>
-        <div className="rock-actions">
-          <Button
-            disabled={i === 0}
-            aria-label={t('Move up', 'Subir')}
-            icon={<ArrowUp />}
-            onClick={() => save(i - 1)}
+    <>
+      <Group
+        title={a.label}
+        description={
+          providerName(a.provider) +
+          ' · ' +
+          (native
+            ? t('Managed on host', 'Gerida no servidor')
+            : subscription
+              ? t('Subscription', 'Subscrição')
+              : a.endpoint)
+        }
+      >
+        {subscription && (
+          <SignIn
+            key={a.id}
+            account={a.id}
+            rev={rev}
+            saved={saved}
+            t={t}
+            onConnected={() => void send('state')}
           />
-          <Button
-            disabled={i === count - 1}
-            aria-label={t('Move down', 'Descer')}
-            icon={<ArrowDown />}
-            onClick={() => save(i + 1)}
-          />
-          <Button onClick={() => save(i, !a.enabled)}>
-            {a.enabled ? t('Disable', 'Desativar') : t('Enable', 'Ativar')}
-          </Button>
-        </div>
-      </div>
-      {a.kind === 'api' && (
-        <form
-          className="rock-actions"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const key = new FormData(e.currentTarget).get('key')
-            e.currentTarget.reset()
-            if (
-              confirm(
-                t('Replace the key and requalify models?', 'Substituir a chave e reavaliar os modelos?'),
-              )
-            )
-              void send('rotate', { account: a.id, secret: key })
-          }}
-        >
-          <Input
-            type="password"
-            autoComplete="new-password"
-            name="key"
-            aria-label={t('New key', 'Nova chave')}
-            required
-          />
-          <Button type="submit">{t('Replace key', 'Substituir chave')}</Button>
-        </form>
-      )}
-      <div className="rs-grid">
-        {a.kind === 'api' && <Amount label={dollars} scale={1e6} value={limit} onChange={cap} />}
-        {(a.kind !== 'subscription' || a.endpoint === 'native') && (
-          <Amount label={t('Concurrent requests', 'Pedidos simultâneos')} value={slots} onChange={size} />
         )}
-      </div>
-      <div className="rock-actions">
-        <Button onClick={() => save()}>{t('Save limits', 'Guardar limites')}</Button>
-      </div>
-      {a.kind === 'subscription' && a.endpoint !== 'native' && <SignIn account={a.id} rev={rev} t={t} />}
-    </Group>
+        {a.kind === 'api' && (
+          <form
+            className="rs-controls"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const key = new FormData(e.currentTarget).get('key')
+              e.currentTarget.reset()
+              if (
+                confirm(
+                  t('Replace the key and requalify models?', 'Substituir a chave e reavaliar os modelos?'),
+                )
+              )
+                void send('rotate', { account: a.id, secret: key })
+            }}
+          >
+            <Input
+              type="password"
+              autoComplete="new-password"
+              name="key"
+              placeholder={t('New API key', 'Nova chave de API')}
+              aria-label={t('New API key', 'Nova chave de API')}
+              required
+            />
+            <Button type="submit">{t('Replace Key', 'Substituir chave')}</Button>
+          </form>
+        )}
+        <Row
+          title={t('Models', 'Modelos')}
+          value={native ? a.models[0]?.model : String(a.models.length)}
+          open={onModels}
+        />
+      </Group>
+      <Group title={t('Routing', 'Encaminhamento')}>
+        <label className="rs-row">
+          <span className="rs-copy">
+            {t('Use Account', 'Usar conta')}
+            <small>
+              {t('Allow qualified models to handle requests.', 'Permitir pedidos aos modelos qualificados.')}
+            </small>
+          </span>
+          <Switch
+            aria-label={t('Use Account', 'Usar conta')}
+            checked={a.enabled}
+            disabled={dirty}
+            onChange={(enabled) => void save({ enabled })}
+          />
+        </label>
+        {count > 1 && (
+          <Choice
+            disabled={dirty}
+            label={t('Priority', 'Prioridade')}
+            value={String(i + 1)}
+            values={Array.from({ length: count }, (_, index) => String(index + 1))}
+            name={(v) => v}
+            onChange={(v) => void save({ order: Number(v) - 1 })}
+          />
+        )}
+      </Group>
+      {!subscription && (
+        <>
+          <Group title={t('Limits', 'Limites')}>
+            {a.kind === 'api' && <Amount label={dollars} scale={1e6} value={limit} onChange={cap} />}
+            <Amount label={t('Concurrent Requests', 'Pedidos simultâneos')} value={slots} onChange={size} />
+          </Group>
+          {dirty && (
+            <Button
+              variant="primary"
+              data-unsaved
+              className="rs-apply"
+              onClick={() => void save({ slots, limit })}
+            >
+              {t('Apply', 'Aplicar')}
+            </Button>
+          )}
+        </>
+      )}
+    </>
   )
 }
 
 // Keep status checks local to this account. A background refresh must not
 // disable the rest of the form or interrupt a code being typed.
-function SignIn({ account, rev, t }: { account: string; rev: number; t: Context['t'] }) {
-  const [login, show] = useState<Login>()
+function SignIn({
+  account,
+  rev,
+  saved,
+  onConnected,
+  t,
+}: {
+  account: string
+  rev: number
+  saved?: boolean
+  onConnected: () => void
+  t: Context['t']
+}) {
+  const [login, show] = useState<Login | undefined>(saved ? { state: 'connected' } : undefined)
+  const [copied, markCopied] = useState(false)
   const [sending, setSending] = useState(false)
   const current = useRef<AbortController | null>(null)
   useEffect(() => () => current.current?.abort(), [])
@@ -833,7 +1127,10 @@ function SignIn({ account, rev, t }: { account: string; rev: number; t: Context[
     let timer: number
     signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true })
     setSending(true)
-    if (action === 'login') show({ state: 'pending' })
+    if (action === 'login') {
+      markCopied(false)
+      show({ state: 'pending' })
+    }
     const check = async (op: typeof action, value?: string) => {
       try {
         const result = await request<Login>({ action: op, rev, account, code: value }, signal)
@@ -842,6 +1139,7 @@ function SignIn({ account, rev, t }: { account: string; rev: number; t: Context[
           if (Date.now() >= expires) return show({ state: 'expired' })
           timer = window.setTimeout(() => void check('status'), result.url ? 3000 : 1000)
         }
+        if (result.state === 'connected' && !saved) onConnected()
         show(result)
       } catch (error) {
         if (!signal.aborted)
@@ -888,35 +1186,65 @@ function SignIn({ account, rev, t }: { account: string; rev: number; t: Context[
         )
     }
   }
+  const connected = login?.state === 'connected'
+  const checkTitle = t('Check Sign-In', 'Verificar sessão')
   return (
     <>
-      <div className="rock-actions">
-        <Button disabled={sending || pending} onClick={() => sign('login')}>
-          {pending ? t('Signing in…', 'A iniciar sessão…') : t('Sign in', 'Iniciar sessão')}
-        </Button>
-        <Button disabled={sending} onClick={() => sign('status')}>
-          {t('Check sign-in', 'Verificar sessão')}
-        </Button>
-      </div>
-      {login && (
-        <div className="rs-block">
-          <div role="status">{message()}</div>
-          {link && (
-            <p>
-              <a href={link} rel="noreferrer noopener" target="_blank">
-                {t('Open provider', 'Abrir fornecedor')}
-              </a>
-              {login.code && (
-                <>
-                  {' '}
-                  · {t('Device code', 'Código do dispositivo')} <strong>{login.code}</strong>
-                </>
-              )}
-            </p>
+      <div className="rs-row">
+        <span className="rs-copy">
+          {t('Sign-In', 'Sessão')}
+          <small role="status">
+            {login ? message() : t('Sign in to set up models.', 'Inicia sessão para configurar modelos.')}
+          </small>
+        </span>
+        <span className="rs-sign-actions">
+          {!pending && (
+            <Button disabled={sending} onClick={() => sign('login')}>
+              {connected ? t('Sign In Again', 'Voltar a iniciar sessão') : t('Sign In', 'Iniciar sessão')}
+            </Button>
           )}
-          {pending && login.needsCode && (
+          <Button
+            variant="text"
+            disabled={sending}
+            aria-label={checkTitle}
+            title={checkTitle}
+            icon={<RefreshCw size={16} />}
+            onClick={() => sign('status')}
+          />
+        </span>
+      </div>
+      {pending && link && (
+        <>
+          {login.code && (
+            <div className="rs-row">
+              <span className="rs-copy">{t('Device Code', 'Código do dispositivo')}</span>
+              <strong className="rs-code">{login.code}</strong>
+              {navigator.clipboard && (
+                <Button
+                  variant="text"
+                  aria-label={
+                    copied ? t('Copied', 'Copiado') : t('Copy Device Code', 'Copiar código do dispositivo')
+                  }
+                  title={t('Copy Device Code', 'Copiar código do dispositivo')}
+                  icon={copied ? <Check size={16} /> : <Copy size={16} />}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(login.code!)
+                      markCopied(true)
+                    } catch {
+                      markCopied(false)
+                    }
+                  }}
+                />
+              )}
+            </div>
+          )}
+          <a className="rs-row rs-add" href={link} rel="noreferrer noopener" target="_blank">
+            {t('Open Provider', 'Abrir fornecedor')}
+          </a>
+          {login.needsCode && (
             <form
-              className="rock-actions"
+              className="rs-controls"
               onSubmit={(e) => {
                 e.preventDefault()
                 void sign('code', String(new FormData(e.currentTarget).get('code')).trim())
@@ -924,18 +1252,19 @@ function SignIn({ account, rev, t }: { account: string; rev: number; t: Context[
               }}
             >
               <Input
-                aria-label={t('Sign-in code', 'Código de acesso')}
                 type="password"
                 autoComplete="off"
+                placeholder={t('Sign-in code', 'Código de acesso')}
+                aria-label={t('Sign-in code', 'Código de acesso')}
                 name="code"
                 required
               />
-              <Button disabled={sending} type="submit">
-                {t('Submit code', 'Enviar código')}
+              <Button type="submit" disabled={sending}>
+                {t('Submit Code', 'Enviar código')}
               </Button>
             </form>
           )}
-        </div>
+        </>
       )}
     </>
   )
@@ -983,6 +1312,7 @@ function Models({
         </Button>
         <Input
           type="search"
+          placeholder={t('Search models', 'Pesquisar modelos')}
           aria-label={t('Search models', 'Pesquisar modelos')}
           value={query}
           onChange={(e) => filter(e.target.value)}
@@ -1117,7 +1447,11 @@ function Models({
             </div>
           </div>
         ))}
-        <Button onClick={() => send('models', { account: a.id, models })}>
+        <Button
+          disabled={models === a.models}
+          data-unsaved={models !== a.models}
+          onClick={() => send('models', { account: a.id, models })}
+        >
           {t('Save models', 'Guardar modelos')}
         </Button>
       </Group>

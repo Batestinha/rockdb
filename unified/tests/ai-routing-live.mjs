@@ -46,7 +46,7 @@ async function journey(browser, role) {
     let errors = 0
     page.on('pageerror', () => errors++)
     stage = role + ' routing permissions'
-    await page.goto(target, { waitUntil: 'domcontentloaded' })
+    await page.goto(role === 'viewer' ? target : ORIGIN + '/?page=review', { waitUntil: 'domcontentloaded' })
     const result = await state(page)
     const panel = page.locator('.rs-ai')
     if (role === 'viewer') {
@@ -58,10 +58,20 @@ async function journey(browser, role) {
     }
     assert.equal(result.status, 200)
     assert.equal(result.mode, 'shadow')
-    await panel.getByRole('button', { name: /^(Accounts|Contas)$/ }).click()
+    await page.getByRole('button', { name: /^(AI Routing|Encaminhamento de IA)$/ }).click()
+    await page.waitForURL((u) => u.searchParams.get('page') === 'ai-routing')
+    await panel.getByRole('heading', { name: /^(Accounts|Contas)$/ }).waitFor()
     pass()
     stage = 'CSRF required'
     assert.deepEqual(await state(page, false), { status: 403, error: 'csrf_validation_failed' })
+    pass()
+    stage = 'settings navigation without changes'
+    const back = page.locator('[data-keyboard-back]:visible').first()
+    await panel.getByRole('button', { name: /^(Mode and Limits|Modo e limites)$/ }).click()
+    assert.equal(await panel.getByRole('radio', { checked: true }).count(), 1)
+    assert.equal(await panel.getByRole('spinbutton').count(), 3)
+    await back.click()
+    await panel.getByRole('heading', { name: /^(Accounts|Contas)$/ }).waitFor()
     pass()
     const records = []
     page.on('response', (resp) => {
@@ -72,14 +82,17 @@ async function journey(browser, role) {
       const device = provider === 'openai'
       if (!device) await page.setViewportSize({ width: 390, height: 844 })
       stage = provider + ' disconnected account'
+      const account = panel.locator('button[data-endpoint="' + provider + '-login"]')
+      await account.click()
       const card = panel
-        .locator('section')
-        .filter({ has: page.locator('p').filter({ hasText: provider + ' · ' + provider + '-login' }) })
-      await card.waitFor()
-      const manual = card.getByRole('button', { name: /^(Check sign-in|Verificar sessão)$/ })
+      const manual = card.getByRole('button', { name: /^(Check Sign-In|Verificar sessão)$/ })
+      const response = page.waitForResponse(
+        (r) => r.url() === ORIGIN + endpoint && r.request().postDataJSON().action === 'status',
+      )
       await manual.click()
+      assert.equal((await response).status(), 200)
       const status = card.getByRole('status')
-      await status.waitFor()
+      await status.filter({ hasNotText: /Sign in to set up|Inicia sessão para configurar/ }).waitFor()
       // Leave an existing login and any provider credentials alone.
       if (
         !/^(Disconnected|Desligada|Sign-in failed|O início de sessão falhou)/.test(await status.innerText())
@@ -88,8 +101,8 @@ async function journey(browser, role) {
       pass()
       records.length = 0
       stage = provider + ' sign-in button and automatic refresh'
-      await card.getByRole('button', { name: /^(Sign in|Iniciar sessão)$/ }).click()
-      const link = card.getByRole('link', { name: /^(Open provider|Abrir fornecedor)$/ })
+      await card.getByRole('button', { name: /^(Sign In|Iniciar sessão)$/ }).click()
+      const link = card.getByRole('link', { name: /^(Open Provider|Abrir fornecedor)$/ })
       await link.waitFor()
       assert.equal(records.filter(([action, code]) => action === 'login' && code === 200).length, 1)
       assert.ok(records.some(([action, code]) => action === 'status' && code === 200))
@@ -103,7 +116,7 @@ async function journey(browser, role) {
       if (device) {
         assert.equal(url.hostname, 'auth.openai.com')
         assert.equal(url.pathname, '/codex/device')
-        assert.match(await card.locator('.rs-block strong').innerText(), /^[A-Z0-9]{4}-[A-Z0-9]{4,6}$/)
+        assert.match(await card.locator('.rs-code').innerText(), /^[A-Z0-9]{4}-[A-Z0-9]{4,6}$/)
       } else {
         assert.ok(
           ['claude.com', 'claude.ai', 'console.anthropic.com', 'platform.claude.com'].includes(url.hostname),
@@ -137,6 +150,8 @@ async function journey(browser, role) {
       } finally {
         await external.close()
       }
+      await back.click()
+      await account.waitFor()
     }
     stage = 'unchanged routing settings and clean browser'
     assert.deepEqual(await state(page), result)
