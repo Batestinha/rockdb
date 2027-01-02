@@ -7,7 +7,8 @@ import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administ
 import {getPreferences} from './workspace-preferences.js';
 import {explorerSourceAssessments,explorerItemVerification,filterMapItems,geographicSelectionGeometry,hierarchyPlaces,borderMembers} from './explorer-hierarchy.js';
 import {hierarchyContext,containerFootprintStyle} from '@topomare/rockexplorer/map/container-footprints';
-import {groupBorderIndex,withGroupExtents,shownGroupBorders,type GroupBorderIndex} from '@topomare/rockexplorer/map/group-borders';
+import {groupBorderIndex,withGroupExtents,type GroupBorderIndex} from '@topomare/rockexplorer/map/group-borders';
+import {useShownGroupBorders} from '@topomare/rockexplorer/map/use-group-borders';
 import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useContainerColors} from './use-container-colors.js';
 import type {ExplorerAccess} from '@topomare/rockexplorer/map/access-presentation';
@@ -70,13 +71,29 @@ export function selectedMapSources(manifest:MapManifest,a:MapAppearance){return 
   s.role==='LIDAR_DEM'&&a.basemap==='TOPOGRAPHIC'&&s.terrainPurpose!=='ANALYSIS'&&s.resolutionClass!=='DETAIL'||s.role==='LIDAR_CONTOURS'&&a.basemap==='TOPOGRAPHIC'||
   s.role==='IMAGERY_BASEMAP'&&a.imagery||s.role==='GEOLOGY_OVERLAY'&&a.geology||s.role==='THEMATIC_OVERLAY'&&a.overlays?.[s.id]?.visible); }
 const EMPTY_KINDS:readonly string[]=[];
+/** The places the markers are made from. The map asks for its markers again on every move and every selection, with
+ * the same records: reading each record's details anew took tens of milliseconds a time on a desktop, and several
+ * times that on a phone, before anything could be drawn. */
+let lastFeaturePlaces:{items:readonly ExplorerItemV1[];administrative:ReadonlyMap<string,AdministrativeAssignment>|undefined;borders:GroupBorderIndex|undefined;
+  places:ReturnType<typeof administered>}|undefined;
+function administered(items:readonly ExplorerItemV1[],administrative:ReadonlyMap<string,AdministrativeAssignment>|undefined,borders:GroupBorderIndex|undefined){
+  const drawn=hierarchyPlaces(items);
+  return (borders?withGroupExtents(drawn,borders):drawn).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;});
+}
+function featurePlaces(items:readonly ExplorerItemV1[],administrative:ReadonlyMap<string,AdministrativeAssignment>|undefined,borders:GroupBorderIndex|undefined){
+  const last=lastFeaturePlaces;
+  if(last&&last.items===items&&last.administrative===administrative&&last.borders===borders)return last.places;
+  const places=administered(items,administrative,borders);
+  lastFeaturePlaces={items,administrative,borders,places};
+  return places;
+}
 export function explorerFeatures(items:ExplorerItemV1[],access:boolean,zoom=6,selectedId?:string,viewport?:{west:number;south:number;east:number;north:number},parking=true,
   administrative?:ReadonlyMap<string,AdministrativeAssignment>,
   /** The borders of the groups (groupBorderIndex): a group opens, frames and is tinted by what it holds. The markers
    * must measure a group by the same box as the selection camera, which stops exactly where the group opens. */
   borders?:GroupBorderIndex):GeoJSON.FeatureCollection{
   // Far zooms collapse into regions, then countries (Rockexplorer marker-collapse step 5).
-  const drawn=hierarchyPlaces(items),places=(borders?withGroupExtents(drawn,borders):drawn).map(place=>{const area=administrative?.get(place.placeId);return area?{...place,administrative:area}:place;}),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
+  const places=featurePlaces(items,administrative,borders),data=hierarchyFeatures(places,selectedId,zoom,(place,selected)=>({priority:300+(selected?20:0),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),undefined,viewport,[],mapHierarchyExpansion(places,selectedId));
   return data;
 }
 export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,pointConsumer,contextActions,toolbarExtension,layerExtension,discoveryLegend,augmentStyle,relief,onReady,accessActive=false,accessCameraRequest,routeRequest,onNavigating,highlightedPlaceGeometry,highlightedPlaceKind,items,groupMembers,accessItems=items,manifest,selected,selectionRock,selectionId=selected?.id,selectionRevision,onSelect,onBounds,appearance,onAppearance,initialCamera,onCamera,offline=false,active=true,onInspectOpen,geographicSelection,navigationDatasets,savedTrails,savedParkings,closeInspectionRevision=0}: {
@@ -150,7 +167,8 @@ export function ExplorerMap({unifiedGeography=false,trackedLocation,previewId,po
   const footprints=useMemo(()=>accessPlace&&!containerContext.footprints.some(entry=>entry.place.placeId===accessPlace.placeId)
     ?[...containerContext.footprints,{place:accessPlace,active:true,interactive:false}]:containerContext.footprints,[containerContext,accessPlaceId]);
   // Only a group somebody chose is tinted a little stronger; browsing by zoom leaves every open group equal.
-  const borders=useMemo(()=>borderIndex?shownGroupBorders(footprints,borderIndex,Boolean(containerContext.expansion)||Boolean(accessPlaceId)):[],[footprints,borderIndex,containerContext,accessPlaceId]);
+  // A tint never holds the markers up: what is worked out is drawn, the rest follows (Rockexplorer prepareGroupBorders).
+  const borders=useShownGroupBorders(footprints,borderIndex,Boolean(containerContext.expansion)||Boolean(accessPlaceId));
   useEffect(()=>{if(routeRequest)route.routeTo(routeRequest.coordinate);},[routeRequest?.id]);
   const accessRecords=useMemo(()=>[...new Map([...items,...accessItems].map(item=>[item.id,item])).values()],[items,accessItems]);
   const selectionNode=useMemo(()=>{
