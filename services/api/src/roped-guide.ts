@@ -9,16 +9,24 @@ export function ropedGuide(item:ExplorerItemV1,items:readonly ExplorerItemV1[],l
  const t=(en:string,pt:string)=>language==='pt'?pt:en;
  const block=(label:string,value:unknown,mark='')=>value===null||value===undefined||value===''?'':`<p class="block indent"><b>${escape(label)}:</b> ${escape(value)}${mark}</p>`;
  const roped=RopedClimbSchema.safeParse(item.details.roped),structure=RouteStructureSchema.safeParse(item.details.route);
+ const context=item.details.routeContext as {discipline?:string;classifications:string[];noUnconditionalGrade:boolean;
+  options:{condition:string;system:string;value:string}[]}|undefined;
  let html='';
+ if(context){
+  if(context.discipline)html+=block(t('Discipline','Modalidade'),context.discipline==='DWS'?t('Deep-water solo','Psicobloc'):t('Roped','Com corda'),guideMark(item,'information',language,'disciplines'));
+  for(const text of context.classifications)html+=block(t('Style','Estilo'),text,guideMark(item,'information',language,'classifications'));
+  if(context.noUnconditionalGrade)html+=block(t('Grade','Grau'),t('No unconditional grade','Sem grau incondicional'));
+  for(const o of context.options)html+=block(o.condition,o.system+' '+o.value,guideMark(item,'information',language,'gradeApplications'));
+ }
  if(roped.success){const r=roped.data;
   const mark=(key:string)=>guideMark(item,'roped',language,key);
-  html+=block(t('Protection','Proteção'),{SPORT:t('Sport','Desportiva'),TRAD:t('Traditional','Clássica'),MIXED:t('Mixed','Mista'),UNKNOWN:t('Not recorded','Não registada')}[r.protectionStyle],mark('protectionStyle'));
+  if(context?.discipline!=='DWS')html+=block(t('Protection','Proteção'),{SPORT:t('Sport','Desportiva'),TRAD:t('Traditional','Clássica'),MIXED:t('Mixed','Mista'),UNKNOWN:t('Not recorded','Não registada')}[r.protectionStyle],mark('protectionStyle'));
   html+=block(t('Length','Comprimento'),r.lengthMetres===null?null:r.lengthMetres+' m',mark('lengthMetres'))+block(t('Bolts','Plaquetes'),r.boltCount,mark('boltCount'))+block(t('Gear','Material'),r.gearNotes,mark('gearNotes'))+block(t('First ascent','Primeira ascensão'),r.firstAscent,mark('firstAscent'));
   html+=block(t('Obligatory grade','Grau obrigatório'),r.obligatoryGrade?`${r.obligatoryGrade.value} (${r.obligatoryGrade.system})`:null,mark('obligatoryGrade'))+block(t('Aid','Artificial'),r.aidGrade,mark('aidGrade'))+block(t('Seriousness','Compromisso'),r.seriousness,mark('seriousness'));
   for(const observation of r.equipmentObservations)html+=block(t('Equipment observation','Observação do equipamento'),observation.observedAt+' · '+observation.note,mark('equipmentObservations'));
  }
  const conversion=item.details.gradeConversion as {source?:{system:string;value:string};status?:string}|undefined;
- if(conversion?.source)html+=block(t('Source grade','Grau da fonte'),`${conversion.source.value} (${conversion.source.system})${conversion.status==='UNRESOLVED'?' · '+t('conversion unavailable','conversão indisponível'):''}`,guideMark(item,'grade',language));
+ if(conversion?.source)html+=block(context?.noUnconditionalGrade?t('Original grade · conditions apply','Grau original · sujeito a condições'):t('Source grade','Grau da fonte'),`${conversion.source.value} (${conversion.source.system})${conversion.status==='UNRESOLVED'?' · '+t('conversion unavailable','conversão indisponível'):''}`,guideMark(item,'grade',language));
  if(!structure.success)return html;
  const r=structure.data,byId=new Map(items.map(i=>[i.id,i]));
  if(!r.pitchSequenceComplete)html+=block(t('Pitch sequence','Sequência de largos'),t('Incomplete record','Registo incompleto'));

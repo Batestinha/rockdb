@@ -7,6 +7,17 @@ const region=node('region','REGION',null),sector=node('sector','SECTOR','region'
 const problem=node('problem','PROBLEM','boulder',{gradeValue:'7A',characteristics:[tag('LANDING',3)]});
 const definition=(filter:CollectionFilter)=>CollectionDefinitionSchema.parse({schemaVersion:1,contract:'rockdb.collection.v1',name:'Field collection',places:[region.id,sector.id,boulder.id],filter});
 describe('one collection filter for online, offline and guidebook editions',()=>{
+ it('checks both French bounds on the same option and never restores a withheld grade',()=>{
+   const route=node('route','ROUTE','sector',{gradeSystem:'French',gradeValue:'6c',
+     routeContext:{noUnconditionalGrade:true,options:[{system:'French',value:'6a'},{system:'French',value:'7a'}]}});
+   const index=new CollectionIndex([region,sector,route]);
+   const range=(low:string,high:string,inclusive=true)=>index.match(route,{type:'GRADE',scale:'FRENCH',
+     minimum:{value:low,inclusive},maximum:{value:high,inclusive}}).matches;
+   expect(range('6a','6a')).toBe(true);
+   expect(range('7a','7b')).toBe(true);
+   expect(range('6a','7a',false)).toBe(false);
+   expect(range('6b','6c')).toBe(false);
+ });
  it('orders Font plus grades and respects exclusive lower and inclusive upper bounds',()=>{
    expect(fontGradeRank('6A+')).toBeGreaterThan(fontGradeRank('6A')!);expect(fontGradeRank('7A')).toBeGreaterThan(fontGradeRank('6C+')!);
    const records=['6A','6A+','6B','7A','8C','8C+'].map((grade,i)=>node('p'+i,'PROBLEM','boulder',{gradeValue:grade}));

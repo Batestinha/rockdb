@@ -1,7 +1,7 @@
 import {reviewedDistrict} from '@topomare/rockexplorer/climbing/explorer-administration'
 import {facetMatcher,facets,qualityOrder} from '@topomare/rockexplorer/climbing/explorer-filters'
 import {includePath,treeLevel} from '@topomare/rockexplorer/climbing/explorer-tree'
-import {byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,placeNotKnown} from '@topomare/rockexplorer/climbing/explorer-browse'
+import {matchesDifficulty,routeSearchText,type RouteContext,byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,placeNotKnown} from '@topomare/rockexplorer/climbing/explorer-browse'
 import {gradeRank} from '@topomare/rockexplorer/climbing/grade-normalize'
 import {frenchRouteRank} from '@topomare/rockexplorer/climbing/route-grades'
 
@@ -23,16 +23,12 @@ export function withinSaved(rows:SavedRow[],within:string|null){
 }
 const roped=(kind:string)=>['ROUTE','PITCH'].includes(kind)
 function rank(row:SavedRow){
+  if((row.details?.routeContext as RouteContext|undefined)?.noUnconditionalGrade)return undefined
   const value=row.details?.gradeValue
   return typeof value==='string'?(roped(row.kind)?frenchRouteRank(value):gradeRank(value)):undefined
 }
 function filtered(row:SavedRow,p:URLSearchParams){
-  const discipline=p.get('discipline'),style=p.get('protectionStyle')
-  if(discipline==='BOULDERING'&&row.kind!=='PROBLEM'||discipline==='ROPED'&&!roped(row.kind))return false
-  if(style&&(row.details?.protectionStyle??(roped(row.kind)?'UNKNOWN':undefined))!==style)return false
-  const scale=discipline==='ROPED'?frenchRouteRank:gradeRank,own=rank(row)
-  const low=p.get('minimumGrade'),high=p.get('maximumGrade')
-  if((low||high)&&(own===undefined||low&&own<(scale(low)??0)||high&&own>(scale(high)??Infinity)))return false
+  if(!matchesDifficulty(row.kind,row.details??{},Object.fromEntries(p),frenchRouteRank,gradeRank))return false
   const few=p.get('minimumPitches'),many=p.get('maximumPitches'),pitches=row.details?.pitchCount
   return !(few||many)||typeof pitches==='number'&&(!few||pitches>=Number(few))&&(!many||pitches<=Number(many))
 }
@@ -45,7 +41,7 @@ export function browseList<T extends SavedRow>(rows:T[],all:T[],p:URLSearchParam
   const found=rows.flatMap(row=>{
     if(row.details?.routeHistory||!includePath(row,!!search,p.get('kind')??undefined))return []
     if(p.get('browse')==='true'&&isMachinePlace(row)||p.get('placeUnknown')==='true'&&!placeNotKnown(row)||!filtered(row,p)||!accepts(row)||p.has('source')&&row.source!==p.get('source'))return []
-    const place=search?search(row,row.description??''):0
+    const place=search?search(row,routeSearchText(row.details?.routeContext as RouteContext|undefined)+' '+(row.description??'')):0
     return place===null?[]:[{row,rank:place}]
   })
   if(p.get('outline')==='true'){

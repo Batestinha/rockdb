@@ -100,3 +100,16 @@ test('saved district reads keep mixed coverage, unknown exceptions and canonical
   assert.equal(outline.items.length,1)
   assert.deepEqual((outline.items[0]!.details?.administrativeScopes as {recordId:string}[]).map(s=>s.recordId),['root','exception'])
 })
+
+test('saved conditional grades match only explicit options and never imply unknown protection',()=>{
+  const row:SavedRow={id:'solo',kind:'ROUTE',name:'A',details:{gradeValue:'6a',routeContext:{discipline:'DWS',classifications:['Traverse'],
+    noUnconditionalGrade:true,options:[{condition:'Start A',system:'French',value:'5c'},{condition:'Start B',system:'French',value:'6c'}]}}}
+  const count=(query:string)=>browseList([row],[row],new URLSearchParams(query)).items.length
+  assert.equal(count('discipline=DWS&minimumGrade=6c'),1)
+  assert.equal(count('discipline=DWS&minimumGrade=6a&maximumGrade=6b'),0)
+  assert.equal(count('q=traverse+5c'),1)
+  assert.equal(count('discipline=ROPED'),0)
+  assert.equal(count('protectionStyle=UNKNOWN'),0)
+  const rows=[row,{id:'graded',kind:'ROUTE',name:'B',details:{gradeValue:'6b'}}]
+  assert.deepEqual(browseList(rows,rows,new URLSearchParams('sort=GRADE')).items.map(r=>r.id),['graded','solo'])
+})

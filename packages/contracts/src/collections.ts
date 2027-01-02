@@ -166,11 +166,20 @@ export class CollectionIndex{
     if(filter.type==='PITCH_COUNT'){const n=item.details.pitchCount;return {matches:typeof n==='number'&&(filter.minimum===undefined||n>=filter.minimum)&&(filter.maximum===undefined||n<=filter.maximum)};}
     if(filter.type==='GRADE'){
       const rank=filter.scale==='FRENCH'?(value:unknown)=>typeof value==='string'?frenchRouteRank(value)??null:null:fontGradeRank;
-      const grade=rank(item.details.gradeValue??item.details.grade),lower=filter.minimum?rank(filter.minimum.value):null,upper=filter.maximum?rank(filter.maximum.value):null;
-      const system=item.details.gradeSystem;
-      return {matches:grade!==null&&(filter.scale==='FRENCH'?['ROUTE','PITCH'].includes(item.kind)&&String(system).toUpperCase()==='FRENCH':item.kind==='PROBLEM'&&(system===undefined||system===null||['FONT','FONTAINEBLEAU','FB'].includes(String(system).toUpperCase())))&&
+      const lower=filter.minimum?rank(filter.minimum.value):null,upper=filter.maximum?rank(filter.maximum.value):null;
+      const within=(grade:number|null)=>grade!==null&&
         (lower===null||(filter.minimum!.inclusive?grade>=lower:grade>lower))&&
-        (upper===null||(filter.maximum!.inclusive?grade<=upper:grade<upper))};
+        (upper===null||(filter.maximum!.inclusive?grade<=upper:grade<upper));
+      const system=item.details.gradeSystem;
+      const grade=rank(item.details.gradeValue??item.details.grade);
+      if(filter.scale==='FRENCH'){
+        if(!['ROUTE','PITCH'].includes(item.kind))return {matches:false};
+        const context=object(item.details.routeContext);
+        const general=context.noUnconditionalGrade!==true&&String(system).toUpperCase()==='FRENCH'&&within(grade);
+        return {matches:general||Array.isArray(context.options)&&context.options.some(option=>
+          object(option).system==='French'&&within(rank(object(option).value)))};
+      }
+      return {matches:item.kind==='PROBLEM'&&(system==null||['FONT','FONTAINEBLEAU','FB'].includes(String(system).toUpperCase()))&&within(grade)};
     }
     if(filter.type==='APPROACH'){const ids=this.linkedApproaches(item).filter(route=>matchesApproach(route,filter.where)).map(route=>route.id);return {matches:ids.length>0,approachIds:ids};}
     return {matches:false};
