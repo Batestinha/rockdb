@@ -57,7 +57,7 @@ try {
     label: 'Test Codex',
     provider: 'openai',
     models: [{ model: 'test-model', effort: 'high' }],
-    endpoint: 'native',
+    endpoint: 'openai-login',
     enabled: true,
     slots: 5,
   }
@@ -65,7 +65,7 @@ try {
     rev: 2,
     config: {
       accounts: [account, { ...account, label: 'Subscription', id: 'extra', endpoint: 'openai-login' }],
-      mode: 'shadow',
+      mode: 'live',
       benchLimit: 0,
       limit: 0,
       benchCalls: 0,
@@ -153,8 +153,8 @@ try {
     const fits = async () =>
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
     for (const text of pt
-      ? ['Modo e limites', 'Avaliações', 'Consumo', 'Processos', 'Histórico de configuração']
-      : ['Mode and Limits', 'Benchmarks', 'Usage', 'Workers', 'Configuration History']) {
+      ? ['Limites', 'Avaliações', 'Consumo', 'Processos', 'Histórico de configuração']
+      : ['Limits', 'Benchmarks', 'Usage', 'Workers', 'Configuration History']) {
       await button(text).click()
       await fits()
       if (
@@ -168,7 +168,7 @@ try {
         ].includes(text)
       )
         await page.locator('.rs-ai').getByText(/2026/).first().waitFor()
-      if (text === (pt ? 'Modo e limites' : 'Mode and Limits')) {
+      if (text === (pt ? 'Limites' : 'Limits')) {
         const input = page.getByRole('spinbutton').first()
         await input.waitFor()
         assert.ok(await input.evaluate((el) => el.offsetWidth < el.closest('label').offsetWidth * 0.5))

@@ -3,7 +3,7 @@ const titles = {
   home: ['AI Routing', 'Encaminhamento de IA'],
   account: ['Account', 'Conta'],
   add: ['Add Account', 'Adicionar conta'],
-  mode: ['Mode and Limits', 'Modo e limites'],
+  mode: ['Limits', 'Limites'],
   models: ['Models', 'Modelos'],
   rules: ['Task Rules', 'Regras por tarefa'],
   benchmarks: ['Benchmarks', 'Avaliações'],

@@ -57,7 +57,7 @@ async function journey(browser, role) {
       return
     }
     assert.equal(result.status, 200)
-    assert.equal(result.mode, 'shadow')
+    assert.equal(result.mode, 'live')
     await page.getByRole('button', { name: /^(AI Routing|Encaminhamento de IA)$/ }).click()
     await page.waitForURL((u) => u.searchParams.get('page') === 'ai-routing')
     await panel.getByRole('heading', { name: /^(Accounts|Contas)$/ }).waitFor()

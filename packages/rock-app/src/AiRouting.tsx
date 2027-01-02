@@ -7,7 +7,7 @@ import {
   Switch,
   AdwaitaBanner,
 } from '@topomare/ui'
-import { RefreshCw, ShieldCheck, ChevronRight, Copy, Check } from 'lucide-react'
+import { RefreshCw, ChevronRight, Copy, Check } from 'lucide-react'
 import { type AiView, aiView, aiTitle } from './ai-pages'
 import type { Context } from './contract'
 import { decode, platformRequest } from './transport'
@@ -111,11 +111,9 @@ const names: Record<string, string> = {
   balanced: 'Equilibrado',
   fast: 'Rápido',
   frontier: 'Avançado',
-  shadow: 'Simulação',
-  vision: 'Apenas visão',
-  live: 'Produção',
   resident: 'Engenheiro residente',
   consult: 'Consulta',
+  engineer: 'Engenheiros de software',
   inventory: 'Inventário',
   draw: 'Desenho',
   investigate: 'Investigação',
@@ -142,7 +140,6 @@ const names: Record<string, string> = {
   interrupted: 'Interrompido',
   pending: 'Pendente',
   failed: 'Falhou',
-  resumeNative: 'Retoma do Codex',
   connected: 'Ligada',
   disconnected: 'Desligada',
   subscription: 'Subscrição',
@@ -414,30 +411,26 @@ function Panel({ data: d, send, t, lang, tab, name, selected, go }: Props) {
         <Group
           title={t('Accounts', 'Contas')}
           description={t(
-            'Accounts are listed in priority order.',
-            'As contas estão por ordem de prioridade.',
+            'Every AI job of RockSuite uses these accounts, in priority order.',
+            'Todas as tarefas de IA do RockSuite usam estas contas, por ordem de prioridade.',
           )}
         >
           {accounts.map((a) => {
             const subtitle =
               providerName(a.provider) +
               ' · ' +
-              (a.endpoint === 'native'
-                ? t('Managed on host', 'Gerida no servidor')
-                : a.kind === 'subscription'
-                  ? t('Subscription', 'Subscrição')
-                  : a.kind === 'api'
-                    ? 'API'
-                    : t('Local', 'Local'))
+              (a.kind === 'subscription'
+                ? t('Subscription', 'Subscrição')
+                : a.kind === 'api'
+                  ? 'API'
+                  : t('Local', 'Local'))
             const state = !a.enabled
               ? t('Disabled', 'Inativa')
-              : a.endpoint === 'native'
-                ? a.models[0]?.model
-                : a.kind === 'subscription'
-                  ? d.savedLogins?.includes(a.id)
-                    ? t('Connected', 'Ligada')
-                    : t('Sign In Required', 'Iniciar sessão')
-                  : undefined
+              : a.kind === 'subscription'
+                ? d.savedLogins?.includes(a.id)
+                  ? t('Connected', 'Ligada')
+                  : t('Sign In Required', 'Iniciar sessão')
+                : undefined
             return (
               <Row
                 key={a.id}
@@ -456,17 +449,10 @@ function Panel({ data: d, send, t, lang, tab, name, selected, go }: Props) {
         <Group title={t('Routing', 'Encaminhamento')}>
           <Row
             title={aiTitle('mode', t)}
-            value={name(c.mode)}
-            subtitle={
-              c.mode === 'shadow'
-                ? t(
-                    'Codex handles all requests. The router records its choices.',
-                    'O Codex trata de todos os pedidos. O sistema regista as suas escolhas.',
-                  )
-                : c.mode === 'vision'
-                  ? t('Only image tasks are routed.', 'Só as imagens são encaminhadas.')
-                  : t('Routing is active for all tasks.', 'Todas as tarefas são encaminhadas.')
-            }
+            subtitle={t(
+              'Limit API spending and benchmark requests.',
+              'Limita os gastos de API e os pedidos de avaliação.',
+            )}
             open={() => go('mode')}
           />
           <Row
@@ -510,41 +496,11 @@ function Panel({ data: d, send, t, lang, tab, name, selected, go }: Props) {
   }
   if (tab === 'mode') {
     const dirty =
-      settings.mode !== c.mode ||
       settings.limit !== c.limit ||
       settings.benchLimit !== c.benchLimit ||
       settings.benchCalls !== c.benchCalls
     return (
       <>
-        <Group title={t('Routing Mode', 'Modo de encaminhamento')}>
-          {[
-            [
-              'shadow',
-              t('Record choices and keep using Codex.', 'Registar as escolhas e continuar a usar o Codex.'),
-            ],
-            ['vision', t('Route image tasks only.', 'Encaminhar apenas tarefas de imagem.')],
-            [
-              'live',
-              t(
-                'Route image tasks and the resident engineer.',
-                'Encaminhar as imagens e o engenheiro residente.',
-              ),
-            ],
-          ].map(([mode, note]) => (
-            <label className="rs-row" key={mode}>
-              <input
-                type="radio"
-                name="ai-mode"
-                checked={settings.mode === mode}
-                onChange={() => set({ ...settings, mode })}
-              />
-              <span className="rs-copy">
-                {name(mode)}
-                <small>{note}</small>
-              </span>
-            </label>
-          ))}
-        </Group>
         <Group
           title={t('Monthly Limits', 'Limites mensais')}
           description={t(
@@ -594,23 +550,6 @@ function Panel({ data: d, send, t, lang, tab, name, selected, go }: Props) {
           <p key={x.id}>
             {label(x.id.split('/')[0])} · {name(x.reason)} ·{' '}
             {x.until > 8e15 ? t('Sign in again', 'Volta a iniciar sessão') : date(x.until)}
-            {x.id === 'resident-codex' && x.reason === 'auth' && (
-              <Button
-                onClick={() => {
-                  if (
-                    confirm(
-                      t(
-                        'Confirm that the resident Codex sign-in has been restored on the host.',
-                        'Confirma que a sessão do Codex residente foi restabelecida no servidor.',
-                      ),
-                    )
-                  )
-                    void send('resumeNative', { account: x.id, confirmed: true })
-                }}
-              >
-                {t('Resume after sign-in', 'Retomar após início de sessão')}
-              </Button>
-            )}
           </p>
         ))}
         {d.attempts
@@ -992,8 +931,9 @@ function AccountSettings({
       order: i,
       ...changes,
     })
-  const native = a.endpoint === 'native'
-  const subscription = a.kind === 'subscription' && !native
+  const subscription = a.kind === 'subscription'
+  // One OpenAI sign-in can serve several jobs at once. Claude takes one at a time.
+  const shared = a.endpoint === 'openai-login'
   const dirty = a.limit !== limit || slots !== a.slots
   return (
     <>
@@ -1002,11 +942,7 @@ function AccountSettings({
         description={
           providerName(a.provider) +
           ' · ' +
-          (native
-            ? t('Managed on host', 'Gerida no servidor')
-            : subscription
-              ? t('Subscription', 'Subscrição')
-              : a.endpoint)
+          (subscription ? t('Subscription', 'Subscrição') : a.endpoint)
         }
       >
         {subscription && (
@@ -1047,7 +983,7 @@ function AccountSettings({
         )}
         <Row
           title={t('Models', 'Modelos')}
-          value={native ? a.models[0]?.model : String(a.models.length)}
+          value={String(a.models.length)}
           open={onModels}
         />
       </Group>
@@ -1077,7 +1013,7 @@ function AccountSettings({
           />
         )}
       </Group>
-      {!subscription && (
+      {(!subscription || shared) && (
         <>
           <Group title={t('Limits', 'Limites')}>
             {a.kind === 'api' && <Amount label={dollars} scale={1e6} value={limit} onChange={cap} />}
@@ -1286,15 +1222,6 @@ function Models({
     [query, filter] = useState('')
   const update = (i: number, fields: Partial<Model>) =>
     set(models.map((m, j) => (i === j ? { ...m, ...fields } : m)))
-  if (a.endpoint === 'native')
-    return (
-      <Group title={a.label}>
-        <p>
-          <ShieldCheck size={18} /> {a.models[0].model} · {name('high')} ·{' '}
-          {t('Existing Codex baseline', 'Referência atual do Codex')}
-        </p>
-      </Group>
-    )
   return (
     <>
       <Group
