@@ -881,13 +881,186 @@ async function branchJourney(width,locale,role){
     throw error
   }finally{await context.close()}
 }
+// Drilling down by clicking. A region of two areas, each of two sectors of a dozen placed boulders, and a second region
+// far away. No group has a position or outline of its own: the owner publishes the box of the rocks it holds
+// (`openingBounds`), and the map places, frames and tints it by those rocks. On every level a click opens the chosen group there and then: its own marker goes, what
+// it holds shows, no group above it stays painted, its neighbours stay shut, and its tint arrives
+// (user, 2027-01-02: "the parent container remain visible, and often the drill down is absent").
+async function drillJourney(width,locale,branch='members'){
+  reset()
+  access=climber
+  const context=await browser.newContext({viewport:{width,height:820},hasTouch:width<768,locale,serviceWorkers:'block'})
+  const page=await context.newPage()
+  await connectFixture(page)
+  page.setDefaultTimeout(30000)
+  const found=[]
+  page.on('pageerror',error=>found.push(error.message))
+  // Short names here, record ids as the catalogue has them (the map's observer reports owners by such ids only).
+  const rows=[],names=new Map()
+  const uid=name=>names.get(name)??names.set(name,'d0000000-0000-4000-8000-'+String(names.size).padStart(12,'0')).get(name)
+  const short=ids=>ids.map(id=>[...names].find(([,value])=>value===id)?.[0]??id)
+  const add=(id,kind,parent,geometry=null,name='Drill '+id)=>{
+    const above=parent?rows.find(row=>row.id===uid(parent)):null
+    const row={id:uid(id),kind,name,parentId:above?.id??null,lifecycle:'DEVELOPMENT_STARTED',geometry,extent:null,
+      details:{},hasProblems:true,media:[],revision:1,source:'ROCKEXPLORER'}
+    row.path=[...(above?.path??[]),{id:row.id,name:row.name,kind}]
+    rows.push(row)
+  }
+  // The same scatter on every run.
+  let seed=7
+  const scatter=()=>(seed=seed*16807%2147483647)/2147483647-.5
+  const sector=(id,area,x,y)=>{
+    add(id,'SECTOR',area)
+    for(let i=0;i<12;i++)add(id+'-'+i,'BOULDER',id,{type:'Point',coordinates:[x+scatter()*.0016,y+scatter()*.0012]})
+  }
+  add('R','REGION',null);add('Q','REGION',null)
+  add('A1','AREA','R');add('A2','AREA','R');add('A3','AREA','Q')
+  sector('S1','A1',-9.02,38.02);sector('S2','A1',-9.012,38.024)
+  sector('S3','A2',-8.985,38.016);sector('S4','A2',-8.978,38.021)
+  sector('S5','A3',-8.7,38.2)
+  // Two small sectors 60 m apart, one due south of the other: names are written under their markers, so at the
+  // right scale the northern one's long name lies across the southern one's marker. (Nearer than some 77 px the two
+  // merge into one counted marker, so the name has to reach further down than that.)
+  const small=(id,x,y,name)=>{
+    add(id,'SECTOR','A2',null,name)
+    for(let i=0;i<3;i++)add(id+'-'+i,'BOULDER',id,{type:'Point',coordinates:[x+scatter()*.00004,y+scatter()*.00004]})
+  }
+  if(branch==='names'){small('L1',-8.9815,38.0125,'Drill L1 has a name that is long enough to wrap over and over, down to a fourth line');small('N1',-8.9815,38.0125-.00054)}
+  const under=id=>short(rows.filter(row=>row.path.some(step=>step.id===uid(id))&&row.id!==uid(id)).map(row=>row.id))
+  // As the owner does for a group without an outline: the box of every placed rock under it.
+  for(const row of rows.filter(row=>!row.geometry)){
+    const points=rows.filter(rock=>rock.geometry&&rock.path.some(step=>step.id===row.id)).map(rock=>rock.geometry.coordinates)
+    row.details.openingBounds=[[Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1]))],[Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))]]
+  }
+  await page.route('**/*',async r=>{
+    const url=new URL(r.request().url()),q=url.searchParams
+    if(url.pathname==='/api/v1/explorer/detail'){
+      const id=q.get('id'),row=rows.find(item=>item.id===id)
+      assert.ok(row)
+      return r.fulfill({json:{...row,sourceId:id,subjectId:id,description:'',rootIds:[],provenance:{owner:'ROCKEXPLORER'},context:false,
+        view:{record:{id,kind:row.kind,name:row.name},children:rows.filter(item=>item.parentId===id),ancestors:row.path.slice(0,-1),
+          located:true,access:[],credits:[],counts:{climbs:0,problems:0,routes:0,pitches:0}}}})
+    }
+    if(url.pathname==='/api/v1/explorer/items'||url.pathname==='/api/v1/explorer/map'){
+      const items=rows.filter(p=>(!q.has('bounds')||p.geometry)&&(!q.has('kind')||p.kind===q.get('kind')))
+      return r.fulfill({json:{...empty,items,total:items.length}})
+    }
+    if(url.pathname.endsWith('/rockdev/search-areas'))return r.fulfill({json:{areas:[]}})
+    return serve(r)
+  })
+  const pin=id=>page.locator('[data-map-markers] [data-place-id="'+uid(id)+'"]')
+  const painted=async()=>short(await page.locator('[data-map-markers] [data-place-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.placeId)))
+  const counted=()=>page.locator('[data-map-markers] [data-pin]:not([data-place-id])').count()
+  // What the map's own read-only observer finds painted beside a member's marker: the tint of the chosen group.
+  // The marker itself covers the map, so the ground around it is read.
+  const tinted=(id,x,y)=>page.waitForFunction(([id,x,y])=>{
+    const canvas=document.querySelector('canvas.maplibregl-canvas')
+    return [[0,34],[34,0],[0,-34],[-34,0],[26,26],[-26,26],[26,-26],[-26,-26],[0,52],[52,0],[0,-52],[-52,0]].some(([dx,dy])=>{
+      const detail={x:Math.round(x+dx),y:Math.round(y+dy)}
+      canvas.dispatchEvent(new CustomEvent('rockexplorer:boundaries',{detail}))
+      return (detail.result?.hits??[]).some(hit=>hit.role==='climbing-footprint'&&!hit.nearby&&hit.owner?.id===id&&hit.owner.selected)
+    })
+  },[uid(id),x,y])
+  const choose=async(id,kind,above)=>{
+    const before=await painted()
+    const box=await pin(id).boundingBox()
+    assert.ok(box,'The marker of '+id+' is painted before it is chosen: '+before.join())
+    assert.deepEqual(before.filter(one=>under(id).includes(one)),[],id+' is shut before it is chosen')
+    const x=box.x+box.width/2,y=box.y+box.height/2
+    if(width<768)await page.touchscreen.tap(x,y)
+    else await page.mouse.click(x,y)
+    await page.waitForURL(url=>url.searchParams.get('selected')===uid(id))
+    const members=under(id)
+    await page.waitForFunction(([id,members])=>{
+      const ids=[...document.querySelectorAll('[data-map-markers] [data-place-id]')].map(node=>node.dataset.placeId)
+      return !ids.includes(id)&&(members.some(one=>ids.includes(one))||
+        document.querySelectorAll('[data-map-markers] [data-pin]:not([data-place-id])').length>0)
+    },[uid(id),members.map(uid)])
+    // It stays so once the panel has opened and the map has settled.
+    await page.waitForTimeout(1500)
+    const after=await painted(),shown=after.filter(one=>members.includes(one))
+    assert.ok(!after.includes(id),'The chosen '+kind+' gave way to what it holds: '+after.join())
+    assert.ok(shown.length>0||await counted()>0,'What the chosen '+kind+' holds is painted: '+after.join())
+    for(const one of above)assert.ok(!after.includes(one),'No group above the chosen '+kind+' stays painted: '+after.join())
+    // A tint is worked out after the markers have opened. It arrives where a member stands.
+    const member=shown.length?await pin(shown[0]).boundingBox():null
+    if(member)await tinted(id,member.x+member.width/2,member.y+member.height/2)
+    assert.deepEqual(found,[])
+    return after
+  }
+  // The map itself, for the one case that needs an exact scale and what the app's click search meets there.
+  const inMap=(code,...args)=>page.evaluate(({code,args})=>{
+    const canvas=document.querySelector('canvas.maplibregl-canvas');let map=null
+    for(let node=canvas;node&&!map;node=node.parentElement){
+      const key=Object.keys(node).find(name=>name.startsWith('__reactFiber$'))
+      for(let fiber=key&&node[key];fiber&&!map;fiber=fiber.return)for(let hook=fiber.memoizedState;hook&&!map;hook=hook.next){
+        const held=hook.memoizedState?.current;if(held?.getStyle&&held?.getSource)map=held
+      }
+    }
+    if(!map)throw new Error('The test no longer finds the map instance')
+    return new Function('map','a',code)(map,args)
+  },{code,args})
+  const centre=async id=>{const box=await pin(id).count()?await pin(id).boundingBox():null;return box?[box.x+box.width/2,box.y+box.height/2]:null}
+  /** A click in the middle of a marker opens that place, although the name of a neighbour lies across it. */
+  const nameAcrossMarker=async()=>{
+    let north=null,south=null
+    for(let tries=0;tries<10;tries++){
+      north=await centre('L1');south=await centre('N1')
+      const apart=north&&south?south[1]-north[1]:null
+      if(apart!==null&&apart>=80&&apart<=92)break
+      // Merged into one counted marker: a little closer. Apart: straight to the scale that puts them a name apart,
+      // which is never further out than where they first parted, so the chosen area stays open.
+      await inMap('map.jumpTo({center:a[0],zoom:map.getZoom()+a[1]})',[-8.9815,38.0122],apart?Math.max(-.5,Math.min(1.5,Math.log2(86/apart))):.25)
+      await page.waitForTimeout(1500)
+    }
+    assert.ok(north&&south&&south[1]-north[1]>=80&&south[1]-north[1]<=92&&Math.abs(south[0]-north[0])<12,
+      'The two small sectors stand one under the other, a name apart: '+JSON.stringify([north,south]))
+    const met=await inMap(`const box=map.getCanvas().getBoundingClientRect(),x=a[0]-box.left,y=a[1]-box.top
+      return map.queryRenderedFeatures([[x-6,y-6],[x+6,y+6]]).filter(f=>f.source==='rockdev-places'&&f.properties?.id).map(f=>[f.layer.id,f.properties.id])`,...south)
+    assert.ok(met.some(([layer,id])=>layer==='rockdev-place-labels'&&id===uid('L1')),
+      'The fixture puts the name of L1 across the marker of N1, which is what this click has to survive: '+JSON.stringify(met.map(([layer,id])=>[layer,...short([id])])))
+    await page.mouse.click(...south)
+    await page.waitForTimeout(1200)
+    assert.equal(await page.locator('.map-hit-chooser').count(),0,'The click in the middle of the marker of N1 opens N1 and does not ask which place was meant')
+    await page.waitForURL(url=>url.searchParams.get('selected')===uid('N1'))
+    assert.deepEqual(found,[])
+  }
+  try{
+    await page.goto(site)
+    await pin('R').waitFor({state:'attached'})
+    const region=await choose('R','REGION',[])
+    if(branch==='names'){
+      await choose('A2','AREA',['R'])
+      await nameAcrossMarker()
+      console.log('Passed a click on a marker under the name of its neighbour',width,locale)
+      return
+    }
+    // One level at a time: the region shows its two areas, and the other region keeps everything it holds to itself.
+    assert.deepEqual(region.filter(one=>one!=='Q').sort(),['A1','A2'],'A chosen region shows its areas')
+    const area=await choose('A1','AREA',['R'])
+    assert.deepEqual(area.filter(one=>under('A1').includes(one)).sort(),['S1','S2'],'A chosen area shows its sectors')
+    assert.deepEqual(area.filter(one=>under('A2').includes(one)||under('Q').includes(one)),[],'Neighbours of the chosen area stay shut')
+    const rocks=await choose('S1','SECTOR',['R','A1'])
+    assert.ok(rocks.filter(one=>one.startsWith('S1-')).length+await counted()>0,'A chosen sector shows its rocks')
+    assert.deepEqual(rocks.filter(one=>under('A2').includes(one)||under('Q').includes(one)),[],'Other areas stay shut')
+    console.log('Passed drill-down by clicks',width,locale,region.length,area.length,rocks.length)
+  }catch(error){
+    console.error('Drill markers',await painted().catch(()=>[]),await counted().catch(()=>-1),page.url(),found.slice(0,4))
+    if(process.env.SHOTS)await page.screenshot({path:join(process.env.SHOTS,`drill-failed-${width}.png`)}).catch(()=>{})
+    throw error
+  }finally{await context.close()}
+}
 try{
   if(process.env.ADMINISTRATIVE){
     for(const width of [412,1440])await geographicJourney(width,'en',false,'administrative')
     await geographicJourney(412,'en',false,'crowded')
     for(const width of [412,1440])await geographicJourney(width,'en',false,'framed')
-  }else for(const [width,locale,role] of [[1746,'en',viewer],[390,'pt-PT',climber]])await branchJourney(width,locale,role)
-  if(!process.env.BRANCH_ONLY&&!process.env.ADMINISTRATIVE){
+  }else{
+    if(!process.env.DRILL_ONLY)for(const [width,locale,role] of [[1746,'en',viewer],[390,'pt-PT',climber]])await branchJourney(width,locale,role)
+    for(const [width,locale] of [[1440,'en'],[390,'pt-PT']])await drillJourney(width,locale)
+    await drillJourney(1440,'en','names')
+  }
+  if(!process.env.BRANCH_ONLY&&!process.env.DRILL_ONLY&&!process.env.ADMINISTRATIVE){
     for(const selection of ['place-1','cascais','area','lead'])await geographicJourney(1749,'en',false,selection)
     await geographicJourney(412,'en',true)
     for(const [width,locale] of [[1280,'en'],[390,'pt-PT'],[320,'en']])await geographicJourney(width,locale)
