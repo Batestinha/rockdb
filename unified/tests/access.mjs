@@ -200,6 +200,17 @@ records.unlinked.view.access.push(...[{stage:'ARCHIVED'},{lifecycle:'ARCHIVED'},
   .map((state,i)=>({...walks[1],id:'retired'+i,parkingId:'unlinked',...state})))
 records.outdated=make({...parkings[0],id:'outdated'},[area,ridge],[{...walks[1],parkingId:'outdated',sectorId:gated.id}],
   {details:{accessPlaces:[gated]}})
+for(const status of ['UNKNOWN','WITHHELD']){
+  const lot={...parkings[0],id:'lot-'+status,name:'Shared arrival',spatial:{evidenceIds:['rockingest:parking:v1','access:'+status]}}
+  const linked={...walks[1],parkingId:lot.id,description:'Old path text'}
+  records[lot.id]=make(lot,[],[linked],{details:{accessPlaces:[ridge,bay],
+    accessNotices:[{placeId:lot.id,placeName:lot.name,placeKind:lot.kind,text:'Access · '+status}]}})
+  records['sector-'+status]=make({...ridge,id:'sector-'+status},[area],
+    [{...lot,sectorIds:['sector-'+status,bay.id]},{...linked,sectorId:'sector-'+status}])
+  records['walk-'+status]=make({...linked,id:'walk-'+status},[area],[lot],
+    {geometry:line(1),description:linked.description,details:{accessPlaces:[ridge]}},
+    {walks:{['walk-'+status]:mappedWalk}})
+}
 records.uncertain=make({...parkings[0],id:'uncertain',spatial:{evidenceIds:['rockingest:walk:v1','access:UNKNOWN']}},[],
   [{...walks[1],parkingId:'uncertain',description:'Old path text'}],{details:{accessPlaces:[ridge]}})
 records.orphan=make({...walks[1],id:'orphan'},[area],[parkings[1],{...parkings[0],stage:'ARCHIVED'}],
@@ -730,7 +741,17 @@ async function journey(width,locale){
     assert.doesNotMatch(unlinked,/Acesso Força|1 minute|Where you can go|Onde pode ir/)
     const unsafe=/Mapped approach|Aproximação no mapa|Preferred|Preferida|25 min|Written directions|Indicações escritas|Turn-by-turn|passo a passo|Old path text/
     const uncertain=await open('uncertain')
-    before(uncertain,associated,ridge.name,en?'Access unknown':'Acesso desconhecido')
+    before(uncertain,associated,en?'Access unknown':'Acesso desconhecido',ridge.name)
+    for(const status of ['WITHHELD','UNKNOWN']){
+      for(const type of ['lot','sector','walk']){
+        const text=await open(type+'-'+status)
+        assert(text.includes(en?'Do not start a walk here':'Não iniciar a caminhada aqui'),text)
+        assert(text.includes(status==='UNKNOWN'?(en?'Access unknown':'Acesso desconhecido'):
+          (en?'Directions withheld':'Indicações omitidas')),text)
+        assert.doesNotMatch(text,/Access · (UNKNOWN|WITHHELD)/)
+        assert.doesNotMatch(text,unsafe)
+      }
+    }
     assert.doesNotMatch(uncertain,unsafe)
     const orphan=await open('orphan')
     before(orphan,en?'Unverified for navigation':'Não verificado para navegação',en?'Linked parking details unavailable':'Dados do estacionamento associado indisponíveis',ridge.name)

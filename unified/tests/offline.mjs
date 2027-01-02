@@ -171,15 +171,17 @@ const onlinePlaces=[sharedPark,...[outside,accessSector].map(place=>
 const parkingCases=[
   ['fixture','No approach recorded from here'],['retired','No approach recorded from here'],
   ['partial','Incomplete or estimated path'],['open','Mapped approach'],
-  ['unknown','Access unknown'],['withheld','Directions withheld'],['moved','Unverified for navigation']
+  ['unknown','Access unknown'],['withheld','Directions withheld'],['moved','Unverified for navigation'],
+  ['historical','Access unknown','UNKNOWN'],['historical-withheld','Directions withheld','WITHHELD']
 ]
-for(const [state] of parkingCases.slice(1)){
+for(const [state,,historicalStatus] of parkingCases.slice(1)){
   const id='park-'+state
   const park=snapshot({id,kind:'PARKING',name:'Saved '+state},[],{accessPlaces:[accessSector]})
   const evidenceIds=['rockingest:walk:v1','basis:field-verified']
-  const status=state==='unknown'||state==='withheld'?state.toUpperCase():'OPEN'
+  const status=historicalStatus??(state==='unknown'||state==='withheld'?state.toUpperCase():'OPEN')
+  const source=historicalStatus?['rockingest:parking:v1']:evidenceIds
   if(state==='moved')park.geometry={type:'Point',coordinates:[-9.0001,38]}
-  park.view.record={...park.view.record,id,kind:'PARKING',spatial:{point:park.geometry,evidenceIds:[...evidenceIds,'access:'+status]}}
+  park.view.record={...park.view.record,id,kind:'PARKING',spatial:{point:park.geometry,evidenceIds:[...source,'access:'+status]}}
   park.view.access=[{id:'walk',kind:'APPROACH',name:'Saved connection',parkingId:id,sectorId:accessSector.id,
     stage:state==='retired'?'ARCHIVED':'DEVELOPMENT_ADVANCED',segmentIds:['leg'],characteristics:[],
     spatial:{evidenceIds:[...evidenceIds,'access:OPEN','start:PARKING',...(state==='partial'
@@ -671,7 +673,7 @@ try{
       await detail.locator('.rx-there').first().waitFor()
       await detail.locator('.rx-there [role=status]').first().waitFor({state:'hidden'})
     },true)
-    for(const [state,label] of parkingCases){
+    for(const [state,label,historicalStatus] of parkingCases){
       await page.goto(origin+'/?view=list&selected=park-'+state)
       const card=page.locator('.rx-detail .rx-parking')
       if(state==='partial'){
@@ -683,7 +685,12 @@ try{
       assert.match(parking,/Related climbing[\s\S]*Sector fixture/)
       assert.doesNotMatch(parking,/Where you can go|Other parking walk/)
       if(state!=='open')assert.doesNotMatch(parking,/Mapped approach|Preferred|Written directions|Turn-by-turn/)
-      if(['fixture','retired','withheld'].includes(state))assert.doesNotMatch(parking,/Saved connection/)
+      const restricted=historicalStatus||state==='unknown'||state==='withheld'
+      if(restricted){
+        assert.match(parking,/Do not start a walk here/)
+        assert(parking.includes(label+' · Reference only'),parking)
+      }
+      if(restricted||['fixture','retired'].includes(state))assert.doesNotMatch(parking,/Saved connection/)
       if(state==='partial')assert.match(parking,/Gap before destination/)
       if(state==='moved')assert.match(parking,/Saved connection/)
     }

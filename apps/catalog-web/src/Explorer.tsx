@@ -271,7 +271,7 @@ export function Explorer({session,offlineSnapshot:savedSnapshot}:{session:Browse
 /** The panel's title (core 2.8.2): an approach without a name of its own reads "Aproximação desde <parking>", an unnamed rock or
  * climb its kind's "sem nome" label; anything else its name. */
 function panelTitle(item:ExplorerItemV1,known:readonly ExplorerItemV1[],t:(key:string,values?:Record<string,string|number>)=>string){
-  const parkingId=typeof item.details.parkingId==='string'?explorerReference(item,item.details.parkingId):undefined;
+  const parkingId=item.details.parkingStartBlocked!==true&&typeof item.details.parkingId==='string'?explorerReference(item,item.details.parkingId):undefined;
   const parking=parkingId?known.find(other=>other.id===parkingId):undefined;
   return recordDisplayName({record:{kind:item.kind,name:item.name,printedLabel:typeof item.details.printedLabel==='string'?item.details.printedLabel:null,
     parkingId:parking?.id??null},access:parking?[{id:parking.id,name:parking.name}]:[]},t);
