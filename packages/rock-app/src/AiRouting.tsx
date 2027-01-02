@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AdwaitaPreferencesGroup as Group, Button, ComboBox, Input } from '@topomare/ui'
 import { RefreshCw, ArrowUp, ArrowDown, Route, ShieldCheck } from 'lucide-react'
 import type { Context } from './contract'
@@ -206,8 +206,12 @@ function Choice({
     </label>
   )
 }
-async function request<T>(body: object) {
-  const res = await platformRequest('/v1/rockdb/ai-routing', { method: 'POST', body: JSON.stringify(body) })
+async function request<T>(body: object, signal?: AbortSignal) {
+  const res = await platformRequest('/v1/rockdb/ai-routing', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    signal,
+  })
   if ([401, 403].includes(res.status)) window.dispatchEvent(new Event('rockdb:reauthorize'))
   return decode<T>(res)
 }
@@ -518,7 +522,7 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
           </form>
         </Group>
         {accounts.map((a, i) => (
-          <AccountSettings key={a.id} {...{ a, i, t, send, count: accounts.length, dollars }} />
+          <AccountSettings key={a.id} rev={d.rev} {...{ a, i, t, send, count: accounts.length, dollars }} />
         ))}
       </>
     )
@@ -730,6 +734,7 @@ function Panel({ data: d, send, t, lang, tab, name }: Props) {
   )
 }
 function AccountSettings({
+  rev,
   a,
   i,
   t,
@@ -737,6 +742,7 @@ function AccountSettings({
   count,
   dollars,
 }: {
+  rev: number
   a: Account
   i: number
   count: number
@@ -745,12 +751,9 @@ function AccountSettings({
   dollars: string
 }) {
   const [limit, cap] = useState(a.limit),
-    [slots, size] = useState(a.slots),
-    [login, show] = useState<Login>()
+    [slots, size] = useState(a.slots)
   const save = (order = i, enabled = a.enabled) =>
     send('account', { account: a.id, enabled, slots, limit, order })
-  const sign = async (action: string, code?: string) =>
-    show(await send<Login>(action, { account: a.id, code }, false))
   return (
     <Group title={a.label} description={a.provider + ' · ' + a.endpoint}>
       <div className="rs-bar">
@@ -808,33 +811,115 @@ function AccountSettings({
       </div>
       <div className="rock-actions">
         <Button onClick={() => save()}>{t('Save limits', 'Guardar limites')}</Button>
-        {a.kind === 'subscription' && a.endpoint !== 'native' && (
-          <>
-            <Button onClick={() => sign('login')}>{t('Sign in', 'Iniciar sessão')}</Button>
-            <Button onClick={() => sign('status')}>{t('Check sign-in', 'Verificar sessão')}</Button>
-          </>
-        )}
+      </div>
+      {a.kind === 'subscription' && a.endpoint !== 'native' && <SignIn account={a.id} rev={rev} t={t} />}
+    </Group>
+  )
+}
+
+// Keep status checks local to this account. A background refresh must not
+// disable the rest of the form or interrupt a code being typed.
+function SignIn({ account, rev, t }: { account: string; rev: number; t: Context['t'] }) {
+  const [login, show] = useState<Login>()
+  const [sending, setSending] = useState(false)
+  const current = useRef<AbortController | null>(null)
+  useEffect(() => () => current.current?.abort(), [])
+  const sign = async (action: 'login' | 'status' | 'code', code?: string) => {
+    current.current?.abort()
+    const controller = new AbortController()
+    current.current = controller
+    const { signal } = controller
+    const expires = Date.now() + 300000
+    let timer: number
+    signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true })
+    setSending(true)
+    if (action === 'login') show({ state: 'pending' })
+    const check = async (op: typeof action, value?: string) => {
+      try {
+        const result = await request<Login>({ action: op, rev, account, code: value }, signal)
+        if (signal.aborted) return
+        if (result.state === 'pending') {
+          if (Date.now() >= expires) return show({ state: 'expired' })
+          timer = window.setTimeout(() => void check('status'), result.url ? 3000 : 1000)
+        }
+        show(result)
+      } catch (error) {
+        if (!signal.aborted)
+          show({ state: (error as { status?: number }).status === 409 ? 'conflict' : 'error' })
+      } finally {
+        if (!signal.aborted) setSending(false)
+      }
+    }
+    await check(action, code)
+  }
+  const pending = login?.state === 'pending'
+  const link = pending && login.url?.startsWith('https://') ? login.url : undefined
+  function message() {
+    switch (login?.state) {
+      case 'connected':
+        return t('Connected', 'Ligada')
+      case 'conflict':
+        return t(
+          'Settings changed. Refresh before editing.',
+          'As definições mudaram. Atualiza antes de editar.',
+        )
+      case 'error':
+        return t(
+          'Could not confirm sign-in. Select Check sign-in to retry.',
+          'Não foi possível confirmar a sessão. Seleciona Verificar sessão para tentar novamente.',
+        )
+      case 'disconnected':
+        return t('Disconnected', 'Desligada')
+      case 'pending':
+        if (!link) return t('Preparing the sign-in link…', 'A preparar a ligação para iniciar sessão…')
+        if (login.needsCode)
+          return t(
+            'Open the provider and paste the returned code below.',
+            'Abre o fornecedor e cola abaixo o código recebido.',
+          )
+        return t(
+          'Complete sign-in with the provider. This page checks automatically.',
+          'Conclui o início de sessão no fornecedor. Esta página verifica a sessão automaticamente.',
+        )
+      default:
+        return t(
+          'Sign-in failed or expired. Sign in again.',
+          'O início de sessão falhou ou expirou. Inicia sessão novamente.',
+        )
+    }
+  }
+  return (
+    <>
+      <div className="rock-actions">
+        <Button disabled={sending || pending} onClick={() => sign('login')}>
+          {pending ? t('Signing in…', 'A iniciar sessão…') : t('Sign in', 'Iniciar sessão')}
+        </Button>
+        <Button disabled={sending} onClick={() => sign('status')}>
+          {t('Check sign-in', 'Verificar sessão')}
+        </Button>
       </div>
       {login && (
-        <div role="status">
-          {login.state === 'connected'
-            ? t('Connected', 'Ligada')
-            : login.state === 'pending'
-              ? t('Waiting for sign-in', 'A aguardar início de sessão')
-              : t('Disconnected', 'Desligada')}
-          {login.url?.startsWith('https://') && (
+        <div className="rs-block">
+          <div role="status">{message()}</div>
+          {link && (
             <p>
-              <a href={login.url} rel="noreferrer" target="_blank">
+              <a href={link} rel="noreferrer noopener" target="_blank">
                 {t('Open provider', 'Abrir fornecedor')}
-              </a>{' '}
-              {login.code}
+              </a>
+              {login.code && (
+                <>
+                  {' '}
+                  · {t('Device code', 'Código do dispositivo')} <strong>{login.code}</strong>
+                </>
+              )}
             </p>
           )}
-          {login.needsCode && (
+          {pending && login.needsCode && (
             <form
+              className="rock-actions"
               onSubmit={(e) => {
                 e.preventDefault()
-                void sign('code', String(new FormData(e.currentTarget).get('code')))
+                void sign('code', String(new FormData(e.currentTarget).get('code')).trim())
                 e.currentTarget.reset()
               }}
             >
@@ -845,12 +930,14 @@ function AccountSettings({
                 name="code"
                 required
               />
-              <Button type="submit">{t('Submit code', 'Enviar código')}</Button>
+              <Button disabled={sending} type="submit">
+                {t('Submit code', 'Enviar código')}
+              </Button>
             </form>
           )}
         </div>
       )}
-    </Group>
+    </>
   )
 }
 function Models({

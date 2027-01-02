@@ -51,7 +51,7 @@ try {
   const fixture = {
     rev: 2,
     config: {
-      accounts: [account],
+      accounts: [account, { ...account, label: 'Subscription', id: 'extra', endpoint: 'openai-login' }],
       mode: 'shadow',
       benchLimit: 0,
       limit: 0,
@@ -70,10 +70,20 @@ try {
     grades: [],
   }
   for (const pt of [false, true]) {
+    Object.assign(
+      fixture.config.accounts[1],
+      pt ? { provider: 'anthropic', endpoint: 'anthropic-login' } : {},
+    )
     const page = await browser.newPage({ viewport: { width: pt ? 390 : 1100, height: 770 } })
     const errors = [],
       actions = []
-    page.setDefaultTimeout(5000)
+    let checks = 0,
+      submitted = false,
+      logins = 0
+    const url = pt
+      ? 'https://claude.com/cai/oauth/authorize?state=fixture'
+      : 'https://auth.openai.com/codex/device'
+    page.setDefaultTimeout(7000)
     page.on('pageerror', (err) => errors.push(err.message))
     await page.route('**/*', (route) => {
       if (route.request().isNavigationRequest())
@@ -81,6 +91,28 @@ try {
       if (!route.request().url().endsWith('/platform-api/v1/rockdb/ai-routing')) return route.abort()
       const op = route.request().postDataJSON().action
       actions.push(op)
+      if (['login', 'status', 'code'].includes(op)) {
+        const data = route.request().postDataJSON()
+        assert.equal(data.account, 'extra')
+        assert.equal(data.rev, 2)
+        if (op === 'login') {
+          logins++
+          if (logins === 2) return route.fulfill({ json: { state: 'failed' } })
+          if (logins === 3) return route.fulfill({ status: 409, json: { error: 'routing_conflict' } })
+          return route.fulfill({ json: { state: 'pending' } })
+        }
+        if (op === 'code') {
+          assert.equal(data.code, 'fixture')
+          submitted = true
+        }
+        if (op === 'status') checks++
+        const done = pt ? submitted && op === 'status' : checks > 1
+        return route.fulfill({
+          json: done
+            ? { state: 'connected' }
+            : { state: 'pending', url, needsCode: pt, code: pt ? undefined : 'ABCD-12345' },
+        })
+      }
       return route.fulfill({
         json:
           op === 'preview'
@@ -118,6 +150,34 @@ try {
     await page.getByRole('button', { name: pt ? 'Ligar' : 'Connect', exact: true }).click()
     await page.waitForFunction(() => document.querySelector('[aria-busy="false"]'))
     assert.deepEqual(actions, ['state', 'preview', 'policy', 'state', 'connect', 'state'])
+    assert.deepEqual(errors, [])
+    const sign = page.getByRole('button', { name: pt ? 'Iniciar sessão' : 'Sign in', exact: true })
+    const link = page.getByRole('link', { name: pt ? 'Abrir fornecedor' : 'Open provider' })
+    await sign.click()
+    await page
+      .getByText(pt ? 'A preparar a ligação para iniciar sessão…' : 'Preparing the sign-in link…')
+      .waitFor()
+    await link.waitFor()
+    assert.equal(await link.getAttribute('href'), url)
+    assert.equal(await link.getAttribute('target'), '_blank')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
+    if (pt) {
+      const field = page.getByLabel('Código de acesso')
+      await field.fill('fixture')
+      await page.getByRole('button', { name: 'Enviar código' }).click()
+    } else await page.getByText('ABCD-12345', { exact: true }).waitFor()
+    await page
+      .getByRole('status')
+      .filter({ hasText: pt ? 'Ligada' : 'Connected' })
+      .waitFor()
+    assert.equal(await link.count(), 0)
+    assert.equal(logins, 1)
+    assert.equal(checks, 2)
+    assert.equal(submitted, pt)
+    await sign.click()
+    await page.getByText(/Sign-in failed|sessão falhou/).waitFor()
+    await sign.click()
+    await page.getByText(/Settings changed|definições mudaram/).waitFor()
     assert.deepEqual(errors, [])
     console.log(pt ? 'Portuguese mobile OK' : 'English desktop OK')
     await page.close()
