@@ -245,3 +245,16 @@ test('AI routing requires the Ingest configuration permission even for administr
   assert.notEqual(resolveRoute(new URLSearchParams('page=ai-routing'),editor).page,'ai-routing')
   assert.equal(resolveRoute(new URLSearchParams('page=ai-routing'),config).page,'ai-routing')
 })
+
+test('AI account details require configuration access and stay inside AI Routing', () => {
+  const admin: Access = { ...editor, ingest: { ...editor.ingest!, configure: true } }
+  const link = '?page=ai-routing&aiView=account&aiAccount=example'
+  const detail = resolveRoute(link, admin)
+  assert.equal(detail.page, 'ai-routing')
+  assert.equal(detail.params.get('aiAccount'), 'example')
+  for (const other of [resolveRoute(link, editor), resolveRoute(link, climber), routeTo(detail, admin, 'review')]) {
+    assert.notEqual(other.page, 'ai-routing')
+    assert.equal(other.params.has('aiAccount'), false)
+    assert.equal(other.params.has('aiView'), false)
+  }
+})

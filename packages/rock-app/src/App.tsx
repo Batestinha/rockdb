@@ -7,7 +7,7 @@ import {
 } from '@topomare/ui'
 import {
   ArrowLeft, BookOpen, BookOpenText, BriefcaseBusiness, Compass, FolderHeart, Layers, Map,
-  Mountain, Route as RouteIcon, Search, ShieldCheck, Telescope, WifiOff, type LucideIcon
+  Mountain, Route as RouteIcon, RefreshCw, Search, ShieldCheck, Telescope, WifiOff, type LucideIcon
 } from 'lucide-react'
 import Explorer from '@rock/explorer'
 import { Topos, originalPreview } from './Topos'
@@ -16,6 +16,7 @@ import { request, loadAccess, resumeOffline, signIn, signOut } from './api'
 import { hasOfflineMap, hasSavedDetail, listOfflineAccounts, offlineUser, openOffline, prepareVisit } from './offline'
 import { addContribution, contributionsAccount, useContributions, waitingContributions } from './contributions'
 import { Activity } from './Activity'
+import { aiTitle, aiView } from './ai-pages'
 import { allowed, canReviewMaps, isSpecialist, legacyFieldwork, primary, resolveRoute, routeTo, workspace, type Route } from './navigation'
 import { isExploreTool, type Access, type Context, type ExploreTool, type Library, type Page } from './contract'
 import { findLibraryItem, removeLibraryItem, saveLibraryItem } from './library'
@@ -113,7 +114,7 @@ function useRoute(access: Access, t: Context['t']) {
 
   const route = useMemo(() => resolveRoute(search, access), [search, access])
   const canLeave = useCallback((from: Route, to: Route) => {
-    const identifiers = ['selected', 'item', 'candidate', 'stage', 'photo', 'problem', 'entry', 'survey', 'queue', 'section']
+    const identifiers = ['selected', 'item', 'candidate', 'stage', 'photo', 'problem', 'entry', 'survey', 'queue', 'section', 'aiView', 'aiAccount']
     if (from.page === to.page && identifiers.every(key => from.params.get(key) === to.params.get(key))) return true
     // Confirm before replacing an editor, including browser history transitions.
     // One editing interaction at a time: a tool inside Explore counts exactly like a specialist page.
@@ -167,8 +168,13 @@ function useRoute(access: Access, t: Context['t']) {
   }, [access, canLeave, commit])
   const back = useCallback(() => {
     if (history.state?.rockdb > 0) history.back()
+    else if (route.page === 'ai-routing') {
+      const view = aiView(route.params)
+      if (view === 'models' && route.params.has('aiAccount')) navigate('ai-routing', { aiView: 'account' }, true)
+      else navigate(view === 'home' ? 'review' : 'ai-routing', { aiView: null, aiAccount: null }, true)
+    }
     else navigate('explore', { selected: null, search: null, problem: null }, true)
-  }, [navigate])
+  }, [navigate, route])
   return { route, navigate, back }
 }
 
@@ -187,7 +193,8 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
   const specialist = isSpecialist(page) && !tool
   const title = (id: Page) => t(destinations[id][0], destinations[id][1])
   const root = workspace(page,access)
-  const currentTitle = title(root ?? page)
+  const routing = page === 'ai-routing'
+  const currentTitle = routing ? aiTitle(aiView(params), t) : title(root ?? page)
   useLayoutEffect(() => { document.title = currentTitle + ' · RockDB' }, [currentTitle])
   useEffect(() => {
     if (exploring) setExplored(true)
@@ -290,11 +297,13 @@ function Workspace({ access, disconnected, onSignOut, ...language }: LanguagePro
       </>}
       adwaita={{
       sidebar:null,
-      header: <AdwaitaHeaderBar title={mobile ? <><AdwaitaWindowTitle title={currentTitle} />{roleTag}</> :
+      header: <AdwaitaHeaderBar title={routing ? <AdwaitaWindowTitle title={currentTitle} /> : mobile ? <><AdwaitaWindowTitle title={currentTitle} />{roleTag}</> :
         <AdwaitaNavigation label={navLabel} variant="inline" destinations={mainLinks}/>}
         start={showBack ? <Button data-keyboard-back aria-label={t('Back', 'Voltar')}
           variant="text" icon={<ArrowLeft size={20} />} onClick={back} /> : <div className="rock-brand"><Mountain size={21}/>{!mobile&&"RockDB"}</div>}
         end={<>
+          {routing && <Button type="submit" form="ai-refresh" variant="text" icon={<RefreshCw size={18}/>}
+            title={t('Refresh','Atualizar')} aria-label={t('Refresh','Atualizar')} />}
           {!mobile && roleTag}
           <Button data-keyboard-search-trigger aria-label={search} aria-keyshortcuts="Control+k /"
             variant="text" icon={<Search size={20} />} onClick={() => {

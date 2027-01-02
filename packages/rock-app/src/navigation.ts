@@ -73,6 +73,7 @@ export function resolveRoute(search: string | URLSearchParams, access: Access): 
   if (panel === 'map') params.set('view', 'map')
   for (const key of ['query', 'panel', 'place']) params.delete(key)
   if (page !== 'draw' && page !== 'edit') params.delete('problem')
+  if (page !== 'ai-routing') { params.delete('aiView'); params.delete('aiAccount') }
   if (page !== 'log') params.delete('entry')
   if (!access.development) {
     for (const key of ['photo', 'draft', 'candidate']) params.delete(key)

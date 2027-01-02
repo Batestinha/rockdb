@@ -1,59 +1,218 @@
-.rs-ai {
-  max-width: 62rem;
+.rock-page.rs-ai {
+  width: min(100%, 720px);
   margin-inline: auto;
+  padding: var(--workspace-gutter, 20px);
+  padding-block-end: max(var(--workspace-gutter, 20px), env(safe-area-inset-bottom));
   overflow-wrap: anywhere;
+  container: routing / inline-size;
+}
+.rock-page.rs-ai[tabindex='-1']:focus {
+  outline: none;
 }
 .rs-ai .rs-stack {
   display: grid;
   min-width: 0;
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--adw-section-gap, 24px);
   border: none;
   margin: 0;
   padding: 0;
 }
-.rs-ai .rs-grid {
-  display: grid;
-  gap: 1rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
-  padding-block: 0.8rem;
-}
-.rs-ai .rs-bar,
-.rs-ai h2 {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-.rs-ai .rs-bar {
-  justify-content: space-between;
-  padding-block: 0.45rem;
-}
-.rs-ai label {
-  display: grid;
-  gap: 0.4rem;
-  min-width: 0;
-  font-size: 0.9rem;
-}
-.rs-ai .rock-actions label {
-  display: flex;
-  align-items: center;
-}
-.rs-ai .rs-stat {
-  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
-  padding: 1rem;
-  border-radius: 1rem;
-}
-.rs-ai .rs-stat strong {
+.rs-ai [data-ui='adwaita-boxed-list'] > :is(.rs-grid, .rs-stack) {
   display: block;
-  font-size: 1.35rem;
-  margin-top: 0.4rem;
-  font-variant-numeric: tabular-nums;
 }
-.rs-ai .rs-block {
-  padding-block: 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+.rs-ai .rs-row,
+.rs-ai .rs-controls,
+.rs-ai .rs-choices label,
+.rs-ai .rs-stack form.rs-stack > label,
+.rs-ai .rs-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 10px 15px;
+  width: 100%;
+  text-align: start;
+}
+.rs-ai .rs-row {
+  font: inherit;
+  font-size: var(--ui-text-row-text);
+  color: var(--ui-window-fg);
+  background: none;
+  border: 0;
+  text-decoration: none;
+}
+.rs-ai .rs-row:first-child {
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+.rs-ai .rs-row:last-child {
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+.rs-ai .rs-row:is(a, button):enabled,
+.rs-ai a.rs-row,
+.rs-ai .rs-choices label {
+  cursor: pointer;
+}
+.rs-ai .rs-row:is(a, button:enabled):hover,
+.rs-ai .rs-choices label:hover {
+  background: var(--adw-hover, var(--ui-hover));
+}
+.rs-ai .rs-row:is(a, button):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
+.rs-ai .rs-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.35;
+}
+.rs-ai .rs-copy small,
+.rs-ai .rs-value {
+  font: var(--workspace-caption);
+  color: var(--ui-dim-fg);
+}
+.rs-ai .rs-value {
+  max-inline-size: 40%;
+  text-align: end;
+}
+.rs-ai .rs-row > svg {
+  flex-shrink: 0;
+  color: var(--ui-dim-fg);
+}
+.rs-ai .rs-add {
+  justify-content: center;
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+.rs-ai .rs-grid > * + *,
+.rs-ai .rs-choices > * + *,
+.rs-ai form.rs-stack > * + * {
+  border-top: 1px solid var(--adw-divider);
+}
+.rs-ai .rs-row :is(input[type='radio'], input[type='checkbox']),
+.rs-ai .rs-choices input {
+  accent-color: var(--ui-accent);
+  margin: 0;
+  width: 18px;
+  height: 18px;
+}
+.rs-ai .rs-row > [data-ui='input'] {
+  inline-size: min(9rem, 43%);
+}
+.rs-ai .rs-row input[type='number'] {
+  text-align: end;
+}
+.rs-ai .rs-row > [data-ui='select'],
+.rs-ai .rs-row > [data-ui='combo-box'],
+.rs-ai form.rs-stack label:not(.rs-row) > [data-ui='input'] {
+  max-inline-size: 56%;
+  margin-inline-start: auto;
+}
+.rs-ai [data-ui='select'] [role='combobox'] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  border: none;
+}
+.rs-ai [data-ui='select'] [role='combobox'] svg {
+  flex: none;
+}
+.rs-ai form.rs-stack .rs-grid > label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 15px;
+}
+.rs-ai form.rs-stack .rock-actions {
+  display: flex;
+  padding: 10px 15px;
+  gap: 12px;
+}
+.rs-ai form.rs-stack .rock-actions label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.rs-ai .rs-sign-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.rs-ai .rs-sign-actions [data-ui='button'] {
+  min-height: 36px;
+}
+.rs-ai .rs-apply:disabled {
+  opacity: 0.5;
+}
+.rs-ai .rs-code {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.04em;
+  user-select: all;
+}
+.rs-ai .rs-apply {
+  justify-self: end;
+}
+.rs-ai .rs-controls,
+.rs-ai .rs-bar,
+.rs-ai .rock-actions {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.rs-ai .rs-controls > [data-ui='input'] {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+.rs-ai [data-ui='adwaita-boxed-list'] > :is(p, .rs-block, .rock-actions) {
+  margin: 0;
+  padding: 14px 15px;
+}
+.rs-ai [data-ui='adwaita-boxed-list'] > [data-ui='button'],
+.rs-ai form.rs-stack > [data-ui='button'] {
+  margin: 12px 15px;
+  align-self: start;
+}
+.rs-ai [data-ui='adwaita-boxed-list'] > [data-ui='input'] {
+  margin: 12px 15px;
+  width: auto;
 }
 .rs-ai .rs-block p {
-  margin-block: 0.45rem;
-  font-size: 0.92rem;
+  margin-block: 0.35rem;
+}
+.rs-ai [data-ui='adwaita-boxed-list']:empty {
+  display: none;
+}
+@container routing (max-width:26rem) {
+  .rs-ai .rs-row,
+  .rs-ai .rs-controls,
+  .rs-ai .rs-stack form.rs-stack > label {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .rs-ai .rs-row:has(.rs-sign-actions > :nth-child(2)) {
+    flex-wrap: wrap;
+  }
+  .rs-ai .rs-row:has(.rs-sign-actions > :nth-child(2)) .rs-copy {
+    flex-basis: 100%;
+  }
+  .rs-ai .rs-sign-actions:has(> :nth-child(2)) {
+    width: 100%;
+  }
+  .rs-ai .rs-sign-actions > :first-child:not(:only-child) {
+    flex: 1;
+  }
+  .rs-ai .rs-controls > * {
+    width: 100%;
+  }
+  .rs-ai .rs-row > [data-ui='button'] {
+    min-height: 40px;
+  }
 }
